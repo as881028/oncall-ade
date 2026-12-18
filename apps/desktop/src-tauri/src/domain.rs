@@ -2,7 +2,7 @@ use crate::adapters::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
     pub id: String,
@@ -24,9 +24,14 @@ pub struct Case {
     pub changed: bool,
     pub comparison: String,
 }
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    pub partial: String,
+    pub events: Vec<String>,
+    pub budget: u64,
+    #[serde(skip)]
+    pub stream: Option<Turn>,
     pub actor: String,
     pub model: String,
     pub runtime: String,
@@ -39,14 +44,14 @@ pub struct Session {
     pub turns: Vec<Turn>,
     pub question: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub time: u64,
     pub question: String,
     pub answer: String,
     pub evidence: Vec<String>,
 }
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
     pub occurrence: BTreeMap<String, String>,
@@ -63,10 +68,14 @@ pub struct Board {
     pub source_checks: BTreeMap<String, String>,
     pub source_times: BTreeMap<String, u64>,
     pub unknown: bool,
+    #[serde(skip)]
+    pub notifications: Vec<String>,
     pub notices: Vec<String>,
     pub sequence: u64,
     pub report: serde_json::Value,
     pub pending: Vec<serde_json::Value>,
+    pub cursor: i64,
+    pub acknowledged: Vec<String>,
     pub history: Vec<serde_json::Value>,
     pub feedback_error: String,
     pub audit: Vec<String>,
@@ -74,8 +83,12 @@ pub struct Board {
     pub first_poll: u64,
     pub journal: Vec<String>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
+    pub native: bool,
+    #[serde(default)]
+    pub short_budget: bool,
     pub ai: bool,
     pub logs: bool,
     pub auto: bool,
@@ -89,6 +102,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            native: false,
+            short_budget: false,
             ai: true,
             logs: true,
             auto: true,
@@ -103,6 +118,7 @@ impl Default for Config {
 }
 impl Board {
     pub fn notice(&mut self, msg: String) {
+        self.notifications.push(msg.clone());
         self.notices.insert(0, msg);
         self.notices.truncate(12)
     }
@@ -338,6 +354,10 @@ impl Board {
         if session.state == "running" {
             return Err("查證中".into());
         }
+        session.partial.clear();
+        session.events.clear();
+        session.stream = None;
+        session.budget = if self.config.short_budget { 2 } else { 60 };
         session.started = now;
         session.due = now + 1;
         session.question = q.into();
@@ -350,6 +370,7 @@ impl Board {
         for c in self.cases.values_mut() {
             for s in c.sessions.values_mut() {
                 if s.state == "running" {
+                    s.stream = None;
                     s.state = "interrupted".into()
                 }
             }

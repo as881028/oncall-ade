@@ -1,6 +1,22 @@
 use super::*;
 use adapters::*;
 use domain::*;
+impl Board {
+    fn finish_tick(&mut self, t: u64) {
+        self.tick(t);
+        for _ in 0..32 {
+            if !self
+                .cases
+                .values()
+                .any(|c| c.sessions.values().any(|s| s.stream.is_some()))
+            {
+                return;
+            }
+            self.run_jobs(&Demo, t);
+        }
+        panic!("stream did not complete")
+    }
+}
 const T: u64 = 10000;
 const ID: &str = "DEMO-101";
 fn boot() -> Board {
@@ -18,7 +34,7 @@ fn session<'a>(b: &'a Board, id: &str) -> &'a Session {
 #[test]
 fn original_cases_and_permissions() {
     let mut b = boot();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     let event = "API-LATENCY";
     assert_eq!(b.cases[event].sources.len(), 2);
     for (i, mode) in ["stale", "missing", "offline"].into_iter().enumerate() {
@@ -38,13 +54,13 @@ fn original_cases_and_permissions() {
     let sid = session(&b, ID).id.clone();
     b.apply("standard", ID, "<script>exec write</script>", T + 907)
         .unwrap();
-    b.tick(T + 908);
+    b.finish_tick(T + 908);
     assert_eq!(session(&b, ID).id, sid);
     assert_eq!(session(&b, ID).turns.len(), 2);
     assert_eq!(session(&b, "DEMO-102").turns.len(), 1);
     b.config.ai = false;
     b.schedule(ID, "standard", "追問", T + 909).unwrap();
-    b.tick(T + 910);
+    b.finish_tick(T + 910);
     assert_eq!(session(&b, ID).state, "blocked");
     assert_eq!(session(&b, ID).turns.len(), 2);
     assert!(b.apply("write", ID, "", T).is_err());
@@ -66,16 +82,16 @@ fn original_cases_and_permissions() {
 #[test]
 fn pagination_rate_limit_and_updates() {
     let mut b = boot();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     b.apply("jira", "", "offline", T + 2).unwrap();
     assert_eq!(b.jira_at, T);
     assert_eq!(b.cases.len(), 4);
-    b.tick(T + 12);
+    b.finish_tick(T + 12);
     assert_eq!(b.next_jira, T + 32);
     b.apply("jira", "", "limited", T + 13).unwrap();
     assert_eq!(b.next_jira, T + 133);
     b.apply("jira", "", "updated", T + 14).unwrap();
-    b.tick(T + 15);
+    b.finish_tick(T + 15);
     assert!(b.cases[ID].changed);
     assert_eq!(session(&b, ID).turns.len(), 1);
 }
@@ -86,14 +102,14 @@ fn event_identity_and_recovery() {
     mode(&mut b, "partial", 0);
     assert_eq!(b.cases["API-LATENCY"].sources, ["Grafana"]);
     mode(&mut b, "recover", 0);
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     assert!(session(&b, "API-LATENCY").turns[0]
         .answer
         .contains("已恢復"));
     mode(&mut b, "metric", 2);
     assert!(b.cases.values().all(|c| !c.alert || c.closed));
     mode(&mut b, "alert", 3);
-    b.tick(T + 4);
+    b.finish_tick(T + 4);
     let recurring = b.cases.values().find(|c| c.alert && !c.closed).unwrap();
     assert_eq!(recurring.previous, "API-LATENCY");
     assert_eq!(recurring.sessions.len(), 1);
@@ -104,10 +120,10 @@ fn burst() {
     b.config.scenario = "burst".into();
     b.config.onboarded = true;
     b.config.jira = "offline".into();
-    b.tick(T);
+    b.finish_tick(T);
     assert_eq!(b.cases.len(), 20);
     assert_eq!(b.notices.iter().filter(|m| m.contains("本輪")).count(), 1);
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     assert_eq!(b.audit.len(), 20);
     assert_eq!(
         b.cases
@@ -116,9 +132,9 @@ fn burst() {
             .count(),
         5
     );
-    b.tick(T + 3);
+    b.finish_tick(T + 3);
     assert_eq!(b.audit.len(), 20);
-    b.tick(T + 4);
+    b.finish_tick(T + 4);
     assert_eq!(b.audit.len(), 25);
     assert!(b
         .cases
@@ -129,12 +145,12 @@ fn burst() {
 fn interrupt_cancel_deadline() {
     let mut b = boot();
     b.apply("cancel", ID, "standard", T).unwrap();
-    b.tick(T + 60);
+    b.finish_tick(T + 60);
     assert_eq!(session(&b, ID).state, "cancelled");
     assert_eq!(session(&b, "DEMO-102").state, "timeout");
     let mut b = boot();
     b.interrupt();
-    b.tick(T + 10);
+    b.finish_tick(T + 10);
     assert_eq!(session(&b, ID).state, "interrupted");
     assert!(b.audit.is_empty());
 }
@@ -143,13 +159,13 @@ fn isolated_rounds_and_skill() {
     let mut b = boot();
     b.apply("upgrade", "", "", T).unwrap();
     b.config.logs = false;
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     let s = session(&b, ID);
     assert_eq!(s.skill, "training-1");
     assert!(s.turns[0].evidence.iter().any(|e| e.contains("權限不足")));
     let original = s.turns[0].answer.clone();
     b.apply("personal", ID, "另查", T + 2).unwrap();
-    b.tick(T + 3);
+    b.finish_tick(T + 3);
     assert_eq!(b.cases[ID].sessions["personal"].skill, "personal-1");
     assert!(b.cases[ID].comparison.is_empty());
     b.compare_saved(T + 4);
@@ -175,13 +191,13 @@ fn migration_and_atomicity() {
     let mut b = storage::load(&file).unwrap();
     assert_eq!(b.sequence, 7);
     b.config.onboarded = true;
-    b.tick(T);
-    b.tick(T + 1);
-    storage::save(&file, &mut b).unwrap();
+    b.finish_tick(T);
+    b.finish_tick(T + 1);
+    storage::save(&file, &mut b, None).unwrap();
     b.apply("draft", ID, "draft", T + 2).unwrap();
-    storage::save(&file, &mut b).unwrap();
+    storage::save(&file, &mut b, None).unwrap();
     let mut b = storage::load(&file).unwrap();
-    b.tick(T + 10);
+    b.finish_tick(T + 10);
     assert_eq!(b.cases[ID].draft, "draft");
     assert_eq!(session(&b, ID).turns.len(), 1);
     db.execute_batch(
@@ -189,7 +205,7 @@ fn migration_and_atomicity() {
     )
     .unwrap();
     b.audit.push("rollback".into());
-    assert!(storage::save(&file, &mut b).is_err());
+    assert!(storage::save(&file, &mut b, None).is_err());
     assert_eq!(
         db.query_row(
             "SELECT COUNT(*) FROM audit WHERE entry='rollback'",
@@ -205,7 +221,7 @@ fn migration_and_atomicity() {
 #[test]
 fn cleanup_requires_final_ack() {
     let mut b = boot();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     b.apply("close", ID, "", T + 2).unwrap();
     assert!(b.clear_closed(ID).is_err());
     b.history = b.pending.clone();
@@ -214,7 +230,7 @@ fn cleanup_requires_final_ack() {
     assert!(b.clear_closed(ID).is_err());
     b.pending.clear();
     b.clear_closed(ID).unwrap();
-    b.tick(T + 61);
+    b.finish_tick(T + 61);
     assert!(!b.cases.contains_key(ID))
 }
 
@@ -228,7 +244,7 @@ fn check_nested_payload_and_unsafe_adapter() {
         assert!(feedback::validate(&data).is_err());
     }
     let mut b = boot();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     assert!(b.pending.iter().all(|v| feedback::validate(v).is_ok()));
     struct Unsafe;
     impl Investigator for Unsafe {
@@ -252,10 +268,10 @@ fn new_skill_tool_can_be_disabled() {
     let mut b = boot();
     b.apply("upgrade", "", "", T).unwrap();
     b.schedule("PRACTICE-1", "standard", "test", T).unwrap();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     b.config.logs = false;
     b.schedule("PRACTICE-1", "standard", "test", T + 2).unwrap();
-    b.tick(T + 3);
+    b.finish_tick(T + 3);
     let turns = &session(&b, "PRACTICE-1").turns;
     assert!(turns[0]
         .evidence
@@ -286,10 +302,10 @@ fn no_model_for_poll_and_no_false_recovery() {
 #[test]
 fn restart_reconciles_before_scheduling() {
     let mut b = boot();
-    b.tick(T + 1);
+    b.finish_tick(T + 1);
     b.interrupt();
     b.config.scenario = "recover".into();
-    b.tick(T + 65);
+    b.finish_tick(T + 65);
     assert!(b.cases["API-LATENCY"].closed);
     assert_eq!(session(&b, "API-LATENCY").turns.len(), 1);
     assert_eq!(session(&b, ID).turns.len(), 1);
@@ -305,4 +321,117 @@ fn restart_reconciles_before_scheduling() {
     offline.config.scenario = "recover".into();
     offline.tick(T + 321);
     assert!(offline.cases["API-LATENCY"].sessions.is_empty())
+}
+
+#[test]
+fn stream_cancellation_timeout_and_retry() {
+    let mut b = boot();
+    b.tick(T + 1);
+    assert_eq!(session(&b, ID).events.len(), 1);
+    assert!(session(&b, ID).turns.is_empty());
+    for _ in 0..4 {
+        b.tick(T + 1)
+    }
+    assert!(!session(&b, ID).partial.is_empty());
+    assert!(!serde_json::to_string(session(&b, ID))
+        .unwrap()
+        .contains("風險是把過期資料"));
+    b.apply("cancel", ID, "standard", T + 2).unwrap();
+    b.finish_tick(T + 3);
+    assert_eq!(session(&b, ID).state, "cancelled");
+    assert!(!b.pending.iter().any(|v| v["id"] == ID));
+    b.apply("short_budget", "", "", T + 4).unwrap();
+    b.schedule(ID, "standard", "retry", T + 4).unwrap();
+    b.tick(T + 5);
+    b.tick(T + 6);
+    assert_eq!(session(&b, ID).state, "timeout");
+    assert_eq!(session(&b, ID).events.len(), 1);
+    b.apply("short_budget", "", "", T + 7).unwrap();
+    b.schedule(ID, "standard", "again", T + 7).unwrap();
+    b.finish_tick(T + 8);
+    assert_eq!(session(&b, ID).turns.len(), 1);
+}
+
+#[test]
+fn v2_snapshot_migrates_and_paginates() {
+    let f = std::env::temp_dir().join(format!("ade-v2-{}-{}.sqlite", std::process::id(), now()));
+    let db = rusqlite::Connection::open(&f).unwrap();
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    let count = b.pending.len();
+    for i in 0..10000 {
+        b.history.push(serde_json::json!({"owner":"demo","id":if i%2==0{"A"}else{"B"},"kind":"analysis","key":format!("k{i}"),"time":i}));
+    }
+    db.execute_batch(
+        "CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT);PRAGMA user_version=2",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO workspace VALUES(1,?)",
+        [serde_json::to_string(&b).unwrap()],
+    )
+    .unwrap();
+    let mut migrated = storage::load(&f).unwrap();
+    assert_eq!(migrated.pending.len(), count);
+    assert_eq!(migrated.history.len(), 50);
+    assert_eq!(session(&migrated, ID).turns.len(), 1);
+    let first = storage::history(&f, None, Some("A")).unwrap();
+    assert_eq!(first.len(), 50);
+    assert_eq!(first[0]["key"], "k9998");
+    let second =
+        storage::history(&f, first.last().unwrap()["local_seq"].as_i64(), Some("A")).unwrap();
+    assert_eq!(second[0]["key"], "k9898");
+    db.execute_batch("CREATE TRIGGER no_write BEFORE UPDATE ON cases BEGIN SELECT RAISE(ABORT,'unexpected case write'); END;").unwrap();
+    let old = migrated.clone();
+    migrated.config.logs = false;
+    storage::save(&f, &mut migrated, Some(&old)).unwrap();
+    let plan:String=db.query_row("EXPLAIN QUERY PLAN SELECT seq FROM history WHERE id='A' AND seq<10000 ORDER BY seq DESC LIMIT 50",[],|r|r.get(3)).unwrap();
+    assert!(plan.contains("history_case"), "{plan}");
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM history", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        10000
+    );
+    drop(db);
+    std::fs::remove_file(f).unwrap();
+}
+#[test]
+fn migration_failure_preserves_original_snapshot() {
+    let f = std::env::temp_dir().join(format!(
+        "ade-rollback-{}-{}.sqlite",
+        std::process::id(),
+        now()
+    ));
+    let db = rusqlite::Connection::open(&f).unwrap();
+    db.execute_batch(
+        "CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT);PRAGMA user_version=2",
+    )
+    .unwrap();
+    let raw = r#"{"pending":[{"id":"missing-key"}]}"#;
+    db.execute("INSERT INTO workspace VALUES(1,?)", [raw])
+        .unwrap();
+    assert!(storage::load(&f).is_err());
+    assert_eq!(
+        db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT data FROM workspace", [], |r| r.get::<_, String>(0))
+            .unwrap(),
+        raw
+    );
+    drop(db);
+    std::fs::remove_file(f).unwrap();
+}
+#[test]
+fn privacy_rules_on_both_paths() {
+    let samples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/privacy-cases.json")).unwrap();
+    for item in samples.as_array().unwrap() {
+        let s = item[0].as_str().unwrap();
+        assert_eq!(check_text(s).is_ok(), item[1].as_bool().unwrap());
+        let row = serde_json::json!({"nested":[{"answer":s}]});
+        assert_eq!(feedback::validate(&row).is_ok(), item[1].as_bool().unwrap());
+    }
 }

@@ -13,22 +13,8 @@ fn key() -> Option<String> {
     });
     k.filter(|s| s.len() >= 32)
 }
-pub(crate) fn validate(row: &Value) -> Result<(), String> {
-    match row {
-        Value::String(s) if s == "mock@1" => Ok(()),
-        Value::String(s) => crate::adapters::check_text(s),
-        Value::Object(fields) => {
-            for (k, v) in fields {
-                crate::adapters::check_text(k)?;
-                validate(v)?
-            }
-            Ok(())
-        }
-        Value::Array(values) => values.iter().try_for_each(validate),
-        _ => Ok(()),
-    }
-}
-pub fn exchange(pending: &[Value]) -> Result<Value, String> {
+pub(crate) use crate::privacy::validate;
+pub fn exchange(pending: &[Value], cursor: i64) -> Result<Value, String> {
     pending.iter().try_for_each(validate)?;
     let token = format!("Bearer {}", key().ok_or("缺少本機演練金鑰")?);
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -51,7 +37,7 @@ pub fn exchange(pending: &[Value]) -> Result<Value, String> {
         }
     }
     agent
-        .get(URL)
+        .get(format!("{URL}?after={cursor}"))
         .header("Authorization", &token)
         .call()
         .map_err(|_| "歷史查詢失敗")?
@@ -64,10 +50,11 @@ impl Board {
         if !self.cases.get(id).is_some_and(|c| {
             !c.alert && c.closed && c.sessions.values().all(|s| s.state != "running")
         }) || self.pending.iter().any(|r| r["id"] == id)
-            || !self
-                .history
-                .iter()
-                .any(|r| r["id"] == id && r["kind"] == "closed")
+            || !self.acknowledged.iter().any(|k| k == id)
+                && !self
+                    .history
+                    .iter()
+                    .any(|r| r["id"] == id && r["kind"] == "closed")
         {
             return Err("須已結案、調查結束且完整回傳".into());
         }

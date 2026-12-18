@@ -1,3 +1,4 @@
+import { permitted } from "./privacy.mjs";
 import { createServer } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -12,7 +13,70 @@ export function service(file, users) {
     "INSERT INTO events VALUES(?,?,?,?) ON CONFLICT(owner,k) DO NOTHING",
   );
   const byKey = db.prepare("SELECT body FROM events WHERE owner=? AND k=?");
-  const list = db.prepare("SELECT owner,body FROM events ORDER BY rowid");
+
+  // Each event is immediately visible to its author. A closure creates new
+  // visibility entries for older records without invalidating anyone's cursor.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS events_by_case ON events(id);
+    CREATE TABLE IF NOT EXISTS feed(seq INTEGER PRIMARY KEY, event_id INTEGER, shared INTEGER, UNIQUE(event_id,shared));
+    CREATE TABLE IF NOT EXISTS resolved(id TEXT PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS on_record AFTER INSERT ON events BEGIN
+      INSERT INTO feed(event_id,shared) VALUES(new.rowid,0);
+      INSERT OR IGNORE INTO resolved SELECT new.id WHERE json_extract(new.body,'$.kind')='closed';
+      INSERT OR IGNORE INTO feed(event_id,shared) SELECT rowid,1 FROM events
+       WHERE id=new.id AND (rowid=new.rowid OR json_extract(new.body,'$.kind')='closed')
+       AND EXISTS(SELECT 1 FROM resolved WHERE id=new.id);
+    END;
+    INSERT OR IGNORE INTO resolved SELECT id FROM events WHERE json_extract(body,'$.kind')='closed';
+    INSERT OR IGNORE INTO feed(event_id,shared) SELECT rowid,0 FROM events ORDER BY rowid;
+    INSERT OR IGNORE INTO feed(event_id,shared) SELECT rowid,1 FROM events WHERE id IN (SELECT id FROM resolved) ORDER BY rowid;
+  `);
+  const page =
+    db.prepare(`SELECT f.seq,e.owner,e.body FROM feed f JOIN events e ON e.rowid=f.event_id
+      WHERE f.seq>? AND ((f.shared=0 AND e.owner=?) OR (f.shared=1 AND e.owner<>?))
+      ORDER BY f.seq LIMIT 50`);
+  const rated =
+    db.prepare(`SELECT body FROM events WHERE (owner=? OR id IN (SELECT id FROM resolved))
+      AND (id LIKE 'DEMO-%' OR id LIKE 'PRACTICE-%')
+      AND json_extract(body,'$.kind') IN ('analysis','reply','correction','proof') ORDER BY rowid`);
+  const cache = new Map();
+  function ratings(user) {
+    if (cache.has(user)) return cache.get(user);
+    const groups = new Map(),
+      revisions = [];
+    for (const { body } of rated.iterate(user)) {
+      const e = JSON.parse(body);
+      let g = groups.get(e.id) ?? { latest: {}, score: {} };
+      groups.set(e.id, g);
+      if (
+        e.kind === "analysis" &&
+        (!e.data.first || e.data.round !== "standard")
+      )
+        continue;
+      if (e.kind === "reply" && (!e.data.public || !e.data.substantive))
+        continue;
+      const old = g.latest[e.kind];
+      if (old) {
+        const cmp = e.time - old.time || e.key.localeCompare(old.key);
+        if (e.kind === "analysis" ? cmp >= 0 : cmp < 0) continue;
+      }
+      g.latest[e.kind] = e;
+      const score = evaluate(Object.values(g.latest));
+      if (score.first && JSON.stringify(g.score) !== JSON.stringify(score))
+        revisions.push({ id: e.id, trigger: e.key, ...score });
+      g.score = score;
+    }
+    const scores = Array.from(groups, ([id, g]) => ({ id, ...g.score })).filter(
+      (s) => s.first,
+    );
+    const result = {
+      scores: scores.slice(-100),
+      revisions: revisions.slice(-100),
+      metrics: metrics(scores),
+    };
+    cache.set(user, result);
+    return result;
+  }
   const server = createServer(async (req, res) => {
     const send = (status, body = {}) => {
       res.writeHead(status, {
@@ -23,7 +87,8 @@ export function service(file, users) {
     };
     const user = users.get(req.headers.authorization);
     if (!user) return send(401);
-    if (req.url !== "/v1/records") return send(404);
+    if (!/^\/v1\/records(?:\?after=\d{1,15})?$/.test(req.url)) return send(404);
+    let after = Number(req.url.split("=")[1] ?? 0);
     try {
       if (req.method === "POST") {
         let raw = "";
@@ -48,9 +113,7 @@ export function service(file, users) {
             "comparison",
           ].includes(e.kind) ||
           !e.data ||
-          /password|token|bearer|private key|secret|api[-_]?key|authorization|密碼|權杖|私鑰/i.test(
-            JSON.stringify(e),
-          )
+          !permitted(e)
         )
           return send(422);
         if (
@@ -60,49 +123,27 @@ export function service(file, users) {
           return send(422);
         if (e.kind === "analysis" && typeof e.data.turn?.answer !== "string")
           return send(422);
+        if (
+          e.kind === "reply" &&
+          e.data.text !== undefined &&
+          typeof e.data.text !== "string"
+        )
+          return send(422);
         const body = JSON.stringify(e);
-        insert.run(user, e.key, e.id, body);
+        if (insert.run(user, e.key, e.id, body).changes) cache.clear();
         if (byKey.get(user, e.key).body !== body) return send(409);
         return send(200, { ack: e.key });
       }
       if (req.method !== "GET") return send(405);
-      const rows = list
-        .all()
-        .map(({ owner, body }) => ({ ...JSON.parse(body), owner }));
-      const closed = new Set(
-        rows.filter((e) => e.kind === "closed").map((e) => e.id),
-      );
-      const visible = rows.filter((e) => e.owner === user || closed.has(e.id));
-      const groups = Object.groupBy(visible, (e) => e.id);
-      // Reconstruct revisions from arrival order, evaluating each prefix by event time.
-      const revisions = [];
-      for (const [id, events] of Object.entries(groups)) {
-        if (!/^(DEMO|PRACTICE)-/.test(id)) continue;
-        let prior;
-        for (let n = 1; n <= events.length; n++) {
-          const rating = evaluate(events.slice(0, n));
-          const serialized = JSON.stringify(rating);
-          if (rating.first && serialized !== prior)
-            revisions.push({ id, trigger: events[n - 1].key, ...rating });
-          prior = serialized;
-        }
-      }
-      const scores = Object.entries(groups)
-        .filter(([, events]) =>
-          events.some(
-            (e) =>
-              e.kind === "analysis" &&
-              e.data.first &&
-              e.data.round === "standard",
-          ),
-        )
-        .filter(([id]) => /^(DEMO|PRACTICE)-/.test(id))
-        .map(([id, events]) => ({ id, ...evaluate(events) }));
+      const rows = page.all(after, user, user);
+      const events = rows.map(({ owner, body }) => ({
+        ...JSON.parse(body),
+        owner,
+      }));
       send(200, {
-        events: visible,
-        scores,
-        revisions,
-        metrics: metrics(scores),
+        events,
+        cursor: rows.at(-1)?.seq ?? after,
+        ...ratings(user),
       });
     } catch {
       send(400);

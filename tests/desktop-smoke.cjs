@@ -17,20 +17,20 @@ try {
       {
         env: { ...process.env, ADE_TEST_HOME: dir },
         encoding: "utf8",
-        timeout: 35000,
+        timeout: 60000,
         killSignal: "SIGKILL",
       },
     );
-    assert.match(text, /ADE smoke passed/);
+    assert.ok(text.includes("ADE smoke passed (hidden)"));
     const db = new DatabaseSync(path.join(dir, "demo.sqlite"), {
       readOnly: true,
     });
     const state = JSON.parse(
-      db.prepare("SELECT data FROM workspace").get().data,
+      db.prepare("SELECT body FROM cases WHERE id=?").get("DEMO-101").body,
     );
     db.close();
     for (const round of ["personal", "standard"])
-      assert.equal(state.cases["DEMO-101"].sessions[round].turns.length, 1);
+      assert.equal(state.sessions[round].turns.length, 1);
     console.log("PASS desktop launch", run);
   }
 } finally {

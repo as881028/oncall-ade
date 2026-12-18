@@ -6,6 +6,21 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 const key = randomBytes(32).toString("hex");
 const server = service(":memory:", new Map([["Bearer " + key, "demo"]]));
+// Reject just the first delivery. Do not depend on WebView startup speed.
+let rejected = 0;
+const handle = server.listeners("request")[0];
+server.removeListener("request", handle);
+server.on("request", (req, res) => {
+  if (req.method === "POST" && !rejected) {
+    rejected++;
+    req.resume();
+    res.writeHead(503).end();
+    return;
+  }
+  return handle(req, res);
+});
+server.listen(47831, "127.0.0.1");
+await once(server, "listening");
 const child = spawn(
   process.execPath,
   [fileURLToPath(new URL("./desktop-smoke.cjs", import.meta.url))],
@@ -16,11 +31,8 @@ const child = spawn(
 );
 const exit = once(child, "exit");
 try {
-  // Miss the first upload window and verify that the following attempt drains the queue.
-  await new Promise((resolve) => setTimeout(resolve, 6500));
-  server.listen(47831, "127.0.0.1");
-  await once(server, "listening");
   assert.equal((await exit)[0], 0);
+  assert.equal(rejected, 1);
   const res = await fetch("http://127.0.0.1:47831/v1/records", {
     headers: { Authorization: "Bearer " + key },
   });

@@ -77,35 +77,7 @@ impl Monitor for Demo {
         }
     }
 }
-pub fn check_text(value: &str) -> Result<(), String> {
-    let lower = value.to_lowercase();
-    if value.len() > 4096
-        || lower.contains('@')
-        || lower.contains("apikey")
-        || lower.contains("api key")
-        || lower.contains("cookie:")
-        || [
-            "password",
-            "passwd",
-            "bearer",
-            "token",
-            "api_key",
-            "api-key",
-            "private key",
-            "secret",
-            "authorization",
-            "權杖",
-            "密碼",
-            "私鑰",
-            "://",
-        ]
-        .iter()
-        .any(|v| lower.contains(v))
-    {
-        return Err("內容可能包含憑證或超出長度，未儲存".into());
-    }
-    Ok(())
-}
+pub use crate::privacy::check_text;
 pub fn allowed(tool: &str, logs: bool) -> bool {
     matches!(tool, "sop.read" | "jira.search" | "monitor.read")
         || matches!(tool, "logs.read" | "config.read") && logs
@@ -189,10 +161,11 @@ impl Investigator for Demo {
 impl Board {
     pub fn run_jobs(&mut self, ai: &impl Investigator, now: u64) {
         let mut work = vec![];
+        let mut buffered = vec![];
         for c in self.cases.values() {
             for (round, s) in &c.sessions {
                 if s.state == "running" && s.due <= now {
-                    work.push(Request {
+                    let req = Request {
                         id: c.id.clone(),
                         title: c.title.clone(),
                         service: c.service.clone(),
@@ -203,10 +176,15 @@ impl Board {
                         round: round.clone(),
                         skill: s.skill.clone(),
                         tries: s.tries,
-                        deadline: s.started + 60,
+                        deadline: s.started + s.budget,
                         question: s.question.clone(),
                         sample: self.sample,
-                    })
+                    };
+                    if let Some(t) = &s.stream {
+                        buffered.push((req, Ok(t.clone())))
+                    } else {
+                        work.push(req)
+                    }
                 }
             }
         }
@@ -229,21 +207,47 @@ impl Board {
                 .map(|j| j.join().unwrap_or(Err(Failure::Blocked)))
                 .collect::<Vec<_>>()
         });
-        for (req, result) in work.into_iter().zip(results) {
+        for (req, mut result) in work.into_iter().zip(results).chain(buffered) {
             let c = self.cases.get_mut(&req.id).unwrap();
             let s = c.sessions.get_mut(&req.round).unwrap();
-            s.tries += 1;
+            if s.stream.take().is_none() {
+                s.tries += 1
+            }
+            if !enabled {
+                result = Err(Failure::Blocked)
+            }
             let mut payload = None;
             let mut accessed = Vec::new();
-            if now >= s.started + 60 {
+            if now >= req.deadline {
                 s.state = "timeout".into()
             } else {
                 match result {
-                    Ok(turn)
+                    Ok(mut turn)
                         if check_text(&turn.answer).is_ok()
                             && check_text(&turn.question).is_ok()
                             && turn.evidence.iter().all(|v| check_text(v).is_ok()) =>
                     {
+                        if let Some(next) = turn.evidence.get_mut(s.events.len()) {
+                            let name = next.split_whitespace().next().unwrap_or("");
+                            if !allowed(name, logs) {
+                                *next = format!("{name} · 權限不足，未完成")
+                            }
+                            s.events.push(next.clone());
+                            s.stream = Some(turn);
+                            continue;
+                        }
+                        if c.closed && c.alert && !turn.answer.contains("已恢復") {
+                            turn.answer.push_str("（調查中已恢復）")
+                        }
+                        let n = s.partial.chars().count();
+                        s.partial.extend(turn.answer.chars().skip(n).take(16));
+                        if s.partial != turn.answer {
+                            s.stream = Some(turn);
+                            continue;
+                        }
+                        s.partial.clear();
+                        s.events.clear();
+                        turn.time = now;
                         s.state = "done".into();
                         for row in &turn.evidence {
                             let name = row.split_whitespace().next().unwrap_or("");
@@ -269,9 +273,10 @@ impl Board {
                         s.turns.push(turn);
                     }
                     Ok(_) | Err(Failure::Blocked) => s.state = "blocked".into(),
-                    Err(Failure::Limited(wait)) => s.due = (now + wait).min(s.started + 60),
+                    Err(Failure::Limited(wait)) => s.due = (now + wait).min(req.deadline),
                 }
             }
+            let attempts = s.tries;
             let state = s.state.clone();
             self.audit.push(format!(
                 "{now} demo {} {} mock@1 {} {state} {}",
@@ -284,7 +289,7 @@ impl Board {
                 self.queue(&req.id, "analysis", now, data);
             } else if state != "running" {
                 self.notice(format!("{} 調查受阻，請手動重試", req.id));
-                self.queue(&req.id, "failure", now, serde_json::json!({"state":state,"round":req.round,"skill":req.skill,"runtime":"mock@1","model":"template-1","attempts":req.tries+1}))
+                self.queue(&req.id, "failure", now, serde_json::json!({"state":state,"round":req.round,"skill":req.skill,"runtime":"mock@1","model":"template-1","attempts":attempts}))
             }
         }
     }

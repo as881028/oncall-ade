@@ -1,0 +1,18 @@
+[
+ ["192.0.2.7 · 2026-12-18 17:25:00",true],
+ ["2001:db8::1",true],
+ ["DEMO-101 追查 HTTP 502",true],
+ ["Ｂｅａｒｅｒ FAKE",false],
+ ["api\u200b_key=demo",false],
+ ["%74oken=FAKE",false],
+ ["ＰＡＳＳＷＯＲＤ：FAKE",false],
+ ["user@example.invalid",false],
+ ["Cookie: sample",false],
+ ["0900-000-000",false],
+ ["A100000000",false],
+ ["0000 0000 0000 0000",false],
+ ["session-id: fake",false],
+ ["-----BEGIN PRIVATE KEY-----",false],
+ ["住址：測試路",false],
+ ["abc\u0000def",false]
+]

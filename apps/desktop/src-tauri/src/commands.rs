@@ -54,6 +54,8 @@ impl Board {
                     self.tick(now);
                 }
             }
+            "short_budget" => self.config.short_budget = !self.config.short_budget,
+            "native" => self.config.native = !self.config.native,
             "feedback" => self.config.feedback = !self.config.feedback,
             "team" if matches!(value, "平台" | "交付") => self.config.team = value.into(),
             "upgrade" => self.config.skill = skills::update()?,
@@ -66,6 +68,7 @@ impl Board {
                     .and_then(|c| c.sessions.get_mut(value))
                     .ok_or("無進行中調查")?;
                 if s.state == "running" {
+                    s.stream = None;
                     s.state = "cancelled".into();
                     self.audit
                         .push(format!("{now} demo {id} {value} {} cancelled", s.skill));

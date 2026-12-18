@@ -2,6 +2,8 @@ mod adapters;
 mod commands;
 mod domain;
 mod feedback;
+mod notify;
+mod privacy;
 mod skills;
 mod storage;
 use domain::Board;
@@ -26,10 +28,28 @@ impl App {
         let mut current = self.board.lock().map_err(|_| "狀態鎖定")?;
         let mut next = current.clone();
         f(&mut next)?;
-        storage::save(&self.path, &mut next)?;
+        storage::save(&self.path, &mut next, Some(&current))?;
+        let messages = std::mem::take(&mut next.notifications);
+        let enabled = next.config.native;
+        let opt_in = enabled && !current.config.native;
         *current = next.clone();
+        drop(current);
+        if opt_in && !testing() {
+            notify::authorize(true)
+        }
+        if enabled {
+            notify::deliver(&messages)
+        }
         Ok(next)
     }
+}
+#[tauri::command]
+fn history_page(
+    state: tauri::State<Arc<App>>,
+    before: Option<i64>,
+    id: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    storage::history(&state.path, before, id.as_deref())
 }
 #[tauri::command]
 fn action(
@@ -50,7 +70,15 @@ fn action(
 #[tauri::command]
 fn smoke_done(app: tauri::AppHandle) {
     if std::env::var_os("ADE_TEST_HOME").is_some() {
-        println!("ADE smoke passed");
+        let hidden = app
+            .webview_windows()
+            .values()
+            .all(|w| matches!(w.is_visible(), Ok(false)) && matches!(w.is_focused(), Ok(false)));
+        if !hidden {
+            app.exit(1);
+            return;
+        }
+        println!("ADE smoke passed (hidden)");
         app.exit(0)
     }
 }
@@ -91,14 +119,17 @@ fn schedule(state: Arc<App>) {
 fn upload(state: Arc<App>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(5));
-        let batch = {
+        let (batch, cursor) = {
             let Ok(b) = state.board.lock() else { break };
             if !b.config.feedback {
                 continue;
             }
-            b.pending.iter().take(50).cloned().collect::<Vec<_>>()
+            (
+                b.pending.iter().take(50).cloned().collect::<Vec<_>>(),
+                b.cursor,
+            )
         };
-        let res = feedback::exchange(&batch);
+        let res = feedback::exchange(&batch, cursor);
         let _ = state.change(|b| {
             if !b.config.feedback {
                 return Ok(());
@@ -108,6 +139,14 @@ fn upload(state: Arc<App>) {
                     b.feedback_error.clear();
                     b.pending
                         .retain(|r| !batch.iter().any(|sent| sent["key"] == r["key"]));
+                    for row in &batch {
+                        if row["kind"] == "closed" {
+                            if let Some(id) = row["id"].as_str() {
+                                b.acknowledged.push(id.into())
+                            }
+                        }
+                    }
+                    b.cursor = body["cursor"].as_i64().unwrap_or(b.cursor);
                     b.history = body["events"].as_array().cloned().unwrap_or_default();
                     b.history
                         .retain(|r| !b.cleared.iter().any(|id| r["id"] == *id));
@@ -121,7 +160,22 @@ fn upload(state: Arc<App>) {
     });
 }
 fn main() {
-    tauri::Builder::default()
+    let hidden = testing();
+    let mut context = tauri::generate_context!();
+    if hidden {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+            window.focusable = false;
+            window.skip_taskbar = true;
+            window.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!hidden);
+    let mut app = builder
         .setup(|app| {
             let dir = if let Some(dir) = std::env::var_os("ADE_TEST_HOME") {
                 PathBuf::from(dir)
@@ -131,8 +185,14 @@ fn main() {
             std::fs::create_dir_all(&dir)?;
             let path = dir.join("demo.sqlite");
             let mut board = storage::load(&path)?;
+            if board.config.native && !testing() {
+                notify::authorize(false)
+            }
             board.tick(now());
-            storage::save(&path, &mut board)?;
+            storage::save(&path, &mut board, None)?;
+            if board.config.native {
+                notify::deliver(&std::mem::take(&mut board.notifications));
+            }
             let state = Arc::new(App {
                 board: Mutex::new(board),
                 path,
@@ -144,12 +204,19 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            history_page,
             testing,
             test_feedback,
+            notify::notification_status,
             smoke_done
         ])
-        .run(tauri::generate_context!())
-        .expect("ADE startup failed")
+        .build(context)
+        .expect("ADE startup failed");
+    #[cfg(target_os = "macos")]
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+    }
+    app.run(|_, _| {});
 }
 
 #[cfg(test)]

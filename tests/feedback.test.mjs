@@ -98,3 +98,55 @@ test("substantive replies, manual correction, early answer exclusion and indepen
   assert.equal(metrics([]).adoption, null);
   assert.ok(y.reasonMismatch);
 });
+
+import { readFileSync } from "node:fs";
+import { permitted } from "../services/feedback/privacy.mjs";
+test("same privacy fixtures apply at the HTTP boundary", () => {
+  const rows = JSON.parse(
+    readFileSync(new URL("./privacy-cases.json", import.meta.url), "utf8"),
+  );
+  for (const [input, ok] of rows)
+    assert.equal(permitted({ items: [{ message: input }] }), ok);
+  assert.equal(permitted({ x: { password: "demo" } }), false);
+});
+test("cursor includes newly visible old records without duplicates", async (t) => {
+  const server = service(
+    ":memory:",
+    new Map([
+      ["demo-a", "A"],
+      ["demo-b", "B"],
+    ]),
+  );
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const url = "http://127.0.0.1:" + server.address().port + "/v1/records";
+  async function submit(event, authorization = "demo-a") {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { authorization },
+      body: JSON.stringify(event),
+    });
+    assert.equal(res.status, 200);
+  }
+  const page = async (after) =>
+    (
+      await fetch(url + "?after=" + after, {
+        headers: { authorization: "demo-b" },
+      })
+    ).json();
+  for (let i = 1; i <= 55; i++) await submit(answer(i));
+  await submit({ ...answer(60), id: "DEMO-2" }, "demo-b");
+  const first = await page(0);
+  assert.equal(first.events.length, 1);
+  await submit(evt("closed", 71, true));
+  const next = await page(first.cursor);
+  assert.equal(next.events.length, 50);
+  const last = await page(next.cursor);
+  assert.equal(last.events.length, 6);
+  assert.equal(
+    new Set([...next.events, ...last.events].map((e) => e.key)).size,
+    56,
+  );
+  assert.equal((await page(last.cursor)).events.length, 0);
+});

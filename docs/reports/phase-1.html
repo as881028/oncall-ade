@@ -30,8 +30,8 @@
         值班者可以關閉桌面程式再回到原案件。系統留下草稿、已完成調查及稽核紀錄，遇到不能確認的工作會提示人工核對。
       </p>
       <div class="metrics">
-        <div><strong>2 次</strong><span>實機連續啟動</span></div>
-        <div><strong>v1 → v2</strong><span>SQLite 遷移測試</span></div>
+        <div><strong>10,000 筆</strong><span>遷移測試歷史</span></div>
+        <div><strong>v1/2 → v3</strong><span>SQLite 遷移測試</span></div>
         <div><strong>0 次</strong><span>未知任務自動重送</span></div>
       </div>
       <div class="flow">
@@ -47,14 +47,14 @@
             <small>01</small>
             <h3>操作入口</h3>
             <p>
-              建立首頁、案件調查、歷史與評估、設定。保留原本瀏覽器原型供回歸比較。
+              建立首頁、案件調查、歷史與評估、設定。自動測試使用隱藏視窗，完成時檢查未聚焦。
             </p>
           </article>
           <article>
             <small>02</small>
             <h3>本機狀態</h3>
             <p>
-              以單一演練使用者保存案件、事件、輪次、版本、草稿與待傳紀錄。每次變更以交易寫入，成功後才更新記憶體。
+              案件、待傳佇列、歷史與稽核分表。每頁最多 50 筆，可按案件索引查詢。只改設定時不重寫案件。
             </p>
           </article>
           <article>
@@ -73,7 +73,7 @@
           <tbody>
             <tr>
               <th scope="row">跨版本升級</th>
-              <td>從 v1 測試庫載入既有序號，升級後草稿與對話可讀回。</td>
+              <td>v1、v2 測試庫升級後保留草稿與對話。遷移失敗會回滾。</td>
             </tr>
             <tr>
               <th scope="row">寫入失敗</th>
@@ -98,8 +98,7 @@
         <article class="warn">
           <h2>驗證範圍與下一步</h2>
           <p>
-            本機資料採單人 SQLite
-            快照，尚未驗證多程序同寫或長期大量資料。只開一個演練實例。測試未讀取公司憑證。
+            已測試一萬筆歷史遷移、分頁與失敗回滾。尚未驗證多程序同寫。只開一個演練實例。測試未讀取公司憑證。
           </p>
           <h3>公司內部待辦</h3>
           <p>

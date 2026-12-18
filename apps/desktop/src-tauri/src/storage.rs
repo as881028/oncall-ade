@@ -1,45 +1,154 @@
-use crate::domain::Board;
-use rusqlite::Connection;
+use crate::domain::{Board, Case};
+use rusqlite::{params, Connection, Transaction};
+use serde_json::Value;
 use std::path::Path;
+type ResultDb<T> = Result<T, Box<dyn std::error::Error>>;
+
+const SCHEMA:&str="
+CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+INSERT OR IGNORE INTO workspace VALUES(1,'{}');
+CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,entry TEXT);
+CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, closed INTEGER,updated INTEGER,body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS case_status ON cases(closed,updated DESC);
+CREATE TABLE IF NOT EXISTS outbox(k TEXT PRIMARY KEY,id TEXT,body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS pending_case ON outbox(id);
+CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT,k TEXT,id TEXT,kind TEXT,body TEXT NOT NULL,UNIQUE(owner,k));
+CREATE INDEX IF NOT EXISTS history_case ON history(id,seq DESC);
+PRAGMA user_version=3;";
 
 pub fn load(path: &Path) -> Result<Board, String> {
-    let db = Connection::open(path).map_err(|e| e.to_string())?;
-    let version: i64 = db
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    if version > 2 {
+    read(path).map_err(|e| e.to_string())
+}
+fn read(path: &Path) -> ResultDb<Board> {
+    let mut db = Connection::open(path)?;
+    let tx = db.transaction()?;
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version > 3 {
         return Err("資料庫版本過新，停止寫入".into());
     }
-    db.execute_batch(
-        "BEGIN IMMEDIATE;
- CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY, data TEXT NOT NULL);
- INSERT OR IGNORE INTO workspace VALUES(1,'{}');
- CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,entry TEXT);
- PRAGMA user_version=2; COMMIT;",
-    )
-    .map_err(|e| e.to_string())?;
-    let raw: String = db
-        .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
-        .map_err(|e| e.to_string())?;
-    let mut state: Board = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    state.interrupt();
-    Ok(state)
-}
-pub fn save(path: &Path, b: &mut Board) -> Result<(), String> {
-    let mut db = Connection::open(path).map_err(|e| e.to_string())?;
-    let tx = db.transaction().map_err(|e| e.to_string())?;
-    for entry in &b.audit {
-        tx.execute("INSERT INTO audit(entry) VALUES(?)", [entry])
-            .map_err(|e| e.to_string())?;
+    tx.execute_batch(SCHEMA)?;
+    let raw: String = tx.query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))?;
+    let mut b: Board = serde_json::from_str(&raw)?;
+    if version < 3 {
+        // The old snapshot is replaced only if ALL migrations commit together.
+        write(&tx, &mut b, None)?;
+    } else {
+        let mut q = tx.prepare("SELECT body FROM cases")?;
+        for row in q.query_map([], |r| r.get::<_, String>(0))? {
+            let c: Case = serde_json::from_str(&row?)?;
+            b.cases.insert(c.id.clone(), c);
+        }
+        let mut q = tx.prepare("SELECT body FROM outbox ORDER BY rowid")?;
+        for row in q.query_map([], |r| r.get::<_, String>(0))? {
+            b.pending.push(serde_json::from_str(&row?)?)
+        }
     }
-    b.journal.extend(b.audit.drain(..));
+    tx.commit()?;
+    b.history = page(&db, None, None)?;
+    b.interrupt();
+    Ok(b)
+}
+
+fn page(db: &Connection, before: Option<i64>, id: Option<&str>) -> ResultDb<Vec<Value>> {
+    let sql = if id.is_some() {
+        "SELECT seq,body FROM history WHERE seq<?1 AND id=?2 ORDER BY seq DESC LIMIT 50"
+    } else {
+        "SELECT seq,body FROM history WHERE seq<?1 AND ?2 IS NULL ORDER BY seq DESC LIMIT 50"
+    };
+    let mut stmt = db.prepare(sql)?;
+    let mut items = vec![];
+    for row in stmt.query_map(params![before.unwrap_or(i64::MAX), id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })? {
+        let (seq, body) = row?;
+        let mut v: Value = serde_json::from_str(&body)?;
+        v["local_seq"] = seq.into();
+        items.push(v)
+    }
+    Ok(items)
+}
+pub fn history(path: &Path, before: Option<i64>, id: Option<&str>) -> Result<Vec<Value>, String> {
+    let db = Connection::open(path).map_err(|e| e.to_string())?;
+    page(&db, before, id).map_err(|e| e.to_string())
+}
+fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
+    for entry in &b.audit {
+        tx.execute("INSERT INTO audit(entry) VALUES(?)", [entry])?;
+    }
+    b.journal.append(&mut b.audit);
     if b.journal.len() > 30 {
         b.journal.drain(..b.journal.len() - 30);
     }
-    tx.execute(
-        "UPDATE workspace SET data=? WHERE id=1",
-        [serde_json::to_string(b).map_err(|e| e.to_string())?],
-    )
-    .map_err(|e| e.to_string())?;
-    tx.commit().map_err(|e| e.to_string())
+    let mut cases=tx.prepare("INSERT INTO cases VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET closed=excluded.closed,updated=excluded.updated,body=excluded.body WHERE cases.body<>excluded.body")?;
+    for c in b.cases.values() {
+        if old.and_then(|o| o.cases.get(&c.id)) == Some(c) {
+            continue;
+        }
+        cases.execute(params![
+            c.id,
+            c.closed,
+            c.updated,
+            serde_json::to_string(c)?
+        ])?;
+    }
+    for id in &b.cleared {
+        if old.is_some_and(|o| o.cleared.contains(id)) {
+            continue;
+        }
+        tx.execute("DELETE FROM cases WHERE id=?", [id])?;
+        tx.execute("DELETE FROM history WHERE id=?", [id])?;
+    }
+    if old.is_none_or(|o| o.pending != b.pending) {
+        let keys: std::collections::HashSet<_> =
+            b.pending.iter().map(|v| v["key"].as_str()).collect();
+        if let Some(o) = old {
+            for v in &o.pending {
+                if !keys.contains(&v["key"].as_str()) {
+                    tx.execute("DELETE FROM outbox WHERE k=?", [v["key"].as_str()])?;
+                }
+            }
+        }
+        let mut stmt = tx.prepare("INSERT OR IGNORE INTO outbox VALUES(?,?,?)")?;
+        for v in &b.pending {
+            stmt.execute(params![
+                v["key"].as_str().ok_or("缺少回傳識別碼")?,
+                v["id"].as_str(),
+                v.to_string()
+            ])?;
+        }
+    }
+    if old.is_none_or(|o| o.history != b.history) {
+        let mut stmt =
+            tx.prepare("INSERT OR IGNORE INTO history(owner,k,id,kind,body) VALUES(?,?,?,?,?)")?;
+        for v in b.history.iter().filter(|v| v.get("local_seq").is_none()) {
+            stmt.execute(params![
+                v["owner"].as_str().unwrap_or("demo"),
+                v["key"].as_str().ok_or("缺少歷史識別碼")?,
+                v["id"].as_str(),
+                v["kind"].as_str(),
+                v.to_string()
+            ])?;
+        }
+        b.history = page(tx, None, None)?;
+    }
+    // Keep only preferences, counters and bounded overview data in the singleton row.
+    let cases = std::mem::take(&mut b.cases);
+    let pending = std::mem::take(&mut b.pending);
+    let history = std::mem::take(&mut b.history);
+    let data = serde_json::to_string(b);
+    b.cases = cases;
+    b.pending = pending;
+    b.history = history;
+    tx.execute("UPDATE workspace SET data=? WHERE id=1", [data?])?;
+    Ok(())
+}
+pub fn save(path: &Path, b: &mut Board, old: Option<&Board>) -> Result<(), String> {
+    let result = (|| -> ResultDb<()> {
+        let mut db = Connection::open(path)?;
+        let tx = db.transaction()?;
+        write(&tx, b, old)?;
+        tx.commit()?;
+        Ok(())
+    })();
+    result.map_err(|e| e.to_string())
 }

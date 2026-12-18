@@ -28,8 +28,28 @@ fn confirm(app: tauri::AppHandle, count: i64) {
 
 fn main() {
     println!("SQLite {}", rusqlite::version());
-    tauri::Builder::default()
+    let hidden = env::var_os("ADE_PROBE_DIR").is_some();
+    let mut context = tauri::generate_context!();
+    if hidden {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+            window.focusable = false;
+            window.skip_taskbar = true;
+            window.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+        }
+    }
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(!hidden);
+    let mut app = builder
         .invoke_handler(tauri::generate_handler![probe, confirm])
-        .run(tauri::generate_context!())
+        .build(context)
         .expect("Phase 0 desktop probe failed");
+    #[cfg(target_os = "macos")]
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+    }
+    app.run(|_, _| {});
 }

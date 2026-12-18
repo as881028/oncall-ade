@@ -9,6 +9,10 @@ type Turn = {
   evidence: string[];
 };
 type Session = {
+  partial: string;
+  events: string[];
+  budget: number;
+  question: string;
   skill: string;
   id: string;
   state: string;
@@ -35,6 +39,7 @@ type Item = {
   sessions: Record<string, Session>;
 };
 type Board = {
+  acknowledged: string[];
   journal: string[];
   cases: Record<string, Item>;
   jira_at: number;
@@ -47,7 +52,13 @@ type Board = {
   feedback_error: string;
   source_checks: Record<string, string>;
   source_times: Record<string, number>;
-  history: { id: string; kind: string; time: number; data: unknown }[];
+  history: {
+    local_seq: number;
+    id: string;
+    kind: string;
+    time: number;
+    data: unknown;
+  }[];
   report: {
     metrics?: {
       count: number;
@@ -60,6 +71,8 @@ type Board = {
     revisions?: unknown[];
   } | null;
   config: {
+    native: boolean;
+    short_budget: boolean;
     ai: boolean;
     auto: boolean;
     logs: boolean;
@@ -133,7 +146,8 @@ function Details({
       c.closed &&
       !Object.values(c.sessions).some((x) => x.state === "running") &&
       !b.pending.some((r) => r.id === c.id) &&
-      b.history.some((r) => r.id === c.id && r.kind === "closed");
+      (b.acknowledged.includes(c.id) ||
+        b.history.some((r) => r.id === c.id && r.kind === "closed"));
   const [checked, check] = useState(false);
   return (
     <>
@@ -178,7 +192,8 @@ function Details({
               {s
                 ? s.id + " · " + s.skill + " · " + states[s.state]
                 : "尚未建立對話"}
-              　{active && s.tries > 0 ? "等待限流重試" : ""}
+              　
+              {active && s.tries > 0 && !s.events.length ? "等待限流重試" : ""}
             </small>
           </p>
           {s?.turns.map((t, i) => (
@@ -200,6 +215,25 @@ function Details({
               </details>
             </article>
           ))}
+          {s && (active || s.events.length > 0 || s.partial) && (
+            <article aria-live="polite">
+              <small>
+                {active
+                  ? "串流模擬 · " + s.budget + " 秒預算"
+                  : "未完成 · 以下為部分結果"}
+                　{s.question}
+              </small>
+              {s.events.map((e, i) => (
+                <p className="evidence" key={i}>
+                  {e}
+                </p>
+              ))}
+              <p>
+                {s.partial}
+                {active ? " ▌" : ""}
+              </p>
+            </article>
+          )}
           {c.comparison && <p className="warning">{c.comparison}</p>}
           {active ? (
             <button onClick={() => act("cancel", c.id, round)}>取消調查</button>
@@ -208,7 +242,15 @@ function Details({
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  if (await act(round, c.id, q.trim() || "重新查證")) ask("");
+                  if (
+                    await act(
+                      round,
+                      c.id,
+                      q.trim() ||
+                        (s && s.state !== "done" ? s.question : "重新查證"),
+                    )
+                  )
+                    ask("");
                 }}
               >
                 <input
@@ -356,6 +398,112 @@ function Details({
     </>
   );
 }
+function Notifications({ act, enabled }: { act: Action; enabled: boolean }) {
+  const [status, setStatus] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let stop = false;
+    const update = async () => {
+      const result = await call<number>("notification_status");
+      if (!stop) setStatus(result);
+    };
+    void update();
+    const timer = setInterval(update, 2000);
+    return () => {
+      stop = true;
+      clearInterval(timer);
+    };
+  }, [enabled]);
+  return (
+    <div>
+      <label>
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={() => act("native")}
+        />{" "}
+        macOS 原生通知
+      </label>
+      <p>
+        <small>
+          {enabled
+            ? [
+                "檢查中",
+                "等待系統授權",
+                "已授權，僅傳類型和數量",
+                "未授權，請檢查系統設定中的通知",
+                "系統無法送出通知",
+                "請從 macOS 應用程式套件啟動",
+              ][status]
+            : "預設關閉，程式內通知不受影響。"}
+        </small>
+      </p>
+    </div>
+  );
+}
+function History({ latest }: { latest: Board["history"] }) {
+  const [rows, setRows] = useState<Board["history"]>(),
+    [id, input] = useState(""),
+    [filter, select] = useState(""),
+    [error, setError] = useState("");
+  const visible = rows ?? latest;
+  async function load(key: string, before?: number) {
+    try {
+      const page = await call<Board["history"]>("history_page", {
+        id: key || null,
+        before: before ?? null,
+      });
+      setError("");
+      select(key);
+      setRows(before ? [...visible, ...page] : page);
+    } catch {
+      setError("無法讀取本機歷史");
+    }
+  }
+  return (
+    <>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void load(id.trim());
+        }}
+      >
+        <input
+          placeholder="輸入完整案件或事件 ID"
+          value={id}
+          onChange={(e) => input(e.target.value)}
+        />
+        <button>查詢本機歷史</button>
+        <button
+          type="button"
+          onClick={() => {
+            input("");
+            select("");
+            setRows(undefined);
+            setError("");
+          }}
+        >
+          回到最新
+        </button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {!visible.length && <p>沒有符合的歷史紀錄</p>}
+      {visible.map((r) => (
+        <details key={r.local_seq}>
+          <summary>
+            {r.id} · {r.kind} · {clock(r.time)}
+          </summary>
+          <pre>{JSON.stringify(r.data, null, 2)}</pre>
+        </details>
+      ))}
+      {visible.length > 0 && visible.length % 50 === 0 && (
+        <button onClick={() => load(filter, visible.at(-1)?.local_seq)}>
+          載入更早 50 筆
+        </button>
+      )}
+    </>
+  );
+}
 function App() {
   const [b, set] = useState<Board>(),
     [err, error] = useState(""),
@@ -377,7 +525,7 @@ function App() {
   };
   useEffect(() => {
     void act("read");
-    const h = setInterval(() => act("read"), 1000);
+    const h = setInterval(() => act("read"), 400);
     return () => clearInterval(h);
   }, []);
   const open = (key: string) => {
@@ -559,6 +707,17 @@ function App() {
                   })}
                 </select>
               </p>
+              <Notifications enabled={cfg.native} act={act} />
+              <p>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={cfg.short_budget}
+                    onChange={() => act("short_budget")}
+                  />{" "}
+                  模擬逾時（新任務限 2 秒）
+                </label>
+              </p>
               {(["auto", "ai", "logs", "feedback"] as const).map((k, i) => (
                 <p key={k}>
                   <label>
@@ -631,14 +790,7 @@ function App() {
               <p>
                 待回傳 {b.pending.length} 筆　{b.feedback_error}
               </p>
-              {b.history.map((r, i) => (
-                <details key={i}>
-                  <summary>
-                    {r.id} · {r.kind} · {clock(r.time)}
-                  </summary>
-                  <pre>{JSON.stringify(r.data, null, 2)}</pre>
-                </details>
-              ))}
+              <History latest={b.history} />
             </section>
             <h2>本機已結束</h2>
             {cases.filter((c) => c.closed).map(render)}
@@ -759,6 +911,14 @@ void call<boolean>("testing").then(async (enabled) => {
     () => !!find("開始調查") || document.body.innerText.includes("personal-1"),
   );
   find("開始調查")?.click();
+  if (!document.body.innerText.includes("先核對取樣鏈路")) {
+    await wait(() => document.body.innerText.includes("串流模擬"));
+    await wait(
+      () =>
+        document.body.innerText.includes("▌") &&
+        document.body.innerText.includes("monitor.read"),
+    );
+  }
   await wait(() => document.body.innerText.includes("先核對取樣鏈路"));
   await wait(() => document.body.innerText.includes("補查"));
   if (await call<boolean>("test_feedback")) {
