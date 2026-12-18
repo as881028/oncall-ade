@@ -473,3 +473,102 @@ fn ignores_other_assignees() {
     b.finish_tick(T + 1);
     assert!(b.cases["OTHER"].sessions.is_empty());
 }
+
+#[test]
+fn agent_uses_dialogue_not_background_arrival() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    b.apply("agent", "", "付款逾時還缺哪些證據？", T + 2)
+        .unwrap();
+    b.finish_tick(T + 3);
+    b.apply("demo_outage", "", "", T + 4).unwrap();
+    b.finish_tick(T + 5);
+    b.apply("agent", "", "那怎麼回覆？", T + 6).unwrap();
+    b.finish_tick(T + 7);
+    assert_eq!(session(&b, ID).turns.len(), 3);
+    assert_eq!(session(&b, "API-DOWN").turns.len(), 1);
+    assert_eq!(b.agent.recent, [ID]);
+}
+#[test]
+fn agent_runner_jira_and_pair() {
+    let mut b = boot();
+    b.apply("demo_assign", "", "", T + 1).unwrap();
+    b.finish_tick(T + 2);
+    b.apply("agent", "", "Runner 那個是什麼原因？", T + 3)
+        .unwrap();
+    assert!(b.agent.messages.last().unwrap().text.contains("尚無有效"));
+    b.apply("agent", "", "那張 Jira 呢？", T + 4).unwrap();
+    b.finish_tick(T + 5);
+    assert_eq!(b.agent.recent, ["DEMO-103", "Runner Queue"]);
+    let mut b: Board = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+    let old = b.clone();
+    b.apply("agent", "", "這兩件事情有關係嗎？", T + 6).unwrap();
+    assert!(b.agent.messages.last().unwrap().text.contains("Pipeline"));
+    assert_eq!(old.pending, b.pending);
+    assert!(old.cases == b.cases);
+}
+#[test]
+fn agent_explicit_comparison_is_read_only() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    b.apply("agent", "", "demo-101跟DEMO-102有關嗎", T + 2)
+        .unwrap();
+    let m = b.agent.messages.last().unwrap();
+    assert_eq!(m.topics, ["DEMO-101", "DEMO-102"]);
+    assert!(m.text.contains("不能判定") && m.text.contains("stage"));
+    assert!(b.cases[ID].related.is_empty());
+    assert!(b.apply("agent", "", "DEMO-999 跟 DEMO-101", T + 3).is_err());
+    assert!(b.apply("agent", "", "password=BAD", T + 3).is_err());
+    b.agent.forget(ID);
+    assert!(b.agent.messages.is_empty());
+}
+#[test]
+fn agent_asks_before_routing() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    b.apply("agent", "", "那張 Jira 呢？", T + 2).unwrap();
+    assert_eq!(b.agent.choices, [ID, "DEMO-102"]);
+    b.apply("agent", "", "第二張", T + 3).unwrap();
+    assert_eq!(session(&b, "DEMO-102").question, "那張 Jira 呢？");
+    assert!(b.agent.choices.is_empty());
+    b.apply("agent_reset", "", "", T + 4).unwrap();
+    b.apply("agent", "", "這兩件有關嗎", T + 5).unwrap();
+    b.apply("agent", "", "1", T + 6).unwrap();
+    assert_eq!(b.agent.choices.len(), 2);
+    b.apply("agent", "", "1", T + 7).unwrap();
+    assert!(b.agent.comparing);
+}
+
+#[test]
+fn agent_scopes_plural_and_aliases() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    b.apply("agent", "", "這兩張單有關嗎？", T + 2).unwrap();
+    assert_eq!(b.agent.messages.last().unwrap().topics, [ID, "DEMO-102"]);
+    b.apply("agent", "", "付款逾時跟 API 延遲有關嗎？", T + 3)
+        .unwrap();
+    let m = b.agent.messages.last().unwrap();
+    assert!(m.topics.contains(&ID.into()) && m.topics.contains(&"API-LATENCY".into()));
+    b.apply("demo_outage", "", "", T + 4).unwrap();
+    b.finish_tick(T + 5);
+    b.apply("agent", "", "DEMO-101 與 API-DOWN 是否有關聯？", T + 6)
+        .unwrap();
+    assert!(b.agent.messages.last().unwrap().text.contains("503"));
+    b.cases.get_mut(ID).unwrap().env = "other".into();
+    b.apply("agent", "", "那怎麼驗證？", T + 7).unwrap();
+    assert!(b.agent.messages.last().unwrap().text.contains("環境不同"));
+}
+
+#[test]
+fn recovery_orders_between_two_same_second_comparisons() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    let q = "DEMO-101 跟 API-LATENCY 有關嗎？";
+    b.apply("agent", "", q, T + 2).unwrap();
+    mode(&mut b, "recover", 2);
+    b.apply("agent", "", q, T + 2).unwrap();
+    let id = b.cases["API-LATENCY"].closed_after_message;
+    assert_eq!(id, b.agent.messages[0].number);
+    assert!(b.agent.messages[1].number > id);
+    assert!(b.agent.messages[1].text.contains("已結束"));
+}

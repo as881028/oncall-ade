@@ -188,21 +188,40 @@
   border-color: #429787;
   box-shadow: 0 0 0 3px #ecf7f4;
 }
-.composer .target {
-  width: fit-content;
-  max-width: 100%;
-  gap: 2px;
-  background: #f1f5f8;
-  border-radius: 8px;
-  padding-left: 8px;
-  color: #3a5970;
-}
-.target select {
-  background: none;
-  color: inherit;
-  border: 0;
+.composer .routing,
+.topicLinks,
+.composer .resolve {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: #14655c;
   font-size: 12px;
-  padding: 4px;
+}
+.routing button,
+.topicLinks button,
+.resolve button {
+  border: 0;
+  background: #eaf5f1;
+  color: #14655c;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.routing button[aria-label] {
+  padding: 2px;
+}
+.composer .resolve {
+  max-height: 105px;
+  overflow: auto;
+}
+.topicLinks {
+  margin-top: 8px;
+}
+.msg .comparison {
+  padding: 14px 16px;
+  border-left: 3px solid #198673;
+  background: #f1f8f6;
+  border-radius: 4px 12px 12px 4px;
 }
 .composer input {
   font-size: 15px;

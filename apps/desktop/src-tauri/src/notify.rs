@@ -16,7 +16,7 @@ pub fn authorize(prompt: bool) {
 pub fn notification_status() -> i32 {
     #[cfg(target_os = "macos")]
     unsafe {
-        return ade_notification_status();
+        ade_notification_status()
     }
     #[cfg(target_os = "linux")]
     {

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.5 主 Agent 與跨案分析｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css"></head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../specs/Oncall-ADE-Spec-v1.5.md">V1.5 規格</a></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V1.5　 /　主 Agent</small><em>本機規則 · 合成演練</em></div>
+<h1>「這兩件有關係嗎？」</h1>
+<p class="lead">直接在同一個聊天框追問。主 Agent 記得你剛談過的兩件事，插入的監控通知不會自動改變追問對象。</p>
+<p>打開「值班對話」，按「模擬派單」。等 Agent 完成調查後，照下方順序試一次。</p>
+<section><table><thead><tr><th>你可以這樣問</th><th>Agent 會怎麼做</th></tr></thead><tbody>
+<tr><th>剛派給我的 Jira 還缺哪些證據？</th><td>辨識最新一張指派給你的單，沿用原案追問。現在按「模擬服務中斷」。</td></tr>
+<tr><th>那 503 呢？</th><td>切到付款 API 健康檢查事件，核對服務狀態。你不必複製事件編號。</td></tr>
+<tr><th>這兩件有關係嗎？</th><td>列出兩個對象、環境、服務、紀錄時間差及查證缺口。若有 HTTP 503，建議比對付款回呼與故障實例，仍需要實際請求追蹤才能確認。</td></tr>
+<tr><th>那要怎麼驗證？</th><td>延續這組比較。要回到某一張單，可以直接提服務、症狀或單號。</td></tr>
+</tbody></table></section>
+<img style="width:100%;height:auto;border-radius:12px" src="agent-comparison.png" alt="主 Agent 將付款 API 健康檢查告警與訂單問題放在一起查證，說明尚未確認共同根因">
+<p>以桌面測試庫重現的合成對話。展開各案的「查證依據」可查看原始樣本。點輸入框上方的 × 可清除追問脈絡，歷史訊息仍保留。</p>
+<section class="split"><article><h2>對象不明時</h2><p>若同時有幾張可能的單，主 Agent 會先問你指哪一件。可以回「第二張」或點候選名稱，接著處理原問題。查無單號時不會把問題送到前一案。</p></article><article><h2>哪些資料會被比對？</h2><p>只讀本機可見的案件狀態與標準查證摘要。跨案結果不送進各案的 Session、不寫 Jira，也不把時間接近當作因果證明。</p></article></section>
+<section><h2>測試與限制</h2><p>測試涵蓋插入告警、口語追問、跨案唯讀比對、歧義澄清、同秒事件排序、重開程式與回饋補傳。這版以本機規則辨識常用說法和目前的合成服務。未接入公司 OpenCode 或正式資料，其他說法可能無法正確辨識。Ubuntu 仍待實機測試。</p></section>
+<div class="links"><a href="v1.4.html">主動通知與建議回覆</a><a href="../validation/ubuntu.md">Ubuntu 驗收清單</a></div>
+</main></body></html>

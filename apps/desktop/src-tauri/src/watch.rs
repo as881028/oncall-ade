@@ -17,10 +17,10 @@ pub struct Watch {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
-    queue: u32,
-    free: u32,
-    offline: u32,
-    wait: u32,
+    pub(crate) queue: u32,
+    pub(crate) free: u32,
+    pub(crate) offline: u32,
+    pub(crate) wait: u32,
     pub at: u64,
     pub valid: bool,
 }

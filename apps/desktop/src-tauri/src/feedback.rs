@@ -59,6 +59,7 @@ impl Board {
             return Err("須已結案、調查結束且完整回傳".into());
         }
         self.cases.remove(id);
+        self.agent.forget(id);
         self.cleared.push(id.into());
         self.history.retain(|r| r["id"] != id);
         Ok(())

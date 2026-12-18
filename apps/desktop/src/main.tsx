@@ -36,6 +36,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  closed_after_message: number;
   updated: number;
   assignee: string;
   description: string;
@@ -56,6 +57,19 @@ export type Item = {
   sessions: Record<string, Session>;
 };
 export type Board = {
+  agent: {
+    recent: string[];
+    comparing: boolean;
+    choices: string[];
+    messages: {
+      number: number;
+      time: number;
+      question: string;
+      title: string;
+      text: string;
+      topics: string[];
+    }[];
+  };
   demo_outage: boolean;
   watch: Watch;
   acknowledged: string[];
@@ -1533,15 +1547,23 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(
       () => !!document.querySelector('[data-case="DEMO-103"] textarea'),
     );
-    const follow = document.querySelector<HTMLButtonElement>(
-      '[data-case="DEMO-103"] .contextActions button',
-    )!;
-    follow.click();
-    await wait(
-      () =>
-        document.querySelector<HTMLSelectElement>(".target select")?.value ===
-        "DEMO-103",
-    );
+    async function askAgent(question: string) {
+      const input =
+        document.querySelector<HTMLInputElement>(".composer input")!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, question);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const button = document.querySelector<HTMLButtonElement>(
+        ".composer button.primary",
+      )!;
+      await wait(() => !button.disabled);
+      button.click();
+      await wait(() => !input.value);
+    }
+    await askAgent("剛派給我的 Jira 還缺哪些證據？");
+    await wait(() => !!document.querySelector('[data-context="DEMO-103"]'));
     find("模擬服務中斷")!.click();
     await wait(
       () =>
@@ -1550,27 +1572,32 @@ void call<boolean>("testing").then(async (enabled) => {
           ?.textContent?.includes("HTTP 503") &&
         !!document.querySelector('[data-case="API-DOWN"] details'),
     );
-    const input = document.querySelector<HTMLInputElement>(".composer input")!;
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(input, "還缺哪些證據？");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await wait(
-      () =>
-        !document.querySelector<HTMLButtonElement>(".composer button.primary")
-          ?.disabled,
-    );
-    document
-      .querySelector<HTMLButtonElement>(".composer button.primary")!
-      .click();
     await wait(() =>
       Array.from(document.querySelectorAll('[data-case="DEMO-103"]')).some(
         (el) => el.textContent?.includes("還缺同時段"),
       ),
     );
+    await askAgent("那 503 呢？");
+    await wait(() => !!document.querySelector('[data-context="API-DOWN"]'));
+    await askAgent("這兩件有關係嗎？");
+    await wait(
+      () =>
+        !!document
+          .querySelector(".comparison")
+          ?.textContent?.includes("DEMO-103") &&
+        !!document
+          .querySelector(".comparison")
+          ?.textContent?.includes("API-DOWN"),
+    );
     find("模擬恢復")!.click();
-    await wait(() => document.body.innerText.includes("告警解除 · 付款 API"));
+    await wait(() => {
+      const feed =
+        document.querySelector<HTMLElement>(".messages")?.innerText || "";
+      return (
+        feed.includes("跨案件分析") &&
+        feed.indexOf("告警解除 · 付款 API") > feed.indexOf("跨案件分析")
+      );
+    });
     find("主動巡檢")!.click();
     await wait(() => !!document.querySelector(".overview"));
     for (let retry = 0; retry < 60 && !find("重新演練"); retry++)

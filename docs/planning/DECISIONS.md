@@ -1,6 +1,8 @@
 # 技術決策與試點待確認事項
 
-2026-12-19 · [V1.4 值班對話](../specs/Oncall-ADE-Spec-v1.4.md) 為最新方向。合成派單、主動調查、建議回覆與中斷恢復已完成 Mac 演練。[Ubuntu 實機驗收](../validation/ubuntu.md)、公司派單規則與 AI 仍待整合。
+2026-12-19 · [V1.5 主 Agent](../specs/Oncall-ADE-Spec-v1.5.md) 已完成本機追問對象辨識、歧義澄清與跨案比較。仍待內網 OpenCode、真實權限及跨服務依賴驗證。
+
+2026-12-19 · [V1.4 值班對話](../specs/Oncall-ADE-Spec-v1.4.md) 為聊天介面基礎。合成派單、主動調查、建議回覆與中斷恢復已完成 Mac 演練。[Ubuntu 實機驗收](../validation/ubuntu.md)、公司派單規則與 AI 仍待整合。
 
 2026-12-19 · [V1.3 主動巡檢決策](../specs/Oncall-ADE-Spec-v1.3.md) 優先適用。AI 限工程師電腦使用。另設本機觀察規則，未開 Jira 也可觸發查證，與正式告警分開計算。
 

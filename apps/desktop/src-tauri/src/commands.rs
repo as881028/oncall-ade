@@ -8,6 +8,8 @@ impl Board {
     pub fn apply(&mut self, op: &str, id: &str, value: &str, now: u64) -> Result<(), String> {
         check_text(value)?;
         match op {
+            "agent" if self.config.onboarded => self.ask_agent(id, value, now)?,
+            "agent_reset" => self.agent.reset(),
             "demo_outage" if self.config.onboarded => {
                 self.demo_outage = !self.demo_outage;
                 self.next_monitor = 0;

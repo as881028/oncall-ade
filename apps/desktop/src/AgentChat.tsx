@@ -3,7 +3,7 @@ import {
   Sparkles,
   ArrowUp,
   ArrowDown,
-  Paperclip,
+  X,
   Check,
   Copy,
   Radio,
@@ -71,6 +71,7 @@ function Reply({
   );
 }
 type Line = {
+  order?: number;
   id: string;
   time: number;
   mine?: boolean;
@@ -81,6 +82,7 @@ type Line = {
   reply?: boolean;
   current?: boolean;
   runner?: boolean;
+  topics?: string[];
 };
 function lines(b: Board): Line[] {
   const rows: Line[] = [];
@@ -147,7 +149,8 @@ function lines(b: Board): Line[] {
       rows.push({
         id: c.id + "-closed",
         title: "告警解除 · " + c.title,
-        time: Math.max(c.updated, turns.slice(-1)[0]?.time || 0),
+        time: c.updated,
+        order: c.closed_after_message * 2 + 1,
         text: "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
         item: c,
       });
@@ -168,7 +171,29 @@ function lines(b: Board): Line[] {
         : w.finding || "排隊已持續超過 " + w.threshold + " 件，尚無查證結果。",
     });
   }
-  return rows.sort((a, b) => a.time - b.time);
+  for (const m of b.agent.messages) {
+    const key = "agent-" + m.number;
+    if (m.question)
+      rows.push({
+        id: key + "-q",
+        order: m.number * 2,
+        time: m.time,
+        title: "",
+        text: m.question,
+        mine: true,
+      });
+    rows.push({
+      id: key,
+      order: m.number * 2,
+      time: m.time,
+      title: m.title,
+      text: m.text,
+      topics: m.topics,
+    });
+  }
+  return rows.sort(
+    (a, b) => a.time - b.time || (a.order ?? 0) - (b.order ?? 0),
+  );
 }
 function time(t: number) {
   return new Date(t * 1000).toLocaleString("zh-TW", {
@@ -193,21 +218,16 @@ export function AgentChat({
   watch: () => void;
 }) {
   const [edits, keep] = useState<Record<string, string>>({});
-  const [local, append] = useState<Line[]>([]);
-  const events = [...lines(b), ...local].sort((a, b) => a.time - b.time);
-  const active = Object.values(b.cases).filter(
-    (c) => !c.closed && (c.alert || c.assignee === "demo"),
-  );
-  const [target, choose] = useState(""),
-    [drafts, save] = useState<Record<string, string>>({}),
+  const events = lines(b);
+  const agent = b.agent;
+  const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
+  const [q, save] = useState(""),
+    [sending, lock] = useState(false),
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const feed = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
-  const current = active.find((c) => c.id === target);
-  const q = drafts[target] || "";
-  const busy = current?.sessions.standard?.state === "running";
   const down = b.demo_outage;
   const tail = events.slice(-1)[0];
   function end() {
@@ -222,70 +242,24 @@ export function AgentChat({
     else more(true);
   }, [visible, tail?.id, tail?.text, events.length]);
   function focus(id: string) {
-    choose(id);
-    requestAnimationFrame(() => prompt.current?.focus());
+    save((old) => id + " " + old);
+    prompt.current?.focus();
   }
-  async function submit(e: React.FormEvent) {
+  async function send(text: string, choice = "") {
+    if (!text.trim() || sending) return;
+    lock(true);
+    try {
+      if (await act("agent", choice, text.trim())) {
+        if (!choice) save((old) => (old === text ? "" : old));
+        end();
+      }
+    } finally {
+      lock(false);
+    }
+  }
+  function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!q.trim() || busy) return;
-    if (!target) {
-      const t = Math.floor(Date.now() / 1000),
-        key = "summary" + Date.now();
-      const alerts = active
-        .filter((c) => c.alert)
-        .sort((a, b) => b.severity - a.severity);
-      const tickets = active.filter((c) => !c.alert);
-      const w = b.watch,
-        last = w.samples.slice(-1)[0];
-      const status = [b.monitor_error, b.jira_error].filter(Boolean).join(" ");
-      const overview =
-        "目前有 " +
-        alerts.length +
-        " 件監控事件、" +
-        tickets.length +
-        " 張指派給你的單。" +
-        (alerts[0]
-          ? "優先看 " + alerts[0].id + "，" + alerts[0].title + "。"
-          : "") +
-        (tickets.length
-          ? "待辦包含 " +
-            tickets
-              .slice(0, 3)
-              .map((c) => c.id)
-              .join("、") +
-            "。"
-          : "") +
-        status;
-      const runner = last?.valid
-        ? "最後取樣時排隊 " +
-          last.queue +
-          " 件，可用 " +
-          last.free +
-          " 台，離線 " +
-          last.offline +
-          " 台。" +
-          (w.next ? "持續觀察中。" : "本輪觀察已結束。")
-        : "目前沒有有效的 Runner 樣本。請到主動巡檢開始演練或確認取樣狀態。";
-      const text = /runner|queue|排隊|佇列/i.test(q)
-        ? runner
-        : /總覽|狀況|狀態|告警|優先|待辦|案件|異常|派單|處理/.test(q)
-          ? overview
-          : "演練可查「目前有哪些待辦？」或「Runner 狀態」。若要問特定案件，請在該則訊息按「追問這件事」。";
-      append((old) => [
-        ...old.slice(-38),
-        { id: key + "q", time: t, title: "值班總覽", mine: true, text: q },
-        { id: key, time: t, title: "值班總覽", text },
-      ]);
-      save({ ...drafts, "": "" });
-      end();
-      return;
-    }
-    if (!current) return;
-    const key = current.id;
-    if (await act("standard", key, q.trim())) {
-      save((old) => (old[key] === q ? { ...old, [key]: "" } : old));
-      end();
-    }
+    void send(q);
   }
   return (
     <div className="chat">
@@ -345,8 +319,27 @@ export function AgentChat({
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
                   </div>
-                  <h3>{row.title}</h3>
-                  <p>{row.text}</p>
+                  {row.title && <h3>{row.title}</h3>}
+                  <p className={row.title === "跨案件分析" ? "comparison" : ""}>
+                    {row.text}
+                  </p>
+                  {row.topics && row.title !== "確認對象" && (
+                    <div className="topicLinks">
+                      {row.topics.map((id) =>
+                        id === "Runner Queue" ? (
+                          <button key={id} onClick={watch}>
+                            Runner Queue ↗
+                          </button>
+                        ) : (
+                          b.cases[id] && (
+                            <button key={id} onClick={() => open(id)}>
+                              {id} ↗
+                            </button>
+                          )
+                        ),
+                      )}
+                    </div>
+                  )}
                   {row.reply && c && (
                     <Reply
                       c={c}
@@ -395,49 +388,73 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
-          <div className="target">
-            <Paperclip size={14} />
-            <select
-              aria-label="追問對象"
-              value={target}
-              onChange={(e) => focus(e.target.value)}
-            >
-              <option value="">值班總覽</option>
-              {target && !current && (
-                <option value={target}>{target} 已結束</option>
-              )}
-              {active.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.id} · {c.title}
-                </option>
+          {agent.choices.length > 0 ? (
+            <div className="resolve">
+              {agent.choices.map((id, i) => (
+                <button
+                  type="button"
+                  disabled={sending}
+                  key={id}
+                  onClick={() => send(id, id)}
+                >
+                  {i + 1} · {id} {b.cases[id]?.title}
+                </button>
               ))}
-            </select>
-          </div>
+              <button type="button" onClick={() => act("agent_reset")}>
+                取消
+              </button>
+            </div>
+          ) : (
+            <div className="routing" data-context={context.join(",")}>
+              <Sparkles size={14} />
+              {context.length
+                ? "接續 " + context.join(" 與 ")
+                : "自動辨識追問對象"}
+              {context.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="清除追問脈絡"
+                  onClick={() => act("agent_reset")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+              {agent.recent.length >= 2 && !agent.comparing && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => send("這兩件事有關係嗎？")}
+                >
+                  比對最近兩件
+                </button>
+              )}
+            </div>
+          )}
           <div>
             <input
               ref={prompt}
               aria-label="傳訊給值班 Agent"
               value={q}
               maxLength={900}
-              onChange={(e) => save({ ...drafts, [target]: e.target.value })}
+              onChange={(e) => save(e.target.value)}
               placeholder={
-                busy
-                  ? "正在查證，可先輸入下一個問題…"
-                  : target
-                    ? "問 Agent，還缺哪些證據？"
-                    : "問 Agent，目前有哪些待辦？"
+                agent.choices.length
+                  ? "輸入編號，或直接問新的問題…"
+                  : context.length
+                    ? "接著追問，或直接提另一件事…"
+                    : "例如：付款逾時跟 API 延遲有關嗎？"
               }
             />
             <button
               className="primary"
               aria-label="送出追問"
-              disabled={!q.trim() || (!!target && !current) || busy}
+              disabled={!q.trim() || sending}
             >
               <ArrowUp size={18} />
             </button>
           </div>
         </form>
-        <small>演練使用固定回答，請勿輸入真實資料。草稿僅留在本次對話。</small>
+        <small>本機規則演練 · 未連公司 AI，請勿輸入真實資料。</small>
       </div>
     </div>
   );

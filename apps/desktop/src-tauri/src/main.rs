@@ -1,4 +1,5 @@
 mod adapters;
+mod agent;
 mod commands;
 mod domain;
 mod feedback;

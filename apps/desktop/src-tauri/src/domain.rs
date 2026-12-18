@@ -14,6 +14,8 @@ pub struct Case {
     pub opened: u64,
     pub updated: u64,
     pub closed: bool,
+    // Relative ordering when the coordinator and monitor both report in one second.
+    pub closed_after_message: u64,
     pub alert: bool,
     pub severity: u8,
     pub description: String,
@@ -57,6 +59,7 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    pub agent: crate::agent::Agent,
     pub watch: crate::watch::Watch,
     pub demo_outage: bool,
     pub demo_assignment: u64,
@@ -327,6 +330,7 @@ impl Board {
             }
             if c.sources.is_empty() {
                 c.closed = true;
+                c.closed_after_message = self.agent.serial;
                 c.updated = now;
                 updates.push(format!("{} 已恢復", c.id));
                 recovered.push(c.id.clone())
