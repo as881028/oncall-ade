@@ -35,9 +35,11 @@ pub fn notification_status() -> i32 {
 }
 // Never forward case identifiers, log text or user-provided content to the lock screen.
 fn summary(items: &[String]) -> String {
-    let mut counts = [0usize; 5];
+    let mut counts = [0usize; 6];
     for item in items {
-        if item.starts_with("本輪 ") {
+        if item == "待回覆" {
+            counts[5] += 1
+        } else if item.starts_with("本輪 ") {
             counts[0] += item
                 .split_whitespace()
                 .nth(1)
@@ -57,7 +59,7 @@ fn summary(items: &[String]) -> String {
             counts[3] += 1
         }
     }
-    ["新事件", "升級", "受阻", "恢復", "查證完成"]
+    ["新事件", "升級", "受阻", "恢復", "查證完成", "待回覆"]
         .iter()
         .zip(counts)
         .filter(|(_, n)| *n > 0)

@@ -1,5 +1,11 @@
 # Oncall ADE 值班工作平台
 
+## V1.6 子代理待回覆清單
+
+在「值班對話」點「模擬提問」，可分別處理主調查、子代理及下一層代理的問題。預設純演練。選用 OpenCode 1.3.0 時，卡片會真的回覆本機服務，請先閱讀連線限制。
+
+[HTML 報告](docs/reports/v1.6.html) · [規格](docs/specs/Oncall-ADE-Spec-v1.6.md) · [OpenCode 測試及連線](docs/contracts/opencode-v1.6.md) · [版本紀錄](CHANGELOG.md)
+
 ## V1.5 主 Agent
 
 [跨案演練報告](docs/reports/v1.5.html) · [V1.5 規格](docs/specs/Oncall-ADE-Spec-v1.5.md)

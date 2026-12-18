@@ -5,6 +5,7 @@ mod domain;
 mod feedback;
 mod notify;
 mod privacy;
+mod requests;
 mod skills;
 mod storage;
 mod watch;
@@ -223,11 +224,13 @@ fn main() {
             });
             schedule(state.clone());
             upload(state.clone());
+            app.manage(requests::start(state.clone()));
             app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            requests::inbox,
             history_page,
             testing,
             test_feedback,

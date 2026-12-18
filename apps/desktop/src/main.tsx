@@ -15,6 +15,7 @@ import {
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { useRequests } from "./Requests";
 import { AgentChat } from "./AgentChat";
 
 export type Turn = {
@@ -829,6 +830,7 @@ function Overview({
 }
 
 function App() {
+  const requests = useRequests();
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
@@ -1008,7 +1010,12 @@ function App() {
             onClick={() => go("值班對話")}
           >
             <MessagesSquare size={17} />
-            值班對話{latest !== lastRead.current && <small>新訊息</small>}
+            值班對話
+            {requests.count > 0 && page !== "值班對話" ? (
+              <small>{requests.count} 待答</small>
+            ) : (
+              latest !== lastRead.current && <small>新訊息</small>
+            )}
           </button>
           <button
             disabled={!cfg.onboarded}
@@ -1161,6 +1168,7 @@ function App() {
               style={{ display: page === "值班對話" ? "flex" : "none" }}
             >
               <AgentChat
+                requests={requests}
                 visible={page === "值班對話"}
                 b={b}
                 act={act}
@@ -1459,6 +1467,36 @@ void call<boolean>("testing").then(async (enabled) => {
   find("載入演練資料")?.click();
   await wait(
     () => !!find("模擬派單") && !!document.querySelector(".proposal textarea"),
+  );
+  await wait(() => !!find("模擬提問"));
+  find("模擬提問")!.click();
+  await wait(() => !!find("3 件待回覆") && !!find("稍後處理"));
+  find("稍後處理")!.click();
+  await wait(() => !find("稍後處理"));
+  find("3 件待回覆")!.click();
+  await wait(() => !!find("拒絕授權"));
+  find("拒絕授權")!.click();
+  await wait(() => !!find("2 件待回覆") && !find("允許一次"));
+  find("全選")!.click();
+  await wait(
+    () =>
+      document.querySelectorAll(".options [aria-pressed=true]").length === 2,
+  );
+  find("送出回答")!.click();
+  await wait(
+    () =>
+      !!find("1 件待回覆") &&
+      !!document
+        .querySelector(".receipt")
+        ?.textContent?.includes("Stage、Production"),
+  );
+  find("15 分鐘")!.click();
+  await wait(() => !!find("送出回答") && !find("送出回答")!.disabled);
+  find("送出回答")!.click();
+  await wait(
+    () =>
+      !!find("模擬提問") &&
+      !!document.querySelector(".receipt")?.textContent?.includes("追蹤分析"),
   );
   find("主動巡檢")!.click();
   await wait(() => !!document.querySelector(".overview"));

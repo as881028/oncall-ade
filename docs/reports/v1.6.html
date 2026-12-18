@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.6 子代理待回覆清單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../../CHANGELOG.md">版本紀錄</a></div></header>
+<main><div class="heading"><small>2026.12.19　/　V1.6　/　值班對話</small><em>macOS · 本機驗證</em></div>
+<h1>三個代理在等你，先回哪一個？</h1>
+<p class="lead">付款調查正在等你選環境，負責比對紀錄的子代理想讀檔，它下面的追蹤代理也需要時間範圍。你可以先回答最底層的問題，其他選單仍留在原位。</p>
+<p>開啟「值班對話」，點右上角的「模擬提問」。清單可向下捲動，按「稍後處理」即可回到完整對話。</p>
+<img style="width:100%;height:auto;border-radius:12px" src="requests-v1.6.png" alt="合成資料畫面，右上角三件待回覆，第一張卡片可複選環境">
+<section><h2>試著打亂回覆順序</h2><table><thead><tr><th>來源</th><th>操作</th><th>預期結果</th></tr></thead><tbody>
+<tr><th>子代理 · 紀錄比對</th><td>拒絕讀取 /demo/payment.log</td><td>清單剩兩件。演練不讀檔。</td></tr>
+<tr><th>第二層 · 追蹤分析</th><td>選 15 分鐘，或自填 30 分鐘</td><td>送出後只剩主調查等待。</td></tr>
+<tr><th>主調查 · 付款調查</th><td>全選 Stage 和 Production 後送出</td><td>清單收起，仍能接續原本的聊天。</td></tr>
+</tbody></table></section>
+<section class="split"><article><h2>回覆會送到哪裡？</h2><p>主畫面按案件顯示來源鏈。逐題回覆在卡片內完成。普通聊天不會送到子代理，說「好」也不會授權讀檔。送出前若問題改變，舊選項失效。</p></article>
+<article><h2>能處理哪些權限？</h2><p>對單一明確 read 路徑可二次確認、允許一次。其餘操作可拒絕或回 OpenCode 查看。沒有永久授權。只有服務提出的請求會在這裡出現。</p></article></section>
+<section><h2>實際驗證到哪裡？</h2><p>桌面流程使用合成資料。另一組測試啟動 OpenCode 1.3.0 和本機模擬模型，透過 API 建立根、子、孫三層。拒絕子層讀檔後，孫層的環境選單仍可送回 Stage，並確認該對話完成。</p><p>尚待確認公司 OpenCode 版本、工具權限、模型自主委派、真實案件自動綁定與 Ubuntu 桌面。主聊天仍使用本機規則。重開後從服務重讀待答項目，未送出的草稿不保存。</p></section>
+<div class="links"><a href="../specs/Oncall-ADE-Spec-v1.6.md">設計及驗收</a><a href="../contracts/opencode-v1.6.md">接線與測試</a><a href="v1.5.html">上一版</a></div>
+</main></body></html>

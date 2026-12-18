@@ -1,0 +1,15 @@
+# Oncall ADE 版本紀錄
+
+Git 使用附註標籤 v主版.次版。從 V1.6 起每版一起更新規格、驗收結果、HTML 報告及套件版號，再將標籤指向該版最終 commit。已交付的標籤保持原位。
+
+| Tag | 可回看的變更 | 驗證範圍 |
+| --- | --- | --- |
+| v1.6 | [主聊天接收 Session 與子代理提問](docs/reports/v1.6.html) | macOS 桌面演練、OpenCode 1.3.0 本機合成模型，Ubuntu 與公司介面待驗 |
+| v1.5 | [接續追問與跨案比較](docs/reports/v1.5.html) | 本機規則，a47c58a |
+| v1.4 | [值班對話與主動調查](docs/reports/v1.4.html) | 合成派單及服務告警，69e07e1 |
+| v1.3 | [Runner Queue 主動巡檢](docs/reports/v1.3.html) | 本機取樣及恢復，f23fbff |
+| v1.2 | [桌面工作區與 Phase 0–7](docs/reports/index.html) | 取 V1.3 前最後的單人值班版本，dbd13ee |
+| v1.1 | [整合評審規格](docs/specs/Oncall-ADE-Spec-v1.1.md) | 最早保存的原型快照，d6b0811 |
+| v1.0 | [原始規格](docs/specs/Oncall-ADE-Spec-v1.0.md) | 只有同一份初始 Git 快照，d6b0811 |
+
+v1.0–v1.5 為本次回溯補標。最早兩份規格同時進入 Git，無法重建兩套獨立程式。舊標籤沿用當時檔案及打包版號。

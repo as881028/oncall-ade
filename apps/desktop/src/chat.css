@@ -266,3 +266,85 @@
     margin-top: 2px;
   }
 }
+.chatActions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.chat .waiting,
+.ocStatus {
+  color: #864509;
+  background: #fff4db;
+}
+.questions {
+  overflow: auto;
+  max-height: 39vh;
+  background: #f6faf9;
+  border-bottom: 1px solid #cddfdc;
+  padding: 0 max(4%, calc((100% - 760px) / 2)) 10px;
+  flex-shrink: 0;
+}
+.requestHead,
+.options,
+.ocStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.requestHead {
+  position: sticky;
+  top: 0;
+  background: #f6faf9;
+  justify-content: space-between;
+  padding: 8px 0;
+  color: #14655c;
+}
+.request {
+  background: white;
+  border: 1px solid #dce6e3;
+  border-radius: 12px;
+  margin-bottom: 9px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.source {
+  color: #486276;
+  font-size: 12px;
+  margin: 3px 0 9px;
+}
+.request code,
+.request input {
+  display: block;
+  margin-top: 8px;
+  width: 100%;
+  white-space: pre-wrap;
+}
+.options {
+  margin: 8px 0 2px;
+}
+.chat .options button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: block;
+}
+.options small {
+  display: block;
+  font-size: 11px;
+}
+.options button[aria-pressed="true"] {
+  border-color: #14655c;
+  background: #eaf5f1;
+  color: #125d54;
+}
+.receipt,
+.ocStatus {
+  font-size: 12px;
+  padding: 6px 20px;
+  overflow-wrap: anywhere;
+  max-height: 10vh;
+  overflow: auto;
+}
+.receipt {
+  color: #14655c;
+  background: #f0f8f6;
+}

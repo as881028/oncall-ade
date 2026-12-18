@@ -10,6 +10,7 @@ import {
   Plus,
 } from "lucide-react";
 import type { Action, Board, Item, Turn } from "./main";
+import type { useRequests } from "./Requests";
 import "./chat.css";
 
 function suggested(c: Item) {
@@ -205,12 +206,14 @@ function time(t: number) {
   });
 }
 export function AgentChat({
+  requests,
   visible,
   b,
   act,
   open,
   watch,
 }: {
+  requests: ReturnType<typeof useRequests>;
   visible: boolean;
   b: Board;
   act: Action;
@@ -218,6 +221,7 @@ export function AgentChat({
   watch: () => void;
 }) {
   const [edits, keep] = useState<Record<string, string>>({});
+
   const events = lines(b);
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
@@ -275,6 +279,7 @@ export function AgentChat({
           </small>
         </div>
         <div className="chatActions">
+          {requests.button}
           <button disabled={!!b.jira_error} onClick={() => act("demo_assign")}>
             <Plus size={15} />
             模擬派單
@@ -285,6 +290,7 @@ export function AgentChat({
           </button>
         </div>
       </div>
+      {requests.panel}
       <div
         ref={feed}
         className="scroll messages"
