@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>獨立查證與品質評估｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a><a href="phase-2.html">P2</a
+          ><a href="phase-3.html">P3</a><a href="phase-4.html">P4</a
+          ><a href="phase-5.html">P5</a
+          ><a href="phase-6.html" aria-current="page">P6</a
+          ><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 06　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>獨立查證與品質評估</h1>
+      <p class="lead">
+        分開看「是否採用」和「方案是否有效」，每張案件只計一次。
+      </p>
+      <p class="intro">
+        一份答案可能被採用，最後仍缺少解決問題的必要步驟。程式將兩件事分開記錄，保留原始答案及重算歷程。
+      </p>
+      <div class="metrics">
+        <div><strong>2 輪</strong><span>標準與個人查證</span></div>
+        <div><strong>1 筆</strong><span>同案最新評價</span></div>
+        <div><strong>—</strong><span>無分母不顯示百分比</span></div>
+      </div>
+      <div class="flow">
+        <span>保存獨立答案</span><b aria-hidden="true">→</b><span>補查分歧</span
+        ><b aria-hidden="true">→</b><span>比對實質回覆</span
+        ><b aria-hidden="true">→</b><span>檢查解決證據</span
+        ><b aria-hidden="true">→</b><span>重算並留痕</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>第二輪隔離</h3>
+            <p>
+              個人查證請求不包含標準答案、同事內容或草稿。先保存兩輪，再另一次讀取並比對。分歧時查合成監控，不覆寫原答。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>採用判定</h3>
+            <p>
+              以最早完成標準答案及最後實質公開回覆比對。格式差異、結構化方案標記與人工更正分開處理。回覆在先排除採用分母。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>正確性</h3>
+            <p>
+              需要成效參照。原方案有效算正確，缺必要步驟而無效算錯誤，只結案或無證據保留待確認。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">遲到的答案</th>
+              <td>
+                先收到較晚答案，再補到更早答案，採用結果重算。後續改步驟轉為
+                Modify，統計仍只有一筆。
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">獨立計算</th>
+              <td>
+                合成案例同時涵蓋採用但無效、先回覆但方案有效、缺證據三種狀況。
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">兩輪重啟</th>
+              <td>實機兩次啟動後兩份原始答案各保留一份。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>從 DEMO-101 切換「個人獨立查證」，開始調查。</li>
+            <li>比較兩份查證順序及補查說明。</li>
+            <li>
+              執行 node --test tests/feedback.test.mjs
+              檢查重算、人工更正和分母。
+            </li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            目前只實作桌面第二輪入口。自由文字只做有限的格式比對，其他分類需要結構化欄位或人工更正。沒有真實案件準確率。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            接個人 OpenCode
+            入口和公開回覆來源，確認時鐘偏差及更正優先順序。用至少 30
+            張留出舊單盲測。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/06-evaluation.md">任務與驗收條件</a
+        ><a href="../../services/feedback/evaluation.mjs">evaluation.mjs</a
+        ><a href="../../tests/feedback.test.mjs">feedback.test.mjs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-5.html">← 回饋服務與歷史紀錄</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-7.html">新人引導、更新與交付 →</a>
+    </footer>
+  </body>
+</html>

@@ -42,3 +42,13 @@
 | Tauri 2.13.1、rusqlite 0.37.0、SQLite 3.54.0 | 探針寫入或讀取失敗時命令回錯，無成功確認 | 正式程式須提示儲存錯誤，不宣稱已保存 |
 | 原型 Jira、Grafana 記憶體介面 | 無分頁或來源完整性保證，沒有正式告警 API | P2 先確認範圍與新鮮度，失敗保留舊資料和時間 |
 | OpenCode mock@1、training@1.0.0 | 停用後拒絕追問且不新增假回答。未驗證真實工具事件 | 不相容時保留案件與監控瀏覽，提供人工 OpenCode 路徑。Session 不明不重送 |
+
+## 桌面合成介面
+
+[桌面 Rust](../../apps/desktop/src-tauri/src/adapters.rs) 以 Jira.page、Monitor.snapshot、Investigator.ask 分離合成來源。這些同步介面限定演練，正式版需要可取消的串流及獨立工具事件。監控來源約定只有完整、新鮮且範圍相符的清單才可回成功。舊原型 health 判斷不適用正式告警決策。
+
+[本機 API](../../services/feedback/server.mjs) 僅接受帶演練身分的 /v1/records。POST 使用 key、id、time、kind、data，回傳相同 key 的 ack。每個身分及 key 對應一份內容，重送相同內容可重取 ack，不同內容回 409。GET 依演練身分回傳 events、scores、revisions、metrics。時間為 Unix 秒。預設停用。金鑰僅供 loopback 演練，禁止填公司憑證。
+
+- analysis 記錄 Session、輪次、Skill、模型、取樣證據、問題與回答。comparison 為第二輪保存後另行產生。failure 記錄失敗狀態。
+- reply 供人工補登實質公開回覆。proof 保存合成成效參照。correction 供人工更正採用狀態。closed 只代表演練中的結案或恢復。
+- 回傳失敗保留同一識別碼。服務按事件順序重建歷程。正式實作需由授權來源判定結案、檢查可見性及決定實際保留政策。

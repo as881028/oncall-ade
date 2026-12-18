@@ -1,0 +1,17 @@
+{
+  "name": "oncall-ade",
+  "private": true,
+  "scripts": {
+    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=dist/app.js && cp index.html dist/"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.25.12",
+    "typescript": "^5.9.3"
+  }
+}

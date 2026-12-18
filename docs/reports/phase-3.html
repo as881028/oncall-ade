@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>案件調查與追問｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a><a href="phase-2.html">P2</a
+          ><a href="phase-3.html" aria-current="page">P3</a
+          ><a href="phase-4.html">P4</a><a href="phase-5.html">P5</a
+          ><a href="phase-6.html">P6</a><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 03　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>案件調查與追問</h1>
+      <p class="lead">從案件直接開啟調查，追問、證據和草稿留在同一張單。</p>
+      <p class="intro">
+        演練程式示範查證流程與權限降級。回答來自固定模板，能檢查流程是否可靠，無法衡量真實模型的推理品質。
+      </p>
+      <div class="metrics">
+        <div><strong>2 張</strong><span>可交錯追問的示範單</span></div>
+        <div><strong>1 張</strong><span>新人練習單</span></div>
+        <div><strong>60 秒</strong><span>模擬任務預算</span></div>
+      </div>
+      <div class="flow">
+        <span>開啟案件</span><b aria-hidden="true">→</b><span>固定 Skill</span
+        ><b aria-hidden="true">→</b><span>唯讀查證</span
+        ><b aria-hidden="true">→</b><span>同案追問</span
+        ><b aria-hidden="true">→</b><span>人工交接</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>案件隔離</h3>
+            <p>
+              以案件或事件 ID、分析輪次區分 Session。追問保留原本的 Skill 版本。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>證據呈現</h3>
+            <p>
+              顯示
+              SOP、相似案件、監控與日誌的時間及來源。缺少追蹤資料時保留假設，標示查證風險。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>草稿與交接</h3>
+            <p>
+              提供待查事項、責任人、參照與下一步。可在本機編輯，沒有送出 Jira
+              的命令。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">交錯追問</th>
+              <td>第一張案件增加一次追問，第二張仍保留獨立的第一輪。</td>
+            </tr>
+            <tr>
+              <th scope="row">AI 不可用</th>
+              <td>保留案件和舊結果，顯示受阻狀態，可手動重試。</td>
+            </tr>
+            <tr>
+              <th scope="row">撤除工具權限</th>
+              <td>該工具顯示未完成，其他核准來源仍提供證據。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>到設定停用日誌與設定讀取權限。</li>
+            <li>進入 DEMO-101，輸入「缺少哪些證據？」並追問。</li>
+            <li>展開最新查證紀錄，確認有權限缺口，再切換 DEMO-102。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            標準回答、SOP
+            與歷史單都是演練樣本。畫面顯示工作狀態與整筆完成結果，尚未接入
+            OpenCode 真實串流。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            關閉對舊後端與回饋服務的依賴，以兩張授權測試單執行
+            A01、A04、A05、A08，核對工具事件與取消結果。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/03-investigation.md">任務與驗收條件</a
+        ><a href="../../apps/desktop/src-tauri/src/adapters.rs">adapters.rs</a
+        ><a href="../../tests/desktop-smoke.cjs">desktop-smoke.cjs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-2.html">← 資料來源與值班首頁</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-4.html">主動巡檢與自動分析 →</a>
+    </footer>
+  </body>
+</html>

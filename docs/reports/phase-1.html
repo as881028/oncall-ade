@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>桌面程式與核心架構｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html" aria-current="page">P1</a
+          ><a href="phase-2.html">P2</a><a href="phase-3.html">P3</a
+          ><a href="phase-4.html">P4</a><a href="phase-5.html">P5</a
+          ><a href="phase-6.html">P6</a><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 01　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>桌面程式與核心架構</h1>
+      <p class="lead">從瀏覽器原型移到可保存案件與調查狀態的桌面程式。</p>
+      <p class="intro">
+        值班者可以關閉桌面程式再回到原案件。系統留下草稿、已完成調查及稽核紀錄，遇到不能確認的工作會提示人工核對。
+      </p>
+      <div class="metrics">
+        <div><strong>2 次</strong><span>實機連續啟動</span></div>
+        <div><strong>v1 → v2</strong><span>SQLite 遷移測試</span></div>
+        <div><strong>0 次</strong><span>未知任務自動重送</span></div>
+      </div>
+      <div class="flow">
+        <span>React / TS</span><b aria-hidden="true">→</b><span>Tauri 命令</span
+        ><b aria-hidden="true">→</b><span>唯讀檢查</span
+        ><b aria-hidden="true">→</b><span>Rust 任務</span
+        ><b aria-hidden="true">→</b><span>SQLite 交易</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>操作入口</h3>
+            <p>
+              建立首頁、案件調查、歷史與評估、設定。保留原本瀏覽器原型供回歸比較。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>本機狀態</h3>
+            <p>
+              以單一演練使用者保存案件、事件、輪次、版本、草稿與待傳紀錄。每次變更以交易寫入，成功後才更新記憶體。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>權限邊界</h3>
+            <p>
+              Rust
+              命令與工具白名單分開。案件文字不會被執行，日誌與設定讀取權限可停用。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">跨版本升級</th>
+              <td>從 v1 測試庫載入既有序號，升級後草稿與對話可讀回。</td>
+            </tr>
+            <tr>
+              <th scope="row">寫入失敗</th>
+              <td>刻意讓工作區交易失敗，同筆稽核寫入也退回。</td>
+            </tr>
+            <tr>
+              <th scope="row">中斷與取消</th>
+              <td>測試取消、預算逾時及重啟中斷，沒有自動重送。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>開啟演練版，選擇「載入演練資料」。</li>
+            <li>開啟 DEMO-101，編輯並儲存草稿。</li>
+            <li>關閉再開啟程式，回到原案確認草稿仍在。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            本機資料採單人 SQLite
+            快照，尚未驗證多程序同寫或長期大量資料。只開一個演練實例。測試未讀取公司憑證。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            在支援平台驗證個人登入、憑證庫、撤權與版本遷移。正式版須按使用者隔離資料。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/01-foundation.md">任務與驗收條件</a
+        ><a href="../../apps/desktop/src-tauri/src/storage.rs">storage.rs</a
+        ><a href="../../apps/desktop/src-tauri/src/tests.rs">tests.rs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-0.html">← 技術驗證與環境確認</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-2.html">資料來源與值班首頁 →</a>
+    </footer>
+  </body>
+</html>

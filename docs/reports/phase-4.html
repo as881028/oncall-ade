@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>主動巡檢與自動分析｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a><a href="phase-2.html">P2</a
+          ><a href="phase-3.html">P3</a
+          ><a href="phase-4.html" aria-current="page">P4</a
+          ><a href="phase-5.html">P5</a><a href="phase-6.html">P6</a
+          ><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 04　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>主動巡檢與自動分析</h1>
+      <p class="lead">重複告警不重跑，恢復後再發生會建立新事件。</p>
+      <p class="intro">
+        以同一輪出現 20 個告警的情境驗證。20 件在同輪發起，第一次有 5
+        件被模擬限流。等待後只有這 5 件再試，其餘 15 件不受影響。
+      </p>
+      <div class="metrics">
+        <div><strong>20 件</strong><span>同輪新告警</span></div>
+        <div><strong>5 件</strong><span>受限後重試</span></div>
+        <div><strong>1 則</strong><span>首輪應用內通知</span></div>
+      </div>
+      <div class="flow">
+        <span>取得告警</span><b aria-hidden="true">→</b><span>跨來源去重</span
+        ><b aria-hidden="true">→</b><span>並行查證</span
+        ><b aria-hidden="true">→</b><span>個別重試</span
+        ><b aria-hidden="true">→</b><span>恢復或復發</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>自動啟動</h3>
+            <p>
+              新單及現存未調查事件依本機紀錄啟動。案件更新只提示，已結案與已調查事件不重跑。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>事件生命週期</h3>
+            <p>
+              升級更新嚴重度。恢復不取消進行中的調查。復發建立新紀錄並連回前次。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>未知狀態</h3>
+            <p>
+              超過 15
+              分鐘仍沒有有效資料，分服務調查資料中斷。告警和可能相關的案件由本人確認關聯。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">20 件並行</th>
+              <td>記錄 25 次呼叫、20 份完成結果及一則本輪新事件通知。</td>
+            </tr>
+            <tr>
+              <th scope="row">重啟時告警已消失</th>
+              <td>只查現存事件，已恢復且未分析的舊告警沒有被補跑。</td>
+            </tr>
+            <tr>
+              <th scope="row">單方來源逾時</th>
+              <td>另一方不再回報時保留未確認來源，直到完整恢復。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>設定 → 監控情境 → 20 件告警，回首頁查看進度。</li>
+            <li>切換為完整查詢恢復，再選正式告警，查看上次事件。</li>
+            <li>切換為超過 15 分鐘無資料，確認兩個服務各有中斷事件。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            通知在桌面程式內顯示。未驗證 macOS
+            系統通知、真實模型並行承載或平台全天候告警。演練不做跨機派工。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            以核准的限流測試端點校準預算。關閉所有桌面程式後，由共用監控平台驗證既有告警通道。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/04-automation.md">任務與驗收條件</a
+        ><a href="../../apps/desktop/src-tauri/src/domain.rs">domain.rs</a
+        ><a href="../../apps/desktop/src-tauri/src/tests.rs">tests.rs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-3.html">← 案件調查與追問</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-5.html">回饋服務與歷史紀錄 →</a>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,7 @@
+# Include only after confirming the internal runner tag and package mirrors.
+ade-synthetic-check:
+  tags: [macos-arm64]
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - sh scripts/verify.sh

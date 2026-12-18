@@ -1,0 +1,20 @@
+[package]
+name = "oncall-ade"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+serde = { version="1", features=["derive"] }
+serde_json = "1"
+ureq = { version="3", default-features=false, features=["json"] }
+ed25519-dalek = "2"
+sha2 = "0.10"
+security-framework = "3"
+tauri = { version = "2", features = ["custom-protocol"] }
+rusqlite = "0.37"
+
+[profile.dev]
+debug = 0

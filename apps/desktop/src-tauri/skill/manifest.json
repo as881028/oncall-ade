@@ -1,0 +1,1 @@
+{"id":"training-2","runtime":"mock@1","tools":["sop.read","jira.search","monitor.read","logs.read","config.read"]}

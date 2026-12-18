@@ -1,8 +1,40 @@
-# Oncall ADE — portable read-only MVP
+# Oncall ADE 值班工作平台
 
-可攜式、零外部依賴的離線演練。所有資料皆為合成；不讀公司資料、憑證或舊後端，不執行案件中的命令，不寫 Jira、不部署、不派工。常駐監控由共用平台負責。
+[開發報告總覽](docs/reports/index.html) · [V1.2 規格](docs/specs/Oncall-ADE-Spec-v1.2.md) · [進度表](docs/planning/BACKLOG.md) · [公司內驗](docs/handoff/INTERNAL_HANDOFF.md)
 
-## 啟動
+## macOS 桌面演練版
+
+從 repo 根目錄開啟本機已建置的應用，或先依[外部驗證紀錄](docs/validation/external-desktop.md)重建。應用和測試資料庫不提交 Git。
+
+```sh
+open "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app"
+open docs/reports/index.html
+```
+
+1. 選擇團隊，載入演練資料。在首頁開啟 DEMO-101，查看查證紀錄並追問。
+2. 選擇個人獨立查證，等待比對結果。可編輯和保存本機草稿。
+3. 設定裡可切換來源失聯、20 件告警、Jira 缺頁、日誌撤權及 Skill 更新。練習單 PRACTICE-1 由使用者自行啟動。
+4. 本機 SQLite 在 macOS 應用程式支援目錄 local.oncall.ade.desktop 下。請只開一個實例。這是單人合成演練，請勿輸入任何真實案件、密鑰或個資。
+
+### 選用本機回饋服務
+
+在同一個終端工作階段執行以下命令。先關閉已開啟的桌面程式。演練用隨機金鑰只傳給這兩個程序。此範例在桌面退出後停止自己啟動的服務。
+
+```sh
+(
+  export ADE_DEMO_KEY="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+  node services/feedback/server.mjs &
+  service_pid=$!
+  trap 'kill "$service_pid" 2>/dev/null || true' EXIT
+  "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app/Contents/MacOS/oncall-ade"
+)
+```
+
+在設定勾選回傳，既有及新增合成紀錄會送到 127.0.0.1:47831。歷史與評估頁可查看結果。服務預設使用執行目錄的 demo.sqlite。測試服務不具備企業認證，請勿對外開放。
+
+## 保留的瀏覽器原型
+
+以下說明只適用於 prototype/。可離線開啟，不使用桌面程式的 SQLite 或回饋服務。
 
 在 Mac 從本 repo 根目錄執行
 
@@ -32,8 +64,4 @@ Session 與草稿只在本頁記憶體保存，重整即清除。日期以 ISO U
 - `tests/core.test.cjs`：可重現核心驗證。
 - `docs/validation/2026-12-18.md`：本次實際驗證與未驗證範圍。
 
-## 架構狀態
-
-規格目標為 React + Tauri/Rust + SQLite。本版先交付原生瀏覽器 JS 的可執行互動原型，**不是已完成的 Tauri/React 應用**。保留來源、契約與合成資料供內部 AI 移植；未加入假的 Rust/React 空殼。
-
-此目錄為 Git 根目錄。僅推送至核准的內部 repository。請勿把憑證、真實案件、內網日誌提交到 repo。
+僅推送至核准的內部 repository。請勿把憑證、真實案件、內網日誌提交到 repo。

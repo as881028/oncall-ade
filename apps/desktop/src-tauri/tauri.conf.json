@@ -1,0 +1,14 @@
+{
+  "productName": "Oncall ADE",
+  "version": "0.1.0",
+  "identifier": "local.oncall.ade.desktop",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{ "title": "Oncall ADE", "width": 1180, "height": 810 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": { "active": false }
+}

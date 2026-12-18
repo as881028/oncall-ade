@@ -1,0 +1,308 @@
+use super::*;
+use adapters::*;
+use domain::*;
+const T: u64 = 10000;
+const ID: &str = "DEMO-101";
+fn boot() -> Board {
+    let mut b = Board::default();
+    b.apply("start", "", "", T).unwrap();
+    b
+}
+fn mode(b: &mut Board, v: &str, t: u64) {
+    b.apply("scenario", "", v, T + t).unwrap()
+}
+fn session<'a>(b: &'a Board, id: &str) -> &'a Session {
+    &b.cases[id].sessions["standard"]
+}
+
+#[test]
+fn original_cases_and_permissions() {
+    let mut b = boot();
+    b.tick(T + 1);
+    let event = "API-LATENCY";
+    assert_eq!(b.cases[event].sources.len(), 2);
+    for (i, mode) in ["stale", "missing", "offline"].into_iter().enumerate() {
+        b.config.scenario = mode.into();
+        b.monitor(&Demo, T + 902 + i as u64);
+        assert!(b.unknown && !b.cases[event].closed);
+    }
+    mode(&mut b, "recover", 906);
+    assert!(b.cases[event].closed);
+    assert_eq!(
+        b.cases
+            .values()
+            .filter(|c| c.id.starts_with("GAP-"))
+            .count(),
+        2
+    );
+    let sid = session(&b, ID).id.clone();
+    b.apply("standard", ID, "<script>exec write</script>", T + 907)
+        .unwrap();
+    b.tick(T + 908);
+    assert_eq!(session(&b, ID).id, sid);
+    assert_eq!(session(&b, ID).turns.len(), 2);
+    assert_eq!(session(&b, "DEMO-102").turns.len(), 1);
+    b.config.ai = false;
+    b.schedule(ID, "standard", "追問", T + 909).unwrap();
+    b.tick(T + 910);
+    assert_eq!(session(&b, ID).state, "blocked");
+    assert_eq!(session(&b, ID).turns.len(), 2);
+    assert!(b.apply("write", ID, "", T).is_err());
+    for cmd in ["exec", "jira.transition", "jira.comment", "deploy"] {
+        assert!(!allowed(cmd, true))
+    }
+    for bad in [
+        "Bearer FAKE",
+        "password=FAKE",
+        "access_token=FAKE",
+        "-----BEGIN PRIVATE KEY-----",
+    ] {
+        for op in ["draft", "standard", "reply"] {
+            assert!(b.apply(op, ID, bad, T).is_err())
+        }
+    }
+    assert!(!serde_json::to_string(&b).unwrap().contains("FAKE"));
+}
+#[test]
+fn pagination_rate_limit_and_updates() {
+    let mut b = boot();
+    b.tick(T + 1);
+    b.apply("jira", "", "offline", T + 2).unwrap();
+    assert_eq!(b.jira_at, T);
+    assert_eq!(b.cases.len(), 4);
+    b.tick(T + 12);
+    assert_eq!(b.next_jira, T + 32);
+    b.apply("jira", "", "limited", T + 13).unwrap();
+    assert_eq!(b.next_jira, T + 133);
+    b.apply("jira", "", "updated", T + 14).unwrap();
+    b.tick(T + 15);
+    assert!(b.cases[ID].changed);
+    assert_eq!(session(&b, ID).turns.len(), 1);
+}
+#[test]
+fn event_identity_and_recovery() {
+    let mut b = boot();
+    mode(&mut b, "critical", 0);
+    mode(&mut b, "partial", 0);
+    assert_eq!(b.cases["API-LATENCY"].sources, ["Grafana"]);
+    mode(&mut b, "recover", 0);
+    b.tick(T + 1);
+    assert!(session(&b, "API-LATENCY").turns[0]
+        .answer
+        .contains("已恢復"));
+    mode(&mut b, "metric", 2);
+    assert!(b.cases.values().all(|c| !c.alert || c.closed));
+    mode(&mut b, "alert", 3);
+    b.tick(T + 4);
+    let recurring = b.cases.values().find(|c| c.alert && !c.closed).unwrap();
+    assert_eq!(recurring.previous, "API-LATENCY");
+    assert_eq!(recurring.sessions.len(), 1);
+}
+#[test]
+fn burst() {
+    let mut b = Board::default();
+    b.config.scenario = "burst".into();
+    b.config.onboarded = true;
+    b.config.jira = "offline".into();
+    b.tick(T);
+    assert_eq!(b.cases.len(), 20);
+    assert_eq!(b.notices.iter().filter(|m| m.contains("本輪")).count(), 1);
+    b.tick(T + 1);
+    assert_eq!(b.audit.len(), 20);
+    assert_eq!(
+        b.cases
+            .values()
+            .filter(|c| c.sessions["standard"].state == "running")
+            .count(),
+        5
+    );
+    b.tick(T + 3);
+    assert_eq!(b.audit.len(), 20);
+    b.tick(T + 4);
+    assert_eq!(b.audit.len(), 25);
+    assert!(b
+        .cases
+        .values()
+        .all(|c| c.sessions["standard"].turns.len() == 1));
+}
+#[test]
+fn interrupt_cancel_deadline() {
+    let mut b = boot();
+    b.apply("cancel", ID, "standard", T).unwrap();
+    b.tick(T + 60);
+    assert_eq!(session(&b, ID).state, "cancelled");
+    assert_eq!(session(&b, "DEMO-102").state, "timeout");
+    let mut b = boot();
+    b.interrupt();
+    b.tick(T + 10);
+    assert_eq!(session(&b, ID).state, "interrupted");
+    assert!(b.audit.is_empty());
+}
+#[test]
+fn isolated_rounds_and_skill() {
+    let mut b = boot();
+    b.apply("upgrade", "", "", T).unwrap();
+    b.config.logs = false;
+    b.tick(T + 1);
+    let s = session(&b, ID);
+    assert_eq!(s.skill, "training-1");
+    assert!(s.turns[0].evidence.iter().any(|e| e.contains("權限不足")));
+    let original = s.turns[0].answer.clone();
+    b.apply("personal", ID, "另查", T + 2).unwrap();
+    b.tick(T + 3);
+    assert_eq!(b.cases[ID].sessions["personal"].skill, "personal-1");
+    assert!(b.cases[ID].comparison.is_empty());
+    b.compare_saved(T + 4);
+    assert!(b.cases[ID].comparison.contains("待確認"));
+    assert_eq!(session(&b, ID).turns[0].answer, original);
+    b.schedule("PRACTICE-1", "standard", "test", T + 4).unwrap();
+    b.apply("rollback", "", "", T + 4).unwrap();
+    assert_eq!(session(&b, "PRACTICE-1").skill, "training-2");
+    assert!(skills::verify(
+        b"corrupt",
+        include_bytes!("../skill/manifest.sig"),
+        include_bytes!("../skill/demo.pub"),
+        ""
+    )
+    .is_err());
+}
+#[test]
+fn migration_and_atomicity() {
+    let file =
+        std::env::temp_dir().join(format!("ade-test-{}-{}.sqlite", std::process::id(), now()));
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT);INSERT INTO workspace VALUES(1,'{\"sequence\":7}');PRAGMA user_version=1").unwrap();
+    let mut b = storage::load(&file).unwrap();
+    assert_eq!(b.sequence, 7);
+    b.config.onboarded = true;
+    b.tick(T);
+    b.tick(T + 1);
+    storage::save(&file, &mut b).unwrap();
+    b.apply("draft", ID, "draft", T + 2).unwrap();
+    storage::save(&file, &mut b).unwrap();
+    let mut b = storage::load(&file).unwrap();
+    b.tick(T + 10);
+    assert_eq!(b.cases[ID].draft, "draft");
+    assert_eq!(session(&b, ID).turns.len(), 1);
+    db.execute_batch(
+        "CREATE TRIGGER prevent BEFORE UPDATE ON workspace BEGIN SELECT RAISE(ABORT,'test'); END;",
+    )
+    .unwrap();
+    b.audit.push("rollback".into());
+    assert!(storage::save(&file, &mut b).is_err());
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM audit WHERE entry='rollback'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    drop(db);
+    std::fs::remove_file(file).unwrap();
+}
+#[test]
+fn cleanup_requires_final_ack() {
+    let mut b = boot();
+    b.tick(T + 1);
+    b.apply("close", ID, "", T + 2).unwrap();
+    assert!(b.clear_closed(ID).is_err());
+    b.history = b.pending.clone();
+    b.pending.clear();
+    b.apply("proof", ID, "effective", T + 3).unwrap();
+    assert!(b.clear_closed(ID).is_err());
+    b.pending.clear();
+    b.clear_closed(ID).unwrap();
+    b.tick(T + 61);
+    assert!(!b.cases.contains_key(ID))
+}
+
+#[test]
+fn check_nested_payload_and_unsafe_adapter() {
+    for data in [
+        serde_json::json!({"error":{"token":"fake"}}),
+        serde_json::json!({"log":["ok","Bearer FAKE"]}),
+        serde_json::json!({"turn":{"question":"x@example.invalid"}}),
+    ] {
+        assert!(feedback::validate(&data).is_err());
+    }
+    let mut b = boot();
+    b.tick(T + 1);
+    assert!(b.pending.iter().all(|v| feedback::validate(v).is_ok()));
+    struct Unsafe;
+    impl Investigator for Unsafe {
+        fn ask(&self, _: &Request, now: u64, _: bool) -> Result<Turn, Failure> {
+            Ok(Turn {
+                time: now,
+                question: "ok".into(),
+                answer: "test".into(),
+                evidence: vec!["password=FAKE".into()],
+            })
+        }
+    }
+    b.schedule(ID, "standard", "test", T + 2).unwrap();
+    b.run_jobs(&Unsafe, T + 3);
+    assert_eq!(session(&b, ID).state, "blocked");
+    assert!(!serde_json::to_string(&b).unwrap().contains("FAKE"));
+}
+
+#[test]
+fn new_skill_tool_can_be_disabled() {
+    let mut b = boot();
+    b.apply("upgrade", "", "", T).unwrap();
+    b.schedule("PRACTICE-1", "standard", "test", T).unwrap();
+    b.tick(T + 1);
+    b.config.logs = false;
+    b.schedule("PRACTICE-1", "standard", "test", T + 2).unwrap();
+    b.tick(T + 3);
+    let turns = &session(&b, "PRACTICE-1").turns;
+    assert!(turns[0]
+        .evidence
+        .iter()
+        .any(|e| e.contains("config.read") && e.contains("v2")));
+    assert!(turns[1]
+        .evidence
+        .iter()
+        .any(|e| e.contains("config.read") && e.contains("權限不足")));
+    assert!(turns[1].evidence.iter().any(|e| e.contains("SOP-STAGE-7")));
+}
+#[test]
+fn no_model_for_poll_and_no_false_recovery() {
+    let mut b = Board::default();
+    b.monitor(&Demo, T);
+    for s in ["denied", "missing", "offline", "stale"] {
+        b.config.scenario = s.into();
+        b.monitor(&Demo, T + 100);
+        assert!(!b.cases["API-LATENCY"].closed);
+        assert_eq!(b.sample, T);
+        assert!(b.audit.is_empty() && b.cases["API-LATENCY"].sessions.is_empty())
+    }
+    b.config.scenario = "recover".into();
+    b.monitor(&Demo, T + 300);
+    assert!(b.cases["API-LATENCY"].closed)
+}
+
+#[test]
+fn restart_reconciles_before_scheduling() {
+    let mut b = boot();
+    b.tick(T + 1);
+    b.interrupt();
+    b.config.scenario = "recover".into();
+    b.tick(T + 65);
+    assert!(b.cases["API-LATENCY"].closed);
+    assert_eq!(session(&b, "API-LATENCY").turns.len(), 1);
+    assert_eq!(session(&b, ID).turns.len(), 1);
+    let mut offline = Board::default();
+    offline.config.onboarded = true;
+    offline.config.auto = false;
+    offline.tick(T);
+    offline.config.auto = true;
+    offline.interrupt();
+    offline.config.scenario = "offline".into();
+    offline.tick(T + 20);
+    assert!(offline.cases["API-LATENCY"].sessions.is_empty());
+    offline.config.scenario = "recover".into();
+    offline.tick(T + 321);
+    assert!(offline.cases["API-LATENCY"].sessions.is_empty())
+}

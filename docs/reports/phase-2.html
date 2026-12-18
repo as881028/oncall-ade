@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>資料來源與值班首頁｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a
+          ><a href="phase-2.html" aria-current="page">P2</a
+          ><a href="phase-3.html">P3</a><a href="phase-4.html">P4</a
+          ><a href="phase-5.html">P5</a><a href="phase-6.html">P6</a
+          ><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 02　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>資料來源與值班首頁</h1>
+      <p class="lead">同一個首頁就能看待辦、告警，以及哪些資料目前不可信。</p>
+      <p class="intro">
+        兩個同步流程各自運作。Jira
+        抓取中斷時保留上次成功清單。監控來源失聯時，既有事件繼續保留，避免值班者誤以為故障已排除。
+      </p>
+      <div class="metrics">
+        <div><strong>60 秒</strong><span>待辦同步週期</span></div>
+        <div><strong>5 分鐘</strong><span>正式告警巡檢</span></div>
+        <div><strong>2 個</strong><span>合成監控來源</span></div>
+      </div>
+      <div class="flow">
+        <span>查詢範圍</span><b aria-hidden="true">→</b><span>核對完整性</span
+        ><b aria-hidden="true">→</b><span>檢查時間</span
+        ><b aria-hidden="true">→</b><span>比對事件</span
+        ><b aria-hidden="true">→</b><span>更新首頁</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>待辦主畫面</h3>
+            <p>
+              案件與告警分欄，支援單號或服務搜尋、團隊和環境篩選。可查看嚴重度、發生時間與來源樣本。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>完整同步</h3>
+            <p>
+              以兩頁合成待辦驗證完整回傳才更新進度。限流依指定時間重試，暫時錯誤延長等待。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>恢復條件</h3>
+            <p>
+              只有有效查詢涵蓋原事件且告警消失，才移除該來源。空清單只能說明查詢範圍。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">第二頁失敗</th>
+              <td>保留原本資料與同步時間，恢復成功後才顯示更新。</td>
+            </tr>
+            <tr>
+              <th scope="row">來源缺頁或撤權</th>
+              <td>有效資料時間不前進，先前告警未被清除。</td>
+            </tr>
+            <tr>
+              <th scope="row">只有指標超標</th>
+              <td>沒有正式告警時不建立事件，例行巡檢不呼叫模型。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>設定 → Jira 同步 → 缺頁，返回首頁檢查舊清單。</li>
+            <li>改回正常，再把監控情境改為一個來源失聯。</li>
+            <li>選完整查詢恢復，核對前後差異。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            來源、時間及規則對應為合成資料。證據連結只指向本機演練內容，沒有內網原始頁面。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>核定團隊 JQL、分頁水位、實際來源、對照表更新及跨來源規則識別。</p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/02-dashboard.md">任務與驗收條件</a
+        ><a href="../../apps/desktop/src-tauri/src/domain.rs">domain.rs</a
+        ><a href="../../apps/desktop/src/main.tsx">main.tsx</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-1.html">← 桌面程式與核心架構</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-3.html">案件調查與追問 →</a>
+    </footer>
+  </body>
+</html>

@@ -8,6 +8,8 @@
 - 對應[規格 V1.2](../../specs/Oncall-ADE-Spec-v1.2.md) §1–2、§8、§11
 - 預估 2–3 人日
 
+[閱讀 Phase 0 圖文報告](../../reports/phase-0.html)
+
 ## 實作順序
 
 - [x] P0-01 外｜在候選作業系統建置最小 React、Tauri、Rust 應用，測試 SQLite 寫入、重啟與讀回，記錄版本。

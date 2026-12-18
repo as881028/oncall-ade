@@ -1,0 +1,402 @@
+use crate::adapters::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Case {
+    pub id: String,
+    pub title: String,
+    pub service: String,
+    pub env: String,
+    pub team: String,
+    pub opened: u64,
+    pub updated: u64,
+    pub closed: bool,
+    pub alert: bool,
+    pub severity: u8,
+    pub description: String,
+    pub sources: Vec<String>,
+    pub previous: String,
+    pub related: String,
+    pub draft: String,
+    pub sessions: BTreeMap<String, Session>,
+    pub changed: bool,
+    pub comparison: String,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Session {
+    pub actor: String,
+    pub model: String,
+    pub runtime: String,
+    pub id: String,
+    pub skill: String,
+    pub state: String,
+    pub started: u64,
+    pub due: u64,
+    pub tries: u8,
+    pub turns: Vec<Turn>,
+    pub question: String,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Turn {
+    pub time: u64,
+    pub question: String,
+    pub answer: String,
+    pub evidence: Vec<String>,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub occurrence: BTreeMap<String, String>,
+    pub cases: BTreeMap<String, Case>,
+    pub config: Config,
+    pub jira_at: u64,
+    pub failures: u32,
+    pub sample: u64,
+    pub jira_error: String,
+    pub monitor_error: String,
+    pub next_jira: u64,
+    pub next_monitor: u64,
+    pub last_check: u64,
+    pub source_checks: BTreeMap<String, String>,
+    pub source_times: BTreeMap<String, u64>,
+    pub unknown: bool,
+    pub notices: Vec<String>,
+    pub sequence: u64,
+    pub report: serde_json::Value,
+    pub pending: Vec<serde_json::Value>,
+    pub history: Vec<serde_json::Value>,
+    pub feedback_error: String,
+    pub audit: Vec<String>,
+    pub cleared: Vec<String>,
+    pub first_poll: u64,
+    pub journal: Vec<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub ai: bool,
+    pub logs: bool,
+    pub auto: bool,
+    pub scenario: String,
+    pub jira: String,
+    pub skill: String,
+    pub onboarded: bool,
+    pub team: String,
+    pub feedback: bool,
+}
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            ai: true,
+            logs: true,
+            auto: true,
+            scenario: "alert".into(),
+            jira: "ok".into(),
+            skill: "training-1".into(),
+            onboarded: false,
+            team: "平台".into(),
+            feedback: false,
+        }
+    }
+}
+impl Board {
+    pub fn notice(&mut self, msg: String) {
+        self.notices.insert(0, msg);
+        self.notices.truncate(12)
+    }
+    pub fn queue(&mut self, id: &str, kind: &str, time: u64, data: serde_json::Value) {
+        self.sequence += 1;
+        self.pending.push(serde_json::json!({"key":format!("{}-{}",time,self.sequence),"id":id,"kind":kind,"time":time,"data":data}));
+    }
+    pub fn sync(&mut self, source: &impl Jira, now: u64) {
+        let mut all = vec![];
+        for page in 0..100 {
+            match source.page(&self.config.jira, page, now) {
+                Ok((rows, last)) => {
+                    all.extend(rows);
+                    if !last {
+                        continue;
+                    }
+                    for row in all {
+                        if self.cleared.contains(&row.id) {
+                            continue;
+                        }
+                        if let Some(old) = self.cases.get_mut(&row.id) {
+                            if row.updated > old.updated {
+                                old.updated = row.updated;
+                                old.title = row.title;
+                                old.changed = true;
+                            }
+                        } else {
+                            self.cases.insert(row.id.clone(), row);
+                        }
+                    }
+                    self.failures = 0;
+                    self.jira_at = now;
+                    self.next_jira = now + 60;
+                    self.jira_error.clear();
+                    return;
+                }
+                Err((reason, after)) => {
+                    self.jira_error = reason.into();
+                    self.next_jira = now
+                        + if after > 0 {
+                            after
+                        } else {
+                            self.failures = (self.failures + 1).min(6);
+                            5 * (1 << self.failures)
+                        };
+                    return;
+                }
+            }
+        }
+        self.jira_error = "缺頁，保留前次清單".into();
+        self.next_jira = now + 60;
+    }
+    pub fn monitor(&mut self, source: &impl Monitor, now: u64) {
+        self.next_monitor = now + 300;
+        if self.first_poll == 0 {
+            self.first_poll = now
+        }
+        let mut new = 0;
+        let mut updates = vec![];
+        let mut recovered = vec![];
+        let mut valid = 0;
+        for name in ["Grafana", "Prometheus"] {
+            let rows = match source.snapshot(name, &self.config.scenario, now) {
+                Ok(rows) => {
+                    self.source_checks.insert(
+                        name.into(),
+                        format!(
+                            "stage · api / pipeline · 完整 · {} 筆正式告警 · {now}",
+                            rows.len()
+                        ),
+                    );
+                    rows
+                }
+                Err(()) => {
+                    let reason = match self.config.scenario.as_str() {
+                        "stale" => "過期",
+                        "denied" => "權限不足",
+                        "missing" => "缺頁",
+                        _ => "來源失聯",
+                    };
+                    self.source_checks.insert(
+                        name.into(),
+                        format!("stage · api / pipeline · {reason} · {now}"),
+                    );
+                    continue;
+                }
+            };
+            valid += 1;
+            self.source_times.insert(name.into(), now);
+            let rows: Vec<_> = rows
+                .into_iter()
+                .map(|(rule, level)| {
+                    let prev = self.occurrence.get(&rule).cloned().unwrap_or_default();
+                    let id = if prev.is_empty() {
+                        rule.clone()
+                    } else if self.cases.get(&prev).is_some_and(|c| c.closed) {
+                        format!("{rule}-{now}-{}", self.cases.len())
+                    } else {
+                        prev.clone()
+                    };
+                    self.occurrence.insert(rule, id.clone());
+                    (id, level, prev)
+                })
+                .collect();
+            for case in self
+                .cases
+                .values_mut()
+                .filter(|c| c.alert && c.service == "api" && !c.closed)
+            {
+                if !rows.iter().any(|(id, _, _)| *id == case.id) {
+                    case.sources.retain(|v| v != name)
+                }
+            }
+            for (rule, level, previous) in rows {
+                // The two fixture sources explicitly map the same occurrence to the same key.
+                let c = self.cases.entry(rule.clone()).or_insert_with(|| {
+                    new += 1;
+                    Case {
+                        id: rule.clone(),
+                        previous,
+                        title: "API 延遲超過正式告警門檻".into(),
+                        description: "正式規則已觸發。請比對同時段日誌與最新樣本。".into(),
+                        alert: true,
+                        service: "api".into(),
+                        env: "stage".into(),
+                        team: "平台".into(),
+                        opened: now.saturating_sub(30),
+                        severity: level,
+                        ..Default::default()
+                    }
+                });
+                if !c.sources.iter().any(|s| s == name) {
+                    c.sources.push(name.into())
+                }
+                if level > c.severity {
+                    updates.push(format!("{} 嚴重度升級", c.id));
+                    c.severity = level
+                }
+                c.updated = now;
+            }
+        }
+        self.monitor_error = match valid {
+            2 => "",
+            1 => "部分來源失聯，保留未確認事件",
+            _ => "查詢失敗或資料過期，無法確認恢復",
+        }
+        .into();
+        if valid > 0 {
+            self.sample = now;
+            self.unknown = false
+        } else {
+            self.unknown = now.saturating_sub(if self.sample > 0 {
+                self.sample
+            } else {
+                self.first_poll
+            }) > 900
+        }
+        if self.unknown {
+            for svc in ["api", "pipeline"] {
+                if self
+                    .cases
+                    .values()
+                    .any(|c| c.id.starts_with("GAP-") && !c.closed && c.service == svc)
+                {
+                    continue;
+                }
+                let key = format!("GAP-{svc}-{now}-{}", self.cases.len());
+                if !self.cases.contains_key(&key) {
+                    new += 1;
+                    self.cases.insert(
+                        key.clone(),
+                        Case {
+                            id: key,
+                            title: "資料中斷，服務狀態未知".into(),
+                            alert: true,
+                            service: svc.into(),
+                            team: if svc == "api" { "平台" } else { "交付" }.into(),
+                            env: "stage".into(),
+                            opened: now,
+                            updated: now,
+                            sources: vec!["資料中斷".into()],
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+        for c in self.cases.values_mut().filter(|c| c.alert && !c.closed) {
+            if c.id.starts_with("GAP-") && valid > 0 {
+                c.sources.clear()
+            }
+            if c.sources.is_empty() {
+                c.closed = true;
+                c.updated = now;
+                updates.push(format!("{} 已恢復", c.id));
+                recovered.push(c.id.clone())
+            }
+        }
+        for id in recovered {
+            self.queue(&id, "closed", now, serde_json::json!(true))
+        }
+        if new > 0 {
+            self.notice(format!("本輪 {new} 件新事件，請查看調查進度"))
+        }
+        for msg in updates {
+            self.notice(msg)
+        }
+    }
+    pub fn schedule(&mut self, id: &str, round: &str, q: &str, now: u64) -> Result<(), String> {
+        if !matches!(round, "standard" | "personal") {
+            return Err("未知輪次".into());
+        }
+        check_text(q)?;
+        let case = self.cases.get_mut(id).ok_or("找不到案件")?;
+        if case.closed {
+            return Err("案件已結束".into());
+        }
+        let session = case
+            .sessions
+            .entry(round.to_string())
+            .or_insert_with(|| Session {
+                id: format!("demo:{id}:{round}"),
+                actor: "demo".into(),
+                model: "template-1".into(),
+                runtime: "mock@1".into(),
+                skill: if round == "personal" {
+                    "personal-1".into()
+                } else {
+                    self.config.skill.clone()
+                },
+                ..Default::default()
+            });
+        if session.state == "running" {
+            return Err("查證中".into());
+        }
+        session.started = now;
+        session.due = now + 1;
+        session.question = q.into();
+        session.tries = 0;
+        session.state = "running".into();
+        case.changed = false;
+        Ok(())
+    }
+    pub fn interrupt(&mut self) {
+        for c in self.cases.values_mut() {
+            for s in c.sessions.values_mut() {
+                if s.state == "running" {
+                    s.state = "interrupted".into()
+                }
+            }
+        }
+        self.next_jira = 0;
+        self.next_monitor = 0;
+        self.last_check = 0;
+    }
+    pub fn tick(&mut self, now: u64) {
+        if !self.config.onboarded {
+            return;
+        }
+        if self.next_jira <= now {
+            self.sync(&Demo, now)
+        }
+        if self.next_monitor <= now {
+            self.monitor(&Demo, now)
+        }
+        if self.last_check == 0 || now >= self.last_check + 14400 {
+            self.last_check = now;
+            if self.config.skill == "training-1" {
+                self.notice("有新版演練 Skill，可至設定檢查".into())
+            }
+        }
+        if self.config.auto {
+            let ids: Vec<_> = self
+                .cases
+                .values()
+                .filter(|c| {
+                    !c.closed
+                        && !c.sessions.contains_key("standard")
+                        && c.id != "PRACTICE-1"
+                        && (if c.alert {
+                            c.sources
+                                .iter()
+                                .any(|s| self.source_times.get(s) == Some(&now))
+                                || c.id.starts_with("GAP-")
+                        } else {
+                            self.jira_error.is_empty()
+                        })
+                })
+                .map(|c| c.id.clone())
+                .collect();
+            for id in ids {
+                let _ = self.schedule(&id, "standard", "首次唯讀查證", now);
+            }
+        }
+        self.run_jobs(&Demo, now);
+    }
+}

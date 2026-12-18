@@ -1,0 +1,117 @@
+use crate::{
+    adapters::{check_text, Demo},
+    domain::Board,
+    skills,
+};
+use serde_json::json;
+impl Board {
+    pub fn apply(&mut self, op: &str, id: &str, value: &str, now: u64) -> Result<(), String> {
+        check_text(value)?;
+        match op {
+            "start" => {
+                self.config.onboarded = true;
+                self.tick(now)
+            }
+            "refresh" => {
+                if self.config.jira != "limited" {
+                    self.next_jira = 0;
+                }
+                self.next_monitor = 0;
+                self.tick(now)
+            }
+            "scenario"
+                if matches!(
+                    value,
+                    "alert"
+                        | "critical"
+                        | "partial"
+                        | "denied"
+                        | "missing"
+                        | "offline"
+                        | "recover"
+                        | "metric"
+                        | "burst"
+                        | "stale"
+                ) =>
+            {
+                self.config.scenario = value.into();
+                if value == "stale" && !self.unknown {
+                    self.sample = now.saturating_sub(901)
+                }
+                self.monitor(&Demo, now);
+                self.tick(now);
+            }
+            "jira" if matches!(value, "ok" | "updated" | "limited" | "offline") => {
+                self.config.jira = value.into();
+                self.sync(&Demo, now);
+            }
+            "ai" => self.config.ai = !self.config.ai,
+            "logs" => self.config.logs = !self.config.logs,
+            "auto" => {
+                self.config.auto = !self.config.auto;
+                if self.config.auto {
+                    self.next_monitor = 0;
+                    self.tick(now);
+                }
+            }
+            "feedback" => self.config.feedback = !self.config.feedback,
+            "team" if matches!(value, "平台" | "交付") => self.config.team = value.into(),
+            "upgrade" => self.config.skill = skills::update()?,
+            "rollback" => self.config.skill = "training-1".into(),
+            "standard" | "personal" => self.schedule(id, op, value, now)?,
+            "cancel" => {
+                let s = self
+                    .cases
+                    .get_mut(id)
+                    .and_then(|c| c.sessions.get_mut(value))
+                    .ok_or("無進行中調查")?;
+                if s.state == "running" {
+                    s.state = "cancelled".into();
+                    self.audit
+                        .push(format!("{now} demo {id} {value} {} cancelled", s.skill));
+                }
+            }
+            "draft" => self.cases.get_mut(id).ok_or("案件不存在")?.draft = value.into(),
+            "related" => {
+                let a = self.cases.get(value).ok_or("無事件")?;
+                let c = self.cases.get(id).ok_or("無案件")?;
+                if !a.alert
+                    || c.alert
+                    || a.service != c.service
+                    || a.env != c.env
+                    || a.closed
+                    || c.closed
+                {
+                    return Err("關聯條件不符".into());
+                }
+                self.cases.get_mut(id).unwrap().related = value.into();
+            }
+            "close" => {
+                let c = self.cases.get_mut(id).ok_or("無案件")?;
+                if c.closed || c.alert {
+                    return Err("無法模擬結案".into());
+                }
+                c.closed = true;
+                self.queue(id, "closed", now, json!(true))
+            }
+            "clear" => self.clear_closed(id)?,
+            "reply" | "proof" | "correction" if self.cases.contains_key(id) => {
+                let data = match op {
+                    "correction" if matches!(value, "Adopt" | "Modify" | "Reject") => {
+                        json!({"rating":value})
+                    }
+                    "proof" if matches!(value, "effective" | "missingStep" | "unknown") => {
+                        json!({"result":value,"reference":"DEMO-TRACE"})
+                    }
+                    "reply" if !value.is_empty() => {
+                        json!({"text":value,"public":true,"substantive":true})
+                    }
+                    _ => return Err("資料不符".into()),
+                };
+                self.queue(id, op, now, data)
+            }
+            _ => return Err("未授權操作".into()),
+        }
+        Ok(())
+    }
+}

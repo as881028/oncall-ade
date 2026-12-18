@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>新人引導、更新與交付｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a><a href="phase-2.html">P2</a
+          ><a href="phase-3.html">P3</a><a href="phase-4.html">P4</a
+          ><a href="phase-5.html">P5</a><a href="phase-6.html">P6</a
+          ><a href="phase-7.html" aria-current="page">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 07　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>新人引導、更新與交付</h1>
+      <p class="lead">已可開啟本機 macOS 演練版，正式發布仍需內部驗收。</p>
+      <p class="intro">
+        首次開啟會看到團隊選擇、環境檢查和練習案件。可以模擬權限不足、更新共用
+        Skill 和回滾，確認既有調查不被改寫。
+      </p>
+      <div class="metrics">
+        <div><strong>arm64</strong><span>本次建置平台</span></div>
+        <div><strong>4 小時</strong><span>本機版本檢查週期</span></div>
+        <div><strong>2 版</strong><span>內建演練 Skill</span></div>
+      </div>
+      <div class="flow">
+        <span>選團隊</span><b aria-hidden="true">→</b><span>環境檢查</span
+        ><b aria-hidden="true">→</b><span>練習單</span
+        ><b aria-hidden="true">→</b><span>驗證更新</span
+        ><b aria-hidden="true">→</b><span>保留回退路徑</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>新手起點</h3>
+            <p>
+              提供合成身分、服務狀態、日誌權限與練習單。顯示哪些項目需要公司環境。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>更新保護</h3>
+            <p>
+              內建演練清單使用 Ed25519 簽章、SHA-256
+              與相容性驗證。舊任務沿用原版本，個人 Skill 分開。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>交付方式</h3>
+            <p>
+              提供本機應用程式打包腳本、驗證腳本和未啟用的 GitLab MR 檢查範例。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">應用程式</th>
+              <td>
+                打包後檢查 Info.plist
+                和本機簽章，透過包內執行檔完成畫面操作測試。
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">損壞或重疊更新</th>
+              <td>
+                竄改內容驗證失敗。切換或回滾後，進行中的任務仍用原 Skill。
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">停用新工具</th>
+              <td>training-2 可讀合成設定。撤權後標示缺口，SOP 仍可查。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>開啟 Oncall ADE Demo.app，進入設定與環境檢查。</li>
+            <li>
+              套用 training-2，開啟尚未調查的 PRACTICE-1，執行一次標準分析。
+            </li>
+            <li>停用日誌與設定權限再追問，檢查工具缺口，最後回滾。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            本機臨時簽章僅供這台 Mac
+            演練。尚無企業簽章、公證、實際更新站、內網登入或正式部署。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            驗證新人 30 分鐘操作、至少 30 張舊單比較、一個完整輪值週期及
+            A01–A08。未通過 A09 前維持人工派工。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/07-release.md">任務與驗收條件</a
+        ><a href="../../scripts/package-demo.sh">package-demo.sh</a
+        ><a href="../../apps/desktop/src-tauri/src/skills.rs">skills.rs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-6.html">← 獨立查證與品質評估</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="index.html">回到總覽 →</a>
+    </footer>
+  </body>
+</html>

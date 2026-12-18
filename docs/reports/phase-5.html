@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>回饋服務與歷史紀錄｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a href="index.html" class="brand">ONCALL <b>ADE</b>　開發報告</a>
+        <nav aria-label="開發階段">
+          <a href="index.html">總覽</a><a href="phase-0.html">P0</a
+          ><a href="phase-1.html">P1</a><a href="phase-2.html">P2</a
+          ><a href="phase-3.html">P3</a><a href="phase-4.html">P4</a
+          ><a href="phase-5.html" aria-current="page">P5</a
+          ><a href="phase-6.html">P6</a><a href="phase-7.html">P7</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>PHASE 05　 /　2026.12.18　 /　規格 V1.2</small
+        ><em>合成演練 · 待公司驗收</em>
+      </div>
+      <h1>回饋服務與歷史紀錄</h1>
+      <p class="lead">服務離線時先留在本機，恢復後補傳並核對每筆收件確認。</p>
+      <p class="intro">
+        桌面與回饋服務是兩個程序。測試先讓桌面啟動，刻意錯過第一次上傳，再開啟本機服務。重啟後，伺服器仍只收到四筆分析與一筆比對。
+      </p>
+      <div class="metrics">
+        <div><strong>4 筆</strong><span>整合測試分析紀錄</span></div>
+        <div><strong>1 筆</strong><span>兩輪比對</span></div>
+        <div><strong>2 個</strong><span>隔離測試身分</span></div>
+      </div>
+      <div class="flow">
+        <span>本機佇列</span><b aria-hidden="true">→</b><span>檢查欄位</span
+        ><b aria-hidden="true">→</b><span>送往本機服務</span
+        ><b aria-hidden="true">→</b><span>核對回執</span
+        ><b aria-hidden="true">→</b><span>查詢歷史</span>
+      </div>
+      <section>
+        <h2>這階段做了什麼</h2>
+        <div class="cards">
+          <article>
+            <small>01</small>
+            <h3>離線可用</h3>
+            <p>
+              回傳預設關閉。啟用後只連到本機
+              127.0.0.1。未取得匹配的回執會保留資料，恢復後使用原識別碼重試。
+            </p>
+          </article>
+          <article>
+            <small>02</small>
+            <h3>查閱範圍</h3>
+            <p>
+              測試兩個模擬使用者。未解案件限本人查看，模擬結案後才開放另一位使用者查詢。
+            </p>
+          </article>
+          <article>
+            <small>03</small>
+            <h3>清除限制</h3>
+            <p>
+              只允許逐筆清除已結案、調查結束且完整回傳的本機案件。新回饋加入後即取消清除資格。
+            </p>
+          </article>
+        </div>
+      </section>
+      <section>
+        <h2>實測結果</h2>
+        <table>
+          <tbody>
+            <tr>
+              <th scope="row">重複送達</th>
+              <td>相同識別碼與內容可重試，內容不同則拒絕。</td>
+            </tr>
+            <tr>
+              <th scope="row">權限與資料</th>
+              <td>
+                未授權請求被拒，測試 IP 可保留，模擬權杖及巢狀敏感欄位被阻擋。
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">服務恢復</th>
+              <td>桌面端待傳數歸零，歷史畫面可取得比對紀錄。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+      <section class="split">
+        <article>
+          <h2>自己試一次</h2>
+          <ol>
+            <li>
+              在專案根目錄執行 node tests/feedback-smoke.mjs。測試需要已建置的
+              debug 版及空閒的本機連接埠 47831。
+            </li>
+            <li>測試會自動開關演練視窗。查看終端的兩次啟動及歷史查詢結果。</li>
+          </ol>
+        </article>
+        <article class="warn">
+          <h2>驗證範圍與下一步</h2>
+          <p>
+            這是單機合成服務，結案由演練按鈕模擬。關鍵字檢查不等於完整個資識別。禁止輸入真實案件或公司密鑰。
+          </p>
+          <h3>公司內部待辦</h3>
+          <p>
+            接入企業身分和正式 Jira
+            結案狀態，確認原文查閱、資料保留、核准刪除、敏感資料處理與稽核。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../planning/phases/05-feedback.md">任務與驗收條件</a
+        ><a href="../../services/feedback/server.mjs">server.mjs</a
+        ><a href="../../tests/feedback-smoke.mjs">feedback-smoke.mjs</a
+        ><a href="../handoff/INTERNAL_HANDOFF.md">內部交接</a>
+      </div>
+    </main>
+    <footer>
+      <a href="phase-4.html">← 主動巡檢與自動分析</a
+      ><button type="button" onclick="window.print()">列印或儲存 PDF</button
+      ><a href="phase-6.html">獨立查證與品質評估 →</a>
+    </footer>
+  </body>
+</html>
