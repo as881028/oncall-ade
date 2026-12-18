@@ -1,0 +1,51 @@
+#!/bin/sh
+# Run natively on an Ubuntu desktop of the target architecture.
+set -eu
+cd "$(dirname "$0")/.."
+if [ "$(uname -s)" != Linux ] || [ ! -f /etc/os-release ]; then
+  echo "Build this package on Ubuntu." >&2
+  exit 1
+fi
+. /etc/os-release
+[ "$ID" = ubuntu ] || { echo "Ubuntu required" >&2; exit 1; }
+for tool in git node npm cargo dpkg-deb dpkg-architecture pkg-config; do
+  command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+pkg-config --exists webkit2gtk-4.1 sqlite3 gtk+-3.0 || {
+  echo "See docs/validation/ubuntu.md for WebKitGTK, SQLite and GTK dependencies" >&2
+  exit 1
+}
+arch=$(dpkg-architecture -qDEB_HOST_ARCH)
+revision=$(git rev-list --count HEAD)
+cd apps/desktop
+npm ci --no-audit --no-fund --ignore-scripts
+npm run build
+cd src-tauri
+cargo build --release --locked
+out="${CARGO_TARGET_DIR:-target}/release"
+stage=$(mktemp -d)
+trap 'rm -r "$stage"' EXIT
+chmod 755 "$stage"
+mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
+install -m755 "$out/oncall-ade" "$stage/usr/bin/oncall-ade"
+cat > "$stage/DEBIAN/control" <<EOF
+Package: oncall-ade-demo
+Version: 0.1.0+git$revision
+Architecture: $arch
+Maintainer: Oncall ADE <demo@example.invalid>
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libsqlite3-0, libnotify-bin
+Recommends: fonts-noto-cjk
+Description: Oncall ADE offline synthetic agent demo
+EOF
+cat > "$stage/usr/share/applications/oncall-ade.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Oncall ADE Demo
+Exec=/usr/bin/oncall-ade
+Terminal=false
+Categories=Development;
+EOF
+deb="$out/oncall-ade-demo_$arch.deb"
+dpkg-deb --root-owner-group --build "$stage" "$deb"
+dpkg-deb --info "$deb"
+dpkg-deb --contents "$deb"

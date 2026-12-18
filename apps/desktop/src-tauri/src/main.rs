@@ -68,6 +68,15 @@ fn action(
     }
     state.change(|b| b.apply(&op, &id, &value, now()))
 }
+fn visible_test() -> bool {
+    testing() && std::env::var("ADE_TEST_VISIBLE").as_deref() == Ok("1")
+}
+#[tauri::command]
+fn quit_desktop(app: tauri::AppHandle) {
+    if !testing() {
+        app.exit(0);
+    }
+}
 #[tauri::command]
 fn smoke_done(app: tauri::AppHandle) {
     if std::env::var_os("ADE_TEST_HOME").is_some() {
@@ -75,11 +84,18 @@ fn smoke_done(app: tauri::AppHandle) {
             .webview_windows()
             .values()
             .all(|w| matches!(w.is_visible(), Ok(false)) && matches!(w.is_focused(), Ok(false)));
-        if !hidden {
+        let visible = visible_test();
+        let shown = app
+            .get_webview_window("main")
+            .is_some_and(|w| matches!(w.is_visible(), Ok(true)));
+        if (visible && !shown) || (!visible && !hidden) {
             app.exit(1);
             return;
         }
-        println!("ADE smoke passed (hidden)");
+        println!(
+            "ADE smoke passed ({})",
+            if visible { "visible" } else { "hidden" }
+        );
         app.exit(0)
     }
 }
@@ -162,8 +178,13 @@ fn upload(state: Arc<App>) {
     });
 }
 fn main() {
-    let hidden = testing();
+    let hidden = testing() && !visible_test();
     let mut context = tauri::generate_context!();
+    if visible_test() {
+        for window in &mut context.config_mut().app.windows {
+            window.title = "Oncall ADE · 自動測試（合成資料）".into();
+        }
+    }
     if hidden {
         for window in &mut context.config_mut().app.windows {
             window.visible = false;
@@ -210,6 +231,7 @@ fn main() {
             testing,
             test_feedback,
             notify::notification_status,
+            quit_desktop,
             smoke_done
         ])
         .build(context)
@@ -219,8 +241,8 @@ fn main() {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(move |handle, event| {
-        #[cfg(target_os = "macos")]
-        if !hidden {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if !testing() {
             match event {
                 tauri::RunEvent::WindowEvent {
                     label,
@@ -228,11 +250,16 @@ fn main() {
                     ..
                 } => {
                     if let Some(window) = handle.get_webview_window(&label) {
-                        if window.hide().is_ok() {
+                        #[cfg(target_os = "macos")]
+                        let background = window.hide();
+                        #[cfg(target_os = "linux")]
+                        let background = window.minimize();
+                        if background.is_ok() {
                             api.prevent_close();
                         }
                     }
                 }
+                #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
                     if let Some(window) = handle.get_webview_window("main") {
                         let _ = window.show();

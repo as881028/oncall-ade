@@ -1,5 +1,11 @@
 # Oncall ADE 值班工作平台
 
+## V1.4 值班對話
+
+[對話演練報告](docs/reports/v1.4.html) · [V1.4 規格](docs/specs/Oncall-ADE-Spec-v1.4.md) · [Ubuntu 建置與驗收](docs/validation/ubuntu.md)
+
+正式目標是 Ubuntu Desktop。第一頁為「值班對話」。試試「模擬派單」與「模擬服務中斷」，在個別訊息追問，或選「值班總覽」查目前待辦。調查使用固定樣本，建議回覆可編輯及複製，不自動送出。Runner 圖表在側欄的「主動巡檢」。
+
 [主動巡檢 V1.3](docs/specs/Oncall-ADE-Spec-v1.3.md) · [Runner Queue 演練報告](docs/reports/v1.3.html)
 
 [開發報告總覽](docs/reports/index.html) · [V1.2 規格](docs/specs/Oncall-ADE-Spec-v1.2.md) · [進度表](docs/planning/BACKLOG.md) · [公司內驗](docs/handoff/INTERNAL_HANDOFF.md)

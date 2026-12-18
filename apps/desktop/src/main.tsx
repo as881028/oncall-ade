@@ -15,14 +15,16 @@ import {
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { AgentChat } from "./AgentChat";
 
-type Turn = {
+export type Turn = {
   answer: string;
   question: string;
   time: number;
   evidence: string[];
 };
 type Session = {
+  started: number;
   partial: string;
   events: string[];
   budget: number;
@@ -33,7 +35,9 @@ type Session = {
   tries: number;
   turns: Turn[];
 };
-type Item = {
+export type Item = {
+  updated: number;
+  assignee: string;
   description: string;
   id: string;
   title: string;
@@ -51,7 +55,8 @@ type Item = {
   comparison?: string;
   sessions: Record<string, Session>;
 };
-type Board = {
+export type Board = {
+  demo_outage: boolean;
   watch: Watch;
   acknowledged: string[];
   journal: string[];
@@ -106,6 +111,7 @@ declare global {
   }
 }
 const call = window.__TAURI__.core.invoke;
+const isMac = navigator.platform.startsWith("Mac");
 const clock = (t: number) =>
   t
     ? new Date(t * 1000).toLocaleTimeString("zh-TW", { hour12: false })
@@ -138,7 +144,11 @@ const options = (items: Record<string, string>) =>
       {v}
     </option>
   ));
-type Action = (op: string, id?: string, value?: string) => Promise<boolean>;
+export type Action = (
+  op: string,
+  id?: string,
+  value?: string,
+) => Promise<boolean>;
 function Details({
   item: c,
   board: b,
@@ -444,7 +454,7 @@ function Notifications({ act, enabled }: { act: Action; enabled: boolean }) {
           checked={enabled}
           onChange={() => act("native")}
         />{" "}
-        macOS 原生通知
+        桌面通知
       </label>
       <p>
         <small>
@@ -455,7 +465,9 @@ function Notifications({ act, enabled }: { act: Action; enabled: boolean }) {
                 "已授權，僅傳類型和數量",
                 "未授權，請檢查系統設定中的通知",
                 "系統無法送出通知",
-                "請從 macOS 應用程式套件啟動",
+                "請從支援桌面通知的應用程式啟動",
+                "已啟用，請在桌面通知設定確認是否允許顯示。",
+                "找不到 notify-send，請安裝 libnotify-bin。",
               ][status]
             : "預設關閉，程式內通知不受影響。"}
         </small>
@@ -793,8 +805,10 @@ function Overview({
         {!active.length && <p>目前沒有未結事件或待辦，請一併核對來源狀態。</p>}
       </section>
       <small>
-        關閉視窗後仍在背景巡檢。點 Dock 圖示返回，⌘Q
-        結束程式。電腦休眠或離線期間無法保證取樣。
+        {isMac
+          ? "關閉視窗後仍在背景巡檢。點 Dock 圖示返回，⌘Q 結束程式。"
+          : "關閉視窗會最小化並繼續巡檢。從工作列返回，Ctrl+Q 結束程式。"}
+        電腦休眠或離線期間無法保證取樣。
       </small>
     </div>
   );
@@ -805,7 +819,7 @@ function App() {
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
     [err, error] = useState(""),
-    [page, go] = useState("主動巡檢"),
+    [page, go] = useState("值班對話"),
     [id, select] = useState(""),
     [filter, team] = useState("全部"),
     [env, setEnv] = useState("全部"),
@@ -826,6 +840,9 @@ function App() {
     const h = setInterval(() => act("read"), 400);
     return () => clearInterval(h);
   }, []);
+  const lastRead = React.useRef("");
+  const latest = b?.notices.join("|") || "";
+  if (page === "值班對話") lastRead.current = latest;
   const open = (key: string) => {
     search("");
     team("全部");
@@ -837,6 +854,11 @@ function App() {
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
+      if (!isMac && e.ctrlKey && e.key === "q") {
+        e.preventDefault();
+        void call("quit_desktop");
+        return;
+      }
       if (e.key === "f") {
         e.preventDefault();
         go("值班首頁");
@@ -968,6 +990,14 @@ function App() {
           </h2>
           <button
             disabled={!cfg.onboarded}
+            className={page === "值班對話" ? "active" : ""}
+            onClick={() => go("值班對話")}
+          >
+            <MessagesSquare size={17} />
+            值班對話{latest !== lastRead.current && <small>新訊息</small>}
+          </button>
+          <button
+            disabled={!cfg.onboarded}
             className={page === "主動巡檢" ? "active" : ""}
             onClick={() => go("主動巡檢")}
           >
@@ -1047,7 +1077,7 @@ function App() {
           </footer>
         </nav>
         <main>
-          {cfg.onboarded && (
+          {cfg.onboarded && page !== "值班對話" && (
             <div className="priority" aria-label="全局監控">
               {urgent ? (
                 <button
@@ -1111,7 +1141,28 @@ function App() {
               {err}
             </p>
           )}
-          <div className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}>
+          {cfg.onboarded && (
+            <div
+              className="chatPane"
+              style={{ display: page === "值班對話" ? "flex" : "none" }}
+            >
+              <AgentChat
+                visible={page === "值班對話"}
+                b={b}
+                act={act}
+                open={open}
+                watch={() => go("主動巡檢")}
+              />
+            </div>
+          )}
+          <div
+            style={
+              cfg.onboarded && page === "值班對話"
+                ? { display: "none" }
+                : undefined
+            }
+            className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}
+          >
             {!cfg.onboarded ? (
               <div className="columns">
                 <section>
@@ -1134,6 +1185,13 @@ function App() {
               <div className="columns">
                 <section>
                   <h2>演練控制台</h2>
+                  {!isMac && (
+                    <p>
+                      <button onClick={() => void call("quit_desktop")}>
+                        結束程式並停止巡檢
+                      </button>
+                    </p>
+                  )}
                   {teams}
                   <p>
                     監控情境　
@@ -1272,7 +1330,7 @@ function App() {
                           value={keyword}
                           onChange={(e) => search(e.target.value)}
                         />
-                        <small>⌘F</small>
+                        <small>{isMac ? "⌘F" : "Ctrl+F"}</small>
                       </label>
                       <div className="filters">
                         <select
@@ -1350,7 +1408,7 @@ function App() {
                               ? "設定"
                               : n.includes("Runner")
                                 ? "主動巡檢"
-                                : "值班首頁",
+                                : "值班對話",
                           );
                         }}
                       >
@@ -1380,17 +1438,15 @@ void call<boolean>("testing").then(async (enabled) => {
     throw Error("Smoke timeout");
   };
   const find = (label: string) =>
-    Array.from(document.querySelectorAll("button")).find((b) =>
-      b.innerText.includes(label),
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.getClientRects().length > 0 && b.innerText.includes(label),
     );
-  await wait(
-    () =>
-      !!find("載入演練資料") ||
-      !!find("開始演練") ||
-      !!find("重新演練") ||
-      !!find("停止觀察"),
-  );
+  await wait(() => !!find("載入演練資料") || !!find("模擬派單"));
   find("載入演練資料")?.click();
+  await wait(
+    () => !!find("模擬派單") && !!document.querySelector(".proposal textarea"),
+  );
+  find("主動巡檢")!.click();
   await wait(() => !!document.querySelector(".overview"));
   const freshWatch = !!find("開始演練");
   if (freshWatch) {
@@ -1471,6 +1527,50 @@ void call<boolean>("testing").then(async (enabled) => {
     );
   }
   if (freshWatch && !(await call<boolean>("test_feedback"))) {
+    find("值班對話")!.click();
+    await wait(() => !!find("模擬派單"));
+    find("模擬派單")!.click();
+    await wait(
+      () => !!document.querySelector('[data-case="DEMO-103"] textarea'),
+    );
+    const follow = document.querySelector<HTMLButtonElement>(
+      '[data-case="DEMO-103"] .contextActions button',
+    )!;
+    follow.click();
+    await wait(
+      () =>
+        document.querySelector<HTMLSelectElement>(".target select")?.value ===
+        "DEMO-103",
+    );
+    find("模擬服務中斷")!.click();
+    await wait(
+      () =>
+        !!document
+          .querySelector('[data-case="API-DOWN"]')
+          ?.textContent?.includes("HTTP 503") &&
+        !!document.querySelector('[data-case="API-DOWN"] details'),
+    );
+    const input = document.querySelector<HTMLInputElement>(".composer input")!;
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "還缺哪些證據？");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(
+      () =>
+        !document.querySelector<HTMLButtonElement>(".composer button.primary")
+          ?.disabled,
+    );
+    document
+      .querySelector<HTMLButtonElement>(".composer button.primary")!
+      .click();
+    await wait(() =>
+      Array.from(document.querySelectorAll('[data-case="DEMO-103"]')).some(
+        (el) => el.textContent?.includes("還缺同時段"),
+      ),
+    );
+    find("模擬恢復")!.click();
+    await wait(() => document.body.innerText.includes("告警解除 · 付款 API"));
     find("主動巡檢")!.click();
     await wait(() => !!document.querySelector(".overview"));
     for (let retry = 0; retry < 60 && !find("重新演練"); retry++)

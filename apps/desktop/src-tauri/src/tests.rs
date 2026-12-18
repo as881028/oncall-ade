@@ -437,3 +437,39 @@ fn privacy_rules_on_both_paths() {
         assert_eq!(feedback::validate(&row).is_ok(), item[1].as_bool().unwrap());
     }
 }
+
+#[test]
+fn agent_assignment_and_outage() {
+    let mut b = boot();
+    b.finish_tick(T + 1);
+    b.apply("demo_assign", "", "", T + 2).unwrap();
+    b.finish_tick(T + 3);
+    assert!(session(&b, "DEMO-103").turns[0].answer.contains("扣款"));
+    assert!(b.notices[0].starts_with("查證完成"));
+    let before = b.notices.clone();
+    b.finish_tick(T + 4);
+    assert_eq!(before, b.notices);
+    b.apply("demo_outage", "", "", T + 5).unwrap();
+    b.finish_tick(T + 6);
+    assert!(session(&b, "API-DOWN").turns[0]
+        .evidence
+        .iter()
+        .any(|s| s.contains("503")));
+    b.apply("demo_outage", "", "", T + 7).unwrap();
+    assert!(!b.cases["API-LATENCY"].closed);
+    assert!(b.cases["API-DOWN"].closed);
+}
+#[test]
+fn ignores_other_assignees() {
+    let mut b = boot();
+    b.cases.insert(
+        "OTHER".into(),
+        Case {
+            id: "OTHER".into(),
+            assignee: "someone-else".into(),
+            ..Default::default()
+        },
+    );
+    b.finish_tick(T + 1);
+    assert!(b.cases["OTHER"].sessions.is_empty());
+}

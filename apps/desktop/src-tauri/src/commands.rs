@@ -8,6 +8,32 @@ impl Board {
     pub fn apply(&mut self, op: &str, id: &str, value: &str, now: u64) -> Result<(), String> {
         check_text(value)?;
         match op {
+            "demo_outage" if self.config.onboarded => {
+                self.demo_outage = !self.demo_outage;
+                self.next_monitor = 0;
+                self.tick(now);
+            }
+            "demo_assign" if self.config.onboarded && self.jira_error.is_empty() => {
+                self.demo_assignment += 1;
+                let key = format!("DEMO-{}", 102 + self.demo_assignment);
+                self.cases.insert(
+                    key.clone(),
+                    crate::domain::Case {
+                        id: key,
+                        assignee: "demo".into(),
+                        title: "付款後訂單仍顯示處理中".into(),
+                        description: "使用者回報付款後未看見訂單狀態更新，尚待核對交易紀錄。"
+                            .into(),
+                        service: "api".into(),
+                        team: "平台".into(),
+                        env: "stage".into(),
+                        opened: now,
+                        updated: now,
+                        ..Default::default()
+                    },
+                );
+                self.tick(now);
+            }
             "watch_start" => self.start_watch(id, value, now)?,
             "watch_stop" => self.watch.next = 0,
             "watch_gap" if self.watch.next != 0 => self.watch.gap = !self.watch.gap,

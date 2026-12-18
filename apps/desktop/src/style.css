@@ -7,6 +7,7 @@
     14px/1.55 -apple-system,
     BlinkMacSystemFont,
     "PingFang TC",
+    "Noto Sans CJK TC",
     sans-serif;
   color: #1b2737;
   --line: #dce1e8;
@@ -79,6 +80,7 @@ button.primary,
   grid-template-rows: minmax(0, 1fr);
 }
 .shell {
+  height: 100vh;
   height: 100dvh;
 }
 .sidebar,

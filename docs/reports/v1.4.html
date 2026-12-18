@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.4 值班對話｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../specs/Oncall-ADE-Spec-v1.4.md">V1.4 規格</a></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V1.4　 /　值班對話</small><em>合成演練 · 尚未連公司服務</em></div>
+<h1>有事，Agent 先開口</h1>
+<p class="lead">被指派新單時先查證，再把可修改的建議回覆放進對話。服務中斷不必等人開單。單一服務的圖表收進「主動巡檢」。</p>
+<img style="width:100%;height:auto;border-radius:12px" src="agent-chat.png" alt="新派單有建議回覆，下方另有付款 API 健康檢查失敗的查證結果">
+<p>以可見視窗測試的合成資料重現對話。兩個事件各自有證據與追問入口。</p>
+<section><h2>試一次同時處理兩件事</h2>
+<table><tbody>
+<tr><th>模擬派單</th><td>按右上角「模擬派單」。等待調查完成，確認 Agent 說明訂單狀態與扣款結果的差別。修改建議文字後按「複製」，不會送到 Jira。</td></tr>
+<tr><th>插入告警</th><td>在訂單按「追問這件事」，再按「模擬服務中斷」。Agent 應回報健康檢查 HTTP 503，提供核對實例與部署的方向。底部追問對象仍是訂單。</td></tr>
+<tr><th>繼續追問</th><td>輸入「還缺哪些證據？」並送出。確認問題留在訂單。切回「值班總覽」可問「目前有哪些待辦？」。</td></tr>
+<tr><th>解除告警</th><td>按「模擬恢復」。Agent 說明健康檢查已恢復，仍需確認實際使用。其他告警維持各自狀態。</td></tr>
+</tbody></table></section>
+<section class="split"><article><h2>外部驗證</h2><p>已在 Mac 用獨立測試庫執行派單、中斷、跨案追問與恢復。測試期間不觸發原生通知。正常使用時可從設定選擇開啟，只顯示類型和數量。</p></article>
+<article class="warn"><h2>尚待驗證</h2><p>正式平台為 Ubuntu。需驗證安裝、視窗、中文輸入、剪貼簿與通知。真實派單規則與公司 AI 權限仍待整合。當前示範使用固定回答。</p></article></section>
+<div class="links"><a href="../validation/ubuntu.md">Ubuntu 建置與驗收</a><a href="v1.3.html">Runner 演練</a></div>
+</main></body></html>

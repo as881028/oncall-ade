@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub struct Case {
     pub id: String,
     pub title: String,
+    pub assignee: String,
     pub service: String,
     pub env: String,
     pub team: String,
@@ -57,6 +58,8 @@ pub struct Turn {
 #[serde(default)]
 pub struct Board {
     pub watch: crate::watch::Watch,
+    pub demo_outage: bool,
+    pub demo_assignment: u64,
     pub occurrence: BTreeMap<String, String>,
     pub cases: BTreeMap<String, Case>,
     pub config: Config,
@@ -143,6 +146,7 @@ impl Board {
                             continue;
                         }
                         if let Some(old) = self.cases.get_mut(&row.id) {
+                            old.assignee = row.assignee.clone();
                             if row.updated > old.updated {
                                 old.updated = row.updated;
                                 old.title = row.title;
@@ -185,7 +189,10 @@ impl Board {
         let mut valid = 0;
         for name in ["Grafana", "Prometheus"] {
             let rows = match source.snapshot(name, &self.config.scenario, now) {
-                Ok(rows) => {
+                Ok(mut rows) => {
+                    if self.demo_outage {
+                        rows.push(("API-DOWN".into(), 3));
+                    }
                     self.source_checks.insert(
                         name.into(),
                         format!(
@@ -242,7 +249,12 @@ impl Board {
                     Case {
                         id: rule.clone(),
                         previous,
-                        title: "API 延遲超過正式告警門檻".into(),
+                        title: if rule == "API-DOWN" || rule.starts_with("API-DOWN-") {
+                            "付款 API 健康檢查失敗"
+                        } else {
+                            "API 延遲超過正式告警門檻"
+                        }
+                        .into(),
                         description: "正式規則已觸發。請比對同時段日誌與最新樣本。".into(),
                         alert: true,
                         service: "api".into(),
@@ -413,7 +425,7 @@ impl Board {
                                 .any(|s| self.source_times.get(s) == Some(&now))
                                 || c.id.starts_with("GAP-")
                         } else {
-                            self.jira_error.is_empty()
+                            c.assignee == "demo" && self.jira_error.is_empty()
                         })
                 })
                 .map(|c| c.id.clone())

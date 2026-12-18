@@ -1,5 +1,7 @@
 # 開發進度與驗收總表
 
+2026-12-19 · [V1.4 值班對話](../specs/Oncall-ADE-Spec-v1.4.md) 為最新方向。合成派單、主動調查、建議回覆與中斷恢復已完成 Mac 演練。[Ubuntu 實機驗收](../validation/ubuntu.md)、公司派單規則與 AI 仍待整合。
+
 [開發藍圖](ROADMAP.md) · [待決事項](DECISIONS.md) · [V1.2 驗收原文](../specs/Oncall-ADE-Spec-v1.2.md)
 
 [閱讀 HTML 總覽](../reports/index.html) · [實測紀錄](../validation/external-desktop.md) · [內部待辦](../handoff/INTERNAL_HANDOFF.md)

@@ -23,6 +23,11 @@ impl Jira for Demo {
         }
         let ticket = |id: &str, title: &str, service: &str| Case {
             id: id.into(),
+            assignee: if id == "PRACTICE-1" {
+                String::new()
+            } else {
+                "demo".into()
+            },
             title: title.into(),
             description: match id {
                 "DEMO-101" => "付款操作等待超過 30 秒，請確認影響範圍。",
@@ -148,6 +153,46 @@ impl Investigator for Demo {
             };
             evidence.push(format!("{tool} · {detail} · 查詢 {now}"));
         }
+        if r.round == "standard" {
+            let missing = evidence.iter().any(|e| e.contains("無法確認"));
+            let answer = if r.id.starts_with("GAP-") || missing {
+                "監控缺少有效樣本，無法判斷服務是否中斷。先確認取樣來源與權限，再核對最近一次成功的時間。"
+            } else if r.id.starts_with("API-DOWN") {
+                if r.closed {
+                    "健康檢查告警已解除，仍需確認實際付款流程與失敗時段的影響。"
+                } else {
+                    evidence.push(format!(
+                        "monitor.read · stage /health · HTTP 503 · 取樣 {}",
+                        r.sample
+                    ));
+                    "健康檢查回傳 HTTP 503。尚未確認影響範圍，請先核對服務實例與最近部署，再比對外部請求的錯誤率。"
+                }
+            } else if r.question.contains("回覆") && !r.alert {
+                "先確認收到回報，再請對方提供發生時間與遮蔽後的請求識別碼。不承諾修復時間，也不把推測寫成根因。"
+            } else if r.question.contains("證據") || r.question.contains("缺") {
+                "還缺同時段的請求追蹤與服務端耗時。歷史單的版本不同，無法直接套用結論。"
+            } else if r.id == "DEMO-101" {
+                "回報提到付款等待超過 30 秒。歷史單 OLD-42 的版本不同，還不能判定是同一個問題。建議先比對請求追蹤。"
+            } else if r.id == "DEMO-102" {
+                "這次是間歇性查詢逾時。只有相同服務與時段，還不足以和付款逾時合併。需要一筆失敗請求做比對。"
+            } else if r.id.starts_with("DEMO-") {
+                "目前只確認訂單畫面沒有更新，尚無交易紀錄可以判定扣款結果。請先核對付款回呼與訂單狀態。"
+            } else {
+                ""
+            };
+            if !answer.is_empty() {
+                let mut text = answer.to_string();
+                if !logs {
+                    text.push_str(" 日誌權限不足，這部分尚未查證。");
+                }
+                return Ok(Turn {
+                    question: r.question.clone(),
+                    time: now,
+                    evidence,
+                    answer: text,
+                });
+            }
+        }
         let recommendation = if r.round == "personal" {
             "先核對取樣鏈路，再比對直接證據"
         } else if r.skill == "training-2" {
@@ -207,6 +252,7 @@ impl Board {
                 .map(|j| j.join().unwrap_or(Err(Failure::Blocked)))
                 .collect::<Vec<_>>()
         });
+        let mut completed = 0;
         for (req, mut result) in work.into_iter().zip(results).chain(buffered) {
             let c = self.cases.get_mut(&req.id).unwrap();
             let s = c.sessions.get_mut(&req.round).unwrap();
@@ -267,6 +313,13 @@ impl Board {
                         payload = Some(
                             serde_json::json!({"turn":turn,"round":req.round,"skill":s.skill,"model":"template-1","runtime":"mock@1","session":s.id,"elapsed":now-s.started,"title":c.title,"service":c.service,"description":c.description,"env":c.env,"opened":c.opened,"sources":c.sources,"closed":c.closed,"first":s.turns.is_empty()}),
                         );
+                        if s.turns.is_empty()
+                            && req.round == "standard"
+                            && !c.closed
+                            && (c.alert || c.assignee == "demo")
+                        {
+                            completed += 1;
+                        }
                         s.turns.push(turn);
                     }
                     Ok(_) | Err(Failure::Blocked) => s.state = "blocked".into(),
@@ -288,6 +341,9 @@ impl Board {
                 self.notice(format!("{} 調查受阻，請手動重試", req.id));
                 self.queue(&req.id, "failure", now, serde_json::json!({"state":state,"round":req.round,"skill":req.skill,"runtime":"mock@1","model":"template-1","attempts":attempts}))
             }
+        }
+        if completed > 0 {
+            self.notice(format!("查證完成 {completed} 件，請查看值班對話"))
         }
     }
 }

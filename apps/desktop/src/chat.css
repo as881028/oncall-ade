@@ -1,0 +1,249 @@
+.chatPane,
+.chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat {
+  background: #fff;
+  --accent: #14655c;
+  --soft: #eaf5f1;
+}
+.chatTop,
+.byline,
+.chatActions,
+.contextActions,
+.proposal > div,
+.composer form > div,
+.chat button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chatTop {
+  padding: 14px 24px;
+  border-bottom: 1px solid #e4e9ee;
+  gap: 12px;
+}
+.chatTop b {
+  font-size: 16px;
+}
+.chatTop small {
+  display: block;
+}
+.chatActions {
+  margin-left: auto;
+}
+.chat button {
+  border-radius: 8px;
+  box-shadow: none;
+  line-height: 1.5;
+}
+.avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: linear-gradient(135deg, #125d64, #229584);
+  color: white;
+}
+.chatTop .avatar {
+  width: 37px;
+  height: 37px;
+  border-radius: 13px;
+}
+.messages {
+  scrollbar-gutter: stable both-edges;
+}
+.chatWidth {
+  width: min(760px, 92%);
+  margin: 0 auto;
+}
+.introText {
+  text-align: center;
+  margin: 28px 0 14px;
+  color: #627283;
+  font-size: 12px;
+}
+.line {
+  display: flex;
+  gap: 13px;
+  padding: 20px 0;
+  align-items: start;
+}
+.line + .line {
+  border-top: 1px solid #eff1f4;
+}
+.line .msg {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.byline {
+  min-height: 24px;
+  color: var(--accent);
+}
+.byline small {
+  color: #718091;
+}
+.byline button,
+.proposal button {
+  padding: 2px 7px;
+  border: none;
+  color: #215c92;
+  background: #f0f5fb;
+  font-size: 12px;
+}
+.line h3 {
+  margin: 5px 0;
+  font-size: 16px;
+}
+.msg > p {
+  font-size: 15px;
+  line-height: 1.75;
+  color: #354458;
+  white-space: pre-wrap;
+}
+.proposal {
+  background: #f0f7f5;
+  padding: 12px 14px 9px;
+  border-left: 3px solid #4c9988;
+  border-radius: 4px 10px 10px 4px;
+  margin: 12px 0 8px;
+}
+.proposal b {
+  color: var(--accent);
+  font-size: 13px;
+}
+.proposal button {
+  margin-left: auto;
+  color: var(--accent);
+  background: white;
+  padding: 4px 9px;
+}
+.proposal textarea {
+  display: block;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  width: 100%;
+  min-height: 54px;
+  field-sizing: content;
+  line-height: 1.7;
+  border: 0;
+  resize: vertical;
+  margin-top: 5px;
+  padding: 2px;
+}
+.msg details {
+  margin: 9px 0;
+}
+.msg summary {
+  font-size: 13px;
+  color: #597184;
+}
+.contextActions button {
+  font-size: 13px;
+  border: 1px solid #dce4e7;
+  color: #506274;
+  padding: 4px 10px;
+}
+.contextActions button:first-child {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: transparent;
+}
+.chat button:not(:disabled):hover {
+  filter: brightness(0.95);
+}
+.mine {
+  justify-content: flex-end;
+}
+.mine .msg {
+  background: #edf4ff;
+  border-radius: 16px 16px 3px 16px;
+  max-width: 78%;
+  padding: 10px 16px;
+  flex: none;
+}
+.mine h3 {
+  color: #43658e;
+  font-size: 12px;
+}
+.composer {
+  position: relative;
+  padding: 8px 0 11px;
+}
+.composer form {
+  display: block;
+  border: 1px solid #bfced6;
+  border-radius: 17px;
+  box-shadow: 0 4px 18px #31495b0c;
+  padding: 10px 13px;
+}
+.composer form:focus-within {
+  border-color: #429787;
+  box-shadow: 0 0 0 3px #ecf7f4;
+}
+.composer .target {
+  width: fit-content;
+  max-width: 100%;
+  gap: 2px;
+  background: #f1f5f8;
+  border-radius: 8px;
+  padding-left: 8px;
+  color: #3a5970;
+}
+.target select {
+  background: none;
+  color: inherit;
+  border: 0;
+  font-size: 12px;
+  padding: 4px;
+}
+.composer input {
+  font-size: 15px;
+  padding: 8px 4px;
+  border: none;
+  outline: 0;
+}
+.composer button.primary {
+  background: #146d65;
+  border-radius: 50%;
+  padding: 7px;
+}
+.composer > small {
+  display: block;
+  text-align: center;
+  margin-top: 6px;
+}
+.composer .newer {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: 0 3px 10px #22334418;
+}
+@media (max-height: 720px) {
+  .sidebar {
+    padding-block: 6px;
+  }
+  .sidebar h2 {
+    margin-bottom: 2px;
+  }
+  .sidebar > small {
+    margin-top: 4px;
+  }
+  .sidebar button {
+    padding-block: 4px;
+  }
+  .chatTop {
+    padding-block: 7px;
+  }
+  .composer > small {
+    margin-top: 2px;
+  }
+}

@@ -21,7 +21,8 @@ try {
         killSignal: "SIGKILL",
       },
     );
-    assert.ok(text.includes("ADE smoke passed (hidden)"));
+    const mode = process.env.ADE_TEST_VISIBLE === "1" ? "visible" : "hidden";
+    assert.ok(text.includes("ADE smoke passed (" + mode + ")"));
     const db = new DatabaseSync(path.join(dir, "demo.sqlite"), {
       readOnly: true,
     });
