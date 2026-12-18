@@ -1,0 +1,7 @@
+{
+  "name": "ade-phase0",
+  "private": true,
+  "scripts": {"build":"esbuild main.jsx --bundle --minify --outfile=dist/app.js && cp index.html dist/"},
+  "dependencies":{"react":"19.2.4","react-dom":"19.2.4"},
+  "devDependencies":{"esbuild":"0.25.12"}
+}

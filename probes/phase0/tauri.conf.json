@@ -1,0 +1,12 @@
+{
+  "productName": "ADE Phase 0",
+  "version": "0.1.0",
+  "identifier": "local.oncall.ade.phase0",
+  "build": {"frontendDist": "dist"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{"title":"ADE Phase 0","width":540,"height":260}],
+    "security": {"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost"}
+  },
+  "bundle": {"active":false}
+}

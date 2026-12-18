@@ -1,0 +1,14 @@
+[package]
+name = "ade-phase0"
+version = "0.1.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+rusqlite = "0.37"
+
+[profile.dev]
+debug = 0
