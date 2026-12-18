@@ -1,3 +1,18 @@
+import {
+  Activity,
+  Inbox,
+  Ticket,
+  Archive,
+  History as Recent,
+  Settings,
+  Search,
+  RefreshCw,
+  Radio,
+  NotebookPen,
+  MessagesSquare,
+  Link2,
+  Bell,
+} from "lucide-react";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -126,18 +141,23 @@ const options = (items: Record<string, string>) =>
   ));
 type Action = (op: string, id?: string, value?: string) => Promise<boolean>;
 function Details({
+  notes,
+  edit,
   item: c,
   board: b,
   act,
   open,
 }: {
+  notes: Record<string, string>;
+  edit: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   item: Item;
   board: Board;
   act: Action;
   open: (id: string) => void;
 }) {
   const [round, setRound] = useState("standard"),
-    [draft, setDraft] = useState<string>(),
+    [tab, show] = useState("調查"),
+    draft = notes[c.id],
     [q, ask] = useState(""),
     [reply, setReply] = useState("");
   const s = c.sessions[round],
@@ -171,229 +191,284 @@ function Details({
         <button onClick={() => open(c.previous)}>上次事件 {c.previous}</button>
       )}
       {c.changed && <p className="warning">案件已更新，可手動重新查證。</p>}
-      <div className="columns">
-        <section>
-          <div className="row">
-            {["standard", "personal"].map((v, i) => (
-              <button
-                key={v}
-                className={round === v ? "active" : ""}
-                onClick={() => {
-                  setRound(v);
-                  ask("");
-                }}
-              >
-                {i ? "個人獨立查證" : "標準分析"}
-              </button>
-            ))}
-          </div>
-          <p>
-            <small>
-              {s
-                ? s.id + " · " + s.skill + " · " + states[s.state]
-                : "尚未建立對話"}
-              　
-              {active && s.tries > 0 && !s.events.length ? "等待限流重試" : ""}
-            </small>
-          </p>
-          {s?.turns.map((t, i) => (
-            <article
-              key={i}
-              id={i === s.turns.length - 1 ? "evidence" : undefined}
-            >
-              <small>
-                {clock(t.time)}　{t.question}
-              </small>
-              <p>{t.answer}</p>
-              <details open={i === s.turns.length - 1}>
-                <summary>查證紀錄 · {t.evidence.length}</summary>
-                {t.evidence.map((e) => (
-                  <p className="evidence" key={e}>
-                    {e}
-                  </p>
-                ))}
-              </details>
-            </article>
-          ))}
-          {s && (active || s.events.length > 0 || s.partial) && (
-            <article aria-live="polite">
-              <small>
-                {active
-                  ? "串流模擬 · " + s.budget + " 秒預算"
-                  : "未完成 · 以下為部分結果"}
-                　{s.question}
-              </small>
-              {s.events.map((e, i) => (
-                <p className="evidence" key={i}>
-                  {e}
-                </p>
-              ))}
-              <p>
-                {s.partial}
-                {active ? " ▌" : ""}
-              </p>
-            </article>
-          )}
-          {c.comparison && <p className="warning">{c.comparison}</p>}
-          {active ? (
-            <button onClick={() => act("cancel", c.id, round)}>取消調查</button>
-          ) : (
-            !c.closed && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (
-                    await act(
-                      round,
-                      c.id,
-                      q.trim() ||
-                        (s && s.state !== "done" ? s.question : "重新查證"),
-                    )
-                  )
-                    ask("");
-                }}
-              >
-                <input
-                  placeholder="輸入演練問題，請勿貼入真實資料"
-                  maxLength={900}
-                  value={q}
-                  onChange={(e) => ask(e.target.value)}
-                />
-                <button className="primary">
-                  {s?.turns.length
-                    ? q
-                      ? "追問"
-                      : "重新查證"
-                    : s
-                      ? "手動重試"
-                      : "開始調查"}
-                </button>
-              </form>
-            )
-          )}
-        </section>
-        <aside>
-          <section>
-            <h3>關聯與交接</h3>
-            {b.cases[c.related] && <p>已確認關聯，調查與草稿仍分開。</p>}
-            {c.alert &&
-              Object.values(b.cases)
-                .filter((t) => t.related === c.id)
-                .map((t) => (
-                  <button key={t.id} onClick={() => open(t.id)}>
-                    已關聯 {t.id}
-                  </button>
-                ))}
-            {c.alert ? (
-              <div>
-                {c.sources.length
-                  ? c.sources.map((s) => (
-                      <details key={s}>
-                        <summary>
-                          {s} · 最後有效 {clock(b.source_times[s])}
-                        </summary>
-                        來源事件 {c.id} · 演練服務 {c.service} · 首次觸發{" "}
-                        {clock(c.opened)}
-                      </details>
-                    ))
-                  : "事件已恢復"}
-              </div>
-            ) : c.related ? (
-              <button onClick={() => open(c.related)}>{c.related}</button>
-            ) : (
-              !c.closed &&
-              Object.values(b.cases)
-                .filter(
-                  (a) =>
-                    a.alert &&
-                    !a.closed &&
-                    a.env === c.env &&
-                    a.service === c.service,
-                )
-                .map((a) => (
-                  <button key={a.id} onClick={() => act("related", c.id, a.id)}>
-                    確認關聯 {a.id}
-                  </button>
-                ))
-            )}
-            <details>
-              <summary>交接前檢查</summary>
-              <p>
-                核對責任人、已查事項、待確認項目與下一步。確認沒有敏感資訊後，自行交接。
-              </p>
-              {s?.turns.length ? (
-                <a href="#evidence">查看本案查證紀錄</a>
-              ) : null}
-            </details>
-            <textarea
-              rows={6}
-              placeholder="記下已查證事項、缺口、下一步和責任人"
-              value={draft ?? c.draft}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button
-              onClick={async () => {
-                if (await act("draft", c.id, draft ?? c.draft))
-                  setDraft(undefined);
-              }}
-            >
-              儲存本機草稿
-            </button>
-            <p>
-              <small>僅作演練，不送出至 Jira。</small>
-            </p>
-          </section>
-          {!c.alert && (
-            <section>
-              <h3>回覆與解決證據</h3>
-              <input
-                value={reply}
-                onChange={(e) => setReply(e.target.value)}
-                placeholder="補登已送出的合成實質回覆"
-              />
-              <button
-                disabled={!reply.trim()}
-                onClick={async () => {
-                  if (await act("reply", c.id, reply)) setReply("");
-                }}
-              >
-                補登回覆
-              </button>
-              <p>人工更正採用判定</p>
-              {["Adopt", "Modify", "Reject"].map((v) => (
-                <button key={v} onClick={() => act("correction", c.id, v)}>
-                  {v}
-                </button>
-              ))}
-              <p>模擬解決證據</p>
-              <button onClick={() => act("proof", c.id, "effective")}>
-                原方案有效
-              </button>
-              <button onClick={() => act("proof", c.id, "missingStep")}>
-                缺必要步驟
-              </button>
-              {c.closed && (
+      <nav className="tabs">
+        {(
+          [
+            ["調查", MessagesSquare],
+            ["關聯與回覆", Link2],
+            ["換班筆記", NotebookPen],
+          ] as const
+        ).map(([title, Icon]) => (
+          <button
+            key={String(title)}
+            aria-pressed={title === tab}
+            onClick={() => show(String(title))}
+          >
+            <Icon size={15} />
+            {String(title)}
+          </button>
+        ))}
+      </nav>
+      <div className="detailBody" key={tab}>
+        {tab === "調查" && (
+          <div className="investigation">
+            <div className="scroll">
+              <section>
+                <div className="row">
+                  {["standard", "personal"].map((v, i) => (
+                    <button
+                      key={v}
+                      className={round === v ? "active" : ""}
+                      onClick={() => {
+                        setRound(v);
+                        ask("");
+                      }}
+                    >
+                      {i ? "個人獨立查證" : "標準分析"}
+                    </button>
+                  ))}
+                </div>
                 <p>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={!ready}
-                      onChange={(e) => check(e.target.checked)}
-                    />
-                    清除已完整回傳的本機副本
-                  </label>
-                  <button
-                    disabled={!ready || !checked}
-                    onClick={() => act("clear", c.id)}
-                  >
-                    確認清除
-                  </button>
+                  <small>
+                    {s
+                      ? s.id + " · " + s.skill + " · " + states[s.state]
+                      : "尚未建立對話"}
+                    　
+                    {active && s.tries > 0 && !s.events.length
+                      ? "等待限流重試"
+                      : ""}
+                  </small>
                 </p>
+                {s?.turns.map((t, i) => (
+                  <article
+                    key={i}
+                    id={i === s.turns.length - 1 ? "evidence" : undefined}
+                  >
+                    <small>
+                      {clock(t.time)}　{t.question}
+                    </small>
+                    <p>{t.answer}</p>
+                    <details open={i === s.turns.length - 1}>
+                      <summary>查證紀錄 · {t.evidence.length}</summary>
+                      {t.evidence.map((e) => (
+                        <p className="evidence" key={e}>
+                          {e}
+                        </p>
+                      ))}
+                    </details>
+                  </article>
+                ))}
+                {s && (active || s.events.length > 0 || s.partial) && (
+                  <article aria-live="polite">
+                    <small>
+                      {active
+                        ? "串流模擬 · " + s.budget + " 秒預算"
+                        : "未完成 · 以下為部分結果"}
+                      　{s.question}
+                    </small>
+                    {s.events.map((e, i) => (
+                      <p className="evidence" key={i}>
+                        {e}
+                      </p>
+                    ))}
+                    <p>
+                      {s.partial}
+                      {active ? " ▌" : ""}
+                    </p>
+                  </article>
+                )}
+                {c.comparison && <p className="warning">{c.comparison}</p>}
+              </section>
+            </div>
+            <div className="compose">
+              {active ? (
+                <button onClick={() => act("cancel", c.id, round)}>
+                  取消調查
+                </button>
+              ) : (
+                !c.closed && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (
+                        await act(
+                          round,
+                          c.id,
+                          q.trim() ||
+                            (s && s.state !== "done" ? s.question : "重新查證"),
+                        )
+                      )
+                        ask("");
+                    }}
+                  >
+                    <input
+                      placeholder="輸入演練問題，請勿貼入真實資料"
+                      maxLength={900}
+                      value={q}
+                      onChange={(e) => ask(e.target.value)}
+                    />
+                    <button className="primary">
+                      {s?.turns.length
+                        ? q
+                          ? "追問"
+                          : "重新查證"
+                        : s
+                          ? "手動重試"
+                          : "開始調查"}
+                    </button>
+                  </form>
+                )
+              )}
+            </div>
+          </div>
+        )}
+        {tab === "關聯與回覆" && (
+          <aside className="scroll">
+            <section>
+              <h3>關聯事件</h3>
+              {b.cases[c.related] && <p>已確認關聯，調查與草稿仍分開。</p>}
+              {c.alert &&
+                Object.values(b.cases)
+                  .filter((t) => t.related === c.id)
+                  .map((t) => (
+                    <button key={t.id} onClick={() => open(t.id)}>
+                      已關聯 {t.id}
+                    </button>
+                  ))}
+              {c.alert ? (
+                <div>
+                  {c.sources.length
+                    ? c.sources.map((s) => (
+                        <details key={s}>
+                          <summary>
+                            {s} · 最後有效 {clock(b.source_times[s])}
+                          </summary>
+                          來源事件 {c.id} · 演練服務 {c.service} · 首次觸發{" "}
+                          {clock(c.opened)}
+                        </details>
+                      ))
+                    : "事件已恢復"}
+                </div>
+              ) : c.related ? (
+                <button onClick={() => open(c.related)}>{c.related}</button>
+              ) : (
+                !c.closed &&
+                Object.values(b.cases)
+                  .filter(
+                    (a) =>
+                      a.alert &&
+                      !a.closed &&
+                      a.env === c.env &&
+                      a.service === c.service,
+                  )
+                  .map((a) => (
+                    <button
+                      key={a.id}
+                      onClick={() => act("related", c.id, a.id)}
+                    >
+                      確認關聯 {a.id}
+                    </button>
+                  ))
               )}
             </section>
-          )}
-        </aside>
+            {!c.alert && (
+              <section>
+                <h3>回覆與解決證據</h3>
+                <input
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                  placeholder="補登已送出的合成實質回覆"
+                />
+                <button
+                  disabled={!reply.trim()}
+                  onClick={async () => {
+                    if (await act("reply", c.id, reply)) setReply("");
+                  }}
+                >
+                  補登回覆
+                </button>
+                <p>人工更正採用判定</p>
+                {["Adopt", "Modify", "Reject"].map((v) => (
+                  <button key={v} onClick={() => act("correction", c.id, v)}>
+                    {v}
+                  </button>
+                ))}
+                <p>模擬解決證據</p>
+                <button onClick={() => act("proof", c.id, "effective")}>
+                  原方案有效
+                </button>
+                <button onClick={() => act("proof", c.id, "missingStep")}>
+                  缺必要步驟
+                </button>
+                {c.closed && (
+                  <p>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!ready}
+                        onChange={(e) => check(e.target.checked)}
+                      />
+                      清除已完整回傳的本機副本
+                    </label>
+                    <button
+                      disabled={!ready || !checked}
+                      onClick={() => act("clear", c.id)}
+                    >
+                      確認清除
+                    </button>
+                  </p>
+                )}
+              </section>
+            )}
+          </aside>
+        )}
+        {tab === "換班筆記" && (
+          <section className="scroll note">
+            <h3>留給下一班的調查摘要</h3>
+            <p>
+              還沒結案、準備換班時再填。記下已查證的事、待確認的問題、下一步、負責人與參考連結。
+            </p>
+            <textarea
+              rows={8}
+              aria-label="換班筆記"
+              placeholder="請勿填入真實資料或原始日誌"
+              value={draft ?? c.draft}
+              onChange={(e) => edit({ ...notes, [c.id]: e.target.value })}
+            />
+            <div className="row">
+              <button
+                className="primary"
+                disabled={draft === undefined || draft === c.draft}
+                onClick={async () => {
+                  if (await act("draft", c.id, draft))
+                    edit((old) => {
+                      if (old[c.id] !== draft) return old;
+                      const next = { ...old };
+                      delete next[c.id];
+                      return next;
+                    });
+                }}
+              >
+                儲存本機草稿
+              </button>
+              <small>
+                {draft != null && draft !== c.draft
+                  ? "尚未儲存"
+                  : c.draft
+                    ? "已存於本機"
+                    : ""}
+              </small>
+              {s?.turns.length ? (
+                <button onClick={() => show("調查")}>回看查證紀錄</button>
+              ) : null}
+            </div>
+            <p>
+              演練時只存到這台電腦，不會更新
+              Jira、指派案件或通知下一班。交接前請移除敏感資訊，再自行分享摘要。
+            </p>
+          </section>
+        )}
       </div>
     </>
   );
@@ -505,6 +580,9 @@ function History({ latest }: { latest: Board["history"] }) {
   );
 }
 function App() {
+  const [notes, edit] = useState<Record<string, string>>({}),
+    [bucket, pick] = useState("全部待辦"),
+    searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
     [err, error] = useState(""),
     [page, go] = useState("值班首頁"),
@@ -516,6 +594,12 @@ function App() {
     try {
       const data = await call<Board>("action", { op, id, value });
       set(data);
+      if (op === "clear")
+        edit((old) => {
+          const next = { ...old };
+          delete next[id];
+          return next;
+        });
       if (op !== "read") error("");
       return true;
     } catch (e) {
@@ -529,9 +613,29 @@ function App() {
     return () => clearInterval(h);
   }, []);
   const open = (key: string) => {
+    search("");
+    team("全部");
+    setEnv("全部");
+    pick(b?.cases[key]?.closed ? "已結束" : "全部待辦");
     select(key);
-    go("案件調查");
+    go("值班首頁");
   };
+  useEffect(() => {
+    const shortcut = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.key === "f") {
+        e.preventDefault();
+        go("值班首頁");
+        requestAnimationFrame(() => searchBox.current?.focus());
+      }
+      if (e.key === ",") {
+        e.preventDefault();
+        go("設定");
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
   const cfg = b.config,
     cases = Object.values(b.cases),
@@ -547,42 +651,32 @@ function App() {
     tickets = active.filter((c) => !c.alert),
     alerts = active.filter((c) => c.alert),
     m = b.report?.metrics;
+  const groups = [
+    ["全部待辦", Inbox, [...tickets, ...alerts]],
+    ["Jira 待辦", Ticket, tickets],
+    ["監控事件", Radio, alerts],
+    ["已結束", Archive, rows.filter((c) => c.closed)],
+  ] as const;
+  const list = groups.find(([k]) => k === bucket)![2],
+    current = list.find((c) => c.id === id) ?? list[0],
+    inbox = page === "值班首頁";
   const render = (c: Item) => (
-    <button className="ticket" key={c.id} onClick={() => open(c.id)}>
+    <button
+      key={c.id}
+      className="ticket"
+      aria-current={inbox && current === c}
+      onClick={() => (inbox ? select(c.id) : open(c.id))}
+    >
       <div>
-        <small>
-          {c.id}　·　{c.service} / {c.env}
-        </small>
-        <h3>{c.title}</h3>
-        {c.related && <small>相關事件 {c.related} · </small>}
-        {c.sessions.standard?.turns.length > 0 && <small>查看證據 ↗　</small>}
-        {c.alert && (
-          <small>
-            {cases
-              .filter((t) => t.related === c.id)
-              .map((t) => t.id)
-              .join(" · ")}{" "}
-            最後有效 {clock(b.sample)}
-            <br />
-          </small>
-        )}
-        <small>
-          {c.team}　·　{c.alert ? c.sources.join(" + ") : "演練值班者"}　·　
-          {Math.max(0, Math.floor((Date.now() / 1000 - c.opened) / 60))} 分鐘
-        </small>
+        {c.alert ? <Radio size={14} color="#df812a" /> : <Ticket size={14} />}
+        {c.id}
+        <small>{clock(c.opened)}</small>
       </div>
+      <h3>{c.title}</h3>
+      <small>
+        {c.service} · {c.env} · {c.team}
+      </small>
       <div>
-        {c.alert && (
-          <strong className={c.severity ? "red" : "amber"}>
-            {c.closed
-              ? "已恢復"
-              : c.severity === 3
-                ? "嚴重"
-                : c.severity
-                  ? "告警"
-                  : "未知"}
-          </strong>
-        )}
         <small>
           {c.closed
             ? "已結束"
@@ -590,6 +684,21 @@ function App() {
               ? "有更新"
               : states[c.sessions.standard?.state] || "待調查"}
         </small>
+        {c.alert && (
+          <b>
+            {c.closed
+              ? "已恢復"
+              : c.severity === 3
+                ? "嚴重"
+                : c.severity
+                  ? "告警"
+                  : "未知"}
+          </b>
+        )}
+        {c.related && <small>↔ {c.related}</small>}
+        {notes[c.id] != null && notes[c.id] !== c.draft && (
+          <NotebookPen size={13} />
+        )}
       </div>
     </button>
   );
@@ -632,256 +741,306 @@ function App() {
   );
   return (
     <>
-      <header>
-        <b>
-          ◈　ONCALL <i>ADE</i>
-        </b>
-        <nav>
-          {["值班首頁", "案件調查", "歷史與評估", "設定"].map((p) => (
+      <div className="shell">
+        <nav className="sidebar">
+          <h2>
+            <Activity /> Oncall ADE
+          </h2>
+          <small>值班 · {cfg.team}</small>
+          {groups.map(([k, Icon, items]) => (
             <button
-              key={p}
-              className={p === page ? "active" : ""}
-              onClick={() => go(p)}
+              disabled={!cfg.onboarded}
+              key={k}
+              className={inbox && bucket === k ? "active" : ""}
+              onClick={() => {
+                pick(k);
+                go("值班首頁");
+              }}
             >
-              {p}
+              <Icon size={17} />
+              {k}
+              <small>{items.length}</small>
             </button>
           ))}
+          <small>紀錄</small>
+          {(
+            [
+              ["通知與來源", Bell],
+              ["歷史與評估", Recent],
+              ["設定", Settings],
+            ] as const
+          ).map(([k, Icon]) => (
+            <button
+              key={k}
+              disabled={!cfg.onboarded}
+              className={page === k ? "active" : ""}
+              onClick={() => go(k)}
+            >
+              <Icon size={17} />
+              {k}
+              {k === "通知與來源" && <small>{b.notices.length}</small>}
+            </button>
+          ))}
+          <footer>
+            <b>合成演練</b>
+            <br />
+            Jira　{clock(b.jira_at)}
+            <br />
+            監控　{clock(b.sample)}
+          </footer>
         </nav>
-        <small>●　合成演練 · {cfg.team}</small>
-      </header>
-      <main>
-        {cfg.onboarded &&
-          page !== "值班首頁" &&
-          b.notices.some((v) => !v.includes("Skill")) && (
-            <div role="status" className="notification">
-              <span>{b.notices.find((v) => !v.includes("Skill"))}</span>
-              <button onClick={() => go("值班首頁")}>回首頁看事件</button>
+        <main>
+          {cfg.onboarded && (b.jira_error || b.monitor_error) && (
+            <div className="warning">
+              {b.jira_error} {b.monitor_error} {b.unknown ? "· 狀態未知" : ""}
             </div>
           )}
-        {err && (
-          <p role="alert" className="warning">
-            {err}
-          </p>
-        )}
-        {!cfg.onboarded ? (
-          <div className="columns">
-            <section>
-              <small>首次使用　/　01</small>
-              <h1>準備值班環境</h1>
-              <p>
-                這裡使用本機合成案件與固定回答。請勿輸入公司資料、個資或憑證。
-              </p>
-              {teams}
-              <p>目前身分　demo · 本機演練</p>
-              <button className="primary" onClick={() => act("start")}>
-                載入演練資料
+          {cfg.onboarded &&
+            b.notices.some((v) => !v.includes("Skill")) &&
+            page !== "通知與來源" && (
+              <button className="notice" onClick={() => go("通知與來源")}>
+                <Bell size={14} />
+                {b.notices.find((v) => !v.includes("Skill"))}
               </button>
-            </section>
-            {doctor}
-          </div>
-        ) : page === "設定" ? (
-          <div className="columns">
-            <section>
-              <h2>演練控制台</h2>
-              {teams}
-              <p>
-                監控情境　
-                <select
-                  value={cfg.scenario}
-                  onChange={(e) => act("scenario", "", e.target.value)}
-                >
-                  {options(scenarios)}
-                </select>
-              </p>
-              <p>
-                Jira 同步　
-                <select
-                  value={cfg.jira}
-                  onChange={(e) => act("jira", "", e.target.value)}
-                >
-                  {options({
-                    ok: "正常",
-                    limited: "限流",
-                    offline: "缺頁",
-                    updated: "案件更新",
-                  })}
-                </select>
-              </p>
-              <Notifications enabled={cfg.native} act={act} />
-              <p>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={cfg.short_budget}
-                    onChange={() => act("short_budget")}
-                  />{" "}
-                  模擬逾時（新任務限 2 秒）
-                </label>
-              </p>
-              {(["auto", "ai", "logs", "feedback"] as const).map((k, i) => (
-                <p key={k}>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={cfg[k]}
-                      onChange={() => act(k)}
-                    />
-                    {
-                      [
-                        "自動調查",
-                        "模擬 AI Proxy",
-                        "日誌與設定讀取權限",
-                        "傳至本機回饋服務（含既有演練紀錄）",
-                      ][i]
-                    }
-                  </label>
-                </p>
-              ))}
-              <small>
-                僅限合成資料 · 127.0.0.1:47831 · 待傳 {b.pending.length}
-              </small>
-              <p>{b.feedback_error}</p>
-              <button onClick={() => act("upgrade")}>
-                驗證並更新至 training-2
-              </button>
-              <button onClick={() => act("rollback")}>回滾 training-1</button>
-            </section>
-            {doctor}
-          </div>
-        ) : page === "案件調查" ? (
-          b.cases[id] ? (
-            <Details
-              key={id}
-              item={b.cases[id]}
-              board={b}
-              act={act}
-              open={open}
-            />
-          ) : (
-            <section>
-              <h2>選擇案件或事件</h2>
-              {cases.map(render)}
-            </section>
-          )
-        ) : page === "歷史與評估" ? (
-          <>
-            <h1>歷史與評估</h1>
-            <section>
-              {m ? (
-                <>
-                  <h3>
-                    採用率 {pct(m.adoption)}　正確率 {pct(m.correctness)}
-                  </h3>
-                  共 {m.count} 件 · 未評價 {m.unrated} · 正確性待確認{" "}
-                  {m.pending}
-                  <pre>{JSON.stringify(b.report?.scores, null, 2)}</pre>
-                  <details>
-                    <summary>查看重算歷程</summary>
-                    <pre>{JSON.stringify(b.report?.revisions, null, 2)}</pre>
-                  </details>
-                </>
-              ) : (
-                <p>尚無評估結果。啟動本機回饋服務後，在設定開啟回傳。</p>
-              )}
-              <details>
-                <summary>最近本機稽核</summary>
-                <pre>{b.journal.join("\n")}</pre>
-              </details>
-              <p>
-                待回傳 {b.pending.length} 筆　{b.feedback_error}
-              </p>
-              <History latest={b.history} />
-            </section>
-            <h2>本機已結束</h2>
-            {cases.filter((c) => c.closed).map(render)}
-          </>
-        ) : (
-          <>
-            <div className="hero">
-              <div>
-                <small>
-                  OVERVIEW　/　{new Date().toLocaleDateString("zh-TW")}
-                </small>
-                <h1>值班首頁</h1>
-              </div>
-              <div>
-                <small>
-                  Jira {clock(b.jira_at)}　監控 {clock(b.sample)}　
-                </small>
-                <button className="primary" onClick={() => act("refresh")}>
-                  重新整理
-                </button>
-              </div>
-            </div>
-            <div className="row">
-              <input
-                placeholder="搜尋單號、服務或標題"
-                value={keyword}
-                onChange={(e) => search(e.target.value)}
-              />
-              <select value={filter} onChange={(e) => team(e.target.value)}>
-                <option value="全部">所有團隊</option>
-                <option>平台</option>
-                <option>交付</option>
-              </select>
-              <select value={env} onChange={(e) => setEnv(e.target.value)}>
-                <option value="全部">所有環境</option>
-                <option>stage</option>
-              </select>
-            </div>
-            {(b.jira_error || b.monitor_error) && (
-              <p className="warning">
-                {b.jira_error} {b.monitor_error} {b.unknown ? "· 狀態未知" : ""}
-              </p>
             )}
-            <div className="columns">
-              <section>
-                <h2>
-                  Jira 待辦　<i>{tickets.length}</i>
-                </h2>
-                {tickets.map(render)}
-                {!tickets.length && <p>目前篩選範圍無待辦</p>}
-              </section>
-              <aside>
+          {err && (
+            <p role="alert" className="warning">
+              {err}
+            </p>
+          )}
+          <div className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}>
+            {!cfg.onboarded ? (
+              <div className="columns">
                 <section>
-                  <h2>
-                    需要注意　<i>{alerts.length}</i>
-                  </h2>
-                  {alerts.map(render)}
-                  {!alerts.length && (
-                    <p>
-                      {b.monitor_error ? "來源未確認" : "範圍內未見正式告警"}
-                    </p>
-                  )}
+                  <small>Oncall ADE · 初始設定</small>
+                  <h1>準備值班環境</h1>
+                  <p>
+                    這裡使用本機合成案件與固定回答。請勿輸入公司資料、個資或憑證。
+                  </p>
+                  {teams}
+                  <p>目前身分　demo · 本機演練</p>
+                  <button className="primary" onClick={() => act("start")}>
+                    載入演練資料
+                  </button>
                 </section>
+                {doctor}
+              </div>
+            ) : page === "設定" ? (
+              <div className="columns">
                 <section>
-                  <h3>來源狀態</h3>
-                  {Object.entries(b.source_checks).map(
-                    ([name, description]) => (
-                      <p key={name} className="evidence">
-                        {name} · {description}
-                      </p>
-                    ),
-                  )}
-                  <h3>值班通知</h3>
-                  {b.notices.slice(0, 5).map((n, i) => (
-                    <button
-                      key={i}
-                      className="evidence"
-                      onClick={() => {
-                        select("");
-                        go(n.includes("Skill") ? "設定" : "案件調查");
-                      }}
+                  <h2>演練控制台</h2>
+                  {teams}
+                  <p>
+                    監控情境　
+                    <select
+                      value={cfg.scenario}
+                      onChange={(e) => act("scenario", "", e.target.value)}
                     >
-                      {n}
-                    </button>
+                      {options(scenarios)}
+                    </select>
+                  </p>
+                  <p>
+                    Jira 同步　
+                    <select
+                      value={cfg.jira}
+                      onChange={(e) => act("jira", "", e.target.value)}
+                    >
+                      {options({
+                        ok: "正常",
+                        limited: "限流",
+                        offline: "缺頁",
+                        updated: "案件更新",
+                      })}
+                    </select>
+                  </p>
+                  <Notifications enabled={cfg.native} act={act} />
+                  <p>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={cfg.short_budget}
+                        onChange={() => act("short_budget")}
+                      />{" "}
+                      模擬逾時（新任務限 2 秒）
+                    </label>
+                  </p>
+                  {(["auto", "ai", "logs", "feedback"] as const).map((k, i) => (
+                    <p key={k}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={cfg[k]}
+                          onChange={() => act(k)}
+                        />
+                        {
+                          [
+                            "自動調查",
+                            "模擬 AI Proxy",
+                            "日誌與設定讀取權限",
+                            "傳至本機回饋服務（含既有演練紀錄）",
+                          ][i]
+                        }
+                      </label>
+                    </p>
                   ))}
+                  <small>
+                    僅限合成資料 · 127.0.0.1:47831 · 待傳 {b.pending.length}
+                  </small>
+                  <p>{b.feedback_error}</p>
+                  <button onClick={() => act("upgrade")}>
+                    驗證並更新至 training-2
+                  </button>
+                  <button onClick={() => act("rollback")}>
+                    回滾 training-1
+                  </button>
                 </section>
-              </aside>
-            </div>
-          </>
-        )}
-      </main>
+                {doctor}
+              </div>
+            ) : page === "歷史與評估" ? (
+              <>
+                <h1>歷史與評估</h1>
+                <section>
+                  {m ? (
+                    <>
+                      <h3>
+                        採用率 {pct(m.adoption)}　正確率 {pct(m.correctness)}
+                      </h3>
+                      共 {m.count} 件 · 未評價 {m.unrated} · 正確性待確認{" "}
+                      {m.pending}
+                      <pre>{JSON.stringify(b.report?.scores, null, 2)}</pre>
+                      <details>
+                        <summary>查看重算歷程</summary>
+                        <pre>
+                          {JSON.stringify(b.report?.revisions, null, 2)}
+                        </pre>
+                      </details>
+                    </>
+                  ) : (
+                    <p>尚無評估結果。啟動本機回饋服務後，在設定開啟回傳。</p>
+                  )}
+                  <details>
+                    <summary>最近本機稽核</summary>
+                    <pre>{b.journal.join("\n")}</pre>
+                  </details>
+                  <p>
+                    待回傳 {b.pending.length} 筆　{b.feedback_error}
+                  </p>
+                  <History latest={b.history} />
+                </section>
+                <h2>本機已結束</h2>
+                {cases.filter((c) => c.closed).map(render)}
+              </>
+            ) : (
+              <>
+                {inbox ? (
+                  <>
+                    <div className="queue">
+                      <header>
+                        <b>{bucket}</b>
+                        <button
+                          aria-label="重新整理"
+                          onClick={() => act("refresh")}
+                        >
+                          <RefreshCw size={15} />
+                        </button>
+                      </header>
+                      <label className="search">
+                        <Search size={15} />
+                        <input
+                          type="search"
+                          ref={searchBox}
+                          placeholder="搜尋單號、服務或標題"
+                          value={keyword}
+                          onChange={(e) => search(e.target.value)}
+                        />
+                        <small>⌘F</small>
+                      </label>
+                      <div className="filters">
+                        <select
+                          aria-label="團隊"
+                          value={filter}
+                          onChange={(e) => team(e.target.value)}
+                        >
+                          <option value="全部">所有團隊</option>
+                          <option>平台</option>
+                          <option>交付</option>
+                        </select>
+                        <select
+                          aria-label="環境"
+                          value={env}
+                          onChange={(e) => setEnv(e.target.value)}
+                        >
+                          <option value="全部">所有環境</option>
+                          <option>stage</option>
+                        </select>
+                      </div>
+                      <div
+                        className="scroll"
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                            e.preventDefault();
+                            const i =
+                              list.indexOf(current) +
+                              (e.key === "ArrowUp" ? -1 : 1);
+                            if (list[i]) {
+                              select(list[i].id);
+                              e.currentTarget
+                                .querySelectorAll("button")
+                                [i].focus();
+                            }
+                          }
+                        }}
+                      >
+                        {list.map(render)}
+                        {!list.length && <p>目前篩選範圍沒有案件</p>}
+                      </div>
+                    </div>
+                    <div className="detail">
+                      {current ? (
+                        <Details
+                          key={current.id}
+                          notes={notes}
+                          edit={edit}
+                          item={current}
+                          board={b}
+                          act={act}
+                          open={open}
+                        />
+                      ) : (
+                        <p>請切換清單或調整篩選條件</p>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <section>
+                    <h3>來源狀態</h3>
+                    {Object.entries(b.source_checks).map(
+                      ([name, description]) => (
+                        <p key={name} className="evidence">
+                          {name} · {description}
+                        </p>
+                      ),
+                    )}
+                    <h3>值班通知</h3>
+                    {b.notices.slice(0, 5).map((n, i) => (
+                      <button
+                        key={i}
+                        className="evidence"
+                        onClick={() => {
+                          select("");
+                          go(n.includes("Skill") ? "設定" : "值班首頁");
+                        }}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        </main>
+      </div>
     </>
   );
 }
@@ -906,6 +1065,34 @@ void call<boolean>("testing").then(async (enabled) => {
   await wait(() => !!find("DEMO-101")?.innerText.includes("已查證"));
   find("DEMO-101")!.click();
   await wait(() => document.body.innerText.includes("SOP-STAGE-7"));
+  find("換班筆記")!.click();
+  await wait(() => !!document.querySelector("textarea"));
+  const note = document.querySelector("textarea")!;
+  const setText = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!;
+  setText.call(note, "演練換班測試");
+  note.dispatchEvent(new Event("input", { bubbles: true }));
+  await wait(() => document.body.innerText.includes("尚未儲存"));
+  const move = (key: string) =>
+    document
+      .querySelector(".ticket[aria-current=true]")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  move("ArrowDown");
+  await wait(
+    () => !!document.querySelector(".hero")?.textContent?.includes("DEMO-102"),
+  );
+  move("ArrowUp");
+  await wait(
+    () => !!document.querySelector(".hero")?.textContent?.includes("DEMO-101"),
+  );
+  find("換班筆記")!.click();
+  await wait(
+    () => document.querySelector("textarea")?.value === "演練換班測試",
+  );
+  find("回看查證紀錄")!.click();
+  await wait(() => !!find("個人獨立查證"));
   find("個人獨立查證")!.click();
   await wait(
     () => !!find("開始調查") || document.body.innerText.includes("personal-1"),

@@ -5,6 +5,7 @@
     "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=dist/app.js && cp index.html dist/"
   },
   "dependencies": {
+    "lucide-react": "^0.577.0",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
