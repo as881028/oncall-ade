@@ -426,3 +426,81 @@ aside input:not([type="checkbox"]) {
     max-width: 90px;
   }
 }
+.sidebar {
+  overflow: auto;
+}
+.sidebar .attention,
+.ticket.critical div:last-child b {
+  color: #ae3029;
+  font-weight: 650;
+}
+.priority,
+.priority button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.priority {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  background: #f6f8fc;
+}
+.priority button {
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+.priority button:hover {
+  background: #e5ecf5;
+}
+.priority button:first-child {
+  flex: 1;
+  text-align: left;
+}
+.priority button:last-child {
+  margin-left: auto;
+  color: #075ebd;
+  white-space: nowrap;
+}
+.priority button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.priority b,
+.priority small,
+.priority svg {
+  flex: none;
+}
+.priority small {
+  margin-left: auto;
+}
+.priority .alert b,
+.priority .alert svg {
+  color: #a84e00;
+}
+.priority .critical {
+  background: #ffeae7;
+  color: #ab2720;
+}
+.priority .gap {
+  color: #805800;
+}
+@media (max-height: 670px) {
+  .sidebar > small {
+    margin-top: 6px;
+  }
+  .sidebar button {
+    padding-block: 5px;
+  }
+}
+@media (max-width: 980px) {
+  .queue header {
+    font-size: 13px;
+    padding-inline: 7px;
+  }
+  .queue header button {
+    font-size: 12px;
+  }
+}

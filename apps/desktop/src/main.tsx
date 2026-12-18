@@ -639,31 +639,40 @@ function App() {
   if (!b) return <section>{err || "載入本機資料…"}</section>;
   const cfg = b.config,
     cases = Object.values(b.cases),
-    rows = cases.filter(
-      (c) =>
-        (filter === "全部" || c.team === filter) &&
-        (env === "全部" || c.env === env) &&
-        (c.id + c.title + c.service)
-          .toLowerCase()
-          .includes(keyword.toLowerCase()),
-    );
-  const active = rows.filter((c) => !c.closed),
+    matches = (c: Item) =>
+      (filter === "全部" || c.team === filter) &&
+      (env === "全部" || c.env === env) &&
+      (c.id + c.title + c.service)
+        .toLowerCase()
+        .includes(keyword.trim().toLowerCase());
+  const active = cases.filter((c) => !c.closed),
     tickets = active.filter((c) => !c.alert),
-    alerts = active.filter((c) => c.alert),
+    alerts = active
+      .filter((c) => c.alert)
+      .sort((a, b) => b.severity - a.severity || a.opened - b.opened),
+    urgent = alerts[0],
+    critical = alerts.filter((c) => c.severity === 3),
+    blocked = active.filter((c) =>
+      Object.values(c.sessions).some((s) =>
+        ["timeout", "interrupted", "blocked"].includes(s.state),
+      ),
+    ),
+    filtered = !!keyword.trim() || filter !== "全部" || env !== "全部",
     m = b.report?.metrics;
   const groups = [
     ["全部待辦", Inbox, [...tickets, ...alerts]],
     ["Jira 待辦", Ticket, tickets],
     ["監控事件", Radio, alerts],
-    ["已結束", Archive, rows.filter((c) => c.closed)],
+    ["查證受阻", MessagesSquare, blocked],
+    ["已結束", Archive, cases.filter((c) => c.closed)],
   ] as const;
-  const list = groups.find(([k]) => k === bucket)![2],
+  const list = groups.find(([k]) => k === bucket)![2].filter(matches),
     current = list.find((c) => c.id === id) ?? list[0],
     inbox = page === "值班首頁";
   const render = (c: Item) => (
     <button
       key={c.id}
-      className="ticket"
+      className={c.severity === 3 && !c.closed ? "ticket critical" : "ticket"}
       aria-current={inbox && current === c}
       onClick={() => (inbox ? select(c.id) : open(c.id))}
     >
@@ -746,20 +755,27 @@ function App() {
           <h2>
             <Activity /> Oncall ADE
           </h2>
-          <small>值班 · {cfg.team}</small>
+          <small>全局 · 所有團隊</small>
           {groups.map(([k, Icon, items]) => (
             <button
               disabled={!cfg.onboarded}
               key={k}
               className={inbox && bucket === k ? "active" : ""}
               onClick={() => {
+                search("");
+                team("全部");
+                setEnv("全部");
                 pick(k);
                 go("值班首頁");
               }}
             >
               <Icon size={17} />
               {k}
-              <small>{items.length}</small>
+              <small
+                className={k === "查證受阻" && items.length ? "attention" : ""}
+              >
+                {items.length}
+              </small>
             </button>
           ))}
           <small>紀錄</small>
@@ -782,27 +798,82 @@ function App() {
             </button>
           ))}
           <footer>
-            <b>合成演練</b>
+            <b>{cfg.team} · 合成演練</b>
             <br />
-            Jira　{clock(b.jira_at)}
+            <span className={b.jira_error ? "attention" : ""}>
+              Jira　{b.jira_error ? "同步異常" : clock(b.jira_at)}
+            </span>
             <br />
-            監控　{clock(b.sample)}
+            <span className={b.monitor_error || b.unknown ? "attention" : ""}>
+              監控　
+              {b.unknown
+                ? "未知"
+                : b.monitor_error
+                  ? "資料不全"
+                  : clock(b.sample)}
+            </span>
           </footer>
         </nav>
         <main>
+          {cfg.onboarded && (
+            <div className="priority" aria-label="全局監控">
+              {urgent ? (
+                <button
+                  className={
+                    critical.length
+                      ? "critical"
+                      : urgent.severity
+                        ? "alert"
+                        : "gap"
+                  }
+                  onClick={() => open(urgent.id)}
+                  title={urgent.title}
+                >
+                  <Radio size={17} />
+                  <b>
+                    {critical.length
+                      ? "嚴重 " + critical.length + " 件"
+                      : urgent.severity
+                        ? "告警"
+                        : "狀態未知"}
+                  </b>
+                  <span>
+                    {urgent.env} / {urgent.service}　{urgent.title}
+                  </span>
+                  <small>
+                    已開啟{" "}
+                    {Math.max(
+                      0,
+                      Math.floor((Date.now() / 1000 - urgent.opened) / 60),
+                    )}{" "}
+                    分鐘
+                  </small>
+                </button>
+              ) : (
+                <span>
+                  {b.monitor_error || b.unknown || !b.sample
+                    ? "監控資料待確認"
+                    : "監控範圍內未見正式告警"}
+                </span>
+              )}
+              <button
+                onClick={() => {
+                  search("");
+                  team("全部");
+                  setEnv("全部");
+                  pick("監控事件");
+                  go("值班首頁");
+                }}
+              >
+                全部事件 {alerts.length} ›
+              </button>
+            </div>
+          )}
           {cfg.onboarded && (b.jira_error || b.monitor_error) && (
             <div className="warning">
               {b.jira_error} {b.monitor_error} {b.unknown ? "· 狀態未知" : ""}
             </div>
           )}
-          {cfg.onboarded &&
-            b.notices.some((v) => !v.includes("Skill")) &&
-            page !== "通知與來源" && (
-              <button className="notice" onClick={() => go("通知與來源")}>
-                <Bell size={14} />
-                {b.notices.find((v) => !v.includes("Skill"))}
-              </button>
-            )}
           {err && (
             <p role="alert" className="warning">
               {err}
@@ -936,7 +1007,21 @@ function App() {
                   <>
                     <div className="queue">
                       <header>
-                        <b>{bucket}</b>
+                        <b>
+                          {bucket}
+                          {filtered && " · " + list.length}
+                        </b>
+                        {filtered && (
+                          <button
+                            onClick={() => {
+                              search("");
+                              team("全部");
+                              setEnv("全部");
+                            }}
+                          >
+                            清除篩選
+                          </button>
+                        )}
                         <button
                           aria-label="重新整理"
                           onClick={() => act("refresh")}
@@ -1063,6 +1148,25 @@ void call<boolean>("testing").then(async (enabled) => {
   await wait(() => !!find("載入演練資料") || !!find("DEMO-101"));
   find("載入演練資料")?.click();
   await wait(() => !!find("DEMO-101")?.innerText.includes("已查證"));
+  const total = document.querySelector(".sidebar .active small")!.textContent;
+  const searchInput =
+    document.querySelector<HTMLInputElement>("input[type=search]")!;
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )!.set!.call(searchInput, "no-matching-ticket");
+  searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+  await wait(
+    () =>
+      !document.querySelector(".ticket") &&
+      !!document.querySelector(".priority .alert") &&
+      document.querySelector(".sidebar .active small")?.textContent === total,
+  );
+  document.querySelector<HTMLButtonElement>(".priority .alert")!.click();
+  await wait(
+    () =>
+      !!document.querySelector(".hero")?.textContent?.includes("API-LATENCY"),
+  );
   find("DEMO-101")!.click();
   await wait(() => document.body.innerText.includes("SOP-STAGE-7"));
   find("換班筆記")!.click();
