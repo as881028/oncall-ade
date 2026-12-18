@@ -8,7 +8,6 @@ import {
   Search,
   RefreshCw,
   Radio,
-  NotebookPen,
   MessagesSquare,
   Link2,
   Bell,
@@ -48,7 +47,6 @@ type Item = {
   severity: number;
   sources: string[];
   previous: string;
-  draft: string;
   related: string;
   comparison?: string;
   sessions: Record<string, Session>;
@@ -141,15 +139,11 @@ const options = (items: Record<string, string>) =>
   ));
 type Action = (op: string, id?: string, value?: string) => Promise<boolean>;
 function Details({
-  notes,
-  edit,
   item: c,
   board: b,
   act,
   open,
 }: {
-  notes: Record<string, string>;
-  edit: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   item: Item;
   board: Board;
   act: Action;
@@ -157,7 +151,6 @@ function Details({
 }) {
   const [round, setRound] = useState("standard"),
     [tab, show] = useState("調查"),
-    draft = notes[c.id],
     [q, ask] = useState(""),
     [reply, setReply] = useState("");
   const s = c.sessions[round],
@@ -196,7 +189,6 @@ function Details({
           [
             ["調查", MessagesSquare],
             ["關聯與回覆", Link2],
-            ["換班筆記", NotebookPen],
           ] as const
         ).map(([title, Icon]) => (
           <button
@@ -326,7 +318,7 @@ function Details({
           <aside className="scroll">
             <section>
               <h3>關聯事件</h3>
-              {b.cases[c.related] && <p>已確認關聯，調查與草稿仍分開。</p>}
+              {b.cases[c.related] && <p>已確認關聯，各案的調查紀錄仍分開。</p>}
               {c.alert &&
                 Object.values(b.cases)
                   .filter((t) => t.related === c.id)
@@ -422,52 +414,6 @@ function Details({
               </section>
             )}
           </aside>
-        )}
-        {tab === "換班筆記" && (
-          <section className="scroll note">
-            <h3>留給下一班的調查摘要</h3>
-            <p>
-              還沒結案、準備換班時再填。記下已查證的事、待確認的問題、下一步、負責人與參考連結。
-            </p>
-            <textarea
-              rows={8}
-              aria-label="換班筆記"
-              placeholder="請勿填入真實資料或原始日誌"
-              value={draft ?? c.draft}
-              onChange={(e) => edit({ ...notes, [c.id]: e.target.value })}
-            />
-            <div className="row">
-              <button
-                className="primary"
-                disabled={draft === undefined || draft === c.draft}
-                onClick={async () => {
-                  if (await act("draft", c.id, draft))
-                    edit((old) => {
-                      if (old[c.id] !== draft) return old;
-                      const next = { ...old };
-                      delete next[c.id];
-                      return next;
-                    });
-                }}
-              >
-                儲存本機草稿
-              </button>
-              <small>
-                {draft != null && draft !== c.draft
-                  ? "尚未儲存"
-                  : c.draft
-                    ? "已存於本機"
-                    : ""}
-              </small>
-              {s?.turns.length ? (
-                <button onClick={() => show("調查")}>回看查證紀錄</button>
-              ) : null}
-            </div>
-            <p>
-              演練時只存到這台電腦，不會更新
-              Jira、指派案件或通知下一班。交接前請移除敏感資訊，再自行分享摘要。
-            </p>
-          </section>
         )}
       </div>
     </>
@@ -580,8 +526,7 @@ function History({ latest }: { latest: Board["history"] }) {
   );
 }
 function App() {
-  const [notes, edit] = useState<Record<string, string>>({}),
-    [bucket, pick] = useState("全部待辦"),
+  const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
     [err, error] = useState(""),
@@ -594,12 +539,6 @@ function App() {
     try {
       const data = await call<Board>("action", { op, id, value });
       set(data);
-      if (op === "clear")
-        edit((old) => {
-          const next = { ...old };
-          delete next[id];
-          return next;
-        });
       if (op !== "read") error("");
       return true;
     } catch (e) {
@@ -705,9 +644,6 @@ function App() {
           </b>
         )}
         {c.related && <small>↔ {c.related}</small>}
-        {notes[c.id] != null && notes[c.id] !== c.draft && (
-          <NotebookPen size={13} />
-        )}
       </div>
     </button>
   );
@@ -1084,8 +1020,6 @@ function App() {
                       {current ? (
                         <Details
                           key={current.id}
-                          notes={notes}
-                          edit={edit}
                           item={current}
                           board={b}
                           act={act}
@@ -1169,16 +1103,12 @@ void call<boolean>("testing").then(async (enabled) => {
   );
   find("DEMO-101")!.click();
   await wait(() => document.body.innerText.includes("SOP-STAGE-7"));
-  find("換班筆記")!.click();
-  await wait(() => !!document.querySelector("textarea"));
-  const note = document.querySelector("textarea")!;
-  const setText = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype,
-    "value",
-  )!.set!;
-  setText.call(note, "演練換班測試");
-  note.dispatchEvent(new Event("input", { bubbles: true }));
-  await wait(() => document.body.innerText.includes("尚未儲存"));
+  await wait(
+    () =>
+      document.querySelectorAll(".tabs button").length === 2 &&
+      !!find("關聯與回覆"),
+  );
+  const evidence = document.querySelector("#evidence")!.textContent;
   const move = (key: string) =>
     document
       .querySelector(".ticket[aria-current=true]")!
@@ -1191,11 +1121,11 @@ void call<boolean>("testing").then(async (enabled) => {
   await wait(
     () => !!document.querySelector(".hero")?.textContent?.includes("DEMO-101"),
   );
-  find("換班筆記")!.click();
   await wait(
-    () => document.querySelector("textarea")?.value === "演練換班測試",
+    () =>
+      !!evidence &&
+      document.querySelector("#evidence")?.textContent === evidence,
   );
-  find("回看查證紀錄")!.click();
   await wait(() => !!find("個人獨立查證"));
   find("個人獨立查證")!.click();
   await wait(

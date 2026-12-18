@@ -32,7 +32,6 @@
 | 用途 | 合成測試涵蓋欄位 | 正式接入條件 |
 |---|---|---|
 | 模型 model | id、service、description、question、sop、history、sampledAt、log | 按工具權限與案件範圍取必要片段。確認 IP、日誌可送 AI Proxy 的範圍。第二輪排除本案答案與同事分析 |
-| 交接 handoff | id、summary、gaps、next、owner、reference | 僅供人工檢視。排除敏感資料、原始日誌與未核准連結，工程師確認後自行送出 |
 | 回傳 feedback | id、service、description、question、sop、history、sampledAt、log、answer、toolResult、error、skill、runtime | 保留事件範圍的原文及 IP，排除憑證與案件外個資。P5 補齊兩輪、追問、補查、成效、版本與耗時等第 6 節欄位 |
 
 合成範例丟棄未列欄位，未知用途、非字串或疑似含憑證時拒絕整筆，錯誤不含原文。正式端遇到不明格式須停止該次傳送，顯示缺口，不能把敏感原文寫到失敗佇列。可安全排除後才重新產生可傳內容。範例關鍵字可能誤攔或漏攔，未涵蓋無標記密鑰、編碼、自由文字個資、巢狀結果逐欄處理及完整 IP 辨識。不得直接用於正式放行。

@@ -19,7 +19,9 @@ pub struct Case {
     pub sources: Vec<String>,
     pub previous: String,
     pub related: String,
-    pub draft: String,
+    // Preserve existing SQLite snapshots without creating new notes.
+    #[serde(rename = "draft", skip_serializing_if = "String::is_empty")]
+    pub legacy_draft: String,
     pub sessions: BTreeMap<String, Session>,
     pub changed: bool,
     pub comparison: String,

@@ -34,8 +34,7 @@ small {
 }
 button,
 select,
-input,
-textarea {
+input {
   font: inherit;
   color: inherit;
   border-radius: 7px;
@@ -366,13 +365,6 @@ pre {
 }
 form input {
   flex: 1;
-}
-textarea {
-  display: block;
-  width: 100%;
-  resize: vertical;
-  padding: 12px;
-  margin: 16px 0;
 }
 .warning,
 .notice {

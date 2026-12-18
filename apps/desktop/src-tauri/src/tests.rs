@@ -58,6 +58,7 @@ fn original_cases_and_permissions() {
     assert_eq!(session(&b, ID).id, sid);
     assert_eq!(session(&b, ID).turns.len(), 2);
     assert_eq!(session(&b, "DEMO-102").turns.len(), 1);
+    assert!(b.cases.values().all(|c| c.legacy_draft.is_empty()));
     b.config.ai = false;
     b.schedule(ID, "standard", "追問", T + 909).unwrap();
     b.finish_tick(T + 910);
@@ -73,7 +74,7 @@ fn original_cases_and_permissions() {
         "access_token=FAKE",
         "-----BEGIN PRIVATE KEY-----",
     ] {
-        for op in ["draft", "standard", "reply"] {
+        for op in ["standard", "reply"] {
             assert!(b.apply(op, ID, bad, T).is_err())
         }
     }
@@ -194,11 +195,12 @@ fn migration_and_atomicity() {
     b.finish_tick(T);
     b.finish_tick(T + 1);
     storage::save(&file, &mut b, None).unwrap();
-    b.apply("draft", ID, "draft", T + 2).unwrap();
+    assert!(b.apply("draft", ID, "draft", T + 2).is_err());
+    b.cases.get_mut(ID).unwrap().legacy_draft = "draft".into();
     storage::save(&file, &mut b, None).unwrap();
     let mut b = storage::load(&file).unwrap();
     b.finish_tick(T + 10);
-    assert_eq!(b.cases[ID].draft, "draft");
+    assert_eq!(b.cases[ID].legacy_draft, "draft");
     assert_eq!(session(&b, ID).turns.len(), 1);
     db.execute_batch(
         "CREATE TRIGGER prevent BEFORE UPDATE ON workspace BEGIN SELECT RAISE(ABORT,'test'); END;",

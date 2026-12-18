@@ -34,20 +34,20 @@ test('合成 Jira、SOP、歷史單、監控與同案追問，不載入後端或
   assert.equal(session.messages.length, 2);
 });
 
-test('各用途只選指定欄位，歷史原文保留測試 IP，交接排除日誌', () => {
-  for (const dest of ['model','handoff','feedback']) {
+test('各用途只選指定欄位，歷史原文保留測試 IP，拒絕已移除的交接用途', () => {
+  for (const dest of ['model','feedback']) {
     const out = project(dest, record);
     assert.doesNotMatch(JSON.stringify(out), /FAKE-ONLY|outside@/);
     assert.equal(out.id, record.id);
-    assert.equal(out.owner, dest === 'handoff' ? record.owner : undefined);
-    assert.equal(out.log, dest === 'handoff' ? undefined : record.log);
+    assert.equal(out.owner, undefined);
+    assert.equal(out.log, record.log);
   }
-  assert.throws(() => project('handoff', {summary: record.log}), /review/);
+  assert.throws(() => project('handoff', record), /unknown/);
   assert.throws(() => project('unknown', record), /unknown/);
 });
 
-test('三個用途拒絕夾帶模擬憑證的文字，錯誤訊息不回顯原文', () => {
-  for (const [dest, key] of [['model','question'], ['handoff','summary'],
+test('模型與回傳拒絕夾帶模擬憑證的文字，錯誤訊息不回顯原文', () => {
+  for (const [dest, key] of [['model','question'],
     ['feedback','log'], ['feedback','error'], ['feedback','toolResult']]) {
     for (const secret of ['Bearer FAKE', 'password=FAKE', 'access_token=FAKE',
       '-----BEGIN PRIVATE KEY-----\nFAKE', 'https://user:FAKE@example.invalid']) {

@@ -74,7 +74,6 @@ impl Board {
                         .push(format!("{now} demo {id} {value} {} cancelled", s.skill));
                 }
             }
-            "draft" => self.cases.get_mut(id).ok_or("案件不存在")?.draft = value.into(),
             "related" => {
                 let a = self.cases.get(value).ok_or("無事件")?;
                 let c = self.cases.get(id).ok_or("無案件")?;

@@ -264,9 +264,6 @@ impl Board {
                                 ))
                             }
                         }
-                        if c.draft.is_empty() && req.round == "standard" {
-                            c.draft=format!("{} 已核對演練 SOP 與歷史版本。尚待補充同期追蹤。下一步核對樣本時間。負責人：演練值班者。參照 SOP-STAGE-7 / OLD-42。",c.id)
-                        }
                         payload = Some(
                             serde_json::json!({"turn":turn,"round":req.round,"skill":s.skill,"model":"template-1","runtime":"mock@1","session":s.id,"elapsed":now-s.started,"title":c.title,"service":c.service,"description":c.description,"env":c.env,"opened":c.opened,"sources":c.sources,"closed":c.closed,"first":s.turns.is_empty()}),
                         );
