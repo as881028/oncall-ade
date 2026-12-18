@@ -8,6 +8,10 @@ impl Board {
     pub fn apply(&mut self, op: &str, id: &str, value: &str, now: u64) -> Result<(), String> {
         check_text(value)?;
         match op {
+            "watch_start" => self.start_watch(id, value, now)?,
+            "watch_stop" => self.watch.next = 0,
+            "watch_gap" if self.watch.next != 0 => self.watch.gap = !self.watch.gap,
+            "watch_check" => self.investigate_watch()?,
             "start" => {
                 self.config.onboarded = true;
                 self.tick(now)

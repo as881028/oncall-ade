@@ -6,6 +6,7 @@ mod notify;
 mod privacy;
 mod skills;
 mod storage;
+mod watch;
 use domain::Board;
 use std::{
     path::PathBuf,
@@ -96,6 +97,7 @@ fn schedule(state: Arc<App>) {
         let due = state.board.lock().is_ok_and(|b| {
             b.config.onboarded
                 && (t >= b.next_jira
+                    || (b.watch.next != 0 && t >= b.watch.next)
                     || t >= b.next_monitor
                     || b.cases.values().any(|c| {
                         Board::ready_to_compare(c)
@@ -216,7 +218,31 @@ fn main() {
     if hidden {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
-    app.run(|_, _| {});
+    app.run(move |handle, event| {
+        #[cfg(target_os = "macos")]
+        if !hidden {
+            match event {
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } => {
+                    if let Some(window) = handle.get_webview_window(&label) {
+                        if window.hide().is_ok() {
+                            api.prevent_close();
+                        }
+                    }
+                }
+                tauri::RunEvent::Reopen { .. } => {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 #[cfg(test)]

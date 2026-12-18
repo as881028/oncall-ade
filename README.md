@@ -1,5 +1,7 @@
 # Oncall ADE 值班工作平台
 
+[主動巡檢 V1.3](docs/specs/Oncall-ADE-Spec-v1.3.md) · [Runner Queue 演練報告](docs/reports/v1.3.html)
+
 [開發報告總覽](docs/reports/index.html) · [V1.2 規格](docs/specs/Oncall-ADE-Spec-v1.2.md) · [進度表](docs/planning/BACKLOG.md) · [公司內驗](docs/handoff/INTERNAL_HANDOFF.md)
 
 ## macOS 桌面演練版
@@ -11,7 +13,7 @@ open "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app"
 open docs/reports/index.html
 ```
 
-1. 選擇團隊，載入演練資料。在首頁開啟 DEMO-101，查看查證紀錄並追問。
+1. 選擇團隊，載入演練資料。在「主動巡檢」點「開始演練」。約 25 秒後查證、45 秒確認回落。可切到「全部待辦」查看 DEMO-101 並追問。關閉視窗會留在背景，點 Dock 圖示返回，⌘Q 完全結束。
 2. 選擇個人獨立查證，等待比對結果。每個 sprint 由一人值班。隔天回到原單，核對最新告警後接續追問。
 3. 設定裡可切換來源失聯、20 件告警、Jira 缺頁、日誌撤權及 Skill 更新。練習單 PRACTICE-1 由使用者自行啟動。
 4. 本機 SQLite 在 macOS 應用程式支援目錄 local.oncall.ade.desktop 下。請只開一個實例。這是單人合成演練，請勿輸入任何真實案件、密鑰或個資。

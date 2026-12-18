@@ -1,5 +1,7 @@
 # 技術決策與試點待確認事項
 
+2026-12-19 · [V1.3 主動巡檢決策](../specs/Oncall-ADE-Spec-v1.3.md) 優先適用。AI 限工程師電腦使用。另設本機觀察規則，未開 Jira 也可觸發查證，與正式告警分開計算。
+
 [開發藍圖](ROADMAP.md) · [任務總表](BACKLOG.md) · [V1.2 第 11 節](../specs/Oncall-ADE-Spec-v1.2.md)
 
 ## 已有規格約束

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>沒有 Jira，怎麼發現佇列堆積？｜Oncall ADE V1.3</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../specs/Oncall-ADE-Spec-v1.3.md">V1.3 規格</a></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V1.3　 /　主動巡檢</small><em>本機演練 · 合成資料</em></div>
+<h1>沒有 Jira，怎麼發現佇列堆積？</h1>
+<p class="lead">值班者開始一次觀察後，可以回去做自己的工作。ADE 在本機讀取樣本，超過設定條件才啟動模擬查證，並持續追蹤回落。</p>
+<p class="intro">公司 AI 只能從工程師電腦連線。這版先驗證本機排程與判斷，保留原本的 Jira 調查入口。示意數字未經公司校準。</p>
+<div class="metrics"><div><strong>10 筆</strong><span>每 5 秒取得一筆合成樣本</span></div><div><strong>1 次</strong><span>持續超標期間的模擬查證</span></div><div><strong>2 筆</strong><span>連續回落才確認恢復</span></div></div>
+<section><h2>跟著試一次</h2>
+<p>打開新版 App，首次使用先載入演練資料。到「主動巡檢」按「開始演練」，維持預設門檻並開啟自動調查和模擬 AI。切到「全部待辦」處理其他案件，約半分鐘後回來查看。</p>
+<img style="width:100%;height:auto;border-radius:12px" src="runner-queue.png" alt="第七筆樣本已無離線 Runner，但仍有 54 件工作排隊，尚未確認恢復">
+<p>畫面以隱藏測試庫的合成樣本重現。離線台數已歸零，仍有 54 件工作排隊。此時只確認 Runner 回來了，還不能解除觀察。</p></section>
+<section><h2>實際回放結果</h2><table><tbody>
+<tr><th>0–10 分鐘</th><td>5、12、28 件。例行取樣未啟動調查。</td></tr>
+<tr><th>15–25 分鐘</th><td>45、58、68 件。超過 30 件滿 10 分鐘，觸發一次。當時可用 0 台、離線 5 台，容量不足仍是假設。</td></tr>
+<tr><th>30–35 分鐘</th><td>54、32 件。離線數已歸零，持續追蹤，未重複觸發。</td></tr>
+<tr><th>40–45 分鐘</th><td>14、5 件。第二筆回到門檻內才記錄恢復。以上每 5 個演練分鐘約需 5 秒。</td></tr>
+</tbody></table></section>
+<section class="split"><article><h2>可再試的情境</h2><p>將門檻改成 68，最高點等於門檻時不觸發。或在第 5 筆後模擬斷線，缺少的樣本會中斷連續計時。重新演練會覆蓋上一輪。</p></article>
+<article class="warn"><h2>部署前的限制</h2><p>只支援單一固定回放。GitLab 取樣、Tag 比對、正式 OpenCode 與 AI Proxy、自然語言任務均待整合。休眠時無法持續巡檢，既有全天候告警仍須保留。</p></article></section>
+<p>macOS 關閉視窗後繼續執行，點 Dock 圖示返回，按 ⌘Q 結束。隱藏測試沒有操作使用者的 Dock 或系統通知。</p>
+</main></body></html>

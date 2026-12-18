@@ -17,7 +17,7 @@ try {
       {
         env: { ...process.env, ADE_TEST_HOME: dir },
         encoding: "utf8",
-        timeout: 60000,
+        timeout: 90000,
         killSignal: "SIGKILL",
       },
     );

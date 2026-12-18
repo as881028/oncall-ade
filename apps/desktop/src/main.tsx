@@ -52,6 +52,7 @@ type Item = {
   sessions: Record<string, Session>;
 };
 type Board = {
+  watch: Watch;
   acknowledged: string[];
   journal: string[];
   cases: Record<string, Item>;
@@ -525,12 +526,286 @@ function History({ latest }: { latest: Board["history"] }) {
     </>
   );
 }
+type Watch = {
+  threshold: number;
+  minutes: number;
+  next: number;
+  triggered: number | null;
+  recovered: number | null;
+  finding: string;
+  blocked: boolean;
+  gap: boolean;
+  samples: {
+    queue: number;
+    free: number;
+    offline: number;
+    wait: number;
+    at: number;
+    valid: boolean;
+  }[];
+};
+function Overview({
+  board: b,
+  act,
+  open,
+}: {
+  board: Board;
+  act: Action;
+  open: (id: string) => void;
+}) {
+  const w = b.watch,
+    running = !!w.next,
+    n = w.samples.length,
+    last = w.samples[n - 1],
+    high = w.triggered != null,
+    recovered = w.recovered != null;
+  const [limit, setLimit] = useState(String(w.threshold || 30)),
+    [duration, setDuration] = useState(String(w.minutes || 10));
+  const level = w.threshold || Math.min(999, Math.max(1, Number(limit) || 30)),
+    scale = Math.max(80, level * 1.2);
+  const state = !last
+    ? "待啟動"
+    : !last.valid
+      ? "資料未知"
+      : recovered
+        ? "已恢復"
+        : high
+          ? "已觸發"
+          : !running
+            ? "已結束"
+            : last.queue > level
+              ? "確認中"
+              : "門檻內";
+  const active = Object.values(b.cases).filter((c) => !c.closed);
+  const samples = w.samples;
+  const result = !n
+    ? "從 5 件開始，觀察排隊量增加、Runner 離線到容量恢復。預設規則會在第 6 筆樣本觸發調查。"
+    : !last.valid
+      ? "缺少有效樣本，無法確認狀態。連續計時已中斷。"
+      : recovered
+        ? "連續兩筆樣本回到門檻內。佇列已回落，原因仍需查證。"
+        : high
+          ? running
+            ? "已觸發一次，繼續觀察佇列是否回落。"
+            : "觀察結束，尚未確認恢復。"
+          : !running
+            ? "觀察結束，未達觸發條件。"
+            : last.queue > level
+              ? "已超過門檻，等待更多樣本確認。"
+              : "持續取樣中，尚未觸發調查。";
+  return (
+    <div className="overview">
+      <div className="watchHead">
+        <div>
+          <small>值班總覽　/　單人 Sprint</small>
+          <h1>主動巡檢</h1>
+        </div>
+        <span>
+          本機合成演練　·　{b.config.auto ? "自動調查" : "手動調查"}　·　AI 模擬
+          {b.config.ai ? "可用" : "離線"}
+        </span>
+      </div>
+      <div className="watchGrid">
+        <section className="runner">
+          <div className="watchHead">
+            <h2>Runner Queue</h2>
+            <b
+              className={
+                state === "門檻內" || state === "已恢復" ? "good" : "watchState"
+              }
+            >
+              {state}
+            </b>
+          </div>
+          <div className="metrics">
+            {[
+              ["排隊工作", last?.queue],
+              ["可用台數", last?.free],
+              ["離線台數", last?.offline],
+              ["最久等待", last?.wait],
+            ].map(([label, v], i) => (
+              <div key={label}>
+                <small>{label}</small>
+                <strong>
+                  {last?.valid ? v : "—"}
+                  {i === 3 && last?.valid && <small> 分</small>}
+                </strong>
+              </div>
+            ))}
+          </div>
+          <div className="bars" aria-label="每五分鐘排隊工作數">
+            <div
+              className="rule"
+              style={{ bottom: (level / scale) * 100 + "%" }}
+            >
+              <small>門檻 {level}</small>
+            </div>
+            {Array.from({ length: 10 }, (_, i) => {
+              const s = samples[i];
+              return (
+                <div key={i} className="slot">
+                  {s?.valid ? (
+                    <i
+                      className={s.queue > level ? "over" : ""}
+                      style={{ height: (s.queue / scale) * 100 + "%" }}
+                    >
+                      <b>{s.queue}</b>
+                    </i>
+                  ) : (
+                    <small>{s ? "缺" : "·"}</small>
+                  )}
+                  <small>+{i * 5}</small>
+                </div>
+              );
+            })}
+          </div>
+          <div className="watchHead">
+            <small>演練分鐘 · 每 5 秒前進 5 分鐘</small>
+            <small>
+              {last && clock(last.at) + " · "}
+              {n}/10 筆
+            </small>
+          </div>
+          <p role="status">{result}</p>
+          <form
+            className="watchForm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act("watch_start", limit, duration);
+            }}
+          >
+            <label>
+              排隊超過{" "}
+              <input
+                type="number"
+                min={1}
+                max={999}
+                required
+                disabled={running}
+                value={limit}
+                onChange={(e) => setLimit(e.target.value)}
+              />{" "}
+              件
+            </label>
+            <label>
+              持續{" "}
+              <select
+                disabled={running}
+                value={duration}
+                onChange={(e) => setDuration(e.target.value)}
+              >
+                {[5, 10, 15].map((t) => (
+                  <option key={t} value={t}>
+                    {t} 分鐘
+                  </option>
+                ))}
+              </select>
+            </label>
+            {running ? (
+              <>
+                <button type="button" onClick={() => act("watch_gap")}>
+                  {w.gap ? "恢復取樣" : "模擬斷線"}
+                </button>
+                <button type="button" onClick={() => act("watch_stop")}>
+                  停止觀察
+                </button>
+              </>
+            ) : (
+              <button key="start" className="primary">
+                {n ? "重新演練" : "開始演練"}
+              </button>
+            )}
+          </form>
+          {n > 0 && !running && (
+            <small>
+              再次啟動會取代本輪紀錄。上輪規則為超過 {level} 件持續 {w.minutes}{" "}
+              分鐘。
+            </small>
+          )}
+        </section>
+        <section className="timeline">
+          <h3>調查進度</h3>
+          {w.finding ? (
+            <p className="finding">
+              <b>模擬查證結果</b>
+              <br />
+              {w.finding}
+            </p>
+          ) : (
+            <p>
+              {w.blocked
+                ? "觸發時 AI 不可用，未產生分析。"
+                : high
+                  ? "本輪尚無查證結果。"
+                  : "巡檢只讀取數據。達到條件才啟動模擬查證。"}
+            </p>
+          )}
+          {running && high && !recovered && !w.finding && (
+            <button
+              disabled={!last.valid || !b.config.ai}
+              onClick={() => act("watch_check")}
+            >
+              手動查證
+            </button>
+          )}
+          {n === 0 && (
+            <ol>
+              <li>開始演練後可切換至其他案件。</li>
+              <li>持續超標只提醒一次。</li>
+              <li>連續兩筆回落才確認恢復。</li>
+            </ol>
+          )}
+          {samples
+            .map((s, i) => (
+              <div className="event" key={i}>
+                <small>+{i * 5} 分</small>
+                <span>
+                  {!s.valid
+                    ? "取樣中斷"
+                    : w.triggered === i
+                      ? "持續超標 · 觸發"
+                      : w.recovered === i
+                        ? "確認恢復"
+                        : "排隊 " + s.queue + " · 離線 " + s.offline}
+                </span>
+              </div>
+            ))
+            .reverse()}
+        </section>
+      </div>
+      <section className="other">
+        <div className="watchHead">
+          <h3>正式告警與 Jira</h3>
+          <button onClick={() => act("refresh")}>
+            <RefreshCw size={13} /> 更新來源
+          </button>
+        </div>
+        {active
+          .sort((a, b) => b.severity - a.severity)
+          .slice(0, 4)
+          .map((c) => (
+            <button key={c.id} onClick={() => open(c.id)}>
+              <small>{c.alert ? "監控" : c.id}</small>
+              <span>{c.title}</span>
+              <small>{states[c.sessions.standard?.state] || "待調查"}　›</small>
+            </button>
+          ))}
+        {!active.length && <p>目前沒有未結事件或待辦，請一併核對來源狀態。</p>}
+      </section>
+      <small>
+        關閉視窗後仍在背景巡檢。點 Dock 圖示返回，⌘Q
+        結束程式。電腦休眠或離線期間無法保證取樣。
+      </small>
+    </div>
+  );
+}
+
 function App() {
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
     [err, error] = useState(""),
-    [page, go] = useState("值班首頁"),
+    [page, go] = useState("主動巡檢"),
     [id, select] = useState(""),
     [filter, team] = useState("全部"),
     [env, setEnv] = useState("全部"),
@@ -691,6 +966,27 @@ function App() {
           <h2>
             <Activity /> Oncall ADE
           </h2>
+          <button
+            disabled={!cfg.onboarded}
+            className={page === "主動巡檢" ? "active" : ""}
+            onClick={() => go("主動巡檢")}
+          >
+            <Activity size={17} />
+            主動巡檢
+            <small
+              className={
+                b.watch.triggered != null && b.watch.recovered == null
+                  ? "attention"
+                  : ""
+              }
+            >
+              {b.watch.triggered != null && b.watch.recovered == null
+                ? "待確認"
+                : b.watch.next
+                  ? "執行中"
+                  : ""}
+            </small>
+          </button>
           <small>全局 · 所有團隊</small>
           {groups.map(([k, Icon, items]) => (
             <button
@@ -832,6 +1128,8 @@ function App() {
                 </section>
                 {doctor}
               </div>
+            ) : page === "主動巡檢" ? (
+              <Overview board={b} act={act} open={open} />
             ) : page === "設定" ? (
               <div className="columns">
                 <section>
@@ -1047,7 +1345,13 @@ function App() {
                         className="evidence"
                         onClick={() => {
                           select("");
-                          go(n.includes("Skill") ? "設定" : "值班首頁");
+                          go(
+                            n.includes("Skill")
+                              ? "設定"
+                              : n.includes("Runner")
+                                ? "主動巡檢"
+                                : "值班首頁",
+                          );
                         }}
                       >
                         {n}
@@ -1079,8 +1383,21 @@ void call<boolean>("testing").then(async (enabled) => {
     Array.from(document.querySelectorAll("button")).find((b) =>
       b.innerText.includes(label),
     );
-  await wait(() => !!find("載入演練資料") || !!find("DEMO-101"));
+  await wait(
+    () =>
+      !!find("載入演練資料") ||
+      !!find("開始演練") ||
+      !!find("重新演練") ||
+      !!find("停止觀察"),
+  );
   find("載入演練資料")?.click();
+  await wait(() => !!document.querySelector(".overview"));
+  const freshWatch = !!find("開始演練");
+  if (freshWatch) {
+    find("開始演練")!.click();
+    await wait(() => !!find("停止觀察") && !!document.querySelector(".slot i"));
+  }
+  find("全部待辦")!.click();
   await wait(() => !!find("DEMO-101")?.innerText.includes("已查證"));
   const total = document.querySelector(".sidebar .active small")!.textContent;
   const searchInput =
@@ -1151,6 +1468,18 @@ void call<boolean>("testing").then(async (enabled) => {
       () =>
         document.body.innerText.includes("comparison") &&
         document.body.innerText.includes("待回傳 0"),
+    );
+  }
+  if (freshWatch && !(await call<boolean>("test_feedback"))) {
+    find("主動巡檢")!.click();
+    await wait(() => !!document.querySelector(".overview"));
+    for (let retry = 0; retry < 60 && !find("重新演練"); retry++)
+      await new Promise((r) => setTimeout(r, 1000));
+    await wait(
+      () =>
+        !!find("重新演練") &&
+        !!document.querySelector(".finding") &&
+        document.querySelector(".runner .good")?.textContent === "已恢復",
     );
   }
   await call("smoke_done");

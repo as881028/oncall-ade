@@ -56,6 +56,7 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    pub watch: crate::watch::Watch,
     pub occurrence: BTreeMap<String, String>,
     pub cases: BTreeMap<String, Case>,
     pub config: Config,
@@ -385,6 +386,7 @@ impl Board {
         if !self.config.onboarded {
             return;
         }
+        self.watch_tick(now);
         if self.next_jira <= now {
             self.sync(&Demo, now)
         }
