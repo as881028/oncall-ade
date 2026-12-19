@@ -52,6 +52,9 @@ pub struct Message {
     // Display the live review state. Do not persist a list of eligible cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_view: bool,
+    // A single live lookup. Only topics[0] identifies the ticket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) return_status: bool,
     // Deadline from the local command receipt, never a scheduler input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reminder_at: Option<u64>,
@@ -141,6 +144,7 @@ impl Agent {
         self.messages.push(Message {
             schedule_view: false,
             return_view: false,
+            return_status: false,
             reminder_at: None,
             retry: None,
             sent: None,

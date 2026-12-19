@@ -245,10 +245,11 @@ export function recoveryGroups(visible: Item[]) {
   return { byAlert, hosted };
 }
 
-export function RecoveryTicket({ b, c, act, inspect, back, onEdit }: {
+export function RecoveryTicket({ b, c, act, inspect, back, onEdit, checkReturn }: {
   b: Board;
   onEdit: (item: Item) => void;
   back: React.ReactNode;
+  checkReturn: React.ReactNode;
   c: Item;
   act: Action;
   inspect: () => void;
@@ -273,6 +274,7 @@ export function RecoveryTicket({ b, c, act, inspect, back, onEdit }: {
       <div className="recoveryTitle">
         <button data-topic={c.id} onClick={inspect} title="查看工單對話">{c.id} ↑</button>
         <span>{c.title}</span>
+        {checkReturn}
         {back}
       </div>
       {canReview(c) ? (

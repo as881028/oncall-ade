@@ -130,6 +130,7 @@ export type Board = {
       reminder_at?: number;
       schedule_view?: boolean;
       return_view?: boolean;
+      return_status?: boolean;
       sent?: QuestionPosition;
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
@@ -1497,6 +1498,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "return-status") {
+      const {testReturnStatus} = await import("./testReturnStatus");
+      await testReturnStatus(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-list") {
       const {testReturnList} = await import("./testReturnList");
       await testReturnList(initial, wait, readWorkspace, enterText);
@@ -2509,6 +2516,16 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(21,()=>!!document.querySelector(".nextSummary")?.textContent?.includes("觀察中 1 件"));
       await mark(22,()=>log().includes("LAB-101 與 KUMA-1") &&
         !!payment()?.textContent?.includes("關聯案件已變更") && !payment()?.querySelector(".takeBack"));
+      const returnStatus = () => document.querySelector<HTMLElement>('.returnStatus[data-case="LAB-101"]');
+      const statusState = () => returnStatus()?.dataset.state;
+      document.querySelector<HTMLButtonElement>('.checkReturn[data-case="LAB-101"]')!.click();
+      await wait(() => statusState() === "blocked");
+      const visitAlert = returnStatus()!.querySelector<HTMLButtonElement>('[data-return-id="KUMA-1"]')!;
+      visitAlert.click();
+      const alertBack = () => document.querySelector<HTMLButtonElement>('.msg[data-case="KUMA-1"] .backToReturnStatus');
+      await wait(() => !!alertBack());
+      alertBack()!.click();
+      await wait(() => document.activeElement === visitAlert);
       await mark(23,()=>log().includes("Grafana QUEUE-"));
       await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
       const tickets = () => Array.from(document.querySelectorAll<HTMLElement>(".recoveryTicket"));
@@ -2551,6 +2568,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => document.activeElement === note && !!note.getClientRects().length);
       if (!jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.disabled)
         throw Error("Empty impact confirmation allowed");
+      await wait(() => statusState() === "review" && !returnStatus()?.querySelector('[data-return-id="KUMA-1"]'));
+      const goReview = returnStatus()!.querySelector<HTMLButtonElement>(".returnStatusJump")!;
+      goReview.click();
+      await wait(() => document.activeElement === note && !!jira.querySelector(".backToReturnStatus"));
+      jira.querySelector<HTMLButtonElement>(".backToReturnStatus")!.click();
+      await wait(() => document.activeElement === goReview);
       const beforeProof = await readWorkspace();
       const queueId = linked("CI-3142")!.closest<HTMLElement>(".msg")!.dataset.case!;
       const paymentProof = reviewFacts(jira, "alert", "KUMA-1", beforeProof.cases["KUMA-1"].sessions.standard.turns[0].evidence);
@@ -2586,11 +2609,12 @@ void call<boolean>("testing").then(async (enabled) => {
       const returnRow = (kind: "ready" | "check") =>
         document.querySelector<HTMLButtonElement>('.returnPanel .returnJump[data-case="LAB-101"][data-kind="' + kind + '"]');
       returns()!.click();
-      await wait(() => !!returnRow("ready") && document.querySelectorAll(".returnPanel .returnJump").length === 1);
+      await wait(() => statusState() === "ready" && !!returnRow("ready") && document.querySelectorAll(".returnPanel .returnJump").length === 1);
       await call("rendered", {step: 26});
       await done(() => blocked() && !log().includes("可轉回給報單人") &&
         !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal") && !sourceToggle());
-      if (document.querySelector(".returnJump") || !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
+      if (statusState() !== "gap" || document.querySelector(".returnJump") ||
+          !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
         throw Error("A stale suggestion survived the Jira outage");
       returns()!.click();
       await reviewUpdate(false);
@@ -2598,7 +2622,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await done(() => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
         !sourceToggle());
       await reviewUpdate(true);
-      if (returns()) throw Error("Unconfirmed tickets were offered for return");
+      if (returns() || statusState() !== "review") throw Error("Unconfirmed tickets were offered for return");
       document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
       await mark(28, () => !!row("CI-3142") && !!row("LAB-101") && document.activeElement === row("LAB-101"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
@@ -2661,7 +2685,7 @@ void call<boolean>("testing").then(async (enabled) => {
       returns()!.click();
       await mark(30, () => draft.value===edited && minutes.value==="15" && !!returnRow("ready"));
       await done(() => !!ticket().querySelector(".ownComment"));
-      if (returnRow("ready") || !returnRow("check") || ticket().textContent?.includes("可轉回給報單人"))
+      if (statusState() !== "check" || returnRow("ready") || !returnRow("check") || ticket().textContent?.includes("可轉回給報單人"))
         throw Error("A public comment still prompts another reply");
       returnRow("check")!.click();
       await wait(() => !document.querySelector(".returnPanel") && document.activeElement === minutes);
@@ -2678,7 +2702,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
-      if (returns()) throw Error("Recorded reply stayed on the return list");
+      if (returns() || statusState() !== "waiting") throw Error("Recorded reply stayed on the return list");
       const baseline = await readWorkspace();
       const waiting = baseline.cases["LAB-101"];
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
@@ -2762,7 +2786,8 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Source outage displaced the open investigation or missed its warning");
       const interrupted = await readWorkspace();
       const held = interrupted.cases["LAB-101"];
-      if (!interrupted.jira_error || sourceToggle() || held.source_version !== own.cases["LAB-101"].source_version ||
+      if (statusState() !== "waiting" || !returnStatus()?.textContent?.includes("來源待確認") ||
+          !interrupted.jira_error || sourceToggle() || held.source_version !== own.cases["LAB-101"].source_version ||
           held.contact?.next !== waiting.contact.next || held.prompt?.kind !== "follow_up")
         throw Error("Jira gap lost the follow-up or exposed a premature check");
       await call("rendered", {step:35});
@@ -2775,6 +2800,11 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => document.activeElement === scoped && scoped.value === followUp);
       await leaveCase(unsent);
       const retry = document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!;
+      if (statusState() !== "retry") throw Error("Updated Jira ticket still appeared to be waiting for a reply");
+      returnStatus()!.querySelector<HTMLButtonElement>(".returnStatusJump")!.click();
+      await wait(() => document.activeElement === retry);
+      document.querySelector<HTMLButtonElement>(".backToReturnStatus")!.click();
+      await wait(() => document.activeElement === returnStatus()?.querySelector(".returnStatusJump"));
       await visitUpdate(answer, "LAB-101", "updated", retry);
       await visitFromAnswer(answer, "LAB-101", "retry", retry);
       const prompt = sourceToggle();

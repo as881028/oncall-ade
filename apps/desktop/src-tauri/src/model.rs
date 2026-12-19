@@ -121,9 +121,16 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
         b.model.queued.push_back(q);
         return;
     }
-    let following = b.agent.messages.last().is_some_and(|m| {
-        m.sop && m.number > b.model.reset_at && scope.as_deref().is_none_or(|id| m.topics == [id])
-    });
+    let following = b
+        .agent
+        .messages
+        .iter()
+        .rfind(|m| !m.return_status)
+        .is_some_and(|m| {
+            m.sop
+                && m.number > b.model.reset_at
+                && scope.as_deref().is_none_or(|id| m.topics == [id])
+        });
     b.model.begin_chat(q, scope, t, following);
 }
 pub fn tickets(t: u64) -> Vec<Case> {

@@ -3,6 +3,7 @@
 use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
+use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn status(c: &Case) -> &str {
     if c.closed {
@@ -167,11 +168,80 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
     Ok(true)
 }
 
+fn query_body(cmd: &str) -> &str {
+    request_body(cmd)
+        .trim_end_matches(['。', '！', '？', '?', '!', '.'])
+        .trim_end()
+}
+
+// Only the scoped composer may supply an implicit ticket. Never infer a
+// transfer target from chat history, a numbered list or a related incident.
+pub(super) fn return_status(
+    b: &mut Board,
+    q: &str,
+    scope: Option<&str>,
+    t: u64,
+) -> Result<bool, String> {
+    if !q.contains("轉回") {
+        return Ok(false);
+    }
+    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x)^(?:(?:目前|現在)\s*)?(?:
+                (?:查詢?|查看)\s*轉回狀態\s*(?:(?:工單|單號)\s*)?([A-Za-z][A-Za-z0-9_-]*)?
+              | (?:查詢?|查看)?\s*
+                (?:(?:(?:工單|單號)\s*)?([A-Za-z][A-Za-z0-9_-]*)|這張(?:工?單)?|這單|此單|該單)?
+                \s*(?:(?:目前|現在)\s*)?
+                (?: (?:的|查詢?|查看)?轉回狀態
+                  | (?:可以?|能)轉回(?:給報單人)?了?嗎
+                  | (?:是否(?:可以?|能)|可不可以|能不能|還[差缺](?:哪一步|什麼)才(?:能|可以))
+                    轉回(?:給報單人)?
+                )
+            )$",
+        )
+        .unwrap()
+    });
+    let request = query_body(q.strip_prefix("請問").unwrap_or(q).trim_start());
+    let normalized = request.nfkc().collect::<String>();
+    let Some(captures) = QUERY.captures(&normalized) else {
+        return Ok(false);
+    };
+    // A bare service name in a technical question is not a ticket number.
+    if let Some(token) = captures.get(2) {
+        let key = token.as_str();
+        if key.bytes().all(|ch| ch.is_ascii_alphabetic())
+            && !b.cases.keys().any(|id| id.eq_ignore_ascii_case(key))
+        {
+            return Ok(false);
+        }
+    }
+    let token = captures
+        .get(1)
+        .or(captures.get(2))
+        .map(|v| v.as_str())
+        .or(scope)
+        .ok_or("請先選擇「追問這件事」或輸入完整單號，例如「查轉回狀態 CI-3142」。")?;
+    let id = case_id(b, token)?;
+    if scope.is_some_and(|selected| selected != id) {
+        return Err("問題包含其他單號，請重新確認追問對象".into());
+    }
+    if b.cases[&id].alert {
+        return Err("告警沒有工單轉回狀態，請指定工單單號。".into());
+    }
+    b.agent.say(
+        t,
+        q,
+        "轉回狀態",
+        "依目前工作區顯示這張工單的轉回狀態。".into(),
+        vec![id],
+    );
+    b.agent.messages.last_mut().unwrap().return_status = true;
+    Ok(true)
+}
+
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
-    let request = request_body(cmd)
-        .trim_end_matches(['。', '！', '？', '?', '!', '.'])
-        .trim_end();
+    let request = query_body(cmd);
     static RETURN_QUERY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:目前|現在)?有?哪些工?單可以?轉回(?:給報單人)?$").unwrap()
     });
@@ -186,6 +256,9 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
             vec![],
         );
         b.agent.messages.last_mut().unwrap().return_view = true;
+        return Ok(true);
+    }
+    if return_status(b, q, None, t)? {
         return Ok(true);
     }
     if matches!(
@@ -404,7 +477,7 @@ mod tests {
     }
 
     #[test]
-    fn return_view_is_local_even_when_busy_and_never_matches_a_transfer_or_case_question() {
+    fn return_view_is_local_even_when_busy_and_never_matches_a_transfer() {
         for cloud in [false, true] {
             let mut b = reminder_board();
             b.model.cloud_chat = cloud;
@@ -424,7 +497,7 @@ mod tests {
                 "幫我轉回工單",
                 "請轉回 JOB-1",
                 "哪些單可以轉回？直接送出",
-                "JOB-1 可以轉回嗎？",
+                "JOB-1 可以轉回嗎？可以就直接送出",
                 "查證 JOB-1 的轉回清單",
             ] {
                 assert!(!dispatch(&mut b, q, 104).unwrap());
@@ -432,6 +505,172 @@ mod tests {
             }
             assert!(b == original);
         }
+    }
+
+    #[test]
+    fn return_status_keeps_the_ticket_reference_and_preserves_context() {
+        let mut b = reminder_board();
+        changes::record(&Board::default(), &mut b, 100);
+        dispatch::submit(&mut b, "工作總覽", 101).unwrap();
+        dispatch::submit(&mut b, "轉回清單", 102).unwrap();
+        let c = b.cases.get_mut("JOB-1").unwrap();
+        c.review.draft = "草稿內容".into();
+        c.review.reason = "覆核狀態".into();
+        c.description = "工單明細".into();
+        let first = workspace::resolve(&b, "第一張").unwrap();
+        let before = b.clone();
+        for q in [
+            "查轉回狀態 JOB-1",
+            "請幫我查看轉回狀態 工單 job-1。",
+            "查詢 JOB-1 的轉回狀態",
+            "單號 ＪＯＢ－１ 查轉回狀態",
+            "JOB-1 可以轉回嗎？",
+            "請問工單 JOB-1 目前能轉回給報單人嗎？",
+            "現在工單 job-1 是否可以轉回？",
+            "JOB-1 還缺哪一步才能轉回？",
+            "工單 JOB-1 現在還差什麼才可以轉回給報單人？",
+        ] {
+            dispatch::submit(&mut b, q, 103).unwrap();
+            let m = b.agent.messages.last().unwrap();
+            assert!(m.return_status && !m.return_view && !m.schedule_view, "{q}");
+            assert_eq!(m.topics, ["JOB-1"]);
+            assert_eq!(m.title, "轉回狀態");
+            assert_eq!(m.text, "依目前工作區顯示這張工單的轉回狀態。");
+            assert_eq!(m.question, q);
+            assert!(m.sent.is_none() && m.evidence.is_empty() && m.advice.is_none());
+            assert!(m.page.is_none() && m.through.is_none() && m.retry.is_none());
+        }
+        assert!(b.model == before.model && b.cases == before.cases && b.pending.is_empty());
+        assert_eq!(b.agent.recent, before.agent.recent);
+        assert_eq!(workspace::resolve(&b, "第一張").unwrap(), first);
+        assert!(next(&b, 103).is_none());
+        let saved = json!(b.agent);
+        assert!(saved["messages"][1].get("return_status").is_none());
+        assert_eq!(saved["messages"][2]["return_status"], true);
+        for private in ["草稿內容", "覆核狀態", "工單明細"] {
+            assert!(!saved.to_string().contains(private));
+        }
+        let restored: crate::agent::Agent = serde_json::from_value(saved).unwrap();
+        assert!(restored == b.agent);
+        dispatch::submit(&mut b, "有新進展嗎？", 104).unwrap();
+        assert_eq!(next(&b, 104).unwrap().topics, ["JOB-2"]);
+    }
+
+    #[test]
+    fn return_status_allows_visible_history_only_from_general_chat() {
+        let mut b = reminder_board();
+        b.cases.get_mut("JOB-1").unwrap().closed = true;
+        b.cases.get_mut("JOB-2").unwrap().unlisted = true;
+        for id in ["JOB-1", "JOB-2"] {
+            dispatch::submit(&mut b, &format!("查轉回狀態 {id}"), 101).unwrap();
+            let m = b.agent.messages.last().unwrap();
+            assert!(m.return_status && m.topics == [id]);
+            assert!(dispatch::submit_case(&mut b, id, "可以轉回嗎？", 102).is_err());
+        }
+        assert!(next(&b, 103).is_none());
+    }
+
+    #[test]
+    fn return_status_after_restart_cannot_reopen_a_reassigned_ticket() {
+        let mut b = reminder_board();
+        dispatch::submit_case(&mut b, "JOB-1", "這張單可以轉回嗎？", 100).unwrap();
+        b.cases.get_mut("JOB-1").unwrap().assignee = "other".into();
+        let dir = std::env::temp_dir().join(format!("ade-status-{}-{}", std::process::id(), now()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("test.sqlite");
+        crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let mut loaded = crate::storage::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+
+        let m = loaded.agent.messages.last().unwrap();
+        assert!(m.return_status && m.topics == ["JOB-1"]);
+        assert!(!visible(&loaded.cases[&m.topics[0]]));
+        assert!(local_command(&mut loaded, "查轉回狀態 JOB-1", 101).is_err());
+        assert!(dispatch::submit_case(&mut loaded, "JOB-1", "可以轉回嗎？", 102).is_err());
+        assert!(next(&loaded, 103).is_none());
+        loaded.agent.forget("JOB-1");
+        assert!(loaded.agent.messages.is_empty());
+    }
+
+    #[test]
+    fn return_status_in_scoped_and_busy_chat_leaves_other_work_alone() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            dispatch::submit_case(&mut b, "JOB-1", "這張單可以轉回嗎？", 100).unwrap();
+            assert!(next(&b, 100).is_none());
+            dispatch::submit(&mut b, "JOB-2 如何修復？", 101).unwrap();
+            let job = next(&b, 101).unwrap();
+            assert_eq!(claim(&mut b, &job).unwrap(), cloud);
+            let busy = b.model.clone();
+            local_command(&mut b, "查轉回狀態 JOB-1", 102).unwrap();
+            dispatch::submit(&mut b, "JOB-1 可以轉回嗎？", 103).unwrap();
+            for q in [
+                "還缺哪一步才能轉回？",
+                "這張工單目前可以轉回嗎",
+                "工單 job-1 的轉回狀態",
+                "查轉回狀態",
+            ] {
+                dispatch::submit_case(&mut b, "JOB-1", q, 104).unwrap();
+            }
+            assert_eq!(b.agent.messages.len(), 7);
+            assert!(b
+                .agent
+                .messages
+                .iter()
+                .all(|m| m.return_status && m.topics == ["JOB-1"]));
+            assert!(b.model == busy && b.pending.is_empty());
+            assert_eq!(next(&b, 105).unwrap().input, job.input);
+        }
+    }
+
+    #[test]
+    fn return_status_never_guesses_a_target_or_intercepts_other_requests() {
+        let mut b = reminder_board();
+        for id in ["Two-1", "TWO-1", "KUMA-1"] {
+            let mut c = b.cases["JOB-1"].clone();
+            c.id = id.into();
+            c.alert = id == "KUMA-1";
+            b.cases.insert(c.id.clone(), c);
+        }
+        let original = b.clone();
+        for q in ["查轉回狀態", "這張單還缺哪一步才能轉回", "可以轉回嗎？"] {
+            assert!(dispatch::submit(&mut b, q, 100)
+                .unwrap_err()
+                .contains("單號"));
+        }
+        for q in [
+            "查轉回狀態 HIDDEN-3",
+            "查轉回狀態 two-1",
+            "查轉回狀態 KUMA-1",
+            "MISSING-6 可以轉回嗎？",
+        ] {
+            assert!(dispatch::submit(&mut b, q, 101).is_err(), "{q}");
+        }
+        for q in [
+            "請幫我轉回 JOB-1",
+            "JOB-1 可以轉回嗎？那就送出",
+            "JOB-1 的資料庫可以轉回嗎？",
+            "GitLab 可以轉回嗎？",
+            "查證 JOB-1 為何不能轉回",
+            "JOB-1 和 JOB-2 可以轉回嗎？",
+            "查轉回狀態 JOB-1 JOB-2",
+        ] {
+            assert!(!dispatch(&mut b, q, 102).unwrap(), "{q}");
+            assert!(local_command(&mut b, q, 102).is_err());
+        }
+        for q in [
+            "JOB-2 可以轉回嗎？",
+            "查轉回狀態 OTHER-9",
+            "JOB-1 JOB-2 可以轉回嗎？",
+        ] {
+            assert!(dispatch::submit_case(&mut b, "JOB-1", q, 103).is_err());
+        }
+        assert!(b == original);
+        dispatch::submit_case(&mut b, "JOB-1", "資料庫可以轉回嗎？", 104).unwrap();
+        assert_eq!(b.model.question, "JOB-1 資料庫可以轉回嗎？");
     }
 
     #[test]
@@ -584,6 +823,7 @@ mod tests {
         dispatch::submit(&mut b, "查 SOP", t).unwrap();
         let sop = next(&b, t).unwrap();
         finish(&mut b, &sop, sop.sop_reply(), t);
+        dispatch::submit(&mut b, "CI-3142 可以轉回嗎？", t).unwrap();
         dispatch::submit(&mut b, "還有嗎？", t + 1).unwrap();
         let expected = next(&b, t + 1).unwrap().manual;
         assert!(expected.is_some());

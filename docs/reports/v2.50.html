@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.50 這張單還缺哪一步才能轉回？｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.50.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.50</small><em>macOS arm64</em></div>
+<h1>這張單還缺哪一步才能轉回？</h1><p class="lead">從對話查看指定工單目前的轉回條件，直接前往告警、查證、覆核、草稿或跟進欄位。</p><h2>本階段結果</h2><p>可直接在工單按「查轉回狀態」，或在一般對話問「CI-3142 可以轉回嗎？」。選定工單後也可問「這張單還缺哪一步才能轉回？」。沒有明確對象時會請你指定單號。這些查詢直接讀取工作區，主 Agent 忙碌時也能用按鈕或本機指令。</p>
+<h2>同一張工單從告警到跟進</h2>
+<p>本機啟動 Uptime Kuma、Grafana 和 Prometheus，搭配合成 Jira 與其他測試來源。對 LAB-101 查詢一次，觀察同一張卡片隨工作區變化。</p>
+<table>
+<tr><th>事件</th><th>值班人員看到的下一步</th></tr>
+<tr><td>付款探測異常</td><td>暫緩轉回。直接前往關聯告警 KUMA-1，返回後焦點回到原連結。</td></tr>
+<tr><td>告警解除且來源恢復完整</td><td>未解除告警的連結消失。前往恢復訊息中的 LAB-101 覆核欄，確認使用者端影響後才顯示可轉回。</td></tr>
+<tr><td>模擬 Jira 中斷</td><td>狀態卡和轉回清單都撤下建議。來源恢復後需要重新確認影響。</td></tr>
+<tr><td>重新覆核，Jira 出現本人公開留言</td><td>提示先核對是否已回覆，保留編輯與定時查證。留言本身不會代替人員登記。</td></tr>
+<tr><td>人員登記 15 分鐘後跟進</td><td>進入等待更新。來源再次中斷時提醒資料缺口，保留原跟進期限。</td></tr>
+<tr><td>收到其他人的更新</td><td>撤下等待提示，點選後到該單的重新查證按鈕。是否重查由值班人員決定。</td></tr>
+</table>
+<section class="metrics" aria-label="跨來源整合結果">
+<div><strong>5 筆</strong><span>來源紀錄，包含兩組關聯事件</span></div>
+<div><strong>3 次</strong><span>既有調查，查詢沒有額外派工</span></div>
+<div><strong>0 次</strong><span>對外寫入，回覆與轉單仍由人員操作</span></div>
+</section>
+<h2>使用與保存</h2>
+<p>另一組桌面測試以三張合成工單查詢四次，驗證按鈕不改指定追問及草稿，同一張單只留下最新的操作卡。重新啟動後，仍可看見已登記的跟進，已改派工單的問題與回覆一起隱藏。清除脈絡後不再顯示舊卡片。查詢不改未讀，不把草稿或當時結論另存進對話。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置和本機簽章通過。Rust 208 項、隔離的 OpenCode 契約測試 1 項、前端資料測試 75 項全部通過。桌面回歸涵蓋轉回清單、未讀、排程、每日總結、忙碌時的指令與重新啟動。測試程序已關閉。</p>
+<p>本次查詢依最近一次工作區狀態判斷，不另發查證。未呼叫線上 ChatGPT，未驗證 Ubuntu、公司 Skill、MCP 或正式 Jira。實際節省的值班時間仍待量測。</p>
+<h2>下一階段</h2>
+<p>既有工作總覽會保留查詢當時的建議與剩餘分鐘數。<a href="../planning/ROADMAP.md">下一階段</a>預計標出後續變化，讓值班人員從舊清單核對目前待辦。查證速度維持後順位。</p>
+</main></body></html>

@@ -32,6 +32,16 @@ pub(super) fn available(b: &Board, id: &str) -> bool {
 
 // A case question is never a management command or an ordinal on the last list.
 pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), String> {
+    case_input(b, id, text, t, true)
+}
+
+fn case_input(
+    b: &mut Board,
+    id: &str,
+    text: &str,
+    t: u64,
+    allow_lookup: bool,
+) -> Result<(), String> {
     if !b.config.onboarded || !available(b, id) {
         return Err("案件狀態已變更，請重新確認追問對象".into());
     }
@@ -52,6 +62,9 @@ pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), St
     check_text(&q)?;
     if !b.model.enabled {
         return b.answer_topics(vec![id.to_owned()], &q, t);
+    }
+    if allow_lookup && control::return_status(b, text, Some(id), t)? {
+        return Ok(());
     }
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
@@ -95,7 +108,7 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
         if sent.cases != [id.as_str()] {
             return Err("無法確認原本的追問案件".into());
         }
-        submit_case(b, &id, text, t)?;
+        case_input(b, &id, text, t, false)?;
     } else {
         check_text(text)?;
         let text = text.trim();

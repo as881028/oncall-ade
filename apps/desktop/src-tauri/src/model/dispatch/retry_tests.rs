@@ -51,6 +51,33 @@ fn identical_questions_keep_their_different_submission_routes() {
 }
 
 #[test]
+fn return_status_text_in_a_retry_stays_on_the_original_model_route() {
+    let t = now();
+    for scoped in [true, false] {
+        let mut b = board(t, false);
+        if scoped {
+            submit_case(&mut b, "CI-3142", "最新進度", t).unwrap();
+        } else {
+            submit(&mut b, "CI-3142 最新進度", t).unwrap();
+        }
+        let number = fail(&mut b, t);
+        let q = if scoped {
+            "這張單可以轉回嗎？"
+        } else {
+            "CI-3142 可以轉回嗎？"
+        };
+        submit_retry(&mut b, &number, q, t + 2).unwrap();
+        assert!(b.model.subscription && b.model.scope.is_some() == scoped);
+        assert_eq!(next(&b, t + 2).unwrap().topics, ["CI-3142"]);
+        assert!(b
+            .agent
+            .messages
+            .iter()
+            .all(|m| !m.return_status && m.retry.is_none()));
+    }
+}
+
+#[test]
 fn resolved_list_question_can_look_like_an_action() {
     let t = now();
     let mut b = board(t, false);

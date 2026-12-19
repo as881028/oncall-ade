@@ -449,6 +449,10 @@ async function run() {
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
     assert.deepEqual(board.model.follows,{});
+    const statuses = board.agent.messages.filter(m=>m.return_status);
+    assert.deepEqual(statuses.map(m=>m.topics), [["LAB-101"]]);
+    assert.doesNotMatch(statuses[0].text,/可轉回|已回覆|確認影響|待覆核/);
+    console.log("PASS linked return status follows active alert, review, approval, Jira outage, own comment, follow-up and retry");
     assert.deepEqual(board.agent.messages.filter(m=>m.title==="追蹤排程").map(m=>m.question),
       ["追蹤 LAB-101 每 10 分鐘 共 60 分鐘"]);
     const daily=board.agent.messages.at(-1);

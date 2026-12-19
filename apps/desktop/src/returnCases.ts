@@ -18,12 +18,16 @@ export function hasReturnDraft(c: Item): c is Reviewed {
     review && review.at > 0 && review.draft.trim() && !review.reason && prompt.revision === review.revision);
 }
 
+export function draftGroup(c: Reviewed) {
+  return c.prompt.until ? "later" : c.reply_base != null ? "check" : "ready";
+}
+
 export function returnCases(b: Board, now?: number): ReturnCases {
   const result: ReturnCases = {gap: sourceGap(b, now), ready: [], check: [], later: []};
   if (!b.model.enabled || result.gap) return result;
   for (const c of Object.values(b.cases).filter(hasReturnDraft).sort(taskOrder)) {
     const own = c.reply_base != null;
-    const group = c.prompt.until ? result.later : own ? result.check : result.ready;
+    const group = result[draftGroup(c)];
     group.push({id: c.id, title: c.title, at: c.review.at, revision: c.review.revision, until: c.prompt.until, own});
   }
   return result;
