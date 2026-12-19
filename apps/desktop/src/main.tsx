@@ -6,7 +6,6 @@ import {
   History as Recent,
   Settings,
   Search,
-  RefreshCw,
   Radio,
   MessagesSquare,
   Link2,
@@ -71,7 +70,7 @@ export type Board = {
       topics: string[];
     }[];
   };
-  demo_outage: boolean;
+
   watch: Watch;
   acknowledged: string[];
   journal: string[];
@@ -106,7 +105,6 @@ export type Board = {
   } | null;
   config: {
     native: boolean;
-    short_budget: boolean;
     ai: boolean;
     auto: boolean;
     logs: boolean;
@@ -141,24 +139,6 @@ const states: Record<string, string> = {
   blocked: "AI 不可用",
   timeout: "預算耗盡",
 };
-const scenarios = {
-  alert: "正式告警",
-  critical: "升級嚴重度",
-  partial: "一個來源失聯",
-  denied: "權限不足",
-  missing: "清單缺頁",
-  offline: "查詢失敗",
-  stale: "超過 15 分鐘無資料",
-  recover: "完整查詢 · 恢復",
-  metric: "指標超標但無告警",
-  burst: "20 件告警 · 5 件限流",
-};
-const options = (items: Record<string, string>) =>
-  Object.entries(items).map(([k, v]) => (
-    <option key={k} value={k}>
-      {v}
-    </option>
-  ));
 export type Action = (
   op: string,
   id?: string,
@@ -202,9 +182,6 @@ function Details({
             {clock(c.opened)}
           </span>
         </div>
-        {!c.alert && !c.closed && (
-          <button onClick={() => act("close", c.id)}>在本機標記為已結案</button>
-        )}
       </div>
       {c.previous && (
         <button onClick={() => open(c.previous)}>上次事件 {c.previous}</button>
@@ -391,7 +368,7 @@ function Details({
             </section>
             {!c.alert && (
               <section>
-                <h3>回覆與解決證據</h3>
+                <h3>回覆與採用判定</h3>
                 <input
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
@@ -411,13 +388,6 @@ function Details({
                     {v}
                   </button>
                 ))}
-                <p>解決證據</p>
-                <button onClick={() => act("proof", c.id, "effective")}>
-                  原方案有效
-                </button>
-                <button onClick={() => act("proof", c.id, "missingStep")}>
-                  缺必要步驟
-                </button>
                 {c.closed && (
                   <p>
                     <label>
@@ -586,12 +556,10 @@ function Overview({
     last = w.samples[n - 1],
     high = w.triggered != null,
     recovered = w.recovered != null;
-  const [limit, setLimit] = useState(String(w.threshold || 30)),
-    [duration, setDuration] = useState(String(w.minutes || 10));
-  const level = w.threshold || Math.min(999, Math.max(1, Number(limit) || 30)),
+  const level = w.threshold || 30,
     scale = Math.max(80, level * 1.2);
   const state = !last
-    ? "待啟動"
+    ? "等待資料"
     : !last.valid
       ? "資料未知"
       : recovered
@@ -606,7 +574,7 @@ function Overview({
   const active = Object.values(b.cases).filter((c) => !c.closed);
   const samples = w.samples;
   const result = !n
-    ? "從 5 件開始，觀察排隊量增加、Runner 離線到容量恢復。預設規則會在第 6 筆樣本觸發調查。"
+    ? "尚未收到 Runner Queue 的取樣資料。"
     : !last.valid
       ? "缺少有效樣本，無法確認狀態。連續計時已中斷。"
       : recovered
@@ -627,10 +595,7 @@ function Overview({
           <small>值班總覽　/　單人 Sprint</small>
           <h1>主動巡檢</h1>
         </div>
-        <span>
-          {b.config.auto ? "自動調查" : "手動調查"}　·　本機查證
-          {b.config.ai ? "可用" : "離線"}
-        </span>
+        <span>{b.config.auto ? "自動調查" : "手動調查"}</span>
       </div>
       <div className="watchGrid">
         <section className="runner">
@@ -660,95 +625,44 @@ function Overview({
               </div>
             ))}
           </div>
-          <div className="bars" aria-label="每五分鐘排隊工作數">
-            <div
-              className="rule"
-              style={{ bottom: (level / scale) * 100 + "%" }}
-            >
-              <small>門檻 {level}</small>
-            </div>
-            {Array.from({ length: 10 }, (_, i) => {
-              const s = samples[i];
-              return (
-                <div key={i} className="slot">
-                  {s?.valid ? (
-                    <i
-                      className={s.queue > level ? "over" : ""}
-                      style={{ height: (s.queue / scale) * 100 + "%" }}
-                    >
-                      <b>{s.queue}</b>
-                    </i>
-                  ) : (
-                    <small>{s ? "缺" : "·"}</small>
-                  )}
-                  <small>+{i * 5}</small>
+          {n > 0 && (
+            <>
+              <div className="bars" aria-label="每五分鐘排隊工作數">
+                <div
+                  className="rule"
+                  style={{ bottom: (level / scale) * 100 + "%" }}
+                >
+                  <small>門檻 {level}</small>
                 </div>
-              );
-            })}
-          </div>
-          <div className="watchHead">
-            <small>時間軸 · 每 5 秒前進 5 分鐘</small>
-            <small>
-              {last && clock(last.at) + " · "}
-              {n}/10 筆
-            </small>
-          </div>
-          <p role="status">{result}</p>
-          <form
-            className="watchForm"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void act("watch_start", limit, duration);
-            }}
-          >
-            <label>
-              排隊超過{" "}
-              <input
-                type="number"
-                min={1}
-                max={999}
-                required
-                disabled={running}
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />{" "}
-              件
-            </label>
-            <label>
-              持續{" "}
-              <select
-                disabled={running}
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-              >
-                {[5, 10, 15].map((t) => (
-                  <option key={t} value={t}>
-                    {t} 分鐘
-                  </option>
-                ))}
-              </select>
-            </label>
-            {running ? (
-              <>
-                <button type="button" onClick={() => act("watch_gap")}>
-                  {w.gap ? "恢復取樣" : "中斷取樣"}
-                </button>
-                <button type="button" onClick={() => act("watch_stop")}>
-                  停止觀察
-                </button>
-              </>
-            ) : (
-              <button key="start" className="primary">
-                {n ? "重新巡檢" : "開始巡檢"}
-              </button>
-            )}
-          </form>
-          {n > 0 && !running && (
-            <small>
-              再次啟動會取代本輪紀錄。上輪規則為超過 {level} 件持續 {w.minutes}{" "}
-              分鐘。
-            </small>
+                {Array.from({ length: 10 }, (_, i) => {
+                  const s = samples[i];
+                  return (
+                    <div key={i} className="slot">
+                      {s?.valid ? (
+                        <i
+                          className={s.queue > level ? "over" : ""}
+                          style={{ height: (s.queue / scale) * 100 + "%" }}
+                        >
+                          <b>{s.queue}</b>
+                        </i>
+                      ) : (
+                        <small>{s ? "缺" : "·"}</small>
+                      )}
+                      <small>+{i * 5}</small>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="watchHead">
+                <small>取樣時間軸</small>
+                <small>
+                  {last && clock(last.at) + " · "}
+                  {n}/10 筆
+                </small>
+              </div>
+            </>
           )}
+          <p role="status">{result}</p>
         </section>
         <section className="timeline">
           <h3>調查進度</h3>
@@ -775,13 +689,6 @@ function Overview({
               手動查證
             </button>
           )}
-          {n === 0 && (
-            <ol>
-              <li>開始巡檢後可切換至其他案件。</li>
-              <li>持續超標只提醒一次。</li>
-              <li>連續兩筆回落才確認恢復。</li>
-            </ol>
-          )}
           {samples
             .map((s, i) => (
               <div className="event" key={i}>
@@ -803,9 +710,6 @@ function Overview({
       <section className="other">
         <div className="watchHead">
           <h3>正式告警與 Jira</h3>
-          <button onClick={() => act("refresh")}>
-            <RefreshCw size={13} /> 更新來源
-          </button>
         </div>
         {active
           .sort((a, b) => b.severity - a.severity)
@@ -831,10 +735,6 @@ function Overview({
 
 function App() {
   const requests = useRequests();
-  const [lab, setLab] = useState(false);
-  useEffect(() => {
-    void call<boolean>("source_lab").then(setLab);
-  }, []);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
@@ -893,22 +793,6 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
-  if (lab)
-    return (
-      <div
-        style={{ height: "100vh", display: "flex", flexDirection: "column" }}
-      >
-        <AgentChat
-          lab
-          visible
-          b={b}
-          requests={requests}
-          act={act}
-          open={() => {}}
-          watch={() => {}}
-        />
-      </div>
-    );
   const cfg = b.config,
     cases = Object.values(b.cases),
     matches = (c: Item) =>
@@ -980,29 +864,19 @@ function App() {
       </div>
     </button>
   );
-  const doctor = (
+  const status = (
     <section>
-      <h2>環境檢查</h2>
-      {[
-        "內網與個人登入 · 尚未連線",
-        "Jira · " + (b.jira_error || "本機案件"),
-        "監控 · " + (b.monitor_error || "本機告警"),
-        "本機查證 · " + (cfg.ai ? "已啟用" : "已停用"),
-        "唯讀工具 · " +
-          (cfg.logs ? "本機日誌可用" : "日誌權限不足，請申請讀取權限"),
-        "團隊 Skill · " + cfg.skill,
-      ].map((t) => (
-        <p className="evidence" key={t}>
-          {t}
-        </p>
-      ))}
-      <button
-        onClick={async () => {
-          if (await act("start")) open("PRACTICE-1");
-        }}
-      >
-        開啟首張練習單
-      </button>
+      <h2>資料來源</h2>
+      <p className="evidence">
+        Jira ·{" "}
+        {b.jira_error ||
+          (b.jira_at ? "最後同步 " + clock(b.jira_at) : "未連線")}
+      </p>
+      <p className="evidence">
+        監控 ·{" "}
+        {b.monitor_error ||
+          (b.sample ? "最後取樣 " + clock(b.sample) : "未連線")}
+      </p>
     </section>
   );
   const teams = (
@@ -1101,10 +975,15 @@ function App() {
             </button>
           ))}
           <footer>
-            <b>{cfg.team} · 本機模式</b>
+            <b>{cfg.team} · 值班</b>
             <br />
             <span className={b.jira_error ? "attention" : ""}>
-              Jira　{b.jira_error ? "同步異常" : clock(b.jira_at)}
+              Jira　
+              {b.jira_error
+                ? "同步異常"
+                : b.jira_at
+                  ? clock(b.jira_at)
+                  : "未連線"}
             </span>
             <br />
             <span className={b.monitor_error || b.unknown ? "attention" : ""}>
@@ -1113,7 +992,9 @@ function App() {
                 ? "未知"
                 : b.monitor_error
                   ? "資料不全"
-                  : clock(b.sample)}
+                  : b.sample
+                    ? clock(b.sample)
+                    : "未連線"}
             </span>
           </footer>
         </nav>
@@ -1188,6 +1069,7 @@ function App() {
               style={{ display: page === "值班對話" ? "flex" : "none" }}
             >
               <AgentChat
+                sources={() => go("通知與來源")}
                 requests={requests}
                 visible={page === "值班對話"}
                 b={b}
@@ -1205,23 +1087,7 @@ function App() {
             }
             className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}
           >
-            {!cfg.onboarded ? (
-              <div className="columns">
-                <section>
-                  <small>Oncall ADE · 初始設定</small>
-                  <h1>準備值班環境</h1>
-                  <p>
-                    目前使用本機案件與固定回答。請勿輸入公司資料、個資或憑證。
-                  </p>
-                  {teams}
-                  <p>目前身分　值班者</p>
-                  <button className="primary" onClick={() => act("start")}>
-                    進入工作區
-                  </button>
-                </section>
-                {doctor}
-              </div>
-            ) : page === "主動巡檢" ? (
+            {page === "主動巡檢" ? (
               <Overview board={b} act={act} open={open} />
             ) : page === "設定" ? (
               <div className="columns">
@@ -1235,71 +1101,19 @@ function App() {
                     </p>
                   )}
                   {teams}
-                  <p>
-                    監控情境　
-                    <select
-                      value={cfg.scenario}
-                      onChange={(e) => act("scenario", "", e.target.value)}
-                    >
-                      {options(scenarios)}
-                    </select>
-                  </p>
-                  <p>
-                    Jira 同步　
-                    <select
-                      value={cfg.jira}
-                      onChange={(e) => act("jira", "", e.target.value)}
-                    >
-                      {options({
-                        ok: "正常",
-                        limited: "限流",
-                        offline: "缺頁",
-                        updated: "案件更新",
-                      })}
-                    </select>
-                  </p>
                   <Notifications enabled={cfg.native} act={act} />
                   <p>
                     <label>
                       <input
                         type="checkbox"
-                        checked={cfg.short_budget}
-                        onChange={() => act("short_budget")}
+                        checked={cfg.auto}
+                        onChange={() => act("auto")}
                       />{" "}
-                      縮短逾時上限（新任務限 2 秒）
+                      自動調查
                     </label>
                   </p>
-                  {(["auto", "ai", "logs", "feedback"] as const).map((k, i) => (
-                    <p key={k}>
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={cfg[k]}
-                          onChange={() => act(k)}
-                        />
-                        {
-                          [
-                            "自動調查",
-                            "啟用本機查證",
-                            "日誌與設定讀取權限",
-                            "傳至本機回饋服務（含既有紀錄）",
-                          ][i]
-                        }
-                      </label>
-                    </p>
-                  ))}
-                  <small>
-                    請勿傳送真實資料 · 127.0.0.1:47831 · 待傳 {b.pending.length}
-                  </small>
-                  <p>{b.feedback_error}</p>
-                  <button onClick={() => act("upgrade")}>
-                    驗證並更新至 training-2
-                  </button>
-                  <button onClick={() => act("rollback")}>
-                    回滾 training-1
-                  </button>
                 </section>
-                {doctor}
+                {status}
               </div>
             ) : page === "歷史與評估" ? (
               <>
@@ -1321,7 +1135,7 @@ function App() {
                       </details>
                     </>
                   ) : (
-                    <p>尚無評估結果。啟動本機回饋服務後，在設定開啟回傳。</p>
+                    <p>尚無評估結果。</p>
                   )}
                   <details>
                     <summary>最近本機稽核</summary>
@@ -1356,12 +1170,6 @@ function App() {
                             清除篩選
                           </button>
                         )}
-                        <button
-                          aria-label="重新整理"
-                          onClick={() => act("refresh")}
-                        >
-                          <RefreshCw size={15} />
-                        </button>
                       </header>
                       <label className="search">
                         <Search size={15} />
@@ -1430,7 +1238,7 @@ function App() {
                   </>
                 ) : (
                   <section>
-                    <h3>來源狀態</h3>
+                    {status}
                     {Object.entries(b.source_checks).map(
                       ([name, description]) => (
                         <p key={name} className="evidence">
@@ -1439,6 +1247,7 @@ function App() {
                       ),
                     )}
                     <h3>值班通知</h3>
+                    {!b.notices.length && <p>尚無通知。</p>}
                     {b.notices.slice(0, 5).map((n, i) => (
                       <button
                         key={i}
@@ -1507,17 +1316,47 @@ void call<boolean>("testing").then(async (enabled) => {
     Array.from(document.querySelectorAll("button")).find(
       (b) => b.getClientRects().length > 0 && b.innerText.includes(label),
     );
-  await wait(() => !!find("進入工作區") || !!find("本機情境"));
-  find("進入工作區")?.click();
-  await wait(() => !!find("本機情境"));
-  if (find("新增派單") || find("新增提問") || find("服務中斷"))
-    throw Error("local controls visible by default");
-  find("本機情境")!.click();
-  await wait(
-    () => !!find("新增派單") && !!document.querySelector(".proposal textarea"),
-  );
-  await wait(() => !!find("新增提問"));
-  find("新增提問")!.click();
+  await wait(() => !!document.querySelector(".composer input"));
+  if (!(await call<boolean>("fixtures"))) {
+    await wait(() => !!find("查看來源狀態"));
+    find("查看來源狀態")!.click();
+    await wait(() => document.body.innerText.includes("Jira · 未連線"));
+    find("設定")!.click();
+    await wait(() => document.body.innerText.includes("工作區設定"));
+    let refused = false;
+    try {
+      await call("inbox", { decision: { key: "", action: "demo" } });
+    } catch {
+      refused = true;
+    }
+    if (!refused) throw Error("unexpected fixture question");
+    for (const op of [
+      "demo_assign",
+      "demo_outage",
+      "start",
+      "refresh",
+      "watch_start",
+      "scenario",
+      "proof",
+      "close",
+    ]) {
+      let denied = false;
+      try {
+        await call("action", { op, id: "30", value: "10" });
+      } catch {
+        denied = true;
+      }
+      if (!denied) throw Error("unexpected fixture action " + op);
+    }
+    await call("smoke_done");
+    return;
+  }
+  const inject = (op: string, id = "", value = "") =>
+    call("action", { op, id, value });
+  await wait(() => !!document.querySelector(".proposal textarea"));
+  await call("inbox", { decision: { key: "", action: "demo" } });
+  await wait(() => !!find("3 件待回覆"));
+  find("3 件待回覆")!.click();
   await wait(() => !!find("3 件待回覆") && !!find("稍後處理"));
   find("稍後處理")!.click();
   await wait(() => !find("稍後處理"));
@@ -1543,15 +1382,17 @@ void call<boolean>("testing").then(async (enabled) => {
   find("送出回答")!.click();
   await wait(
     () =>
-      !!find("新增提問") &&
+      !find("1 件待回覆") &&
       !!document.querySelector(".receipt")?.textContent?.includes("追蹤分析"),
   );
   find("主動巡檢")!.click();
   await wait(() => !!document.querySelector(".overview"));
-  const freshWatch = !!find("開始巡檢");
+  const freshWatch = !(
+    await call<Board>("action", { op: "read", id: "", value: "" })
+  ).watch.samples.length;
   if (freshWatch) {
-    find("開始巡檢")!.click();
-    await wait(() => !!find("停止觀察") && !!document.querySelector(".slot i"));
+    await inject("watch_start", "30", "10");
+    await wait(() => !!document.querySelector(".slot i"));
   }
   find("全部待辦")!.click();
   await wait(() => !!find("DEMO-101")?.innerText.includes("已查證"));
@@ -1628,8 +1469,7 @@ void call<boolean>("testing").then(async (enabled) => {
   }
   if (freshWatch && !(await call<boolean>("test_feedback"))) {
     find("值班對話")!.click();
-    await wait(() => !!find("新增派單"));
-    find("新增派單")!.click();
+    await inject("demo_assign");
     await wait(
       () => !!document.querySelector('[data-case="DEMO-103"] textarea'),
     );
@@ -1650,7 +1490,7 @@ void call<boolean>("testing").then(async (enabled) => {
     }
     await askAgent("剛派給我的 Jira 還缺哪些證據？");
     await wait(() => !!document.querySelector('[data-context="DEMO-103"]'));
-    find("服務中斷")!.click();
+    await inject("demo_outage");
     await wait(
       () =>
         !!document
@@ -1675,7 +1515,7 @@ void call<boolean>("testing").then(async (enabled) => {
           .querySelector(".comparison")
           ?.textContent?.includes("API-DOWN"),
     );
-    find("服務恢復")!.click();
+    await inject("demo_outage");
     await wait(() => {
       const feed =
         document.querySelector<HTMLElement>(".messages")?.innerText || "";
@@ -1686,11 +1526,15 @@ void call<boolean>("testing").then(async (enabled) => {
     });
     find("主動巡檢")!.click();
     await wait(() => !!document.querySelector(".overview"));
-    for (let retry = 0; retry < 60 && !find("重新巡檢"); retry++)
+    for (
+      let retry = 0;
+      retry < 60 && document.querySelectorAll(".slot i").length < 10;
+      retry++
+    )
       await new Promise((r) => setTimeout(r, 1000));
     await wait(
       () =>
-        !!find("重新巡檢") &&
+        document.querySelectorAll(".slot i").length === 10 &&
         !!document.querySelector(".finding") &&
         document.querySelector(".runner .good")?.textContent === "已恢復",
     );

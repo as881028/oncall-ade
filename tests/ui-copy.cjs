@@ -21,4 +21,13 @@ for (const dir of [
     });
   }
 }
+for (const name of ["AgentChat", "Requests", "main"]) {
+  const ui = fs
+    .readFileSync(path.join(root, "apps/desktop/src", name + ".tsx"), "utf8")
+    .split("createRoot(document")[0];
+  assert.doesNotMatch(
+    ui,
+    /本機情境|新增派單|新增提問|監控情境|開啟首張練習單|demo_assign|demo_outage|watch_start|watch_gap|short_budget|act\("proof"|act\("close"/,
+  );
+}
 console.log("PASS UI copy");

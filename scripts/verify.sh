@@ -14,6 +14,7 @@ node --test tests/phase0.test.cjs tests/feedback.test.mjs
  cargo build --locked
 )
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
+ node tests/clean-workspace.cjs
  node tests/desktop-smoke.cjs
  node tests/feedback-smoke.mjs
 fi

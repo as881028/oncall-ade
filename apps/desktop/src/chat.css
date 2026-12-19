@@ -348,17 +348,41 @@
   color: #14655c;
   background: #f0f8f6;
 }
-.localScenarios:not([hidden]) {
+.messages:has(.chatWelcome) {
   display: flex;
   align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  padding: 8px 24px;
-  background: #f6faf9;
-  border-bottom: 1px solid #dce6e3;
 }
-.chatActions button[aria-controls="local-scenarios"][aria-expanded="true"] {
+.chatWelcome {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  padding: 26px 12px;
+  gap: 12px;
+}
+.chatWelcome .avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  box-shadow: 0 4px 16px #12665c21;
+  margin-bottom: 6px;
+}
+.chatWelcome h2 {
+  font-size: 22px;
+  font-weight: 650;
+}
+.chatWelcome p {
+  color: #627283;
+  line-height: 1.9;
+}
+.chat .chatWelcome button {
+  margin-top: 6px;
   color: var(--accent);
   background: var(--soft);
+  border-color: transparent;
+  padding: 7px 15px;
+}
+.chat .sourceStatus {
+  color: #54657a;
+  font-size: 12px;
 }

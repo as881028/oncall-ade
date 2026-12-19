@@ -1,10 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import {
-  ChevronDown,
-  ChevronUp,
-  MessagesSquare,
-  ShieldCheck,
-} from "lucide-react";
+import { ChevronDown, ChevronUp, ShieldCheck } from "lucide-react";
 type Question = {
   question: string;
   multiple?: boolean;
@@ -63,7 +58,6 @@ export function useRequests() {
         decision: { key, action, answers },
       });
       set(v);
-      if (action === "demo") toggle(true);
     } catch (e) {
       warn(String(e));
     } finally {
@@ -82,13 +76,6 @@ export function useRequests() {
       {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
     </button>
   ) : null;
-  const localQuestion =
-    view && !view.live && !count ? (
-      <button disabled={busy} onClick={() => send("", "demo")}>
-        <MessagesSquare size={15} />
-        新增提問
-      </button>
-    ) : null;
   const panel = (
     <>
       {!view ? (
@@ -130,7 +117,7 @@ export function useRequests() {
       )}
     </>
   );
-  return { button, localQuestion, panel, count };
+  return { button, panel, count };
 }
 function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
   const [confirm, ask] = useState(false);

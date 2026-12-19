@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v1.8 | [值班工作區](docs/reports/v1.8.html) | 移除測試控制，分離工作區資料庫及外部注入 |
 | v1.7.1 | [介面用語與本機情境](docs/reports/v1.7.1.html) | 收合本機操作，新增文案檢查，保留原有歷史紀錄 |
 | v1.7 | [多來源實測](docs/reports/v1.7.html) | 本機 Uptime Kuma、Grafana、Prometheus，模擬 Jira Cloud API |
 | v1.6 | [主聊天接收 Session 與子代理提問](docs/reports/v1.6.html) | macOS 桌面演練、OpenCode 1.3.0 本機合成模型，Ubuntu 與公司介面待驗 |

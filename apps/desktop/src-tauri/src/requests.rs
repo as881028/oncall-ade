@@ -406,6 +406,9 @@ pub async fn inbox(state: tauri::State<'_, Shared>, decision: Option<Decision>) 
     tauri::async_runtime::spawn_blocking(move || {
         let mut b = shared.lock().map_err(|_| OFF)?;
         if let Some(d) = decision {
+            if d.action == "demo" && !crate::fixtures() {
+                return Err(INVALID);
+            }
             b.decide(d)?
         }
         Ok(b.view.clone())

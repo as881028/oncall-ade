@@ -69,7 +69,36 @@ fn action(
             .map(|b| b.clone())
             .map_err(|_| "狀態鎖定".into());
     }
-    state.change(|b| b.apply(&op, &id, &value, now()))
+    state.change(|b| {
+        if fixtures() {
+            return b.apply(&op, &id, &value, now());
+        }
+        match op.as_str() {
+            "auto" => b.config.auto = !b.config.auto,
+            "team" | "native" | "agent_reset" => return b.apply(&op, &id, &value, now()),
+            "agent" if b.cases.is_empty() => {
+                privacy::check_text(&value)?;
+                if value.trim().is_empty() {
+                    return Err("請輸入問題".into());
+                }
+                b.agent.say(
+                    now(),
+                    value.trim(),
+                    "值班狀態",
+                    if sources::source_lab() {
+                        "目前僅接收來源通知，請查看上方的最新結果。"
+                    } else {
+                        "目前無法查詢 Jira 或監控資料。可在「通知與來源」查看連線狀態。"
+                    }
+                    .into(),
+                    vec![],
+                );
+            }
+            "agent" => return b.apply(&op, &id, &value, now()),
+            _ => return Err("此工作區不支援這項操作".into()),
+        }
+        Ok(())
+    })
 }
 fn visible_test() -> bool {
     testing() && std::env::var("ADE_TEST_VISIBLE").as_deref() == Ok("1")
@@ -109,6 +138,10 @@ fn test_feedback() -> bool {
 #[tauri::command]
 fn testing() -> bool {
     std::env::var_os("ADE_TEST_HOME").is_some()
+}
+#[tauri::command]
+fn fixtures() -> bool {
+    testing() && !sources::source_lab() && std::env::var_os("ADE_EMPTY_WORKSPACE").is_none()
 }
 fn schedule(state: Arc<App>) {
     std::thread::spawn(move || loop {
@@ -209,12 +242,19 @@ fn main() {
                 app.path().app_data_dir()?
             };
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join("demo.sqlite");
+            let path = dir.join(if fixtures() {
+                "demo.sqlite"
+            } else {
+                "workspace.sqlite"
+            });
             let mut board = storage::load(&path)?;
             if board.config.native && !testing() {
                 notify::authorize(false)
             }
-            board.tick(now());
+            board.config.onboarded = true;
+            if fixtures() {
+                board.tick(now());
+            }
             storage::save(&path, &mut board, None)?;
             if board.config.native {
                 notify::deliver(&std::mem::take(&mut board.notifications));
@@ -224,9 +264,8 @@ fn main() {
                 path,
             });
             if sources::source_lab() {
-                state.board.lock().unwrap().config.onboarded = true;
                 sources::start(state.clone())
-            } else {
+            } else if fixtures() {
                 schedule(state.clone());
                 upload(state.clone());
             }
@@ -242,6 +281,7 @@ fn main() {
             history_page,
             testing,
             test_feedback,
+            fixtures,
             notify::notification_status,
             quit_desktop,
             smoke_done

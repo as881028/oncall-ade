@@ -252,7 +252,26 @@ pub fn start(app: Arc<App>) {
         loop {
             let s = cfg.read(&http, &mut resume);
             if let Ok(mut b) = app.board.lock() {
-                feed.record(&mut b.agent, s, crate::now());
+                let now = crate::now();
+                if s.up.is_some() {
+                    b.sample = now
+                }
+                if matches!(s.ticket, Ticket::Absent | Ticket::Assigned) {
+                    b.jira_at = now;
+                }
+                b.jira_error = match s.ticket {
+                    Ticket::Limited => "查詢限流",
+                    Ticket::Unknown => "查詢失敗",
+                    _ => "",
+                }
+                .into();
+                b.monitor_error = if s.up.is_none() || s.queue.is_none() {
+                    "部分資料無法取得"
+                } else {
+                    ""
+                }
+                .into();
+                feed.record(&mut b.agent, s, now);
             }
             std::thread::sleep(Duration::from_millis(1400))
         }

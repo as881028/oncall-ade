@@ -6,8 +6,7 @@ import {
   X,
   Check,
   Copy,
-  Radio,
-  Plus,
+  Activity,
 } from "lucide-react";
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
@@ -206,7 +205,7 @@ function time(t: number) {
   });
 }
 export function AgentChat({
-  lab = false,
+  sources,
   requests,
   visible,
   b,
@@ -214,7 +213,7 @@ export function AgentChat({
   open,
   watch,
 }: {
-  lab?: boolean;
+  sources: () => void;
   requests: ReturnType<typeof useRequests>;
   visible: boolean;
   b: Board;
@@ -234,8 +233,6 @@ export function AgentChat({
   const feed = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
-  const [showLocal, setShowLocal] = useState(false);
-  const down = b.demo_outage;
   const tail = events.slice(-1)[0];
   function end() {
     const x = feed.current;
@@ -270,61 +267,23 @@ export function AgentChat({
   }
   return (
     <div className="chat">
-      {lab ? (
-        <div className="chatTop">
-          <div className="avatar">
-            <Sparkles size={19} />
-          </div>
-          <div>
-            <b>值班 Agent · 本機整合測試</b>
-            <small>
-              Uptime Kuma　·　Grafana / Prometheus　·　Jira 本機 API
-            </small>
-          </div>
+      <div className="chatTop">
+        <div className="avatar">
+          <Sparkles size={19} />
         </div>
-      ) : (
-        <div className="chatTop">
-          <div className="avatar">
-            <Sparkles size={19} />
-          </div>
-          <div>
-            <b>值班 Agent</b>
-            <small>
-              {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}　·　
-              {b.config.ai ? "本機規則" : "查證已停用"}
-            </small>
-          </div>
-          <div className="chatActions">
-            {requests.button}
-            <button
-              aria-expanded={showLocal}
-              aria-controls="local-scenarios"
-              onClick={() => setShowLocal(!showLocal)}
-            >
-              本機情境
-            </button>
-          </div>
+        <div>
+          <b>值班 Agent</b>
+          <small>{b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}</small>
         </div>
-      )}
-      {!lab && (
-        <div
-          className="localScenarios"
-          id="local-scenarios"
-          hidden={!showLocal}
-        >
-          <small>只變更本機資料</small>
-          {requests.localQuestion}
-          <button disabled={!!b.jira_error} onClick={() => act("demo_assign")}>
-            <Plus size={15} />
-            新增派單
-          </button>
-          <button onClick={() => act("demo_outage")}>
-            <Radio size={15} />
-            {down ? "服務恢復" : "服務中斷"}
+        <div className="chatActions">
+          {requests.button}
+          <button className="sourceStatus" onClick={sources}>
+            <Activity size={15} />{" "}
+            {b.sample || b.jira_at ? "來源狀態" : "來源未連線"}
           </button>
         </div>
-      )}
-      {!lab && requests.panel}
+      </div>
+      {requests.panel}
       <div
         ref={feed}
         className="scroll messages"
@@ -337,7 +296,24 @@ export function AgentChat({
         }}
       >
         <div className="chatWidth">
-          {events.length > limit ? (
+          {!events.length ? (
+            <div className="chatWelcome">
+              <div className="avatar">
+                <Sparkles size={26} />
+              </div>
+              <h2>今天的值班動態</h2>
+              <p>
+                {requests.count
+                  ? "有待回覆的問題，請從上方清單查看。"
+                  : b.jira_at || b.sample
+                    ? "目前沒有新的值班訊息。"
+                    : "尚未連接 Jira 與監控來源。"}
+                <br />
+                新派單、異常通知和調查結果都會出現在這裡。
+              </p>
+              <button onClick={sources}>查看來源狀態</button>
+            </div>
+          ) : events.length > limit ? (
             <button onClick={() => expand(limit + 40)}>較早的訊息</button>
           ) : (
             <p className="introText">
@@ -420,84 +396,82 @@ export function AgentChat({
           })}
         </div>
       </div>
-      {!lab && (
-        <div className="composer chatWidth">
-          {unseen && (
-            <button className="newer" onClick={end}>
-              <ArrowDown size={15} />
-              最新訊息
-            </button>
-          )}
-          <form onSubmit={submit}>
-            {agent.choices.length > 0 ? (
-              <div className="resolve">
-                {agent.choices.map((id, i) => (
-                  <button
-                    type="button"
-                    disabled={sending}
-                    key={id}
-                    onClick={() => send(id, id)}
-                  >
-                    {i + 1} · {id} {b.cases[id]?.title}
-                  </button>
-                ))}
-                <button type="button" onClick={() => act("agent_reset")}>
-                  取消
+      <div className="composer chatWidth">
+        {unseen && (
+          <button className="newer" onClick={end}>
+            <ArrowDown size={15} />
+            最新訊息
+          </button>
+        )}
+        <form onSubmit={submit}>
+          {agent.choices.length > 0 ? (
+            <div className="resolve">
+              {agent.choices.map((id, i) => (
+                <button
+                  type="button"
+                  disabled={sending}
+                  key={id}
+                  onClick={() => send(id, id)}
+                >
+                  {i + 1} · {id} {b.cases[id]?.title}
                 </button>
-              </div>
-            ) : (
-              <div className="routing" data-context={context.join(",")}>
-                <Sparkles size={14} />
-                {context.length
-                  ? "接續 " + context.join(" 與 ")
-                  : "自動辨識追問對象"}
-                {context.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="清除追問脈絡"
-                    onClick={() => act("agent_reset")}
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-                {agent.recent.length >= 2 && !agent.comparing && (
-                  <button
-                    type="button"
-                    disabled={sending}
-                    onClick={() => send("這兩件事有關係嗎？")}
-                  >
-                    比對最近兩件
-                  </button>
-                )}
-              </div>
-            )}
-            <div>
-              <input
-                ref={prompt}
-                aria-label="傳訊給值班 Agent"
-                value={q}
-                maxLength={900}
-                onChange={(e) => save(e.target.value)}
-                placeholder={
-                  agent.choices.length
-                    ? "輸入編號，或直接問新的問題…"
-                    : context.length
-                      ? "接著追問，或直接提另一件事…"
-                      : "例如：付款逾時跟 API 延遲有關嗎？"
-                }
-              />
-              <button
-                className="primary"
-                aria-label="送出追問"
-                disabled={!q.trim() || sending}
-              >
-                <ArrowUp size={18} />
+              ))}
+              <button type="button" onClick={() => act("agent_reset")}>
+                取消
               </button>
             </div>
-          </form>
-          <small>請勿輸入公司資料、個資或憑證。</small>
-        </div>
-      )}
+          ) : (
+            <div className="routing" data-context={context.join(",")}>
+              <Sparkles size={14} />
+              {context.length
+                ? "接續 " + context.join(" 與 ")
+                : "自動辨識追問對象"}
+              {context.length > 0 && (
+                <button
+                  type="button"
+                  aria-label="清除追問脈絡"
+                  onClick={() => act("agent_reset")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+              {agent.recent.length >= 2 && !agent.comparing && (
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => send("這兩件事有關係嗎？")}
+                >
+                  比對最近兩件
+                </button>
+              )}
+            </div>
+          )}
+          <div>
+            <input
+              ref={prompt}
+              aria-label="傳訊給值班 Agent"
+              value={q}
+              maxLength={900}
+              onChange={(e) => save(e.target.value)}
+              placeholder={
+                agent.choices.length
+                  ? "輸入編號，或直接問新的問題…"
+                  : context.length
+                    ? "接著追問，或直接提另一件事…"
+                    : "詢問值班狀況，或輸入案件編號…"
+              }
+            />
+            <button
+              className="primary"
+              aria-label="送出追問"
+              disabled={!q.trim() || sending}
+            >
+              <ArrowUp size={18} />
+            </button>
+          </div>
+        </form>
+        <small>請勿輸入公司資料、個資或憑證。</small>
+      </div>
     </div>
   );
 }
