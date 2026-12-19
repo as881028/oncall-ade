@@ -2,9 +2,6 @@
 use super::*;
 
 pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
-    if b.kuma.is_some() && value != "platform" {
-        return Err("Kuma 工作區僅使用平台來源摘要".into());
-    }
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
         return Err("請等目前問題與佇列完成後再切換對話模式".into());
     }

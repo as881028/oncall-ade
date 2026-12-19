@@ -28,6 +28,6 @@ oncall-ade
 - SQLite 預設位於 ~/.local/share/local.oncall.ade.desktop/investigations.sqlite，若自訂 XDG_DATA_HOME 則依其位置。Ubuntu 不依賴 macOS 鑰匙圈。本機回饋演練沿用 ADE_DEMO_KEY，預設關閉。
 - 內部整合另驗證 GitLab、Jira、OpenCode、Skill、MCP 與個人 AI Proxy 權限，確認不會以共用主機代為連線。
 
-## V2.9 自動驗證
+## V2.10 手動驗證
 
-每次推送 tag，GitHub Actions 在 Ubuntu 24.04 使用 Node 24 與 Rust stable 執行 sh scripts/verify.sh。六個情境均使用來源證據。透過 Xvfb 和 D-Bus 驗證雙程序互斥、異常重啟與無模型桌面流程。沒有自管模型工作。實體桌面、安裝與系統通知另行驗收。
+快速迭代期間，從 GitHub Actions 手動啟動流程，在 Ubuntu 24.04 使用 Node 24 與 Rust stable 執行 sh scripts/verify.sh。六個情境均使用來源證據。透過 Xvfb 和 D-Bus 驗證雙程序互斥、異常重啟與無模型桌面流程。沒有自管模型工作。實體桌面、安裝與系統通知另行驗收。

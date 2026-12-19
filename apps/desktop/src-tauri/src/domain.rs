@@ -36,6 +36,8 @@ pub struct Case {
 pub struct Session {
     pub draft: String,
     pub generation: u64,
+    #[serde(skip)]
+    pub new_alert: bool,
     pub partial: String,
     pub events: Vec<String>,
     pub budget: u64,
@@ -443,6 +445,7 @@ impl Board {
         } else {
             false
         };
+        session.new_alert = false;
         session.partial.clear();
         session.events.clear();
         session.stream = None;

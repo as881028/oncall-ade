@@ -26,6 +26,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
+  runtime: string;
   draft: string;
   started: number;
   partial: string;
@@ -258,7 +259,7 @@ function Details({
                   <small>
                     {s
                       ? b.model.enabled
-                        ? "平台 · " + states[s.state]
+                        ? (s.runtime || "平台") + " · " + states[s.state]
                         : s.id + " · " + s.skill + " · " + states[s.state]
                       : "尚未建立對話"}
                     　
@@ -1175,7 +1176,7 @@ function App() {
               <div className="preferences">
                 <section>
                   <h2>工作區設定</h2>
-                  {b.model.enabled && !b.kuma && (
+                  {b.model.enabled && (
                     <div className="setting">
                       <label>對話模式
                         <select className="chatModel" aria-label="對話模式"
@@ -1186,7 +1187,7 @@ function App() {
                           <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>
                         </select>
                       </label>
-                      <small>選擇訂閱後，每次模型提問都會把問題、案件摘要與證據傳至 OpenAI 並使用訂閱額度。限範例資料。背景調查與重啟後只彙整來源資料。</small>
+                      <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>
                     </div>
                   )}
                   {!isMac && (
@@ -1196,7 +1197,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 來源摘要（無模型）</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? "新異常可派工給 ChatGPT" : "來源摘要（無模型）"}</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>

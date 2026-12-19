@@ -1,6 +1,6 @@
 // Launch mode comes from the host process, never from a prompt or model output.
 const subscription = process.argv[1] === "subscription";
-if (!subscription) throw Error("manual chat only");
+if (!subscription) throw Error("subscription mode required");
 const fs = require("node:fs"),
   path = require("node:path"),
   net = require("node:net");
@@ -117,16 +117,18 @@ async function init() {
   await ready(async () => (await oc("global/health")).version === "1.19.6");
 }
 async function run(job) {
-  if (subscription && (job.kind !== "chat" || !job.single)) throw Error("manual chat only");
+  const alert = job.kind === "alert" && job.worker === "monitor";
+  if (subscription && (!job.single || (job.kind !== "chat" && !alert))) throw Error("manual chat only");
   const worker = job.worker ?? "oncall";
   if (!["investigation", "monitor", "correlation", "oncall"].includes(worker))
     throw Error("unknown worker");
   const usage = { input: 0, output: 0, reasoning: 0, cached: 0, calls: 0 };
-  const s = await oc("session", { title: "Oncall " + job.kind });
-  if (!/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) throw Error("session");
-  async function ask(text) {
+  async function ask(text, agent = worker) {
+    // Every child gets a clean session, without the coordinator's conversation.
+    const s = await oc("session", { title: "Oncall " + agent });
+    if (!/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) throw Error("session");
     const r = await oc("session/" + s.id + "/message", {
-      agent: worker,
+      agent,
       parts: [{ type: "text", text }],
     });
     if (
@@ -150,27 +152,26 @@ async function run(job) {
       .trim();
     return result;
   }
-  // Only names are available when the model selects additional read-only sources.
-  // Restrict each investigation to its own service group unless the user asks across groups.
-  const scope = new Set(job.required);
-  const keys = Object.keys(job.sources).filter(
-    (k) => scope.size === 0 || scope.has(k),
-  );
-  const plan = job.single ? keys.join(", ") : await ask(
-    "維運事件：" +
-      job.context +
-      "\n問題：" +
-      job.question +
-      "\n可查的來源：" +
-      keys.join(", ") +
-      "。請選擇與問題有關的資料來源，只輸出來源的英文代號，以逗號分開。",
-  );
-  if (!plan) throw Error("empty plan");
-  const selected = keys.filter((k) =>
-    plan.toLowerCase().includes(k.toLowerCase()),
-  );
-  const names = [...new Set([...job.required, ...selected])];
-  const evidence = names.map((k) => k + " · " + job.sources[k]);
+  const selected = [...new Set(job.required)].filter(k => Object.hasOwn(job.sources, k));
+  const evidence = selected.map(k => k + " · " + job.sources[k]);
+  if (job.coordinator && job.kind === "chat") {
+    // Only the host can select the role, source values and child context.
+    const route = await ask([
+      "你是值班主 Agent。一般問候、使用說明與不需要查證的問題直接簡短回答。",
+      "工作總覽、每日總結、查狀態、重查、取消調查與定時追蹤是平台指令。不要聲稱已執行操作。",
+      "涉及案件或監控現況、證據、原因、回覆草稿、關聯時，有來源就派工。未取得證據時不得自行判斷。",
+      "沒有適用來源時請對方補充單號或來源。只輸出 JSON，直接答覆用 {\"answer\":\"內容\"}，派工用 {\"delegate\":true}。",
+      JSON.stringify({ question: job.question, available: selected, role: worker }),
+    ].join("\n"), "oncall");
+    const decision = JSON.parse(route.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
+    if (decision?.delegate !== true) {
+      if (typeof decision?.answer !== "string" || !decision.answer.trim()) throw Error("invalid answer template");
+      return { answer: decision.answer.trim(), evidence: [], draft: "", usage, model };
+    }
+    if (!selected.length) {
+      return { answer: "目前沒有可查證的來源，請提供單號或服務名稱。", evidence: [], draft: "", usage, model };
+    }
+  }
   const chat = job.kind === "chat";
   const template = {
     [chat ? "回答" : "現況"]: "直接說明查到的結果，包含系統名稱與數字或 HTTP 狀態碼",
@@ -223,6 +224,11 @@ async function run(job) {
       .map((key) => key + "：" + values[key].trim().replace(/\s+/g, " "));
     if (!chat) lines.splice(1, 0, "依據：" + (evidence.join(" ") || "沒有資料"));
     const draft = job.kind === "ticket" ? values.回覆.trim() : "";
+    if (job.coordinator) {
+      const role = { investigation: "案件查證", monitor: "監控查證", correlation: "跨案關聯" }[worker];
+      if (!role) throw Error("invalid worker");
+      lines.unshift(role + " · 子 Agent");
+    }
     return { answer: lines.join("\n"), draft, evidence, selected, usage, model };
   }
   throw Error("invalid answer template");
@@ -231,12 +237,12 @@ async function run(job) {
   const input = require("node:readline").createInterface({
     input: process.stdin,
   });
-  // A cloud bridge lives for one explicit question and has an absolute deadline.
-  if (subscription) setTimeout(close, 95000).unref();
+  // One request, at most one coordinator and one isolated child.
+  if (subscription) setTimeout(close, 165000).unref();
   for await (const line of input) {
     try {
       if (!base) await init();
-      const result = await run(JSON.parse(line));
+      const result = await run({ ...JSON.parse(line), coordinator: true });
       process.stdout.write(JSON.stringify(result) + "\n");
       if (subscription) await close();
     } catch (e) {

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.10 ChatGPT 主 Agent｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.10.md">規格與設定</a><a href="#limits">交付範圍</a></nav></div></header>
+<main>
+<div class="heading"><small>V2.10　 /　快速迭代</small><em>已建置 · 未執行測試</em></div>
+<h1>ChatGPT 接手對話，查證時才派工</h1>
+<p class="lead">主 Agent 接收問題與可用來源名稱。需要查證時，平台依任務開啟獨立的案件、監控或跨案工作階段，把結果送回原對話。</p>
+<h2>何時使用訂閱</h2>
+<ul>
+<li>一般提問由主 Agent 回答，每題最多追加一次子 Agent 查證。</li>
+<li>啟用自動調查時，新監控告警主案可觸發一次子 Agent。查詢失敗保留來源摘要。</li>
+<li>定時巡檢、追蹤、恢復通知、每日總結及初始範例不使用訂閱。</li>
+</ul>
+<p>要停止後續訂閱請求，可切換「來源摘要」。個人設定 chatgpt 設為 false 可讓下次啟動也使用來源摘要。</p>
+<h2 id="limits">交付範圍</h2>
+<p>已完成前端和 Rust release 建置、macOS 本機簽章打包。依快速迭代要求，未啟動桌面、未執行回歸、Ubuntu 或訂閱測試。OAuth 有效性、模型可用性及實際派工效果尚未驗證。GitHub Actions 改為手動啟動。</p>
+</main></body></html>

@@ -321,7 +321,7 @@ export function AgentChat({
         <div>
           <b>值班 Agent</b>
           <small>
-            {b.model.enabled ? (cloud ? "ChatGPT 訂閱 · 手動提問會使用額度　" : "平台 · 來源摘要（無模型）　") : ""}
+            {b.model.enabled ? (cloud ? "ChatGPT 主 Agent · 提問與異常查證會使用額度　" : "平台 · 來源摘要（無模型）　") : ""}
             {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
           </small>
         </div>

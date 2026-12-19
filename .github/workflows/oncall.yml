@@ -1,7 +1,5 @@
 name: Oncall version checks
 on:
-  push:
-    tags: ['**']
   workflow_dispatch:
 permissions:
   contents: read

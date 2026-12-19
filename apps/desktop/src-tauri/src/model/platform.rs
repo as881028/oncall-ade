@@ -74,7 +74,12 @@ impl Worker for Platform {
 pub(super) struct Subscription;
 impl Worker for Subscription {
     fn run(&self, input: &Value) -> Option<Reply> {
-        if input["kind"] != "chat" || input["single"] != true {
+        if cfg!(test)
+            || crate::testing()
+            || input["single"] != true
+            || !(input["kind"] == "chat"
+                || (input["kind"] == "alert" && input["worker"] == "monitor"))
+        {
             return None;
         }
         Runtime::launch()?.run(input)

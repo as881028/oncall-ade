@@ -11,6 +11,7 @@ use std::{
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
+    pub chatgpt: bool,
     runtime_dir: Option<PathBuf>,
     // Accepted only for V2.8 compatibility. Never select or start a provider from disk.
     #[serde(rename = "local_model", skip_serializing)]
@@ -21,6 +22,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            chatgpt: true,
             runtime_dir: None,
             _legacy_model: None,
             kuma_port: None,
@@ -110,9 +112,16 @@ pub fn startup() -> Result<bool, String> {
         let version: String = rusqlite::Connection::open_in_memory()
             .and_then(|db| db.query_row("SELECT sqlite_version()", [], |row| row.get(0)))
             .map_err(|_| "SQLite 記憶體自檢失敗")?;
-        println!("OK 平台 · 來源摘要（無需模型） · SQLite {version}");
+        println!("OK 平台 · SQLite {version}");
 
-        println!("ChatGPT 訂閱為選配，未測試連線");
+        println!(
+            "預設模式 {}，未測試連線",
+            if profile.chatgpt {
+                "ChatGPT 訂閱"
+            } else {
+                "來源摘要"
+            }
+        );
         return Ok(true);
     }
     PROFILE.set(profile).unwrap();

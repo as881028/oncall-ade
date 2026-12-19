@@ -1,25 +1,24 @@
 # Oncall ADE 值班工作平台
 
-[V2.9 規格書](docs/specs/Oncall-ADE-Spec-v2.9.md) · [階段報告](docs/reports/v2.9.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.10 規格書](docs/specs/Oncall-ADE-Spec-v2.10.md) · [階段報告](docs/reports/v2.10.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
-開啟桌面程式即可在「值班對話」查看工單、監控與關聯事件。預設的「平台 · 來源摘要」不需要模型、OpenCode 或登入。它會彙整取得的來源資料，保留證據、追蹤、草稿和每日總結。根因與處置需由值班人員確認。範例工作區使用本機測試資料，請勿輸入公司原文或憑證。
+預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
 
-## 建置與驗證
+## 快速建置
 
-在專案根目錄使用 Node 24、npm、Rust stable 與平台建置工具。首次建置需要下載套件。已打包的桌面平台不需要額外安裝 Node 或推論服務。
+使用 Node 24、npm、Rust stable 與平台建置工具。初次建置需取得相依套件。快速迭代期間保留手動驗證流程。
 
 ```sh
-sh scripts/verify.sh
-apps/desktop/src-tauri/target/debug/oncall-ade --doctor
+(cd apps/desktop && npm ci --ignore-scripts)
 # macOS
 sh scripts/package-demo.sh
 # Ubuntu
 # sh scripts/package-ubuntu.sh
 ```
 
-- 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.9.md)。
+- 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.10.md)。
 - 已有 release 建置時，執行 sh scripts/shared-workspace.command 啟動共用工作區。使用 down、jira、queue、gitlab、up 控制測試來源。完全結束程式才會停止服務。自動回歸使用 ADE_SHARED_LAB=1 sh scripts/source-lab.sh。
-- 設定頁保留手動 ChatGPT 訂閱模式，需額外設定 OpenCode。手動提問會傳送問題、案件摘要與證據並使用訂閱額度。每次重啟預設回到來源摘要。巡檢工作區只提供來源摘要。
+- 訂閱使用原有 OpenCode 1.19.6 專用環境。設定頁可切換「來源摘要」，或在個人設定加入 `"chatgpt": false` 停用預設訂閱。無模型模式仍可使用工作區與本機操作。
 
 ### macOS 啟動
 

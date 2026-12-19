@@ -257,7 +257,7 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
             .map(|c| c.id.clone())
             .collect();
         for id in pending {
-            let _ = b.schedule(&id, "standard", "首次唯讀查證", t);
+            crate::model::schedule_event(b, &id, t);
         }
     }
 }

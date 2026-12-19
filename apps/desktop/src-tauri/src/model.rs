@@ -86,7 +86,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.subscription = false;
-    b.model.cloud_chat = false;
+    b.model.cloud_chat = !cfg!(test) && !crate::testing() && crate::profile::current().chatgpt;
     b.model.claimed = false;
     b.model.status = "等待調查".into();
     b.config.jira = "preview".into();
@@ -105,7 +105,7 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.tick(t);
 }
 pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
-    if b.kuma.is_some() || !b.model.enabled || !b.model.question.is_empty() {
+    if !b.model.enabled || !b.model.question.is_empty() {
         return Err("訂閱提問不能排隊，請等目前的問題完成。".into());
     }
     ask(b, q, t)?;
@@ -439,6 +439,16 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     {
         return None;
     }
+    if b.kuma.is_some() && !q.is_empty() {
+        let following = b
+            .agent
+            .messages
+            .last()
+            .is_some_and(|m| m.sop && m.number > b.model.reset_at);
+        if let Some(intent) = manual_intent(q, following) {
+            return Some(sop_job(Target::Chat(b.model.since), vec![], q, intent));
+        }
+    }
     if let Some(state) = &b.kuma {
         let (target, topics, question, kind) = if !q.is_empty() {
             let topics = recall(b, q);
@@ -631,7 +641,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         }
     }
     // A recovery or data gap can occur while a worker is running.
-    let result = if let Some(state) = &b.kuma {
+    let result = if j.manual.is_some() {
+        result
+    } else if let Some(state) = &b.kuma {
         let stale = if j.topics.is_empty() {
             j.input["sources"]["Uptime Kuma"] != state.summary()
         } else {
@@ -711,7 +723,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             let title = if j.manual.is_some() {
                 "本機 SOP"
             } else if cloud {
-                "OpenCode · ChatGPT 訂閱 · GPT-6.1 Sol"
+                "OpenCode · ChatGPT 主 Agent"
             } else {
                 "平台"
             };
@@ -720,7 +732,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 r.answer
             };
-            let title = if j.manual.is_some() {
+            let title = if j.manual.is_some() || cloud {
                 title.to_owned()
             } else {
                 format!("{} · {}", title, j.role())
@@ -773,7 +785,47 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         _ => {}
     }
 }
+// A live first observation can authorize one automatic request. Reopening
+// an interrupted session or polling the same incident cannot recreate it.
+pub fn schedule_event(b: &mut Board, id: &str, t: u64) {
+    let first = b.model.cloud_chat
+        && b.cases
+            .get(id)
+            .is_some_and(|c| c.alert && c.severity > 0 && !c.sessions.contains_key("standard"));
+    if b.schedule(id, "standard", "首次唯讀查證", t).is_ok() && first {
+        if let Some(s) = b
+            .cases
+            .get_mut(id)
+            .and_then(|c| c.sessions.get_mut("standard"))
+        {
+            s.new_alert = true;
+        }
+    }
+}
 fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
+    // Consume the in-memory authorization before crossing the process boundary.
+    if let Target::Case(id, round, generation) = &job.target {
+        if b.model.cloud_chat
+            && b.config.auto
+            && b.kuma.is_some()
+            && round == "standard"
+            && job.manual.is_none()
+            && job.input["worker"] == "monitor"
+        {
+            let case = b.cases.get_mut(id).ok_or("事件已移除")?;
+            if case.closed || !case.alert || case.severity == 0 {
+                return Ok(false);
+            }
+            let s = case.sessions.get_mut(round).ok_or("調查已移除")?;
+            if s.generation != *generation || s.state != "running" {
+                return Err("調查已變更".into());
+            }
+            if std::mem::take(&mut s.new_alert) {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
     if !matches!(job.target, Target::Chat(_)) || !b.model.subscription || job.manual.is_some() {
         return Ok(false);
     }
@@ -786,23 +838,22 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
 pub fn start(app: Arc<App>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(300));
-        let Some(job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
+        let Some(mut job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
             continue;
         };
         let mut cloud = false;
         if app
             .change(|b| {
                 cloud = claim(b, &job)?;
-                if b.kuma.is_some()
-                    && !next(b, now()).is_some_and(|current| {
-                        current.target == job.target
-                            && current.input["sources"] == job.input["sources"]
-                    })
-                {
-                    return Err("監控任務已變更".into());
+                if !next(b, now()).is_some_and(|current| {
+                    current.target == job.target
+                        && current.input["question"] == job.input["question"]
+                        && current.input["sources"] == job.input["sources"]
+                }) {
+                    return Err("任務已變更".into());
                 }
                 b.model.status = if cloud {
-                    "ChatGPT 單次查詢中"
+                    "ChatGPT 查證中"
                 } else {
                     "正在查詢"
                 }
@@ -813,7 +864,9 @@ pub fn start(app: Arc<App>) {
         {
             continue;
         }
-        let reply = if cloud {
+        let automatic = cloud && matches!(job.target, Target::Case(..));
+        let mut reply = if cloud {
+            job.input["single"] = json!(true);
             platform::execute(
                 &job,
                 &job.input["sources"],
@@ -823,7 +876,25 @@ pub fn start(app: Arc<App>) {
         } else {
             platform::local(&job)
         };
+        let fallback = automatic && reply.is_none();
+        if fallback {
+            reply = platform::local(&job);
+            if let Some(r) = &mut reply {
+                r.answer
+                    .insert_str(0, "監控子 Agent 未取得有效回覆，已保留來源資料。\n");
+            }
+        }
         let _ = app.change(|b| {
+            if automatic && !fallback {
+                if let Target::Case(id, round, generation) = &job.target {
+                    if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
+                        if s.state == "running" && s.generation == *generation {
+                            s.runtime = "ChatGPT · 監控子 Agent".into();
+                            s.model = "gpt-6.1-sol".into();
+                        }
+                    }
+                }
+            }
             finish(b, &job, reply, now());
             Ok(())
         });

@@ -222,7 +222,7 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                             .is_none_or(|s| s.state == "interrupted")
                     })
                 {
-                    let _ = b.schedule(key, "standard", "首次唯讀查證", t);
+                    crate::model::schedule_event(b, key, t);
                 }
             }
         }
@@ -379,6 +379,7 @@ mod tests {
         apply(&mut b, other, 2);
         assert!(b.unknown && !b.cases["KUMA-1"].closed);
         assert_eq!(b.model.generation, 0);
-        assert!(crate::model::dispatch::select_model(&mut b, "subscription").is_err());
+        crate::model::dispatch::select_model(&mut b, "subscription").unwrap();
+        assert!(b.model.cloud_chat && !b.config.auto);
     }
 }
