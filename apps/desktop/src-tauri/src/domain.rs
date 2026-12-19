@@ -73,6 +73,9 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    // Chat serial at completion resolves equal timestamps. Old turns have no ordering hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_message: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advice: Option<crate::model::Advice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

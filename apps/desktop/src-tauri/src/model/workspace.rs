@@ -401,6 +401,7 @@ mod tests {
             let s = c.sessions.entry("standard".into()).or_default();
             s.state = "done".into();
             s.turns.push(Turn {
+                after_message: None,
                 time: 90,
                 question: "q".into(),
                 answer: "a".into(),
@@ -547,6 +548,7 @@ mod tests {
             Session {
                 state: "done".into(),
                 turns: vec![Turn {
+                    after_message: None,
                     advice: None,
                     sop: false,
                     question: "q".into(),

@@ -15,6 +15,7 @@ import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFa
 import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
+import { checkedTopics, laterUpdates, visibleCase, type LaterUpdate } from "./laterUpdates";
 
 function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
   const bySource = (turn: Turn) => new Map(turn.evidence.map(line => {
@@ -65,13 +66,18 @@ type Line = {
   previous?: Turn;
   digest?: {number:number; through:number};
   topics?: string[];
+  checked?: string[];
   evidence?: string[];
 };
-type Jump = { id: string; mode: "task" | "case" | "change"; from?: string };
+type Jump = { id: string; mode: "task" | "case" | "change" | "proof"; from?: string; update?: LaterUpdate };
 
-function visibleCase(c?: Item) {
-  return c && (c.alert || c.assignee === "demo");
-}
+const updateLabels = {
+  recovery: "已解除",
+  updated: "工單已更新",
+  unlisted: "清單未列出，待核對",
+  closed: "工單已結束",
+  proof: "查看較新查證",
+};
 
 // A response is historical. The only source of actionable state is the current
 // case and its host-issued prompt. None of these links execute the suggestion.
@@ -97,7 +103,8 @@ function currentTarget(c: Item, sourcesReady: boolean) {
 }
 
 function locate(events: Line[], jump: Jump) {
-  const {id, mode} = jump;
+  const {id, mode, update} = jump;
+  if (update?.kind === "proof") return events.findIndex(row => row.id === update.line);
   return events.findIndex(row =>
     (mode === "task" && row.recovered?.some(c => c.id === id && canReview(c))) ||
     (row.item?.id === id && (row.current || row.id === id + "-closed") &&
@@ -118,9 +125,11 @@ function lines(b: Board): Line[] {
     const draftTurn = lastInvestigation(turns);
     let previous:Turn|undefined;
     turns.forEach((t, i) => {
+      const order = t.after_message === undefined ? undefined : t.after_message * 2 + 1;
       if (!["首次唯讀查證", "重新查證"].includes(t.question))
         rows.push({
           id: c.id + "-q" + i,
+          order,
           time: t.time,
           mine: true,
           title: c.id,
@@ -129,6 +138,7 @@ function lines(b: Board): Line[] {
       const current = i === turns.length - 1 && !c.closed && !c.changed && s.state === "done";
       rows.push({
         id: c.id + "-a" + i,
+        order,
         time: t.time,
         item: c,
         turn: t,
@@ -246,6 +256,7 @@ function lines(b: Board): Line[] {
       text: m.advice ? m.text : tw(m.text),
       advice: m.advice,
       evidence: m.evidence,
+      checked: taskLinks ? checkedTopics(b, m) : undefined,
       taskLinks,
       page: m === latestList && m.page && m.pages && m.pages > 1
         ? {number:m.number, index:m.page[1], pages:m.pages} : undefined,
@@ -331,6 +342,7 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const events = lines(b);
+  const updates = laterUpdates(b, events);
   const sourcesReady = b.model.enabled && !sourceGap(b);
   const cases = Object.values(b.cases);
   const brief = React.useMemo(() => groupUnread(b), [b]);
@@ -389,17 +401,20 @@ export function AgentChat({
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
-    const button = Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-topic]") ?? [])
-      .find(el => el.dataset.topic === destination.id);
+    const button = Array.from(source?.querySelectorAll<HTMLButtonElement>(
+      destination.update ? "[data-later]" : "[data-topic]") ?? [])
+      .find(el => (el.dataset.later ?? el.dataset.topic) === destination.id);
     expand(n => Math.max(n, events.length - start));
     navigate(undefined);
-    button?.focus({ preventScroll: true });
-    button?.scrollIntoView({ block: "center" });
+    const anchor = button ?? source;
+    anchor?.focus({ preventScroll: true });
+    anchor?.scrollIntoView({ block: "center" });
   }
-  function jump(id: string, from?: Line) {
+  function jump(id: string, from?: Line, update?: LaterUpdate) {
     if (!visibleCase(b.cases[id])) return;
-    const mode = from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
-    const next: Jump = {id, mode, from: from?.id};
+    const mode = update?.kind === "proof" ? "proof" : update ? "task"
+      : from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
+    const next: Jump = {id, mode, from: from?.id, update};
     if (locate(events, next) < 0) return open(id);
     stick.current = false;
     expand(n => Math.max(n, events.length - start));
@@ -412,7 +427,14 @@ export function AgentChat({
     if (!row) return;
     const {id, mode} = destination;
     let target = row;
-    if (mode === "change") {
+    if (mode === "proof") {
+      // A current turn can display its one copy of the evidence in the review panel.
+      const proof = row.querySelector<HTMLDetailsElement>(":scope > .proofList, :scope > .reviewPanel .reviewFacts .proofList");
+      if (proof) {
+        proof.open = true;
+        target = proof.querySelector("summary") ?? row;
+      }
+    } else if (mode === "change") {
       const delta = row.querySelector<HTMLDetailsElement>(".evidenceDelta");
       if (delta) {
         delta.open = true;
@@ -551,6 +573,7 @@ export function AgentChat({
           )}
           {events.slice(start).map((row) => {
             const c = row.item, page = row.page;
+            const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
             const back = sourceIndex >= 0 && row === landing
@@ -565,14 +588,25 @@ export function AgentChat({
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   ref={page ? list : undefined}
                   data-recovery={c && row.id === c.id+"-closed" || undefined}
-                  tabIndex={row.current || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+                  tabIndex={row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
-                    {destination?.id === c?.id && back}
+                    {(destination?.mode === "proof" || destination?.id === c?.id) && back}
                   </div>
                   {row.title && <h3>{row.title}</h3>}
+                  {later && <div className="laterUpdates" role="group" aria-label="查證後的變化">
+                    <span>後續進度</span>
+                    {later.map(change => change.kind === "closed"
+                      ? <span key={change.id}>{change.id} · {updateLabels.closed}</span>
+                      : <button type="button" key={change.id} data-kind={change.kind} data-later={change.id}
+                          title={time(change.at) + " · 前往查看"}
+                          onClick={() => jump(change.id, row, change)}>
+                          {change.id} · {updateLabels[change.kind]} →
+                        </button>)}
+                    {!sourcesReady && <span>來源待確認</span>}
+                  </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>

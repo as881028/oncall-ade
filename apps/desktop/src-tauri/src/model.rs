@@ -949,6 +949,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                     s.draft = r.draft;
                 }
                 s.turns.push(Turn {
+                    after_message: (round == "standard").then_some(b.agent.serial),
                     advice: r.advice,
                     sop: j.manual.is_some(),
                     time: t,
@@ -1128,6 +1129,37 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, now());
         b
+    }
+    #[test]
+    fn standard_turn_records_chat_order_within_one_second() {
+        let t = now();
+        let mut b = Board::default();
+        b.config.onboarded = true;
+        b.config.auto = false;
+        prepare(&mut b, t);
+        for serial in 0..=1 {
+            b.schedule("CI-3142", "standard", "重新查證", t).unwrap();
+            let job = next(&b, t).unwrap();
+            if serial == 1 {
+                ask(&mut b, "CI-3142 現況", t).unwrap();
+                let chat = next(&b, t).unwrap();
+                finish(&mut b, &chat, platform::local(&chat), t);
+                let message = b.agent.messages.last().unwrap();
+                assert_eq!((message.time, message.number), (t, serial));
+            }
+            finish(&mut b, &job, platform::local(&job), t);
+            let turn = b.cases["CI-3142"].sessions["standard"]
+                .turns
+                .last()
+                .unwrap();
+            assert_eq!((turn.time, turn.after_message), (t, Some(serial)));
+            let mut saved = json!(turn);
+            assert!(serde_json::from_value::<Turn>(saved.clone()).unwrap() == *turn);
+            saved.as_object_mut().unwrap().remove("after_message");
+            let legacy: Turn = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(legacy.after_message, None);
+            assert_eq!(json!(legacy), saved);
+        }
     }
     #[test]
     fn subscription_is_single_use_and_never_queued_or_restored() {

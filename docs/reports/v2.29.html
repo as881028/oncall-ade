@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.29 在舊查證回覆標出後續進度｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.29.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.29</small><em>macOS arm64</em></div>
+<h1>在舊查證回覆標出後續進度</h1><p class="lead">翻閱舊回覆時，直接看出哪些告警已解除、工單已更新，或已有較新的查證依據。</p><h2>本階段結果</h2><p>值班人員看到早先的異常結論時，可以直接從「後續進度」前往較新的證據、恢復訊息或待辦，核對完再返回同一個位置。提前看過或標為已讀，都不會移除原本的對照線索。</p><p>提醒使用已載入的查證和案件紀錄。點選只在對話中定位，未觸發重查、模型查詢或外部操作。</p>
+
+<section class="metrics" aria-label="桌面實測">
+<div><strong>403 → 200</strong><span>同一張工單的兩輪依據</span></div>
+<div><strong>1 / 2 件</strong><span>跨案回覆只標有新變化的工單</span></div>
+<div><strong>0 次</strong><span>點選進度造成的額外派工</span></div>
+</section>
+<h2>沿著三則舊回覆走一次</h2>
+<table>
+<tr><th scope="row">REL-4827<br>查證已有新結果</th><td>第一次回覆仍是 Harbor HTTP 403。重查後，從這則回覆按「查看較新查證」，直接展開覆核欄中的 HTTP 200 證據。再按「回到原訊息」回到原按鈕，輸入框保留先前問題。把異動標為已讀後仍可查看。</td></tr>
+<tr><th scope="row">KUMA-1<br>告警已解除</th><td>早期的付款服務查證保留異常讀值 0。從提示前往恢復訊息，沒有替關聯工單確認影響。恢復之後才產生的跨案回覆沒有再顯示同一次解除。</td></tr>
+<tr><th scope="row">LAB-101 與 KUMA-1<br>只有工單有變化</th><td>本人留言沒有觸發舊回覆提示。Jira 失聯後，恢復時查到包含其他人留言的異動，即使最後留言人仍是本人，也只在 LAB-101 顯示「工單已更新」。點入後停在重查按鈕，沒有自動送查。</td></tr>
+</table>
+<section class="split">
+<article><h3>同一秒內也能判斷先後</h3><p>標準查證完成時記下當前對話序號。測試覆蓋先回覆再重查、先查證再回覆，以及舊資料沒有序號的情況。證據不足時不猜測先後。</p></article>
+<article><h3>不從回覆文字推測狀態</h3><p>提示依據可見案件、來源鍵及查證時間。未列入清單只提醒核對，告警解除也無法直接判定使用者的問題已排除。提示限於對話仍保有的紀錄。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置及簽章、Rust 136 項、獨立 OpenCode 測試 1 項、前端資料測試 14 項、桌面與本機多來源驗證通過。</p>
+<p>本機 Uptime Kuma、Prometheus、Grafana、Jira 測試介面共產生 5 筆紀錄、3 次調查、2 次關聯、2 次恢復及 0 次外部寫入。另驗證 23 張工單跨頁和多份追問草稿。</p>
+<p>使用合成資料和本機測試回應，未使用 ChatGPT 訂閱，未驗證公司模型、正式 MCP 或 Ubuntu。測試程序已關閉，原有 V2.20 桌面維持執行。正式值班節省時間尚待量測。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>規劃從對話快速找案，減少切換畫面的次數。</p></main></body></html>

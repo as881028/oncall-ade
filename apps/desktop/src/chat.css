@@ -107,6 +107,33 @@
   margin: 5px 0;
   font-size: 16px;
 }
+.laterUpdates {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 8px 0;
+  border-left: 3px solid #ba7927;
+  border-radius: 3px 9px 9px 3px;
+  padding: 6px 10px;
+  background: #fff6e6;
+  color: #794911;
+  font-size: 13px;
+}
+.laterUpdates button {
+  border: 1px solid #e6cfaa;
+  padding: 4px 8px;
+  font-size: inherit;
+  text-align: left;
+  background: white;
+  color: #754209;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.laterUpdates button[data-kind="recovery"] {
+  color: #17645a;
+  border-color: #afcfc6;
+}
 .msg > p {
   font-size: 15px;
   line-height: 1.75;

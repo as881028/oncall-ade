@@ -23,6 +23,7 @@ import { ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
 
 export type Advice = { gap: string; next: string };
 export type Turn = {
+  after_message?: number;
   sop?: boolean;
   answer: string;
   advice?: Advice;
@@ -1512,16 +1513,35 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Review evidence differs from the selected investigation for " + id);
       return {facts, proof, rows: rows.join("\n")};
     };
-    const visitFromAnswer = async (answer: Element, id: string, kind: string, target: Element) => {
-      const link = answer.querySelector<HTMLButtonElement>(`.topicLinks [data-topic="${id}"]`);
-      if (!link || link.dataset.targetKind !== kind)
-        throw Error(`Expected ${kind} for ${id}, got ${link?.dataset.targetKind}`);
+    const visitAndReturn = async (link: HTMLButtonElement, id: string, target: Element) => {
       link.click();
       await wait(() => document.activeElement === target);
+      if (link.dataset.kind === "proof" &&
+          !target.closest<HTMLDetailsElement>("details.proofList")?.open)
+        throw Error("Latest evidence was not opened for " + id);
       const back = target.closest(".msg")?.querySelector<HTMLButtonElement>(".backToList");
       if (!back) throw Error("Missing return to answer from " + id);
       back.click();
       await wait(() => document.activeElement === link);
+    };
+    const visitFromAnswer = async (answer: Element, id: string, kind: string, target: Element) => {
+      const link = answer.querySelector<HTMLButtonElement>(`.topicLinks [data-topic="${id}"]`);
+      if (!link || link.dataset.targetKind !== kind)
+        throw Error(`Expected ${kind} for ${id}, got ${link?.dataset.targetKind}`);
+      await visitAndReturn(link, id, target);
+    };
+    const visitUpdate = async (answer: Element, id: string, kind: string, target: Element) => {
+      const links = answer.querySelectorAll<HTMLButtonElement>(".laterUpdates [data-later]");
+      if (links.length !== 1 || links[0].dataset.later !== id || links[0].dataset.kind !== kind ||
+          !links[0].getClientRects().length)
+        throw Error(`Expected only ${kind} for ${id} on the earlier answer`);
+      const before = await readWorkspace();
+      await visitAndReturn(links[0], id, target);
+      const after = await readWorkspace();
+      if (after.model.generation !== before.model.generation || after.model.question ||
+          after.model.queued.length || after.pending.length ||
+          JSON.stringify(after.agent) !== JSON.stringify(before.agent))
+        throw Error("Following an update dispatched work or changed the conversation for " + id);
     };
     if (initial.config.scenario === "daily-pages") {
       const composer = document.querySelector<HTMLInputElement>(".composer input")!;
@@ -1618,6 +1638,9 @@ void call<boolean>("testing").then(async (enabled) => {
       if (jira.closest<HTMLElement>(".msg")?.dataset.case !== "KUMA-1" ||
           !linked("CI-3142")?.closest<HTMLElement>(".msg")?.dataset.case?.startsWith("QUEUE-"))
         throw Error("Recovery associated with wrong ticket");
+      const outage = document.querySelector('.msg[data-line="KUMA-1-a0"]')!;
+      if (!outage.textContent?.includes("異常 (0)")) throw Error("Missing initial payment outage");
+      await visitUpdate(outage, "KUMA-1", "recovery", jira.closest(".msg")!);
       const task = () => document.querySelector<HTMLButtonElement>('[data-task="LAB-101"] .jumpTask');
       if (!task()) {
         document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
@@ -1682,6 +1705,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
       const answer = document.querySelector('.topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
+      if (answer.querySelector(".laterUpdates"))
+        throw Error("An alert that recovered before the answer was presented as a later change");
       await visitFromAnswer(answer, "KUMA-1", "recovery", ticket().closest(".msg")!);
       const editor = ticket().querySelector("details")!;
       if (editor.open) editor.querySelector("summary")!.click();
@@ -1741,6 +1766,7 @@ void call<boolean>("testing").then(async (enabled) => {
         (await readWorkspace()).cases["LAB-101"].source_version!==waiting.source_version);
       const own = await readWorkspace();
       verifyWaiting(own);
+      if (answer.querySelector(".laterUpdates")) throw Error("Own comments flagged an outdated investigation");
       await mark(32, ownShown);
       // jira_at advances only after a successful, committed poll.
       await done(async () => {
@@ -1765,6 +1791,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await done(() => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
         !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
       const retry = document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!;
+      await visitUpdate(answer, "LAB-101", "updated", retry);
       await visitFromAnswer(answer, "LAB-101", "retry", retry);
       const prompt = sourceToggle();
       if (prompt?.textContent?.trim() !== "來源已恢復 · 待補查 1 件" ||
@@ -2014,6 +2041,8 @@ void call<boolean>("testing").then(async (enabled) => {
       )?.closest(".msg");
     await done(() => !!platformAnswer());
     const answer = platformAnswer()!;
+    const original = answer.querySelector(".topicLinks")!.previousElementSibling!.textContent;
+    if (answer.querySelector(".laterUpdates")) throw Error("A fresh 403 response already has an update");
     enterText(composer, "尚未送出的追問");
     await visitFromAnswer(answer, "REL-4827", "case", document.querySelector('.msg[data-current][data-case="REL-4827"]')!);
     find("設定")!.click();
@@ -2041,6 +2070,9 @@ void call<boolean>("testing").then(async (enabled) => {
       "ticket", release.id, release.sessions.standard.turns.at(-1)!.evidence);
     if (!fresh.rows.includes("HTTP 200") || fresh.rows.includes("HTTP 403"))
       throw Error("An older reply displaced the latest release evidence during review");
+    await visitUpdate(answer, release.id, "proof", fresh.proof.querySelector("summary")!);
+    if (platformAnswer() !== answer || answer.querySelector(".topicLinks")!.previousElementSibling!.textContent !== original)
+      throw Error("Rechecking rewrote the earlier 403 answer");
     if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問")
       throw Error("Lost unsent question during review navigation");
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
@@ -2059,6 +2091,8 @@ void call<boolean>("testing").then(async (enabled) => {
       throw Error("Incorrect comparison");
     document.querySelector<HTMLButtonElement>(".ackChanges")!.click();
     await wait(() => !document.querySelector(".ackChanges"));
+    if (!answer.isConnected || !answer.querySelector('.laterUpdates [data-later="REL-4827"][data-kind="proof"]'))
+      throw Error("Acknowledging changes removed the link to newer evidence");
     await call("smoke_done");
     return;
   }
