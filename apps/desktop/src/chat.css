@@ -204,17 +204,23 @@
   font-size: 13px;
   color: #597184;
 }
-.msg .dailyActivity, .msg .dailyQuestions {
+.msg .dailyActivity, .msg .dailyQuestions, .msg .dailyReplies {
   padding: 8px 12px;
   border-left: 3px solid #459488;
   background: var(--soft);
   font-size: 13px;
 }
-.dailyActivity summary, .dailyQuestions summary { cursor: pointer; padding: 4px 0; }
-.dailyActivity > summary, .dailyQuestions > summary { font-weight: 600; color: var(--accent); }
+.dailyActivity summary, .dailyQuestions summary, .dailyReplies summary { cursor: pointer; padding: 4px 0; }
+.dailyActivity > summary, .dailyQuestions > summary, .dailyReplies > summary { font-weight: 600; color: var(--accent); }
+.dailyReplies summary b { display: inline-block; margin-left: 10px; color: #935219; }
+.dailyReplyFilters { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
+.dailyReplyFilters button { font-size: 13px; padding: 5px 8px; }
+.dailyReplyFilters button[aria-pressed="true"] { background: var(--accent); color: white; }
+.dailyReply[data-state="due"] strong, .dailyReply[data-state="changed"] strong { color: #935219; }
+.dailyReply span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .questionSearch { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .questionSearch input { flex: 1; min-width: 0; padding: 6px 8px; font-size: 13px; }
-.dailyQuestions .dailyAnswer {
+.dailyQuestions .dailyAnswer, .dailyReply button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   width: 100%;

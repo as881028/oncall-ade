@@ -28,6 +28,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
+import { replyDays } from "./dailyReplies";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
@@ -104,7 +105,7 @@ type Jump = {
   brief?: BriefVisit;
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
-  returnFrom?: "list" | "status" | "case";
+  returnFrom?: "list" | "status" | "case" | "dailyReplies";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -483,6 +484,7 @@ export function AgentChat({
   const [panel, setPanel] = useState<Panel>(null);
   const now = Math.floor(Date.now() / 1000);
   const totals = React.useMemo(() => overviewCounts(b), [b]);
+  const replies = React.useMemo(() => replyDays(b, now), [b, now]);
   const schedule = scheduleRows(b, now);
   const returns = returnCases(b, now);
   type Origin = BriefVisit | ScheduleVisit | {returnId: string};
@@ -613,8 +615,8 @@ export function AgentChat({
     navigate(destination.previous && {...destination.previous, restoring: true});
     const daily = destination.dailyButton;
     const anchor = daily ? (daily.getClientRects().length ? daily
-      : source?.querySelector<HTMLElement>(destination.mode === "answer"
-        ? ".dailyQuestions > summary" : ".dailyActivity > summary") ?? source) : button ?? source;
+      : source?.querySelector<HTMLElement>(destination.returnFrom === "dailyReplies" ? ".dailyReplies > summary"
+        : destination.mode === "answer" ? ".dailyQuestions > summary" : ".dailyActivity > summary") ?? source) : button ?? source;
     anchor?.focus({ preventScroll: true });
     anchor?.scrollIntoView({ block: "center" });
   }
@@ -865,6 +867,8 @@ export function AgentChat({
               ? <button className="backToReturnStatus backToList" onClick={returnToList}>回到轉回狀態</button>
               : destination?.returnFrom === "case" && sourceIndex >= 0
               ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
+              : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
+              ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
@@ -926,6 +930,10 @@ export function AgentChat({
                     ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>
                     : row.day
                     ? <DailySummary day={row.day} b={b} text={row.text} time={time}
+                        replies={replies.get(row.day.start)} now={now}
+                        visitReply={(id, dailyButton) => visitCase({
+                          id, mode:"task", from:row.id, returnFrom:"dailyReplies", dailyButton,
+                        }, true)}
                         hasUpdate={number => updates.has("agent-" + number)}
                         visit={(number, button) => visitAnswer(number, row, button)}
                         jump={(id, button) => jump(id, row, undefined, true, button)}/>

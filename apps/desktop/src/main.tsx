@@ -1520,6 +1520,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "daily-replies") {
+      const {testDailyReplies} = await import("./testDailyReplies");
+      await testDailyReplies(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2932,6 +2938,19 @@ void call<boolean>("testing").then(async (enabled) => {
       const recap = (await readWorkspace()).agent.messages.at(-1)!;
       if (recap.daily_start === undefined || question().value !== unsent)
         throw Error("Daily summary was not saved or replaced an unsent question");
+      const replies = document.querySelector<HTMLDetailsElement>(".messages .dailyReplies")!;
+      if (mixed.contact.at >= recap.daily_start) {
+        replies.querySelector("summary")!.click();
+        const changed = () => replies.querySelector<HTMLButtonElement>(
+          '.dailyReply[data-reply-id="LAB-101"][data-state="changed"] button');
+        await wait(() => !!changed());
+        if (replies.querySelectorAll(".dailyReply").length !== 1 || changed()!.querySelectorAll("time").length !== 1)
+          throw Error("The mixed Jira edit duplicated a registration or left a stale follow-up deadline");
+        await visitAndReturn(changed()!, "LAB-101", retry);
+        if (question().value !== unsent) throw Error("Checking the registered reply changed the unsent question");
+      } else if (!replies.querySelector("summary")?.textContent?.includes("0 張")) {
+        throw Error("A prior-day registration was counted in today's replies");
+      }
       const prior = afterJump.agent.messages.at(-1)!;
       if (prior.time >= recap.daily_start) {
         const questions = document.querySelector<HTMLDetailsElement>(".messages .dailyQuestions")!;

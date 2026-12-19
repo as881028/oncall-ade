@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.55 在每日總結核對已登記的外部回覆｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.55.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.55</small><em>macOS arm64</em></div>
+<h1>在每日總結核對已登記的外部回覆</h1><p class="lead">從每日總結直接找出已到跟進時間或需要重新確認的工單，保留原本的篩選和未送出問題。</p><h2>本階段結果</h2><p>展開「當日已登記外部回覆」，可依待跟進、需再確認、等待更新和已結案篩選。按任一工單前往目前處理位置，再按「回到當日回覆」。原工單已移出篩選時，焦點回到清單標題。</p><p>這份清單依本機登記日期與目前工單狀態即時更新。手動登記一次才會列入。本人留言、草稿及前一天的登記都沒有計入當天張數。</p>
+<h2>13 張工單的桌面操作</h2>
+<p>在隔離工作區放入 16 張模擬工單。13 張當日有登記，另外三張分別只有草稿、只有本人留言或在昨天登記。以下為同一份總結的狀態變化。</p>
+<table>
+<tr><th>操作後</th><th>待跟進</th><th>需再確認</th><th>等待更新</th><th>已結案</th><th>合計</th></tr>
+<tr><td>開啟總結</td><td>1</td><td>1</td><td>10</td><td>1</td><td>13</td></tr>
+<tr><td>提前跟進一張</td><td>2</td><td>1</td><td>9</td><td>1</td><td>13</td></tr>
+<tr><td>撤銷另一張並重啟</td><td>2</td><td>1</td><td>8</td><td>1</td><td>12</td></tr>
+<tr><td>改派一張待跟進工單再重啟</td><td>1</td><td>1</td><td>8</td><td>1</td><td>11</td></tr>
+</table>
+<p>確認兩頁的工單沒有重複或漏列。跟進欄位返回原按鈕，提前跟進或撤銷後返回清單標題。視窗內未送出的問題仍在，重啟後沒有寫入記錄。資料庫只有原本的總結訊息，未新增派工、調查或對外寫入。</p>
+<h2>工單在回覆後出現異動</h2>
+<p>本機執行 Uptime Kuma、Prometheus、Grafana，搭配模擬 Jira、GitLab 與 Harbor。LAB-101 登記外部回覆後設定 15 分鐘跟進。Jira 中斷期間保留期限，恢復後發現其他人的異動，即使最後一筆是本人留言，這張單仍列入「需再確認」。總結保留登記時間、撤下舊期限，按一下可到待補查按鈕，返回後原問題仍在。</p>
+<p>整輪五筆紀錄、三次調查、兩組關聯、兩次告警恢復，對外寫入零次。查看總結未增加查證。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置與本機簽章通過。Rust 218 項、另跑的 OpenCode 隔離測試 1 項及前端資料測試 97 項通過，包含 23 與 25 小時的本機日期邊界。桌面回歸涵蓋當日回覆、原清單接續處理、工作總覽、每日明細、跨頁、當日追問、歷史提問和獨立平台。測試程序已關閉。未呼叫線上 ChatGPT，未驗證 Ubuntu、正式 Jira 或公司 Skill 與 MCP。</p>
+<p>本機每張工單只保留最後一次登記，跨日重新登記會移出原日期。無法還原歷次回覆或證明外部送達。「需再確認」只表示原本的等待已解除，仍需查看工單確認原因。這次沒有量測實際值班工時。</p>
+<h2>下一階段</h2>
+<p><a href="../planning/ROADMAP.md">下一步</a>從現有待辦找出前幾天登記、今天仍需處理的案件。縮短查證時間留待後續評估。</p>
+</main></body></html>

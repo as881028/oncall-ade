@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Board, Item } from "./main";
 import { dailyPage, type Day } from "./dailyActivity";
 import { questionPage, type DailyAnswer } from "./dailyQuestions";
+import { DailyReplies, type ReplyLinks } from "./DailyReplyList";
 
 type QuestionLinks = {
   time: (at: number) => string;
@@ -43,7 +44,7 @@ function Questions({answers, time, hasUpdate, visit}: QuestionLinks & {answers: 
   </details>;
 }
 
-export function DailySummary({b, day, text, time, jump, visit, hasUpdate}: QuestionLinks & {
+export function DailySummary({b, day, text, time, jump, visit, hasUpdate, replies, now, visitReply}: QuestionLinks & ReplyLinks & {
   b: Board;
   day: Day;
   text: string;
@@ -61,6 +62,7 @@ export function DailySummary({b, day, text, time, jump, visit, hasUpdate}: Quest
   }
   return <>
     <p>{totals}</p>
+    <DailyReplies b={b} start={day.start} replies={replies} now={now} visitReply={visitReply}/>
     {!!day.entries.length && <details className="dailyActivity" onToggle={e => {
       if (e.currentTarget === e.target) setOpen(e.currentTarget.open);
     }}>

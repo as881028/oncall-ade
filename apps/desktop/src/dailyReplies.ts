@@ -1,0 +1,48 @@
+import type { Board, Item } from "./main";
+import { visibleCase } from "./laterUpdates.ts";
+
+export const replyStates = ["due", "changed", "waiting", "closed"] as const;
+type State = typeof replyStates[number];
+export type ReplyFilter = State | "all";
+type Row = {c: Item; at: number; next: number | null; state: State};
+export type ReplyDay = {rows: Row[]; counts: Record<ReplyFilter, number>};
+
+// Match the local midnight saved by the daily command, even on 23/25-hour days.
+export function localMidnight(at: number) {
+  return new Date(at * 1000).setHours(0, 0, 0, 0) / 1000;
+}
+
+// A contact is the operator's latest registration, never a delivery receipt.
+// Its deadline can change independently. Only the host can expire a deadline.
+export function replyDays(b: Board, now: number) {
+  const days = new Map<number, ReplyDay>();
+  if (!b.model.enabled) return days;
+  for (const [id, c] of Object.entries(b.cases)) {
+    if (!visibleCase(c) || c.id !== id || c.alert || !c.contact) continue;
+    const {at, next} = c.contact;
+    if (!Number.isSafeInteger(at) || at <= 0 || at > now) continue;
+    const start = localMidnight(at);
+    let day = days.get(start);
+    if (!day) {
+      day = {rows: [], counts: {all: 0, due: 0, changed: 0, waiting: 0, closed: 0}};
+      days.set(start, day);
+    }
+    const state = c.closed ? "closed" : next == null ? "changed" : next === 0 ? "due" : "waiting";
+    day.rows.push({c, at, next, state});
+    day.counts[state]++;
+    day.counts.all++;
+  }
+  for (const {rows} of days.values()) {
+    rows.sort((a, b) => replyStates.indexOf(a.state) - replyStates.indexOf(b.state) ||
+      (a.state === "waiting" ? (a.next ?? 0) - (b.next ?? 0) : 0) ||
+      b.at - a.at || a.c.id.localeCompare(b.c.id));
+  }
+  return days;
+}
+
+export function replyPage(day: ReplyDay, filter: ReplyFilter, page: number) {
+  const rows = filter === "all" ? day.rows : day.rows.filter(row => row.state === filter);
+  const pages = Math.max(1, Math.ceil(rows.length / 10));
+  const index = Math.max(0, Math.min(page, pages - 1));
+  return {rows: rows.slice(index * 10, index * 10 + 10), index, pages};
+}
