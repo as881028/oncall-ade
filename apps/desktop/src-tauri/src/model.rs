@@ -460,6 +460,7 @@ impl Job {
             Manual::Lookup => "本機只收錄一筆 stage 延遲查證範例。未收錄其他服務的專用 SOP。",
         };
         Some(Reply {
+            advice: None,
             query: None,
             answer: format!(
                 "回答：{answer}\n依據：{entry}\n範圍：僅查詢本機範例，未連接公司文件庫。"
@@ -655,8 +656,19 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         input: json!({"kind":if c.alert{"alert"}else{"ticket"},"context":format!("{} {} {}",c.id,c.title,c.description),"question":s.question,"required":required(c),"sources":data}),
     })
 }
+// The finding stays in the original text field. Only a grounded worker can
+// add advice. It is display text and never becomes an action or a new prompt.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Advice {
+    pub gap: String,
+    pub next: String,
+}
+
 #[derive(Deserialize)]
 struct Reply {
+    #[serde(default)]
+    advice: Option<Advice>,
     #[serde(default)]
     query: Option<workspace::Query>,
     answer: String,
@@ -737,6 +749,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     // A recovery or data gap can occur while a worker is running.
     let result = if stale_preview {
         Some(Reply {
+            advice: None,
             query: None,
             answer: "查證期間資料已變更或來源不完整，已撤下先前資料。請核對最新狀態後再查證。"
                 .into(),
@@ -767,6 +780,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 return;
             }
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "查證期間監控狀態已更新，已捨棄先前結果。請查看主動巡檢的最新資料。".into(),
                 draft: String::new(),
@@ -802,6 +816,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     }
     .into();
     let r = result.unwrap_or_else(|| Reply {
+        advice: None,
         query: None,
         answer: ERROR.into(),
         draft: String::new(),
@@ -849,7 +864,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 r.answer
             };
-            let title = if j.manual.is_some() || cloud {
+            let title = if j.manual.is_some() || (cloud && r.advice.is_none()) {
                 title.to_owned()
             } else {
                 format!("{} · {}", title, j.role())
@@ -857,6 +872,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             b.agent.say(t, &q, &title, answer, topics);
             if let Some(m) = b.agent.messages.last_mut() {
                 m.sop = j.manual.is_some();
+                m.advice = r.advice;
                 m.evidence = r.evidence
             }
         }
@@ -878,6 +894,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                     s.draft = r.draft;
                 }
                 s.turns.push(Turn {
+                    advice: r.advice,
                     sop: j.manual.is_some(),
                     time: t,
                     question: s.question.clone(),
@@ -1102,6 +1119,7 @@ mod tests {
             &mut b,
             &j,
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "你好".into(),
                 draft: String::new(),
@@ -1159,6 +1177,7 @@ mod tests {
             &mut b,
             &j,
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "下載失敗".into(),
                 draft: "發布待確認".into(),

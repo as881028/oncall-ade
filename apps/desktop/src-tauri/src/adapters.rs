@@ -210,6 +210,7 @@ impl Investigator for Demo {
                     text.push_str(" 日誌權限不足，這部分尚未查證。");
                 }
                 return Ok(Turn {
+                    advice: None,
                     sop: false,
                     question: r.question.clone(),
                     time: now,
@@ -225,7 +226,7 @@ impl Investigator for Demo {
         } else {
             "先核對同時段延遲分布與取樣時間"
         };
-        Ok(Turn{sop:false,question:r.question.clone(),time:now,evidence,answer:format!("{}{}。假設為上游延遲或取樣中斷，缺少請求追蹤，無法排除其他原因。{}，以同期追蹤驗證。風險是把過期資料當成故障。",r.title,if r.closed{"（已恢復）"}else{""},recommendation)})
+        Ok(Turn{advice:None,sop:false,question:r.question.clone(),time:now,evidence,answer:format!("{}{}。假設為上游延遲或取樣中斷，缺少請求追蹤，無法排除其他原因。{}，以同期追蹤驗證。風險是把過期資料當成故障。",r.title,if r.closed{"（已恢復）"}else{""},recommendation)})
     }
 }
 impl Board {

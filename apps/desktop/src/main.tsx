@@ -14,14 +14,16 @@ import {
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
-import { tw, ActivityFeed, Evidence } from "./Activity";
+import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
 import { unreadCase } from "./ChangeBrief";
 import { AgentChat, lastInvestigation } from "./AgentChat";
 
+export type Advice = { gap: string; next: string };
 export type Turn = {
   sop?: boolean;
   answer: string;
+  advice?: Advice;
   question: string;
   time: number;
   evidence: string[];
@@ -109,6 +111,7 @@ export type Board = {
       question: string;
       title: string;
       text: string;
+      advice?: Advice;
       topics: string[];
     }[];
   };
@@ -297,7 +300,9 @@ function Details({
                       {clock(t.time)}　
                       {t.question === "首次唯讀查證" ? "首次調查" : t.question}
                     </small>
-                    <p>{tw(t.answer)}</p>
+                    {t.advice
+                      ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
+                      : <p>{tw(t.answer)}</p>}
                     {b.model.enabled &&
                       s.draft && c.contact?.next == null && !c.review?.at &&
                       t === lastInvestigation(s.turns) &&
@@ -309,7 +314,8 @@ function Details({
                         </div>
                       )}
                     <Evidence
-                      expanded={i === s.turns.length - 1}
+                      expanded={!t.advice && i === s.turns.length - 1}
+                      raw={!!t.advice}
                       rows={t.evidence}
                     />
                   </article>
@@ -1621,6 +1627,39 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
         document.querySelectorAll(".messages .proofList").length >= 3,
     );
+    // Replay a worker result without invoking a model. WebKit may report
+    // layout rectangles even for descendants of a collapsed <details>.
+    const example = document.createElement("div");
+    example.className = "msg";
+    example.style.cssText = "position:fixed;left:-2000px;top:0;width:380px";
+    document.body.append(example);
+    const checkView = createRoot(example);
+    const sample = "來源 · 工作 1234567890 · <b>原文</b>";
+    try {
+      const render = (gap: string) => checkView.render(<>
+        <InvestigationBrief conclusion="查證完成" advice={{gap, next:"核對來源"}}/>
+        <Evidence raw rows={[sample]}/>
+      </>);
+      render("待補紀錄");
+      await wait(() => !!example.querySelector('[data-part="gap"]'));
+      const list=example.querySelector<HTMLDetailsElement>("details")!;
+      const summary=list.querySelector("summary")!;
+      const collapsed=list.offsetHeight;
+      if (list.open || collapsed !== summary.offsetHeight || list.innerText.includes(sample))
+        throw Error("Evidence visible before expansion");
+      summary.click();
+      await wait(() => list.open && list.offsetHeight > collapsed && list.innerText.includes(sample));
+      if (list.querySelector(".proofRow")?.textContent !== sample || list.querySelector("b"))
+        throw Error("Source identifier or text changed");
+      summary.click();
+      render("");
+      await wait(() => !list.open && list.offsetHeight === collapsed && !example.querySelector('[data-part="gap"]'));
+      if (example.querySelector('[data-part="next"]')?.textContent !== "核對來源")
+        throw Error("Missing next step");
+    } finally {
+      checkView.unmount();
+      example.remove();
+    }
     const firstTask = () => document.querySelector<HTMLElement>(".taskRow");
     await wait(() => firstTask()?.dataset.kind === "alert");
     const alertId = firstTask()!.dataset.task;

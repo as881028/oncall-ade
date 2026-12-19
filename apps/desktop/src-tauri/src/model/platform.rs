@@ -64,6 +64,7 @@ impl Worker for Platform {
             String::new()
         };
         Some(Reply {
+            advice: None,
             query: None,
             answer,
             draft,
@@ -114,6 +115,18 @@ pub(super) fn execute(
         worker.run(&input)?
     };
     check_text(&reply.answer).ok()?;
+    if let Some(advice) = &reply.advice {
+        // Direct answers, manual pages and workspace queries cannot claim a check.
+        if job.manual.is_some()
+            || reply.query.is_some()
+            || reply.evidence.is_empty()
+            || advice.next.trim().is_empty()
+        {
+            return None;
+        }
+        check_text(&advice.gap).ok()?;
+        check_text(&advice.next).ok()?;
+    }
     check_text(&reply.draft).ok()?;
     for line in &reply.evidence {
         check_text(line).ok()?;
@@ -192,6 +205,7 @@ mod tests {
     impl Skill for Connector {
         fn lookup(&self, _: &Job) -> Option<Reply> {
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "handbook".into(),
                 draft: String::new(),
@@ -216,5 +230,32 @@ mod tests {
         assert!(Subscription(&|| {})
             .run(&json!({"kind":"ticket","single":true}))
             .is_none());
+    }
+
+    #[test]
+    fn advice_requires_scoped_evidence_and_safe_text() {
+        struct AdviceWorker(&'static str, &'static str);
+        impl Worker for AdviceWorker {
+            fn run(&self, input: &Value) -> Option<Reply> {
+                let mut r = Platform.run(input)?;
+                r.advice = Some(Advice {
+                    gap: self.0.into(),
+                    next: self.1.into(),
+                });
+                Some(r)
+            }
+        }
+        let mut j = task();
+        let safe = AdviceWorker("", "檢查");
+        assert!(execute(&j, &j.input["sources"], &Platform, &safe).is_some());
+        for bad in [
+            AdviceWorker("", "   "),
+            AdviceWorker("a\u{0001}", "檢查"),
+            AdviceWorker("", "a\u{0001}"),
+        ] {
+            assert!(execute(&j, &j.input["sources"], &Platform, &bad).is_none());
+        }
+        j.input["required"] = json!([]);
+        assert!(execute(&j, &j.input["sources"], &Platform, &safe).is_none());
     }
 }

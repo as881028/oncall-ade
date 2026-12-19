@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.23 先看查證結論與下一步｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.23.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.23</small><em>macOS arm64</em></div>
+<h1>先看查證結論與下一步</h1><p class="lead">值班人員先看是否需要介入、仍缺的證據和下一步，展開即可核對來源原文。</p>
+<div class="metrics">
+  <div><strong>412 → 172</strong><span>同一問題兩次回覆的字數</span></div>
+  <div><strong>4 筆</strong><span>保留可核對的來源</span></div>
+  <div><strong>0 次</strong><span>外部寫入</span></div>
+</div>
+<section>
+<h2>這兩張單有證據是同一個故障嗎？各自卡在哪裡？</h2>
+<article>
+  <small>CI-3142 與 REL-4827　跨案查證結果摘述</small>
+  <table>
+    <tr><th scope="row">結論</th><td>兩案仍需人工核對，尚無證據顯示同源。CI-3142 等不到可用的 GitLab Runner。REL-4827 讀取 release-42 遇到 Harbor HTTP 403，發布卡在下載，尚未部署。</td></tr>
+    <tr><th scope="row">待確認</th><td>缺少能把兩案連到同一故障的紀錄。</td></tr>
+    <tr><th scope="row">下一步</th><td>比對 Runner 離線與 Harbor 拒絕讀取的紀錄，尋找共同事件的證據。</td></tr>
+  </table>
+  <details><summary>查證依據（4）</summary>
+    <ul>
+      <li>Azure DevOps · 建置 842 成功，產物 release-42。</li>
+      <li>GitLab · 排隊 42 件，最久等待 18 分鐘。可用 0 台，離線 5 台。</li>
+      <li>Harbor · release-42 讀取失敗，HTTP 403。服務可連線，但拒絕本次讀取。</li>
+      <li>PromoteWorkflow · 發布 418 停在下載 release-42，尚未部署。</li>
+    </ul>
+  </details>
+</article>
+</section>
+<section><h2>如何比較</h2><p>兩輪各問一次，第一輪尚未指定篇幅，第二輪要求子 Agent 只保留影響判斷的數值與阻塞點。兩輪的問題和四筆送查資料都相同。計數包含結論、缺口與下一步的標點及空格，排除欄位標題與可展開的來源。本次縮短約 58%，單一合成案例尚無法推估平均字數、正確率或值班節省時間。</p>
+<table>
+<tr><th scope="row">初版提示</th><td>結論 278 字、待確認 48 字、下一步 86 字。正文也逐項列出排隊件數、等待時間、離線數和建置編號。</td></tr>
+<tr><th scope="row">調整提示後</th><td>結論 114 字、待確認 18 字、下一步 40 字。兩案的阻塞點、需人工核對與缺乏同源證據的判斷均保留。來源明細仍含完整數值。平台沒有截字或再呼叫模型做摘要。</td></tr>
+</table></section>
+<section><h2>如何驗證</h2>
+<ol>
+<li>以隔離的 macOS 桌面副本輸入相同提問，使用 ChatGPT 訂閱、OpenCode 1.19.6 和 openai/gpt-6.1-sol。副本只增加視窗量測、隔離與自動退出。最終版看到了送查預覽、跨案查證結果及兩個案件連結。</li>
+<li>第一輪以元素尺寸判斷可見性時誤報。離線重播確認 WebKit 在收合時仍保留子元素尺寸。改以內容可見性與實際佔用高度核對，收合時為 20 像素，展開後為 202 像素。四筆原文逐字相符，再次收合後不可見。</li>
+<li>每個工作區只新增一筆正式回覆，沒有待處理問題或外部寫回。另測重開、空缺口、十位數識別碼、來源撤回、格式錯誤與八筆長監控資料。工作清單與舊紀錄沿用原有顯示。</li>
+<li>本機監控和合成 Jira 工作區共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復。登記回覆後，本人留言仍保留跟進期限。測試服務均已關閉。</li>
+</ol></section>
+<section class="split"><article><h2>驗證範圍</h2><p>macOS arm64 建置、簽章、桌面、ChatGPT 跨案查證及多來源整合通過。Rust 115 項、獨立 OpenCode 測試 1 項、橋接替身 10 項通過。</p></article>
+<article class="warn"><h2>尚待試用</h2><p>公司模型與 MCP 僅測本機替身。未連正式 Jira、未測 Ubuntu，也未驗證真實故障判斷。下一步讓值班人員從回覆直接定位需要處理的工單。縮短查證時間仍排在後面。</p></article></section>
+</main></body></html>

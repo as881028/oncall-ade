@@ -1,21 +1,42 @@
 import React from "react";
 import { Converter } from "opencc-js";
-import type { Board } from "./main";
+import type { Advice, Board } from "./main";
 import { ChevronRight, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
 const convert = Converter({ from: "cn", to: "tw" });
 export const tw = (text: string) => convert(text);
+export function InvestigationBrief({conclusion, advice}: {conclusion: string; advice: Advice}) {
+  return (
+    <dl className="investigationBrief" aria-label="查證結果">
+      <div>
+        <dt>結論</dt>
+        <dd data-part="conclusion">{conclusion}</dd>
+      </div>
+      {advice.gap.trim() && <div>
+        <dt>待確認</dt>
+        <dd data-part="gap">{advice.gap}</dd>
+      </div>}
+      <div>
+        <dt>下一步</dt>
+        <dd data-part="next">{advice.next}</dd>
+      </div>
+    </dl>
+  );
+}
 export function Evidence({
   rows,
   expanded = false,
+  raw = false,
 }: {
   rows: string[];
   expanded?: boolean;
+  raw?: boolean;
 }) {
   if (!rows.length) return null;
   return (
-    <details className="proofList" open={expanded || undefined}>
-      <summary>查了哪些資料？（{rows.length}）</summary>
+    <details className="proofList" data-raw={raw || undefined} open={expanded || undefined}>
+      <summary>{raw ? "查證依據" : "查了哪些資料？"}（{rows.length}）</summary>
       {rows.map((line, i) => {
+        if (raw) return <div key={i} className="proofRow">{line}</div>;
         const [source, ...rest] = line.split(" · ");
         const detail = rest.join(" · ");
         const label: Record<string, string> = {

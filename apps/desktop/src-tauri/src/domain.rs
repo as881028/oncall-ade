@@ -71,6 +71,8 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<crate::model::Advice>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sop: bool,
     pub time: u64,

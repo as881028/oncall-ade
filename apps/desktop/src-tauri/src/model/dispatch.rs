@@ -145,6 +145,7 @@ mod tests {
             &mut b,
             &pair,
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "跨案私有摘要".into(),
                 draft: String::new(),
@@ -164,6 +165,7 @@ mod tests {
             &mut b,
             &single,
             Some(Reply {
+                advice: None,
                 query: None,
                 answer: "已回報".into(),
                 draft: String::new(),
@@ -239,6 +241,7 @@ mod tests {
                 &mut b,
                 &job,
                 Some(Reply {
+                    advice: None,
                     query: None,
                     answer: "過時結果".into(),
                     draft: String::new(),

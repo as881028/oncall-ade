@@ -374,6 +374,7 @@ mod tests {
             (t + 1, false),
         ] {
             c.sessions.get_mut("standard").unwrap().turns.push(Turn {
+                advice: None,
                 time,
                 sop,
                 answer: "x".into(),

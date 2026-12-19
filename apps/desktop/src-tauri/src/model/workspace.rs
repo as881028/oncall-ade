@@ -244,6 +244,7 @@ mod tests {
             Session {
                 state: "done".into(),
                 turns: vec![Turn {
+                    advice: None,
                     sop: false,
                     question: "q".into(),
                     answer: "answer".into(),

@@ -178,28 +178,26 @@ async function run(job, delegated = () => {}) {
     }
   }
   const chat = job.kind === "chat";
+  if (job.coordinator && worker === "oncall") throw Error("invalid worker");
+  if (!selected.length) throw Error("missing evidence");
   const template = {
-    [chat ? "回答" : "現況"]: "直接說明查到的結果，包含系統名稱與數字或 HTTP 狀態碼",
-    ...(chat
-      ? { 依據: "引用相關來源及觀察，區分歷史與最新資料" }
-      : { 影響: "說明影響範圍，證據不足寫無法確認" }),
-    下一步: "建議一項具體的唯讀查證，說明要確認什麼，不虛構檔名或路徑",
+    結論: "先回答提問，說明是否需要人介入及理由。只保留會影響判斷的現況、識別碼和數值",
+    缺口: "只寫會改變判斷但尚未取得的證據。已足以回答時填空字串",
+    下一步: "一項具體的唯讀核對建議與目的。若無需立即行動，說明何時再看",
     ...(job.kind === "ticket"
       ? { 回覆: "寫給開單者的一段話，說明現況、影響和下一步" }
       : {}),
   };
   const prompt = [
-    ...(chat ? ["背景與歷史紀錄（僅供對照）：" + job.context] : []),
-    ...(job.links?.length ? ["系統已記錄的事件關聯（僅表示共用調查，不能據此推斷因果）", ...job.links] : []),
-    "本次查到的資料：",
-    evidence.join("\n") || "沒有資料",
-    "問題：" + job.question,
-    "只依本次資料描述現況。歷史資料僅供對照。證據不足時指出缺少什麼，不推測因果、不承諾時間或自動處理，不建議停機、刪除或更改權限。",
-    "比較前後時，分別列出先前和本次的數值。保留系統、版本及工作編號原文，不翻譯或改寫。",
-    "只輸出 JSON 物件，保留以下欄位名稱，每個值只用一段精簡繁體中文字串，禁止陣列、巢狀物件與 Markdown。總覽需涵蓋各案、未結工作和資料缺口。不可聲稱已執行操作。",
-    chat && job.links?.length
-      ? "欄位為回答、依據、下一步。回答應列出相關編號、目前狀態與未完成事項。"
-      : JSON.stringify(template),
+    ...(chat ? ["背景與歷史紀錄（僅供對照）", job.context || ""] : []),
+    ...(job.links?.length ? ["以下事件共用調查，不能據此推斷因果。列出相關編號與未完成事項。", ...job.links] : []),
+    "本次查到的資料", ...evidence,
+    "問題", job.question,
+    "只依本次資料描述現況。只在使用者要求比較前後時才列歷史與本次數值。引用系統、版本或工作編號時保留原文。",
+    "先直接回答，跨案每案只補單號和關鍵阻塞點。監控請區分探測結果和使用者影響。不可推測因果、承諾時間、聲稱已執行操作或建議停機、刪除及更改權限。",
+    "來源原文由平台另附，不逐項抄錄，不重複結論或數值。結論以 90 字內為原則，缺口和下一步各一句，分別以 30 和 40 字內為原則。優先答全明確要求的資訊，包含使用者指定的數字或草稿。",
+    "只輸出 JSON 物件。保留以下欄位名稱，每個值只用一段精簡繁體中文字串，禁止陣列、巢狀物件與 Markdown。",
+    JSON.stringify(template),
   ].join("\n");
   const fields = Object.keys(template);
   const normalize = s => s.normalize("NFKC").replace(/\s+/g, "");
@@ -207,7 +205,7 @@ async function run(job, delegated = () => {}) {
   for (let attempt = 0; attempt < (job.single ? 1 : 2); attempt++) {
     const raw = await ask(
       attempt
-        ? "上次格式不完整，請重新填寫所有欄位，每個值必須是非空字串。\n" + prompt
+        ? "上次格式不完整，請重新填寫所有欄位，只有缺口可填空字串。\n" + prompt
         : prompt,
     );
     let values;
@@ -217,24 +215,16 @@ async function run(job, delegated = () => {}) {
       continue;
     }
     if (
-      fields.some(
-        (key) => typeof values?.[key] !== "string" || !values[key].trim() || instructions.has(normalize(values[key])),
-      )
-    )
-      continue;
+      !values || Object.keys(values).length !== fields.length ||
+      fields.some(key => typeof values[key] !== "string" ||
+        (key !== "缺口" && !values[key].trim()) ||
+        instructions.has(normalize(values[key])))
+    ) continue;
 
-    // Preserve observed counts and status codes even when the summary omits them.
-    const lines = fields
-      .filter((key) => key !== "回覆")
-      .map((key) => key + "：" + values[key].trim().replace(/\s+/g, " "));
-    if (!chat) lines.splice(1, 0, "依據：" + (evidence.join(" ") || "沒有資料"));
+    // Scope and exact values are host-owned. The worker supplies only prose.
+    const advice = { gap: values.缺口.trim(), next: values.下一步.trim() };
     const draft = job.kind === "ticket" ? values.回覆.trim() : "";
-    if (job.coordinator) {
-      const role = { investigation: "案件查證", monitor: "監控查證", correlation: "跨案關聯" }[worker];
-      if (!role) throw Error("invalid worker");
-      lines.unshift(role + " · 子 Agent");
-    }
-    return { answer: lines.join("\n"), draft, evidence, selected, usage, model };
+    return { answer: values.結論.trim(), advice, draft, evidence, selected, usage, model };
   }
   throw Error("invalid answer template");
 }

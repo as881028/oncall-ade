@@ -26,6 +26,8 @@ pub struct Agent {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<crate::model::Advice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) page: Option<(crate::model::workspace::Query, usize)>,
@@ -58,6 +60,11 @@ impl Agent {
             !m.topics.iter().any(|key| key == id)
                 && !m.question.to_uppercase().contains(id)
                 && !m.text.contains(id)
+                && !m.evidence.iter().any(|line| line.contains(id))
+                && !m
+                    .advice
+                    .as_ref()
+                    .is_some_and(|a| a.gap.contains(id) || a.next.contains(id))
         });
     }
     fn remember(&mut self, ids: &[String]) {
@@ -78,6 +85,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            advice: None,
             page: None,
             through: None,
             sop: false,

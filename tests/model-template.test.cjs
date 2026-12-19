@@ -25,9 +25,10 @@ function simulate(job, ...responses) {
   return run(job);
 }
 test("blank answer retries once", async () => {
-  const valid = JSON.stringify({ 回答: "42 件", 依據: "GitLab", 下一步: "確認容量" });
+  const valid = JSON.stringify({ 結論: "42 件", 缺口: "GitLab", 下一步: "確認容量" });
   const r = await fixture("  ", valid);
-  assert.match(r.answer, /^回答：42 件/);
+  assert.equal(r.answer, "42 件");
+  assert.equal(r.advice.next, "確認容量");
   assert.equal(r.usage.calls, 2);
   await assert.rejects(fixture("", ""), /invalid answer template/);
 });
@@ -35,18 +36,24 @@ test("blank answer retries once", async () => {
 test("synthetic samples never replace model recommendations or drafts", async () => {
   for (const [name, sample] of [["GitLab", "排隊 7 件，可用 0 台，離線 2 台。"], ["Harbor", "HTTP 403"]]) {
     const job = { kind: "ticket", required: [name], sources: { [name]: sample }, question: "要重跑嗎？" };
-    const values = { 現況: "待查", 影響: "待查", 下一步: "請值班人員確認", 回覆: "尚無結論" };
+    const values = { 結論: "待查", 缺口: "缺少使用者回報", 下一步: "請值班人員確認", 回覆: "尚無結論" };
     const result = await simulate(job, JSON.stringify(values));
     assert.equal(result.draft, values.回覆);
-    assert.equal(result.answer, `現況：待查\n依據：${name} · ${sample}\n影響：待查\n下一步：請值班人員確認`);
-    const chat = await simulate({ ...job, kind: "chat" }, JSON.stringify({ 回答: "待查", 依據: name, 下一步: "請確認" }));
-    assert.equal(chat.answer, `回答：待查\n依據：${name}\n下一步：請確認`);
+    assert.equal(result.answer, values.結論);
+    assert.equal(result.advice.gap, values.缺口);
+    assert.equal(result.advice.next, values.下一步);
+    assert.deepEqual([...result.evidence], [`${name} · ${sample}`]);
+    const chat = await simulate({ ...job, kind: "chat" }, JSON.stringify({ 結論: "待查", 缺口: name, 下一步: "請確認" }));
+    assert.equal(chat.answer, "待查");
+    assert.equal(chat.advice.gap, name);
+    assert.equal(chat.advice.next, "請確認");
+    assert.deepEqual([...chat.evidence], [`${name} · ${sample}`]);
   }
 });
 
 test("subscription accepts one explicit chat only, no planning or format retry", async () => {
   let calls = 0;
-  let response = JSON.stringify({回答:"待查",依據:"樣本",下一步:"確認"});
+  let response = JSON.stringify({結論:"待查",缺口:"樣本",下一步:"確認"});
   const oc = async (route) => {
     if (route === "session") return { id:"ses_isolated" };
     calls++;
@@ -98,7 +105,7 @@ test("coordinator delegates each question to one isolated worker with no plannin
     roles.push(payload.agent);
     return {
       info: { modelID: "test", sessionID: "ses_" + sessions, finish: "stop" },
-      parts: [{ type: "text", text: JSON.stringify({回答:"待查",依據:"樣本",下一步:"確認"}) }],
+      parts: [{ type: "text", text: JSON.stringify({結論:"待查",缺口:"樣本",下一步:"確認"}) }],
     };
   };
   const run = vm.runInNewContext(
@@ -116,7 +123,7 @@ test("coordinator delegates each question to one isolated worker with no plannin
 test("a copied format instruction is not an answer, even with whitespace removed", async () => {
   const job={kind:"chat",single:true,required:["service"],sources:{service:"sample"},question:"?"};
   await assert.rejects(simulate(job, JSON.stringify({
-    回答:"直接說明查到的結果，包含系統名稱與數字或HTTP狀態碼",依據:"資料",下一步:"確認",
+    結論:"先回答提問，說明是否需要人介入及理由。只保留會影響判斷的現況、識別碼和數值",缺口:"資料",下一步:"確認",
   })), /invalid answer template/);
 });
 
@@ -130,7 +137,7 @@ test("coordinator can request waiting cases but cannot record a reply", async ()
 
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
-  const replies=[{query:"waiting"},{answer:"您好"},{delegate:true},{回答:"已查",依據:"sample",下一步:"核對"}];
+  const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];
   let n=0;
   const oc=async (route,body)=>{
     if(route==="session"){
@@ -147,9 +154,38 @@ test("only a delegated question signals progress, after its isolated session ope
   const submit=()=>run({kind:"chat",coordinator:true,worker:"investigation",question:"?",single:true,
       required:["sample"],sources:{sample:"data"}}, (...args)=>{assert.equal(args.length,0);events.push("delegated");});
   assert.equal((await submit()).query,"waiting");
-  assert.equal((await submit()).answer,"您好");
+  const direct=await submit();
+  assert.equal(direct.answer,"您好");
+  assert.equal(direct.advice,undefined);
   assert.ok(!events.includes("delegated"));
   events.length=0;
   assert.equal((await submit()).usage.calls,2);
   assert.deepEqual(events,["start Oncall oncall","run oncall","start Oncall investigation","delegated","run investigation"]);
+});
+
+test("linked investigation keeps advice separate from the raw source scope", async () => {
+  const job = {kind:"chat",single:true,coordinator:true,worker:"correlation",
+    question:"這兩件需要介入嗎？",links:["X-7 / X-9"],required:["A","B"],
+    sources:{A:"key 9876543210",B:"<script> · 其他",C:"excluded"}};
+  const report = {結論:"需要核對",缺口:"時間範圍",下一步:"比對兩張單的時間"};
+  const delegate = JSON.stringify({delegate:true});
+  const r = await simulate(job,delegate,JSON.stringify(report));
+  assert.equal(r.usage.calls,2);
+  assert.equal(r.answer,report.結論);
+  assert.deepEqual({...r.advice},{gap:report.缺口,next:report.下一步});
+  assert.deepEqual([...r.evidence],["A · key 9876543210","B · <script> · 其他"]);
+  for (const change of [{缺口:undefined},{缺口:[]},{下一步:" "},{結論:""},{query:"waiting"},{evidence:["fake"]}])
+    await assert.rejects(simulate(job,delegate,JSON.stringify({...report,...change})),/invalid answer template/);
+});
+
+test("a monitor keeps eight full samples out of the conclusion and can have no gap", async () => {
+  const required=Array.from({length:8},(_,i)=>"sensor-"+i);
+  const sources=Object.fromEntries(required.map(k=>[k,"測".repeat(320)]));
+  const job={kind:"alert",worker:"monitor",coordinator:true,single:true,required,sources};
+  const r=await simulate(job,JSON.stringify({結論:"觀測結果已確認",缺口:"",下一步:"下一輪再看"}));
+  assert.equal(r.answer,"觀測結果已確認");
+  assert.equal(r.advice.gap,"");
+  assert.equal(r.usage.calls,1);
+  assert.deepEqual([...r.evidence],required.map(k=>k+" · "+sources[k]));
+  assert.ok(Buffer.byteLength(r.evidence.join(" "))>4096);
 });

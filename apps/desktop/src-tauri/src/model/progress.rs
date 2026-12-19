@@ -157,6 +157,49 @@ mod tests {
     }
 
     #[test]
+    fn advice_persists_with_the_correct_answer_only() {
+        let (mut b, j) = setup();
+        let t = now();
+        delegated(&mut b, &j, None, t);
+        let mut r = platform::local(&j).unwrap();
+        r.answer = "需要確認".into();
+        r.advice = Some(Advice {
+            gap: "缺少工作紀錄".into(),
+            next: "核對先前的工作狀態".into(),
+        });
+        let evidence = r.evidence.clone();
+        super::super::finish(&mut b, &j, Some(r), t + 1);
+        b.agent
+            .say(t + 2, "您好", "主 Agent", "你好".into(), vec![]);
+        let dir = std::env::temp_dir().join(format!("ade-advice-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("session.sqlite");
+        crate::storage::load(&file).unwrap();
+        crate::storage::save(&file, &mut b, None).unwrap();
+        let mut saved = crate::storage::load(&file).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let messages = &saved.agent.messages;
+        let report = &messages[messages.len() - 2];
+        assert_eq!(report.text, "需要確認");
+        assert!(report.title.ends_with("案件查證"));
+        assert_eq!(report.evidence, evidence);
+        assert_eq!(report.advice.as_ref().unwrap().gap, "缺少工作紀錄");
+        assert_eq!(report.advice.as_ref().unwrap().next, "核對先前的工作狀態");
+        assert!(messages.last().unwrap().advice.is_none());
+        assert!(json!(messages.last()).get("advice").is_none());
+        assert!(saved.pending.is_empty());
+        saved
+            .agent
+            .messages
+            .iter_mut()
+            .find_map(|m| m.advice.as_mut())
+            .unwrap()
+            .next = "查閱 PREV-123".into();
+        saved.agent.forget("PREV-123");
+        assert!(saved.agent.messages.iter().all(|m| m.advice.is_none()));
+    }
+
+    #[test]
     fn only_activated_child_shows_scoped_transient_data() {
         let (mut b, j) = setup();
         assert!(json!(&b.model).get("progress").is_none());
@@ -228,8 +271,14 @@ mod tests {
         let p = b.model.progress.as_ref().unwrap();
         assert!(p.stale && p.readings.is_empty());
         crate::kuma::apply(&mut b, rows(false), t + 2);
-        super::super::finish(&mut b, &j, platform::local(&j), t + 3);
+        let mut old = platform::local(&j).unwrap();
+        old.advice = Some(Advice {
+            gap: String::new(),
+            next: "失效的建議".into(),
+        });
+        super::super::finish(&mut b, &j, Some(old), t + 3);
         let m = b.agent.messages.last().unwrap();
+        assert!(m.advice.is_none());
         assert!(m.text.contains("已撤下") && m.evidence.is_empty() && m.topics.is_empty());
         assert!(b.model.progress.is_none());
     }
@@ -280,6 +329,7 @@ mod tests {
                 None
             } else {
                 Some(Reply {
+                    advice: None,
                     answer: "工作總覽".into(),
                     query: Some(workspace::Query::Open),
                     draft: String::new(),

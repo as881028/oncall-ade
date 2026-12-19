@@ -247,6 +247,7 @@ mod tests {
             .unwrap();
         s.state = "done".into();
         s.turns.push(Turn {
+            advice: None,
             sop: false,
             time: 101,
             question: "q".into(),

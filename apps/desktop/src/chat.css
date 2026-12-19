@@ -517,6 +517,42 @@
 .proofRow b {
   color: #166b65;
 }
+.proofList[data-raw] .proofRow {
+  display: block;
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.investigationBrief {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.investigationBrief > div {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  gap: 10px;
+}
+.investigationBrief dt {
+  font-size: 13px;
+  line-height: 1.9;
+  font-weight: 600;
+  color: #536579;
+}
+.investigationBrief dd {
+  margin: 0;
+  color: #354458;
+  white-space: pre-wrap;
+}
+.investigationBrief [data-part="conclusion"] {
+  font-weight: 600;
+  color: #1b2737;
+}
+.investigationBrief > div:last-child dt {
+  color: #14655c;
+}
 
 .workStrip {
   display: flex;

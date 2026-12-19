@@ -6,14 +6,14 @@ import {
   X,
   Activity,
 } from "lucide-react";
-import type { Action, Board, Item, Turn } from "./main";
+import type { Action, Advice, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
 import { NextAction } from "./NextAction";
-import { tw, Evidence } from "./Activity";
+import { tw, Evidence, InvestigationBrief } from "./Activity";
 
 export function lastInvestigation(turns: Turn[]) {
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -56,6 +56,7 @@ type Line = {
   mine?: boolean;
   title: string;
   text: string;
+  advice?: Advice;
   item?: Item;
   turn?: Turn;
   reply?: boolean;
@@ -99,7 +100,9 @@ function lines(b: Board): Line[] {
         turn: t,
         previous: !t.sop && b.model.enabled ? previous : undefined,
         title: i ? "追問結果 · " + c.title : title,
-        text: tw(t.answer),
+        text: t.advice ? t.answer : tw(t.answer),
+        advice: t.advice,
+        evidence: t.evidence,
         reply:
           t === draftTurn && !c.closed && s.state === "done" &&
           !c.alert && !c.changed && c.contact?.next == null && !c.review?.at && (!b.model.enabled || !!s.draft),
@@ -202,7 +205,8 @@ function lines(b: Board): Line[] {
       order: m.number * 2,
       time: m.time,
       title: m.title,
-      text: tw(m.text),
+      text: m.advice ? m.text : tw(m.text),
+      advice: m.advice,
       evidence: m.evidence,
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
@@ -480,7 +484,9 @@ export function AgentChat({
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>
-                    : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                    : row.advice
+                      ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
+                      : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
                   {row.recovered && (
                     <section className="recoveryList" aria-label="關聯工單現況">
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>
@@ -541,8 +547,7 @@ export function AgentChat({
                     <Reply c={c} draft={edits[row.id] ?? suggested(c)}
                       edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
                   ))}
-                  {row.turn && <Evidence rows={row.turn.evidence} />}
-                  {row.evidence && <Evidence rows={row.evidence} />}
+                  {row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
                   {c && row.current && b.model.enabled && !c.alert && (
                     row.reviewMoved ? (
