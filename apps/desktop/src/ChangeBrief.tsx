@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Check, ChevronRight, X} from "lucide-react";
 import type {Action, Board} from "./main";
 import {labels, sourceGap} from "./NextAction";
-import {active, unreadGroups, type Unread} from "./workPriority";
+import {active, firstAction, matchingGroups, unreadGroups, type Unread} from "./workPriority";
 import {Deadline} from "./ReminderDialog";
 
 export function groupUnread(b: Board) {
@@ -33,8 +33,8 @@ type ReadSource = {source: "group"; owner: string; seq: number} |
   {source: "digest"; number: number; seq: number};
 
 // Keep the version on the rendered action. The host rechecks it before writing.
-export function ReadOne({act, id, shown, className, disabled}: {
-  act: Action; id: string; shown: ReadSource; className: string; disabled?: boolean;
+export function ReadOne({act, id, shown, className, disabled, onRead}: {
+  act: Action; id: string; shown: ReadSource; className: string; disabled?: boolean; onRead?: () => void;
 }) {
   const [pending, setPending] = useState(false);
   const label = "只將 " + id + " 標為已讀";
@@ -42,7 +42,7 @@ export function ReadOne({act, id, shown, className, disabled}: {
     if (pending || disabled) return;
     setPending(true);
     try {
-      await act("ack_case", id, JSON.stringify(shown));
+      if (await act("ack_case", id, JSON.stringify(shown))) onRead?.();
     } finally {
       setPending(false);
     }
@@ -53,15 +53,29 @@ export function ReadOne({act, id, shown, className, disabled}: {
   </button>;
 }
 
-export function ViewedChange({visit, brief, act, back}: {
-  visit: BriefVisit; brief: Brief; act: Action; back: () => void;
+export function ViewedChange({visit, brief, act, back, advance}: {
+  visit: BriefVisit; brief: Brief; act: Action; back: () => void; advance: (origin: BriefVisit) => void;
 }) {
+  const [confirmed, setConfirmed] = useState<BriefVisit>();
   const {id, owner, seq} = visit;
   const group = brief.groups.find(g => g.items.some(c => c.id === id));
   const same = group?.key === owner && group.items.some(c => c.id === id && c.update.seq === seq);
+  // Require both a successful action on this visit and the live removal of its unread
+  // version. A new update (including a regrouping) takes precedence over navigation.
+  const done = confirmed === visit && !group;
+  const next = done ? firstAction(matchingGroups(brief.groups, visit.dueOnly)) : undefined;
   return <span className="viewedChange">
-    {same ? <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}/>
-      : <small role="status">{group ? "已有新異動，請重新確認" : "已讀"}</small>}
+    {same ? <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}
+        onRead={() => setConfirmed(visit)}/>
+      : <small role="status">{group ? "已有新異動，請重新確認"
+        : done && !next ? (visit.dueOnly ? "已讀 · 此篩選沒有其他待處理的未讀" : "已讀 · 沒有其他待處理的未讀")
+        : "已讀"}</small>}
+    {next && <button type="button" className="nextUnread" data-target={next.item.id} data-owner={next.owner}
+      key={JSON.stringify([next.owner, next.item.id, next.item.update.seq, next.item.prompt.kind])}
+      title={next.item.title}
+      onClick={() => advance(briefVisit(next.item, next.owner, visit.limit, visit.dueOnly))}>
+      下一件 {next.item.id} · {status(next.item)}<ChevronRight size={14} aria-hidden="true"/>
+    </button>}
     <button type="button" className="backToBrief" onClick={back}>回到異動摘要</button>
   </span>;
 }
@@ -160,16 +174,17 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
   restore?: BriefVisit;
 }) {
   const panel = useRef<HTMLElement>(null);
-  const [limit, setLimit] = useState(() => {
-    if (!restore) return pageSize;
-    const index = brief.groups.findIndex(g => g.key === restore.owner || g.items.some(c => c.id === restore.id));
-    return Math.max(restore.limit, index + 1);
-  });
-  const [pending, setPending] = useState(false);
   const [dueOnly, setDueOnly] = useState(restore?.dueOnly ?? false);
   const filtered = dueOnly && brief.due > 0;
   // A group can only be acknowledged when every member is shown.
-  const groups = filtered ? brief.groups.filter(g => g.items.some(c => c.update.reminder_due_at)) : brief.groups;
+  const groups = matchingGroups(brief.groups, filtered);
+  const [limit, setLimit] = useState(() => {
+    if (!restore) return pageSize;
+    const target = groups.findIndex(g => g.items.some(c => c.id === restore.id));
+    const index = target >= 0 ? target : groups.findIndex(g => g.key === restore.owner);
+    return Math.max(restore.limit, index + 1);
+  });
+  const [pending, setPending] = useState(false);
   useLayoutEffect(() => {
     if (!restore || !panel.current) return;
     const rows = Array.from(panel.current.querySelectorAll<HTMLButtonElement>(".briefJump"));

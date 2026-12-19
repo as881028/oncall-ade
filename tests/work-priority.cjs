@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {taskOrder, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
+const {firstAction, matchingGroups, taskOrder, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
 
 function ticket(id, extra = {}) {
   return {id, assignee: "demo", severity: 1, opened: 100, prompt: {kind: "start", until: 0},
@@ -72,4 +72,35 @@ test("full task ordering still uses deadline before severity and leaves observat
   const observing = ticket("D", {severity: 3, observation: {since: 200}});
   assert.deepEqual([later, observing, due, alert].sort(taskOrder), [alert, due, later, observing]);
   assert.equal(group(later, observing, due, alert).first.item, alert);
+});
+
+test("next action respects the full incident filter before pagination", () => {
+  const urgent = Array.from({length: 8}, (_, i) => ticket("A" + i, {severity: 3}));
+  const owner = ticket("B", {severity: 2});
+  const due = ticket("C", {signal: {owner: "B"}, update: {seq: 12, reminder_due_at: 100}});
+  const brief = group(...urgent, owner, due);
+  assert.equal(firstAction(matchingGroups(brief.groups, false)).item, urgent[0]);
+  const selected = matchingGroups(brief.groups, true);
+  assert.deepEqual(selected.map(g => g.key), ["B"]);
+  assert.equal(firstAction(selected).item, owner);
+  const afterOwner = group(...urgent, {...owner, update: undefined}, due);
+  const next = firstAction(matchingGroups(afterOwner.groups, true));
+  assert.equal(next.item, due);
+  assert.equal(next.owner, owner.id);
+  assert.equal(next.item.update.seq, 12);
+  const afterDue = group(...urgent, owner, {...due, update: undefined});
+  assert.equal(firstAction(matchingGroups(afterDue.groups, true)), undefined);
+  assert.equal(afterDue.rows.length, 9);
+});
+
+test("replacing or deferring a candidate changes the next action without widening scope", () => {
+  const unrelated = ticket("A", {severity: 3});
+  const due = ticket("B", {update: {seq: 12, reminder_due_at: 100}});
+  const next = candidate => firstAction(matchingGroups(group(unrelated, candidate).groups, true));
+  assert.equal(next(due).item.update.seq, 12);
+  assert.equal(next({...due, update: {...due.update, seq: 13}}).item.update.seq, 13);
+  for (const change of [
+    {closed: true}, {assignee: "other"}, {observation: {since: 200}}, {prompt: undefined},
+    {prompt: {kind: "start", until: 500}}, {update: {seq: 15, events: ["FollowupDue"]}},
+  ]) assert.equal(next({...due, ...change}), undefined);
 });

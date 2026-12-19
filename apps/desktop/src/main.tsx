@@ -1502,9 +1502,9 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
-    if (initial.config.scenario === "return-hint") {
+    if (initial.config.scenario === "return-hint" || initial.config.scenario === "return-expiry") {
       const { testReturnHint } = await import("./testReturnHint");
-      await testReturnHint(initial, wait, readWorkspace, enterText);
+      await testReturnHint(initial, initial.config.scenario === "return-expiry" ? done : wait, readWorkspace, enterText);
       await call("smoke_done");
       return;
     }

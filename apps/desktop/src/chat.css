@@ -364,6 +364,15 @@
   background: #eaf5f1;
   color: var(--accent);
 }
+.viewedChange .nextUnread {
+  background: var(--accent);
+  color: white;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+}
+.viewedChange .nextUnread:hover { background: #0e514a; }
+.viewedChange .nextUnread svg { flex-shrink: 0; }
 .topicLinks [data-target-kind] {
   font-size: 13px;
   padding: 6px 10px;

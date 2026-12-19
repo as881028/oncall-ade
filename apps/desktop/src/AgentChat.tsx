@@ -748,7 +748,7 @@ export function AgentChat({
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
             const back = row !== landing ? null : destination?.brief
-              ? <ViewedChange visit={destination.brief} brief={brief} act={act}
+              ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
                   back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
               : destination?.schedule ? <button className="backToSchedule backToList" onClick={() => {
                   if (sourceIndex >= 0) returnToList();

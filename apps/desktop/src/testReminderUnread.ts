@@ -12,6 +12,59 @@ export async function testReminderUnread(
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector);
   const digestRead = (key: string) => button(`.ackDigestCase[data-case="${key}"]:enabled`);
   const target = () => button(`.briefJump[data-target="${id}"]`);
+  if (initial.cases["RM-107"].signal?.owner === "RM-106") {
+    // Only RM-109 and RM-107 have expired reminders. The filter includes each
+    // incident's other unread members as long as its expired reminder is unread.
+    const jump = (key: string) => button(`.briefJump[data-target="${key}"]`);
+    const next = () => button(".viewedChange .nextUnread");
+    const seen = new Set<string>();
+    const checkViewed = async (key: string) => {
+      await wait(() => !!button(`.ackViewedCase[data-case="${key}"]:enabled`) &&
+        !!document.activeElement?.matches(`.msg[data-current][data-case="${key}"] .recheckCase`));
+      const board = await read();
+      if (next() || composer().value !== draft || Object.values(board.cases).some(c =>
+        c.update?.seq !== (seen.has(c.id) ? undefined : initial.cases[c.id].update?.seq)))
+        throw Error("Filtered navigation skipped confirmation, changed unread state or lost the draft");
+    };
+    const mark = async (key: string) => {
+      await checkViewed(key);
+      button(".ackViewedCase")!.click();
+      seen.add(key);
+      await wait(() => !button(".ackViewedCase") &&
+        button(".changesButton b")?.textContent === String(9 - seen.size));
+    };
+    const advance = async (key: string) => {
+      await wait(() => !!next());
+      if (next()!.dataset.target !== key || next()!.dataset.owner !== "RM-106")
+        throw Error("Next unread did not follow the live reminder filter");
+      next()!.click();
+    };
+    enterText(composer(), draft);
+    await wait(() => !!button('.composer button[aria-label="送出追問"]:enabled'));
+    button(".changesButton")!.click();
+    await wait(() => !!button(".filterDue"));
+    button(".filterDue")!.click();
+    await wait(() => !!button('.filterDue[aria-pressed="true"]') &&
+      document.querySelectorAll(".briefJump").length === 4 && !!target());
+    target()!.click();
+    await mark("RM-109");
+    // RM-108 and the higher-severity RM-101 are now outside the filter.
+    await advance("RM-106");
+    await checkViewed("RM-106");
+    button(".backToBrief")!.click();
+    await wait(() => !!button('.filterDue[aria-pressed="true"]') &&
+      !!jump("RM-106") && document.activeElement === jump("RM-106"));
+    if (!jump("RM-107") || document.querySelectorAll(".briefJump").length !== 2)
+      throw Error("Return lost the remaining incident or widened the due filter");
+    jump("RM-106")!.click();
+    await mark("RM-106");
+    await advance("RM-107");
+    await mark("RM-107");
+    if (next() || composer().value !== draft) throw Error("Exhausted filter leaked another task or lost the draft");
+    button(".backToBrief")!.click();
+    await wait(() => !!jump("RM-108") && !!jump("RM-101") && !button(".filterDue"));
+    return;
+  }
   const open = async () => {
     button(".changesButton")!.click();
     await wait(() => document.querySelectorAll(".briefJump").length === 6);

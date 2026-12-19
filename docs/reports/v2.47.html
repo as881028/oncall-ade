@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.47 逐件查看待處理的未讀｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.47.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.47</small><em>macOS arm64</em></div>
+<h1>逐件查看待處理的未讀</h1><p class="lead">標為已讀後，可直接前往下一件。沿用原篩選和優先順序，當前工單有新異動時先提醒重新確認。</p><h2>本階段結果</h2><p>從「未讀先看」或異動摘要進入工單後，在工單旁按「標為已讀」，就能看到下一張需要處理的未讀工單和目前待辦。按「下一件」才會切換。若還要核對原單或繼續寫草稿，可以直接留在原處。</p>
+<section class="metrics" aria-label="五筆合成未讀的連續查看結果">
+<div><strong>3 張</strong><span>逐張確認的待處理工單</span></div>
+<div><strong>2 筆</strong><span>保留的未讀，分別為已延後及已結束</span></div>
+<div><strong>0 次</strong><span>連續查看引發的派工</span></div>
+</section>
+<h2>桌面實測</h2>
+<table>
+<tr><th>情境</th><th>操作</th><th>結果</th></tr>
+<tr><td>五筆未讀</td><td>依序查看 RT-101、RT-100、RT-102。</td><td>先看同組，再跨到另一事件。每次都需按「下一件」才切換。返回摘要時定位到相應工單，未送出的草稿仍在。</td></tr>
+<tr><td>九筆未讀，兩組有提醒到期</td><td>開啟到期篩選，依序確認 RM-109、RM-106、RM-107。</td><td>第一組最後一筆到期提醒讀完後，跳過同組的 RM-108。第二組先看嚴重度較高的關聯工單。到期提醒讀完後停止推薦，完整摘要仍有六筆未讀。</td></tr>
+<tr><td>讀完後提醒再次到期</td><td>確認 RT-103，停在原單等待本機提醒到期。</td><td>原本指向 RT-101 的「下一件」撤下，提示重新確認，保留新未讀。只出現一次提醒，沒有新增派工。</td></tr>
+</table>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置與簽章、Rust 200 項、隔離 OpenCode 契約 1 項及前端資料測試 63 項通過。另驗證重開後的逐筆與整組已讀、返回覆核欄位、排程、每日總結分頁，以及主 Agent 忙碌時的本機操作。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 搭配合成工單，共五筆紀錄、三次調查、兩筆關聯、兩次恢復，外部寫入零次。測試服務已關閉。未呼叫線上 ChatGPT，未驗證 Ubuntu 或公司 Skill、MCP。</p>
+<h2>限制與下一步</h2>
+<p>當前工單有新異動時，仍要返回摘要再開啟一次。<a href="../planning/ROADMAP.md">下一階段</a>預計讓值班人員在原處重新查看最新內容。實際節省的值班時間尚未量測，查證速度留待後續評估。</p>
+</main></body></html>

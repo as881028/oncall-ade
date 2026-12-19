@@ -34,7 +34,13 @@ function priority(a: Unread, b: Unread) {
   return Number(active(b)) - Number(active(a)) || b.update.seq - a.update.seq;
 }
 
-function firstAction(groups: Group[]) {
+// A due reminder includes its incident, even if another member is the first action.
+// An empty filtered list must not silently advance to an unrelated incident.
+export function matchingGroups(groups: Group[], dueOnly: boolean) {
+  return dueOnly ? groups.filter(g => g.items.some(c => c.update.reminder_due_at)) : groups;
+}
+
+export function firstAction(groups: Group[]) {
   const group = groups[0];
   if (!group) return;
   const [item, sibling] = group.items;
