@@ -1,10 +1,11 @@
 import type { Board, Item } from "./main";
 import { visibleCase } from "./laterUpdates.ts";
 import { belongs } from "./reviewFacts.ts";
+import type { DailyAnswer } from "./dailyQuestions";
 
 type Round = {session: string; index: number; time: number};
 export type DayCase = {id: string; rounds: Round[]; recovered_at?: number};
-export type Day = {entries: DayCase[]; start: number; at: number};
+export type Day = {entries: DayCase[]; answers: DailyAnswer[]; start: number; at: number};
 
 function owner(c: Item) {
   return c.signal?.owner || c.id;

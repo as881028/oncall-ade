@@ -65,6 +65,9 @@ pub struct Message {
     pub(crate) daily_start: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) daily_activity: Vec<crate::model::daily::Activity>,
+    // Local references only. Missing or hidden answers must never be reconstructed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) daily_answers: Vec<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) page_prefix: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -135,6 +138,7 @@ impl Agent {
             page_owners: vec![],
             daily_start: None,
             daily_activity: vec![],
+            daily_answers: vec![],
             page_prefix: None,
             through: None,
             sop: false,

@@ -180,7 +180,8 @@ fn display(
     }
     // Only the opening request has a fresh local midnight. On later pages
     // report live work without relabelling yesterday's activity as today's.
-    let daily_activity = if let (Some(start), None) = (start, target) {
+    let opening = start.filter(|_| target.is_none());
+    let daily_activity = if let Some(start) = opening {
         let tracked = cases
             .iter()
             .filter(|c| b.model.follows.get(&c.id).is_some_and(|f| f.until > t))
@@ -273,6 +274,9 @@ fn display(
         "工作總覽"
     };
     b.agent.say(t, q, title, lines.join("\n"), ids);
+    let daily_answers = opening
+        .map(|start| daily::answers(b, start, t))
+        .unwrap_or_default();
     let m = b.agent.messages.last_mut().unwrap();
     m.through = (query == Query::Changes).then_some(b.model.update_seq);
     m.page = Some((query, page));
@@ -281,6 +285,7 @@ fn display(
     m.page_prefix = Some(page_prefix);
     m.daily_start = start;
     m.daily_activity = daily_activity;
+    m.daily_answers = daily_answers;
 }
 fn last(b: &Board) -> Option<&crate::agent::Message> {
     b.agent
@@ -417,6 +422,105 @@ mod tests {
                     vec!["來源內容".into()]
                 },
             });
+    }
+    fn answer(b: &mut Board, time: u64) -> &mut crate::agent::Message {
+        b.agent.say(
+            time,
+            "JOB-1 有新資料嗎？",
+            "平台",
+            "查證回覆".into(),
+            vec!["JOB-1".into()],
+        );
+        let m = b.agent.messages.last_mut().unwrap();
+        m.evidence.push("Jira JOB-1 · 原始依據".into());
+        m
+    }
+    #[test]
+    fn daily_answers_use_completion_order_and_stay_separate_from_cases_and_pages() {
+        let mut b = work(12);
+        b.cases.get_mut("JOB-1").unwrap().closed = true;
+        answer(&mut b, 79);
+        answer(&mut b, 80).sent = Some(Sent {
+            time: 79,
+            after_message: 1,
+            cases: vec!["JOB-1".into()],
+        });
+        let cross = answer(&mut b, 100);
+        cross.topics.push("JOB-2".into());
+        cross.evidence.push("Jira JOB-2 · 其他依據".into());
+        answer(&mut b, 90);
+        answer(&mut b, 100);
+        answer(&mut b, 101);
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        let saved = serde_json::to_value(m).unwrap();
+        assert_eq!(saved["daily_answers"], json!([5, 3, 4, 2]));
+        assert!(!saved.to_string().contains("原始依據"));
+        assert!(!saved.to_string().contains("有新資料嗎"));
+        assert!(m.daily_activity.is_empty());
+        assert!(m.text.contains("完成調查 0 輪"));
+        assert_eq!(resolve(&b, "第一張").unwrap(), "JOB-2");
+        answer(&mut b, 100);
+        command(&mut b, "下一頁", 101).unwrap();
+        assert!(last(&b).unwrap().daily_answers.is_empty());
+        command(&mut b, "上一頁", 102).unwrap();
+        assert!(last(&b).unwrap().daily_answers.is_empty());
+        assert_eq!(serde_json::to_value(&b.agent.messages[6]).unwrap(), saved);
+        follow::daily(&mut b, 80, 102).unwrap();
+        assert_eq!(last(&b).unwrap().daily_answers, [6, 8, 5, 3, 4, 2]);
+        assert!(b.model.question.is_empty() && b.model.queued.is_empty() && b.pending.is_empty());
+    }
+    #[test]
+    fn daily_answers_exclude_reset_incomplete_hidden_and_non_chat_messages() {
+        let mut b = work(2);
+        answer(&mut b, 90);
+        b.model.reset_at = b.agent.serial;
+        b.cases.get_mut("JOB-2").unwrap().assignee = "other".into();
+        answer(&mut b, 90).topics.push("JOB-2".into());
+        answer(&mut b, 90).topics.push("MISSING".into());
+        answer(&mut b, 90).sent = Some(Sent {
+            time: 85,
+            after_message: 1,
+            cases: vec!["JOB-1".into(), "JOB-2".into()],
+        });
+        answer(&mut b, 90).retry = Some(crate::agent::Retry {
+            scope: None,
+            prefixed: false,
+            company: false,
+        });
+        answer(&mut b, 90).sop = true;
+        answer(&mut b, 90).page = Some((Query::Open, 0));
+        answer(&mut b, 90).through = Some(1);
+        answer(&mut b, 90).daily_start = Some(80);
+        answer(&mut b, 90).topics.clear();
+        answer(&mut b, 90).evidence = vec![" ".into()];
+        answer(&mut b, 90).text.clear();
+        answer(&mut b, 90).question.clear();
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        let legacy = serde_json::to_value(m).unwrap();
+        assert!(legacy.get("daily_answers").is_none());
+        let restored: crate::agent::Message = serde_json::from_value(legacy).unwrap();
+        assert!(restored.daily_answers.is_empty());
+    }
+    #[test]
+    fn daily_answers_only_reference_replies_that_survive_summary_creation() {
+        let mut b = work(1);
+        for _ in 0..32 {
+            answer(&mut b, 100);
+        }
+        follow::daily(&mut b, 80, 100).unwrap();
+        assert_eq!(b.agent.messages.len(), 32);
+        assert_eq!(b.agent.messages[0].number, 2);
+        assert_eq!(
+            last(&b).unwrap().daily_answers,
+            (2..=32).rev().collect::<Vec<_>>()
+        );
+        follow::daily(&mut b, 80, 100).unwrap();
+        assert_eq!(
+            last(&b).unwrap().daily_answers,
+            (3..=32).rev().collect::<Vec<_>>()
+        );
     }
     #[test]
     fn daily_records_only_completed_visible_activity_without_changing_the_open_list() {

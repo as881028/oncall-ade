@@ -19,6 +19,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
+import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
 import { revisionFor, type Revision } from "./questionRevision";
 
@@ -80,10 +81,12 @@ type Line = {
 };
 type Jump = {
   id: string;
-  mode: "task" | "case" | "change" | "proof" | "question";
+  mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
+  previous?: Jump;
+  restoring?: boolean;
 };
 
 const updateLabels = {
@@ -120,6 +123,7 @@ function currentTarget(c: Item, sourcesReady: boolean) {
 function locate(events: Line[], jump: Jump) {
   const {id, mode, update} = jump;
   if (mode === "question") return events.findIndex(row => row.mine && row.id === id);
+  if (mode === "answer") return events.findIndex(row => row.id === id && row.checked?.length);
   if (update?.kind === "proof") return events.findIndex(row => row.id === update.line);
   return events.findIndex(row =>
     (mode === "task" && row.recovered?.some(c => c.id === id && canReview(c))) ||
@@ -276,8 +280,9 @@ function lines(b: Board): Line[] {
       (!!m.question && !m.sop && m.evidence.length > 0));
     if (hidden(m.sent)) continue;
     const key = "agent-" + m.number;
-    const day = taskLinks && m.daily_start !== undefined && m.daily_activity?.length
-      ? {entries: m.daily_activity, start: m.daily_start, at: m.time} : undefined;
+    const answers = dailyQuestions(b, m);
+    const day = taskLinks && m.daily_start !== undefined && (m.daily_activity?.length || answers.length)
+      ? {entries: m.daily_activity ?? [], answers, start: m.daily_start, at: m.time} : undefined;
     const unavailable = (id: string) => !visibleCase(b.cases[id]);
     if ((m.sent || m.page || m.through !== undefined || taskLinks) &&
         (m.topics.some(unavailable) || m.page_owners?.some(unavailable))) {
@@ -498,18 +503,30 @@ export function AgentChat({
       destination.update ? "[data-later]" : "[data-topic]") ?? [])
       .find(el => (el.dataset.later ?? el.dataset.topic) === destination.id);
     expand(n => Math.max(n, events.length - start));
-    navigate(undefined);
+    // From a daily answer it is possible to inspect the original question,
+    // a newer check or the live ticket and still return to the daily search.
+    navigate(destination.previous && {...destination.previous, restoring: true});
     const daily = destination.dailyButton;
     const anchor = daily ? (daily.getClientRects().length ? daily
-      : source?.querySelector<HTMLElement>(".dailyActivity > summary") ?? source) : button ?? source;
+      : source?.querySelector<HTMLElement>(destination.mode === "answer"
+        ? ".dailyQuestions > summary" : ".dailyActivity > summary") ?? source) : button ?? source;
     anchor?.focus({ preventScroll: true });
     anchor?.scrollIntoView({ block: "center" });
+  }
+  function answerOrigin(from?: Line) {
+    return destination?.mode === "answer" && from === landing ? destination : undefined;
+  }
+  function visitAnswer(number: number, from: Line, button: HTMLButtonElement) {
+    const next: Jump = {mode: "answer", id: "agent-" + number, from: from.id, dailyButton: button};
+    if (locate(events, next) < 0) return;
+    stick.current = false;
+    navigate(next);
   }
   function jump(id: string, from?: Line, update?: LaterUpdate, stayInChat = false, dailyButton?: HTMLButtonElement) {
     if (!visibleCase(b.cases[id])) return;
     const mode = update?.kind === "proof" ? "proof" : update ? "task"
       : from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
-    const next: Jump = {id, mode, from: from?.id, update, dailyButton};
+    const next: Jump = {id, mode, from: from?.id, update, dailyButton, previous: answerOrigin(from)};
     if (locate(events, next) < 0) {
       if (!stayInChat) open(id);
       return;
@@ -519,7 +536,7 @@ export function AgentChat({
     navigate(next);
   }
   useLayoutEffect(() => {
-    if (!destination || !landing || !feed.current) return;
+    if (!destination || destination.restoring || !landing || !feed.current) return;
     const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === landing.id);
     if (!row) return;
@@ -704,7 +721,8 @@ export function AgentChat({
               ? reviewFacts(b, c) : undefined;
             const back = sourceIndex >= 0 && row === landing
               ? <button className="backToList" onClick={returnToList}>
-                  {destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
+                  {destination?.mode === "answer" ? "回到每日總結"
+                    : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
                 </button> : null;
             return (
               <div className={row.mine ? "line mine" : "line"} key={row.id}>
@@ -722,12 +740,13 @@ export function AgentChat({
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
-                    {(destination?.mode === "question" || destination?.mode === "proof" || destination?.id === c?.id) && back}
+                    {(destination?.mode === "answer" || destination?.mode === "question" ||
+                      destination?.mode === "proof" || destination?.id === c?.id) && back}
                   </div>
                   {original && <button type="button" className="originalQuestion"
                     onClick={() => {
                       stick.current = false;
-                      navigate({mode: "question", id: original.id, from: row.id});
+                      navigate({mode: "question", id: original.id, from: row.id, previous: answerOrigin(row)});
                     }}>
                     <span>查看原問題 · {time(original.time)}</span>
                     <b>{original.text}</b>
@@ -747,6 +766,8 @@ export function AgentChat({
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.day
                     ? <DailySummary day={row.day} b={b} text={row.text} time={time}
+                        hasUpdate={number => updates.has("agent-" + number)}
+                        visit={(number, button) => visitAnswer(number, row, button)}
                         jump={(id, button) => jump(id, row, undefined, true, button)}/>
                     : row.followResult
                     ? <FollowSummary result={row.followResult} time={time}/>

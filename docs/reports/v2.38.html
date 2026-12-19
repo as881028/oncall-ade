@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.38 從每日總結找回已查過的問題｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.38.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.38</small><em>macOS arm64</em></div>
+<h1>從每日總結找回已查過的問題</h1><p class="lead">按單號或關鍵字找到原答，再看工單更新或較新的查證。回到總結時保留搜尋結果和未送出的草稿。</p><h2>本階段結果</h2><p>從「每日總結」展開「當日查證追問」，輸入單號或問題關鍵字。點選一題便能回到當時的回答。清單會標出有後續進度的問題，可以先核對新的依據，再決定是否需要重查。</p>
+
+<section class="metrics" aria-label="隔離桌面測試">
+<div><strong>42 件</strong><span>未結工單</span></div>
+<div><strong>12 題</strong><span>可回看原答的當日追問</span></div>
+<div><strong>0 次</strong><span>回看時新增的派工或寫入</span></div>
+</section>
+<h2>如何核對同一句追問</h2>
+<p>兩次「逾時影響範圍？」都涉及 ASK-101 和 ASK-102。兩題在前一天送出，隔天同一秒收到回答。每日總結依回覆時間與訊息序號列出兩題，已完成的案件調查仍為 0 輪。</p>
+<table>
+<tr><th scope="row">較早的回答</th><td>在第 2 頁點開第一筆送出的問題，核對當時的依據，再按「查看較新查證」前往第二筆答覆。兩次返回後，焦點回到原頁同一題。</td></tr>
+<tr><th scope="row">較新的回答</th><td>以「逾時」篩選，點開第二筆答覆，回到原問題，再逐步回總結。搜尋條件、一般草稿及另一張工單的追問都保留。</td></tr>
+<tr><th scope="row">改派後重啟</th><td>首次重啟仍能核對同一組回答。把 ASK-102 改派他人後再開啟工作區，兩筆跨案題目和已失效的未結清單均隱藏，仍可查看其餘 10 題。</td></tr>
+</table>
+<h2>本機多來源演練</h2>
+<p>Uptime Kuma、Grafana 與 Prometheus 實際在本機執行，工單及服務資料由測試介面提供。5 筆紀錄共完成 3 次調查、2 次關聯與 2 次告警解除。對 LAB-101 和 KUMA-1 的跨案追問只列一題。工單收到新留言後，可從原答直接前往待補查按鈕，返回時保留未送出的問題。外部寫入 0 次。</p>
+<section class="split">
+<article><h3>核對單獨連接的監控</h3><p>用合成紀錄重現兩個情況。只從問句讀取單號時，會漏掉有完整告警依據的接續追問，也會把 KUMA-10 的資料算給 KUMA-1。現在一併核對監控來源、完整告警編號與非空依據。原答的後續進度也使用同一規則。</p></article>
+<article><h3>能找回的範圍</h3><p>每份新總結只保存回覆序號。最近 32 則助手訊息包含管理操作，總結本身也佔一則。舊版總結、已移出保留範圍或已清除接續的問答無法從這裡找回。公司介面缺少案件對應時會略過該題。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 175 項、獨立 OpenCode 測試 1 項、前端資料測試 33 項、桌面重啟與本機多來源驗證通過。</p>
+<p>另驗證當日 13 輪案件調查、23 件未結案翻頁、42 件長對話和查證中操作。測試服務已結束。本輪未使用線上 ChatGPT、正式公司 Skill 或 MCP，未在 Ubuntu 執行。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>會在追問工單時提示最近查證，讓值班人員在送出新問題前就能核對既有依據和資料變化。查證速度仍往後排。</p>
+</main></body></html>

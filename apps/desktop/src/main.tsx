@@ -135,6 +135,7 @@ export type Board = {
       daily_start?: number;
       page_owners?: string[];
       daily_activity?: import("./dailyActivity").DayCase[];
+      daily_answers?: number[];
       sop?: boolean;
       evidence: string[];
       time: number;
@@ -1973,6 +1974,89 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "daily-questions") {
+      const general = "回看問題草稿", draft = "回看問題草稿 · 單案";
+      enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
+      await wait(() => !sendButton().disabled);
+      const first = initial.agent.messages.length === 16;
+      if (first) {
+        document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+        await wait(() => !!find("每日總結"));
+        find("每日總結")!.click();
+      }
+      const row = (n: number) => document.querySelector<HTMLElement>(`.messages .msg[data-line="agent-${n}"]`);
+      await wait(() => !!row(17)?.querySelector(".dailyQuestions > summary"));
+      const daily = row(17)!, panel = daily.querySelector<HTMLDetailsElement>("details.dailyQuestions")!;
+      const summary = panel.querySelector<HTMLElement>(":scope > summary")!;
+      if (!panel.open) summary.click();
+      const numbers = () => Array.from(panel.querySelectorAll<HTMLButtonElement>("button.dailyAnswer"),
+        button => button.dataset.answerNumber).join();
+      const link = (n: number) => panel.querySelector<HTMLButtonElement>(`button.dailyAnswer[data-answer-number="${n}"]`)!;
+      const pageOne = "16,15,14,13,12,11,10,9,8,7";
+      await wait(() => numbers() === pageOne);
+      if (initial.cases["ASK-102"].assignee === "other") {
+        if (!/10\s*題/.test(summary.innerText) || daily.textContent?.includes("ASK-102") ||
+            panel.textContent?.includes("逾時影響範圍") || panel.querySelector(".questionNext:enabled"))
+          throw Error("Reassignment exposed a cross-case question or hid unrelated replies");
+        await call("smoke_done");
+        return;
+      }
+      if (!/12\s*題/.test(summary.innerText) || daily.querySelector(".dailyActivity") ||
+          /昨天的提問|查手冊|已改派的追問|沒有依據的提問/.test(panel.textContent!))
+        throw Error("Daily question count or visibility is incorrect");
+      const input = await selectCase("ASK-142");
+      enterText(input, draft);
+      await wait(() => !sendButton().disabled);
+      panel.querySelector<HTMLButtonElement>(".questionNext:enabled")!.click();
+      await wait(() => numbers() === "6,5");
+      if (first) {
+        daily.querySelector<HTMLButtonElement>(".listPages button:enabled")!.click();
+        await wait(() => !!row(18)?.querySelector(".listPages button:enabled"));
+      }
+      if (numbers() !== "6,5" || row(18)?.querySelector(".dailyQuestions") ||
+          !row(18)?.textContent?.includes("未結工作共 42 件 · 第 2/5 頁"))
+        throw Error("Question and open-work pages are not independent");
+      const visit = async (n: number) => {
+        const button = link(n);
+        for (const text of ["ASK-101", "ASK-102", "逾時影響範圍"])
+          if (!button.textContent?.includes(text)) throw Error("Missing evidence scope or question on " + n);
+        if (button.textContent?.includes("有後續進度") !== (n === 5))
+          throw Error("Newer evidence was attributed to the wrong same-second reply");
+        button.click();
+        await wait(() => document.activeElement === row(n));
+        const answer = row(n)!;
+        if (!answer.querySelector(".proofList")?.textContent?.includes("樣本 " + n))
+          throw Error("Question navigation selected the wrong original evidence");
+        if (n === 5) {
+          const later = answer.querySelector<HTMLButtonElement>('.laterUpdates [data-later="ASK-101"][data-kind="proof"]')!;
+          await visitAndReturn(later, "ASK-101", row(6)!.querySelector(".proofList > summary")!);
+        } else {
+          const original = answer.querySelector<HTMLButtonElement>(".originalQuestion")!;
+          original.click();
+          const question = () => document.querySelector('.msg[data-line="agent-6-q"]');
+          await wait(() => !!question() && document.activeElement === question());
+          question()!.querySelector<HTMLButtonElement>(".backToList")!.click();
+          await wait(() => document.activeElement === original);
+        }
+        answer.querySelector<HTMLButtonElement>(".backToList")!.click();
+        await wait(() => document.activeElement === button);
+        if (!panel.open || numbers() !== "6,5" || !scopeOf("ASK-142") || !input.isConnected || input.value !== draft)
+          throw Error("Returning from a reply lost the page or active draft");
+      };
+      await visit(5);
+      panel.querySelector<HTMLButtonElement>(".questionPrev:enabled")!.click();
+      await wait(() => numbers() === pageOne);
+      const query = panel.querySelector<HTMLInputElement>("input.dailyQuery")!;
+      for (const [term, expected] of [["ASK-103", "7"], ["ASK-142", ""], ["逾時", "6,5"]]) {
+        enterText(query, term);
+        await wait(() => numbers() === expected);
+      }
+      await visit(6);
+      if (!query.isConnected || query.value !== "逾時") throw Error("Returning erased the question filter");
+      await leaveCase(general);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "daily-activity") {
       const general = "總結回看草稿", draft = "總結回看草稿 · 單案";
       enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
@@ -2400,6 +2484,22 @@ void call<boolean>("testing").then(async (enabled) => {
       const recap = (await readWorkspace()).agent.messages.at(-1)!;
       if (recap.daily_start === undefined || question().value !== unsent)
         throw Error("Daily summary was not saved or replaced an unsent question");
+      const prior = afterJump.agent.messages.at(-1)!;
+      if (prior.time >= recap.daily_start) {
+        const questions = document.querySelector<HTMLDetailsElement>(".messages .dailyQuestions")!;
+        questions.querySelector("summary")!.click();
+        await wait(() => questions.querySelectorAll(".dailyAnswer").length === 1);
+        const link = questions.querySelector<HTMLButtonElement>(".dailyAnswer")!;
+        if (link.dataset.answerNumber !== String(prior.number) ||
+            !["KUMA-1", "LAB-101", "有後續進度"].every(label => link.innerText.includes(label)))
+          throw Error("Missing scope or later update on the original daily question");
+        link.click();
+        await wait(() => document.activeElement === answer);
+        await visitUpdate(answer, "LAB-101", "updated", retry);
+        answer.querySelector<HTMLButtonElement>(".backToList")!.click();
+        await wait(() => document.activeElement === link);
+        if (question().value !== unsent) throw Error("Daily question changed the active draft");
+      }
       // The lab can cross local midnight. Only check recoveries from this day.
       const resolved = Object.values(afterJump.cases).filter(c =>
         c.alert && c.closed && c.updated >= recap.daily_start!);

@@ -14,8 +14,11 @@ export function checkedTopics(b: Board, m: Message): string[] {
       m.topics.some(id => !visibleCase(b.cases[id]))) return [];
   const named = m.question.normalize("NFKC").toUpperCase().split(/[^A-Z0-9_-]+/);
   return m.topics.filter(id => {
-    if (!b.unified) return named.includes(id.toUpperCase());
-    const origin = b.cases[id].signal?.origin;
+    if (!b.unified && !b.kuma) return named.includes(id.toUpperCase());
+    // A standalone Kuma alert has no signal. Its evidence still carries
+    // the same exact source and incident key as a shared workspace.
+    const c = b.cases[id];
+    const origin = b.unified ? c.signal?.origin : c.alert && c.kuma_id > 0 ? "Uptime Kuma" : undefined;
     if (!origin) return false;
     const key = origin + " " + id + " · ";
     return m.evidence.some(line => line.startsWith(key) && line.slice(key.length).trim());
