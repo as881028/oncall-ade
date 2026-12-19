@@ -1,40 +1,36 @@
 import React, { useEffect, useRef } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import { ChangePanel, type Brief, type BriefVisit } from "./ChangeBrief";
-import { StopFollow } from "./FollowControl";
+import { ScheduleList, type ScheduleVisit } from "./ScheduleList";
+import type { ScheduleRow } from "./schedule";
 import type { Action, Board } from "./main";
 
-const followStates = {
-  waiting: "尚未比對",
-  busy: "調查中，略過本輪",
-  unavailable: "資料不完整，無法比對",
-  same: "來源未變",
-  recheck: "已排入重查",
-};
+export type Panel = "more" | "schedule" | "changes" | null;
 
-export type Panel = "more" | "follow" | "changes" | null;
-
-export function WorkTools({ b, send, sources, watch, time, visible, brief, panel, setPanel, act, visit, restore }: {
+export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore,
+  rows, now, openSchedule }: {
   b: Board;
   send: (text: string) => void;
   sources: () => void;
   watch: () => void;
-  time: (seconds: number) => string;
+  rows: ScheduleRow[];
+  now: number;
+  openSchedule: (origin: ScheduleVisit) => void;
   visible: boolean;
   brief: Brief;
   panel: Panel;
   setPanel: (panel: Panel) => void;
   act: Action;
   visit: (origin: BriefVisit) => void;
-  restore?: BriefVisit;
+  restore?: BriefVisit | ScheduleVisit;
 }) {
   const strip = useRef<HTMLDivElement>(null);
-  const follows = Object.entries(b.model.follows);
-  const unavailable = follows.filter(([, w]) => w.last === "unavailable").length;
+  const tracking = rows.filter(row => row.role === "assistant");
+  const unavailable = tracking.filter(row => b.model.follows[row.id].last === "unavailable").length;
 
   useEffect(() => {
     if (!panel) return;
-    if (!visible || (panel === "follow" && !follows.length)) {
+    if (!visible) {
       setPanel(null);
       return;
     }
@@ -54,7 +50,7 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
       document.removeEventListener("focusin", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [panel, visible, follows.length]);
+  }, [panel, visible]);
 
   function command(text: string) {
     setPanel(null);
@@ -67,36 +63,18 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
         onClick={() => setPanel(panel === "changes" ? null : "changes")}>
         異動摘要 <b>{brief.total}</b>
       </button>
-      {panel === "changes" && <ChangePanel brief={brief} act={act} restore={restore}
+      {panel === "changes" && <ChangePanel brief={brief} act={act}
+        restore={restore && "owner" in restore ? restore : undefined}
         select={origin => {setPanel(null); visit(origin);}}
         close={() => setPanel(null)} history={() => command("異動摘要")}/>}
-      {follows.length > 0 && (
-        <>
-          <button title={unavailable ? "部分追蹤資料不完整，無法比對" : "查看追蹤排程"}
-            className={unavailable ? "followToggle waiting" : "followToggle"}
-            aria-expanded={panel === "follow"} onClick={() => setPanel(panel === "follow" ? null : "follow")}>
-            追蹤 {follows.length}{unavailable > 0 && " · " + unavailable + " 件不全"} <ChevronDown size={14}/>
-          </button>
-          {panel === "follow" && (
-            <section className="workPanel followList" aria-label="定時追蹤">
-              {follows.map(([id, w]) => (
-                <div key={id}>
-                  <strong>{id}</strong>
-                  <span>每 {w.interval / 60} 分鐘
-                    {w.next < w.until ? " · 下次 " + time(w.next) : " · 等待到期"}
-                    {" · 截止 " + time(w.until)}
-                  </span>
-                  {w.checked > 0 && <span className="followResult">
-                    {time(w.checked)} · {followStates[w.last]}
-                    {w.unchanged > 0 && " · 累計略過 " + w.unchanged + " 次相同結果"}
-                  </span>}
-                  <StopFollow id={id} schedule={w} act={act} done={() => setPanel(null)}/>
-                </div>
-              ))}
-            </section>
-          )}
-        </>
-      )}
+      <button className={unavailable ? "scheduleToggle waiting" : "scheduleToggle"} data-tracking={tracking.length}
+        title={unavailable ? "部分追蹤資料不完整，無法比對" : "查看值班排程，包含提醒、回覆跟進與定時追蹤"}
+        aria-expanded={panel === "schedule"} onClick={() => setPanel(panel === "schedule" ? null : "schedule")}>
+        排程 {rows.length}{unavailable > 0 && " · " + unavailable + " 件不全"} <ChevronDown size={14}/>
+      </button>
+      {panel === "schedule" && <ScheduleList b={b} rows={rows} now={now}
+        visit={origin => {setPanel(null); openSchedule(origin);}}
+        panel={{act, close: () => setPanel(null), restore: restore && "filter" in restore ? restore : undefined}}/>}
       <button className="moreTools" aria-expanded={panel === "more"}
         onClick={() => setPanel(panel === "more" ? null : "more")}>
         更多 <ChevronDown size={14}/>

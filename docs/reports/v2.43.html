@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.43 集中查看值班排程｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.43.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.43</small><em>macOS arm64</em></div>
+<h1>集中查看值班排程</h1><p class="lead">稍後提醒、外部回覆跟進與助手追蹤依時間排列，能分開看自己和助手接下來的工作。</p><h2>本階段結果</h2><p>在對話上方按「排程」，或在一般對話輸入「值班排程」。先看「我來處理」確認還有多久要跟進，再看「助手執行」核對下次比對與截止時間。點單號可回到處理位置，按「回到值班排程」返回剛才的篩選。</p><p>兩個入口共用同一份即時清單。頂端面板保留停止追蹤的操作。對話卡片始終顯示目前有效的排程，舊查詢不會讓已取消的提醒重新出現。</p>
+<section class="metrics" aria-label="隔離桌面排程測試">
+<div><strong>3 案</strong><span>同一案件可以有不同用途的排程</span></div>
+<div><strong>4 項</strong><span>人工兩項，助手兩項</span></div>
+<div><strong>0 次</strong><span>查看排程觸發的派工與外部寫入</span></div>
+</section>
+<h2>實測清單按時間排列</h2>
+<p>以建立合成工作區的時間為起點，核對面板和對話卡片顯示的實際時間戳記。</p>
+<table>
+<tr><th>距起點</th><th>案件</th><th>處理人與工作</th></tr>
+<tr><td>5 分鐘</td><td>SC-101</td><td>助手比對目前來源，追蹤期限為起點後 30 分鐘。</td></tr>
+<tr><td>7 分鐘</td><td>SC-102</td><td>值班人員跟進已在外部回覆的工單。</td></tr>
+<tr><td>9 分鐘</td><td>SC-101</td><td>值班人員收到單次提醒，和第一列的助手比對各自獨立。</td></tr>
+<tr><td>11 分鐘</td><td>SC-103</td><td>助手追蹤截止。下一輪原本排在第 14 分鐘，超出期限，清單只列截止時間。</td></tr>
+</table>
+<section class="split">
+<article><h3>從清單回到工單</h3><p>在面板篩選助手任務，點進 SC-101 再返回，焦點仍在助手比對。重新開啟程式後，從對話卡片篩選人工事項，點進 SC-102 再返回，焦點仍在跟進列。操作過程保留草稿。</p></article>
+<article><h3>只取消其中一項</h3><p>從待辦取消 SC-101 的單次提醒，卡片立即從四項減為三項。兩筆助手追蹤與 SC-102 的跟進時間保持原值。另以一分鐘實際到期測試確認提醒移出排程，回到待處理並列入未讀。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 197 項、獨立 OpenCode 測試 1 項、前端資料測試 53 項、混合排程與桌面重啟驗證通過。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 與合成 Jira 檢驗關聯、解除、外部回覆跟進及斷線恢復。共五筆紀錄、三次調查、兩筆關聯與兩次恢復，沒有外部寫入。另驗證停止追蹤、到期報告、主 Agent 忙碌期間的本機操作與每日總結分頁。</p>
+<h2>限制與下一步</h2>
+<p>目前顯示每項排程的下一個動作，來源不完整時比對可能略過。舊查詢只保留入口，不能回放當時的排程。測試服務已關閉。本輪未使用線上 ChatGPT，未驗證公司 Skill、MCP 或 Ubuntu。</p>
+<p>目前改期需從待辦列操作。<a href="../planning/ROADMAP.md">下一階段</a>會讓值班人員從排程直接調整單次提醒，減少再次尋找工單的步驟。查證加速留待後續評估。</p>
+</main></body></html>

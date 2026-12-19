@@ -11,6 +11,8 @@ import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
+import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
+import { scheduleRows } from "./schedule";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
@@ -72,6 +74,7 @@ type Line = {
   taskLinks?: boolean;
   followResult?: FollowResult;
   reminderAt?: number;
+  scheduleView?: "live" | "earlier";
   page?: {number:number; index:number; pages:number};
   day?: Day;
   previous?: Turn;
@@ -86,6 +89,7 @@ type Jump = {
   id: string;
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
+  schedule?: ScheduleVisit;
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -275,6 +279,8 @@ function lines(b: Board): Line[] {
   // other messages arrive. Never fall back to an older list after a reset.
   const latestList = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.page);
+  const latestSchedule = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.schedule_view);
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
   for (const m of b.agent.messages) {
     // Old workspaces stored these two invitations permanently. The live panels
@@ -313,6 +319,8 @@ function lines(b: Board): Line[] {
       original: sent ? question : undefined,
       revision: revisionFor(b, m),
       reminderAt: m.reminder_at,
+      scheduleView: latestSchedule && m.schedule_view && m.number > b.model.reset_at
+        ? (m === latestSchedule ? "live" : "earlier") : undefined,
       order: m.number * 2,
       time: m.time,
       title: m.title,
@@ -426,8 +434,10 @@ export function AgentChat({
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
-  const [restore, setRestore] = useState<BriefVisit>();
-  function showPanel(next: Panel, origin?: BriefVisit) {
+  const now = Math.floor(Date.now() / 1000);
+  const schedule = scheduleRows(b, now);
+  const [restore, setRestore] = useState<BriefVisit | ScheduleVisit>();
+  function showPanel(next: Panel, origin?: BriefVisit | ScheduleVisit) {
     if (next === "changes" || panel === "changes") hint.dismiss();
     setRestore(origin);
     setPanel(next);
@@ -505,7 +515,8 @@ export function AgentChat({
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
-    const button = destination.mode === "question" ? source?.querySelector<HTMLButtonElement>(".originalQuestion")
+    const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
+      : destination.mode === "question" ? source?.querySelector<HTMLButtonElement>(".originalQuestion")
       : Array.from(source?.querySelectorAll<HTMLButtonElement>(
       destination.update ? "[data-later]" : "[data-topic]") ?? [])
       .find(el => (el.dataset.later ?? el.dataset.topic) === destination.id);
@@ -675,7 +686,8 @@ export function AgentChat({
           {b.model.enabled ? (
             <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act}
               restore={restore} visit={origin => visitCase({id: origin.id, mode: "task", brief: origin})}
-              visible={visible} send={send} sources={sources} watch={watch} time={time}/>
+              rows={schedule} now={now} openSchedule={origin => visitCase({id: origin.id, mode: "task", schedule: origin})}
+              visible={visible} send={send} sources={sources} watch={watch}/>
           ) : (
             <button className="sourceStatus" onClick={sources}>
               <Activity size={15}/>{b.sample || b.jira_at ? "來源狀態" : "來源未連線"}
@@ -732,6 +744,10 @@ export function AgentChat({
             const back = row !== landing ? null : destination?.brief
               ? <ViewedChange visit={destination.brief} brief={brief} act={act}
                   back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
+              : destination?.schedule ? <button className="backToSchedule backToList" onClick={() => {
+                  if (sourceIndex >= 0) returnToList();
+                  else {showPanel("schedule", destination.schedule); navigate(undefined);}
+                }}>回到值班排程</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
@@ -776,7 +792,12 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.day
+                  {row.scheduleView === "live"
+                    ? <ScheduleList b={b} rows={schedule} now={now}
+                        visit={origin => visitCase({id: origin.id, mode: "task", from: row.id, schedule: origin})}/>
+                    : row.scheduleView === "earlier"
+                    ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>
+                    : row.day
                     ? <DailySummary day={row.day} b={b} text={row.text} time={time}
                         hasUpdate={number => updates.has("agent-" + number)}
                         visit={(number, button) => visitAnswer(number, row, button)}

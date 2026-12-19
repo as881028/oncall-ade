@@ -782,20 +782,6 @@
   border-radius: 0;
   gap: 6px;
 }
-.followList { width: min(535px, 70vw); padding: 2px 14px; }
-.followList > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 4px 10px;
-  padding: 10px 0;
-  font-size: 13px;
-  color: #425765;
-  overflow-wrap: anywhere;
-}
-.followList > div + div { border-top: 1px solid #e0ebe7; }
-.followList span { grid-column: 1; }
-.followList button { grid-area: 1 / 2 / 3; color: #814130; background: #fff5f1; border-color: #f1dbd3; }
 .msg .draftPreview summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .draftPreview .proposal textarea { max-height: 30vh; }
 .contextActions { flex-wrap: wrap; }
@@ -935,7 +921,6 @@
 .listPages {flex-wrap:wrap; color:#526b65; font-variant-numeric:tabular-nums}
 .listPages button {color:var(--accent); border-color:#a4cdc4}
 .readChanges .ackChanges {color:var(--accent);border-color:#a4cdc4}
-.followResult {font-size:12px;color:#526b65}
 .evidenceDelta {background:#f4f8fc;border-radius:8px;padding:9px 12px;font-size:13px}
 .evidenceDelta div {display:grid;gap:4px;margin-top:10px;line-height:1.6}
 .evidenceDelta div span:first-of-type {color:#596877}

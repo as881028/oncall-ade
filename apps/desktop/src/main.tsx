@@ -128,6 +128,7 @@ export type Board = {
     messages: {
       number: number;
       reminder_at?: number;
+      schedule_view?: boolean;
       sent?: QuestionPosition;
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
@@ -1494,6 +1495,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "schedule") {
+      const { testSchedule } = await import("./testSchedule");
+      await testSchedule(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "reminder-unread") {
       const { testReminderUnread } = await import("./testReminderUnread");
       await testReminderUnread(initial, wait, readWorkspace, enterText);
@@ -1558,7 +1565,7 @@ void call<boolean>("testing").then(async (enabled) => {
       checkDraft(other);
       await unsaved();
       form.confirm.click();
-      await wait(() => !!document.querySelector(".followToggle") && !setup());
+      await wait(() => !!document.querySelector('.scheduleToggle:not([data-tracking="0"])') && !setup());
       const after = await readWorkspace();
       const schedule = after.model.follows[id];
       const message = after.agent.messages.at(-1);
@@ -1948,7 +1955,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const input = await selectCase("FOL-103");
       enterText(input, draft);
       await wait(() => !sendButton().disabled);
-      await wait(() => !!result("FOL-104") && !document.querySelector(".followToggle"));
+      await wait(() => !!result("FOL-104") && !!document.querySelector('.scheduleToggle[data-tracking="0"]'));
       if (document.querySelectorAll(".msg[data-follow-result]").length !== 5 ||
           !/未變\s*2\s*次/.test(summary("FOL-101")) || !/未執行\s*3\s*次/.test(summary("FOL-102")) ||
           !summary("FOL-101").includes("舊排程") || !summary("FOL-102").includes("沒有執行比對") ||
@@ -2040,6 +2047,12 @@ void call<boolean>("testing").then(async (enabled) => {
       if (initial.agent.messages.length) {
         // Optional third cold start exercises the host clock, without advancing SQLite timestamps.
         const when = await configure("RM-102", 1);
+        const schedules = () => document.querySelector<HTMLButtonElement>(".scheduleToggle")!;
+        const planned = () => document.querySelector('.schedulePanel .scheduleJump[data-case="RM-102"]');
+        schedules().click();
+        await wait(() => !!planned() && at(planned()!) === when);
+        schedules().click();
+        await wait(() => !document.querySelector(".schedulePanel"));
         document.querySelector<HTMLButtonElement>(".changesButton")!.click();
         const target = () => document.querySelector<HTMLButtonElement>('.briefJump[data-target="RM-102"]');
         await wait(() => !!target());
@@ -2061,6 +2074,10 @@ void call<boolean>("testing").then(async (enabled) => {
           throw Error("Expected only the expired reminder to be highlighted");
         document.querySelector<HTMLButtonElement>(".changesButton")!.click();
         await wait(() => !document.querySelector(".changePanel"));
+        schedules().click();
+        await wait(() => !!document.querySelector('.schedulePanel .scheduleJump[data-case="RM-101"]') && !planned());
+        schedules().click();
+        await wait(() => !document.querySelector(".schedulePanel"));
         const again = await configure("RM-102", 20);
         document.querySelector<HTMLButtonElement>(".changesButton")!.click();
         await wait(() => {
@@ -2601,7 +2618,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const waiting = baseline.cases["LAB-101"];
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
           waiting.contact?.stopped_follow !== true || baseline.model.follows["LAB-101"] ||
-          document.querySelector(".followToggle") || baseline.model.generation !== beforeSwitch.model.generation ||
+          !document.querySelector('.scheduleToggle[data-tracking="0"]') || baseline.model.generation !== beforeSwitch.model.generation ||
           baseline.model.question || baseline.model.queued.length || baseline.pending.length ||
           JSON.stringify(beforeSwitch.agent) !== JSON.stringify(baseline.agent))
         throw Error("Switching reminders left a schedule, started a job or changed the conversation");
@@ -2910,7 +2927,7 @@ void call<boolean>("testing").then(async (enabled) => {
         Array.from(document.querySelectorAll(".messages button")).some(el => el.textContent === "較早的訊息"))
       throw Error("Navigation hid earlier cases after the daily summary");
     const ciSchedule = await startTracking("CI-3142", 7, 29, "REL-4827");
-    if (document.querySelector(".followList")) throw Error("Schedule expanded by default");
+    if (document.querySelector(".schedulePanel")) throw Error("Schedule expanded by default");
     const ci = document.querySelector('.msg[data-current][data-case="CI-3142"]')!;
     enterText(ci.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")!, "已核對建置狀況");
     await wait(() => !!ci.querySelector(".reviewPanel button:enabled"));
@@ -2929,10 +2946,11 @@ void call<boolean>("testing").then(async (enabled) => {
     const whileStopping = "建置服務今天還有哪些異動？";
     enterText(composer, whileStopping);
     await wait(() => !sendButton().disabled);
-    document.querySelector<HTMLButtonElement>(".followToggle")!.click();
-    await wait(() => !!document.querySelector(".followList button"));
-    document.querySelector<HTMLButtonElement>(".followList button")!.click();
-    await wait(() => !document.querySelector(".followToggle") && !document.querySelector(".followList") &&
+    document.querySelector<HTMLButtonElement>(".scheduleToggle")!.click();
+    const stopCheck = () => document.querySelector<HTMLButtonElement>('.schedulePanel .stopFollow[aria-label="停止追蹤 CI-3142"]');
+    await wait(() => !!stopCheck());
+    stopCheck()!.click();
+    await wait(() => !!document.querySelector('.scheduleToggle[data-tracking="0"]') && !document.querySelector(".schedulePanel") &&
       !!document.querySelector(".messages")?.textContent?.includes("已停止後續追蹤"));
     await wait(() => !!ci.querySelector(".recordReply:not(.switchFollow):enabled"));
     const stopped = await readWorkspace();

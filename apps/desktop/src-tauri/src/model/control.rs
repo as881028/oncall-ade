@@ -117,11 +117,15 @@ pub(crate) fn cancel_standard(b: &mut Board, id: &str, input: &str, t: u64) -> R
     Ok(())
 }
 
+fn request_body(cmd: &str) -> &str {
+    let request = cmd.strip_prefix('請').unwrap_or(cmd).trim_start();
+    request.strip_prefix("幫我").unwrap_or(request).trim_start()
+}
+
 // Require an explicit case. In the case-first form, the space before
 // minutes prevents interpreting the last digits of a case ID as a delay.
 fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
-    let request = cmd.strip_prefix('請').unwrap_or(cmd).trim_start();
-    let request = request.strip_prefix("幫我").unwrap_or(request).trim_start();
+    let request = request_body(cmd);
     let cancel = request.strip_prefix("取消");
     let Some(args) = cancel.unwrap_or(request).trim_start().strip_prefix("提醒") else {
         return Ok(false);
@@ -165,6 +169,22 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
 
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
+    if matches!(
+        request_body(cmd)
+            .trim_end_matches(['。', '！', '？', '?', '!', '.'])
+            .trim_end(),
+        "值班排程" | "排程總覽" | "查看排程" | "接下來有哪些排程" | "接下來有什麼排程"
+    ) {
+        b.agent.say(
+            t,
+            cmd,
+            "值班排程",
+            "依目前工作區顯示，時間與狀態會隨排程更新。".into(),
+            vec![],
+        );
+        b.agent.messages.last_mut().unwrap().schedule_view = true;
+        return Ok(true);
+    }
     if crate::observation::command(b, cmd, t)? || follow::command(b, cmd, t)? {
         return Ok(true);
     }
@@ -258,6 +278,70 @@ mod tests {
         b
     }
     #[test]
+    fn schedule_view_is_live_without_copying_cases_or_changing_the_numbered_list() {
+        let mut b = reminder_board();
+        changes::record(&Board::default(), &mut b, 100);
+        dispatch::submit(&mut b, "追蹤 JOB-1 每 5 分鐘 共 20 分鐘", 101).unwrap();
+        dispatch::submit(&mut b, "提醒 JOB-2 30 分鐘後", 102).unwrap();
+        dispatch::submit(&mut b, "工作總覽", 103).unwrap();
+        let first = workspace::resolve(&b, "第一張").unwrap();
+        let before = b.clone();
+        for cmd in [
+            "值班排程",
+            "排程總覽。",
+            "請幫我查看排程！",
+            "請 幫我 接下來有哪些排程？",
+            "接下來有什麼排程?!",
+        ] {
+            dispatch::submit(&mut b, cmd, 104).unwrap();
+            assert!(b.model == before.model && b.cases == before.cases && b.pending.is_empty());
+            assert_eq!(b.agent.recent, before.agent.recent);
+            assert_eq!(workspace::resolve(&b, "第一張").unwrap(), first);
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.title, "值班排程");
+            assert_eq!(m.text, "依目前工作區顯示，時間與狀態會隨排程更新。");
+            assert!(m.topics.is_empty() && m.page.is_none() && m.sent.is_none());
+            assert!(m.schedule_view);
+        }
+        let saved = json!(b.agent);
+        assert!(saved["messages"][0].get("schedule_view").is_none());
+        let loaded: crate::agent::Agent = serde_json::from_value(saved).unwrap();
+        assert!(loaded == b.agent);
+    }
+
+    #[test]
+    fn schedule_query_preserves_busy_chat_and_does_not_intercept_scoped_or_other_questions() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            dispatch::submit(&mut b, "值班排程", 100).unwrap();
+            assert!(next(&b, 100).is_none());
+            dispatch::submit_case(&mut b, "JOB-1", "值班排程", 101).unwrap();
+            assert_eq!(b.model.question, "JOB-1 值班排程");
+            assert_eq!(b.model.subscription, cloud);
+            if !cloud {
+                dispatch::submit(&mut b, "JOB-2 進度如何", 102).unwrap();
+                assert_eq!(b.model.queued.len(), 1);
+            }
+            let active = b.model.clone();
+            dispatch::submit(&mut b, "請幫我查看排程!", 103).unwrap();
+            local_command(&mut b, "值班排程", 104).unwrap();
+            assert!(b.model == active && b.pending.is_empty());
+            assert_eq!(b.agent.messages.len(), 3);
+            assert!(b.agent.messages.iter().all(|m| m.schedule_view));
+            for cmd in [
+                "值班排程為何延誤",
+                "查證 JOB-1 的值班排程",
+                "查看排程 JOB-1",
+            ] {
+                assert!(!dispatch(&mut b, cmd, 105).unwrap());
+                assert!(local_command(&mut b, cmd, 105).is_err());
+            }
+            assert!(b.model == active && b.agent.messages.len() == 3);
+        }
+    }
+
+    #[test]
     fn reminder_commands_set_replace_and_cancel_without_touching_tracking() {
         for cloud in [false, true] {
             let mut b = reminder_board();
@@ -341,6 +425,7 @@ mod tests {
         let active = b.model.clone();
         for cmd in [
             "值班有什麼？",
+            "值班排程",
             "查狀態 REL-4827",
             "追蹤 REL-4827 每 2 分鐘 共 12 分鐘",
             "停止追蹤 REL-4827",
