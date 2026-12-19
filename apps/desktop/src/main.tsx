@@ -106,6 +106,7 @@ export type Board = {
     messages: {
       number: number;
       through?: number;
+      sop?: boolean;
       evidence: string[];
       time: number;
       question: string;
@@ -1452,6 +1453,17 @@ void call<boolean>("testing").then(async (enabled) => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
+    const visitFromAnswer = async (answer: Element, id: string, kind: string, target: Element) => {
+      const link = answer.querySelector<HTMLButtonElement>(`.topicLinks [data-topic="${id}"]`);
+      if (!link || link.dataset.targetKind !== kind)
+        throw Error(`Expected ${kind} for ${id}, got ${link?.dataset.targetKind}`);
+      link.click();
+      await wait(() => document.activeElement === target);
+      const back = target.closest(".msg")?.querySelector<HTMLButtonElement>(".backToList");
+      if (!back) throw Error("Missing return to answer from " + id);
+      back.click();
+      await wait(() => document.activeElement === link);
+    };
     if (initial.unified) {
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -1535,8 +1547,13 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
+      const answer = document.querySelector('.topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
+      await visitFromAnswer(answer, "KUMA-1", "recovery", ticket().closest(".msg")!);
       const editor = ticket().querySelector("details")!;
-      if (!editor.open) editor.querySelector("summary")!.click();
+      if (editor.open) editor.querySelector("summary")!.click();
+      await visitFromAnswer(answer, "LAB-101", "review", editor.querySelector(".reviewPanel textarea")!);
+      if (!editor.open || linked("CI-3142")?.querySelector("details[open]"))
+        throw Error("Wrong recovery editor opened");
       enterText(editor.querySelector("textarea")!, "已再次核對服務現況");
       await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
       editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
@@ -1551,6 +1568,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const draft = ticket().querySelector<HTMLTextAreaElement>(".proposal textarea")!;
       const edited = draft.value + "（已核對）";
       enterText(draft, edited);
+      await visitFromAnswer(answer, "LAB-101", "draft", draft);
       await mark(30, () => draft.value===edited && minutes.value==="15");
       await done(() => !!ticket().querySelector(".ownComment"));
       const seen = (await readWorkspace()).cases["LAB-101"];
@@ -1569,6 +1587,7 @@ void call<boolean>("testing").then(async (enabled) => {
           waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next ||
           !waiting.source_version || !waiting.update || waiting.reply_base!==prepared.source_version)
         throw Error("Incorrect local follow-up deadline");
+      await visitFromAnswer(answer, "LAB-101", "follow_up", ticket().querySelector(".replyWait input")!);
       await mark(31, waitingShown);
       const ownShown = () => waitingShown() && !!ticket().querySelector(".replyWait .ownComment");
       const verifyWaiting = (board: Board) => {
@@ -1597,7 +1616,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(33, ownShown);
       await done(() => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
         !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
-      const mixed = (await readWorkspace()).cases["LAB-101"];
+      await visitFromAnswer(answer, "LAB-101", "retry",
+        document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!);
+      const afterJump = await readWorkspace();
+      const mixed = afterJump.cases["LAB-101"];
+      if (mixed.sessions.standard || afterJump.model.generation !== baseline.model.generation || afterJump.pending.length)
+        throw Error("Navigation dispatched an investigation or queued a write");
       if (!mixed.source_version || mixed.source_version===own.cases["LAB-101"].source_version || mixed.reply_base ||
           mixed.prompt?.kind!=="retry" || mixed.contact?.at!==waiting.contact.at || mixed.contact?.next!==null ||
           !mixed.update || mixed.update.seq<=waiting.update.seq || !mixed.update.events.includes("Edited"))
@@ -1745,6 +1769,10 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => !!find("每日總結"));
     find("每日總結")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("完成調查 3 輪"));
+    // Jumping with fewer than 40 messages must not shrink the chat window.
+    if (document.querySelector(".messages .msg[data-case='CI-3142'][data-current] .trackCase") == null ||
+        Array.from(document.querySelectorAll(".messages button")).some(el => el.textContent === "較早的訊息"))
+      throw Error("Navigation hid earlier cases after the daily summary");
     document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();
     await wait(() => !!document.querySelector<HTMLInputElement>(".composer input")?.value.includes("追蹤 CI-3142"));
     document.querySelector<HTMLFormElement>(".composer form")!.requestSubmit();
@@ -1803,7 +1831,9 @@ void call<boolean>("testing").then(async (enabled) => {
           links.previousElementSibling?.textContent?.includes("403"),
       ),
     );
+    const answer = document.querySelector('.topicLinks [data-topic="REL-4827"][data-target-kind]')!.closest(".msg")!;
     enterText(composer, "尚未送出的追問");
+    await visitFromAnswer(answer, "REL-4827", "case", document.querySelector('.msg[data-current][data-case="REL-4827"]')!);
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));
     await call("send_preview",{event:"recheck"});
@@ -1822,6 +1852,10 @@ void call<boolean>("testing").then(async (enabled) => {
     find("值班對話")!.click();
     await wait(() => !!composer.getClientRects().length);
     if (document.querySelector(".returnHint")) throw Error("Repeated summary without new changes");
+    await visitFromAnswer(answer, "REL-4827", "review",
+      document.querySelector('.msg[data-current][data-case="REL-4827"] .reviewPanel textarea')!);
+    if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問")
+      throw Error("Lost unsent question during review navigation");
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
     await wait(() => !!document.querySelector(".showHistory"));
     document.querySelector<HTMLButtonElement>(".showHistory")!.click();

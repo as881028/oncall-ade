@@ -223,6 +223,22 @@
 .topicLinks {
   margin-top: 8px;
 }
+.topicLinks [data-target-kind] {
+  font-size: 13px;
+  padding: 6px 10px;
+  flex-wrap: wrap;
+  text-align: left;
+}
+.topicLinks [data-target-kind="retry"], .topicLinks [data-target-kind="check"] {
+  background: #fff4df;
+  color: #805010;
+}
+.recoveryTitle .backToList {
+  color: #215c92;
+  background: #f0f5fb;
+  font-size: 12px;
+  padding: 3px 8px;
+}
 .msg .comparison {
   padding: 14px 16px;
   border-left: 3px solid #198673;

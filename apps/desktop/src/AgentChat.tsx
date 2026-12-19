@@ -12,7 +12,7 @@ import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
-import { NextAction } from "./NextAction";
+import { NextAction, labels } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 
 export function lastInvestigation(turns: Turn[]) {
@@ -65,14 +65,48 @@ type Line = {
   reviewMoved?: boolean;
   runner?: boolean;
   linked?: boolean;
+  investigation?: boolean;
   previous?: Turn;
   digest?: {number:number; through:number};
   topics?: string[];
   evidence?: string[];
 };
+type Jump = { id: string; mode: "task" | "case" | "change"; from?: string };
+
+function visibleCase(c?: Item) {
+  return c && (c.alert || c.assignee === "demo");
+}
+
+// A response is historical. The only source of actionable state is the current
+// case and its host-issued prompt. None of these links execute the suggestion.
+function currentTarget(c: Item) {
+  if (c.closed) return c.alert
+    ? {kind: "recovery", label: "查看恢復"}
+    : {kind: "closed", label: "已結束"};
+  if (c.alert) return {kind: "case", label: c.observation.since ? "觀察中" : "查看告警"};
+  const kind = c.prompt?.kind;
+  if (c.unlisted || kind === "check") return {kind: "check", label: "核對工單狀態"};
+  if (c.sessions.standard?.state === "running") return {kind: "case", label: "查證中"};
+  if (canReview(c)) {
+    if (kind === "follow_up") return {kind, label: c.contact?.next === 0 ? "跟進已到期" : "查看跟進"};
+    if (kind === "draft" && c.reply_base) return {kind, label: "確認是否已回覆"};
+    if (kind === "review" || kind === "draft") return {kind, label: labels[kind]};
+  }
+  if (kind === "retry" || kind === "start") return {kind, label: labels[kind]};
+  return {kind: "case", label: "查看現況"};
+}
+
+function locate(events: Line[], jump: Jump) {
+  const {id, mode} = jump;
+  return events.findIndex(row =>
+    (mode === "task" && row.recovered?.some(c => c.id === id && canReview(c))) ||
+    (row.item?.id === id && (row.current || row.id === id + "-closed") &&
+      (mode !== "task" || !row.reviewMoved)));
+}
+
 function lines(b: Board): Line[] {
   const rows: Line[] = [];
-  const cases = Object.values(b.cases).filter(c => c.alert || c.assignee === "demo");
+  const cases = Object.values(b.cases).filter(visibleCase);
   const groups = recoveryGroups(b.unified && b.model.enabled ? cases : []);
   for (const c of cases) {
     const s = c.sessions.standard;
@@ -186,10 +220,9 @@ function lines(b: Board): Line[] {
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
     if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
-    if (m.through !== undefined && m.topics.some(id => {
-      const c = b.cases[id];
-      return !c || (!c.alert && c.assignee !== "demo");
-    })) continue;
+    const investigation = b.model.enabled && !!m.question && !m.sop && m.evidence.length > 0;
+    if ((m.through !== undefined || investigation) &&
+        m.topics.some(id => !visibleCase(b.cases[id]))) continue;
     const key = "agent-" + m.number;
     if (m.question)
       rows.push({
@@ -208,6 +241,7 @@ function lines(b: Board): Line[] {
       text: m.advice ? m.text : tw(m.text),
       advice: m.advice,
       evidence: m.evidence,
+      investigation,
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
@@ -322,49 +356,65 @@ export function AgentChat({
     if (stick.current) end();
     else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
-  const [destination, navigate] = useState<{id: string; change: boolean; review: boolean}>();
-  const [origin, remember] = useState<{line: string; topic: string}>();
-  const canReturn = origin && events.slice(-limit).some(row =>
-    row.id === origin.line && (row.topics?.includes(origin.topic) ||
-      row.recovered?.some(ticket => ticket.id === origin.topic)));
+  const [destination, navigate] = useState<Jump>();
+  const targetIndex = destination ? locate(events, destination) : -1;
+  const landing = events[targetIndex];
+  const sourceIndex = destination?.from ? events.findIndex(row => row.id === destination.from) : -1;
+  // Keep both ends mounted when a poll adds more messages during an edit.
+  const start = Math.max(0, Math.min(events.length - limit,
+    targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex));
   function returnToList() {
-    if (!origin || !feed.current) return;
+    if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
-      .find(el => el.dataset.line === origin.line);
+      .find(el => el.dataset.line === destination.from);
     const button = Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-topic]") ?? [])
-      .find(el => el.dataset.topic === origin.topic);
-    remember(undefined);
+      .find(el => el.dataset.topic === destination.id);
+    expand(n => Math.max(n, events.length - start));
+    navigate(undefined);
     button?.focus({ preventScroll: true });
     button?.scrollIntoView({ block: "center" });
   }
   function jump(id: string, from?: Line) {
-    const index = events.findIndex(row =>
-      (!from && row.recovered?.some(ticket => ticket.id === id && canReview(ticket))) ||
-      (row.item?.id === id && (row.current || row.id === id + "-closed") && (from || !row.reviewMoved)));
-    if (index < 0) return open(id);
+    if (!visibleCase(b.cases[id])) return;
+    const mode = from?.digest ? "change" : !from || from.investigation ? "task" : "case";
+    const next: Jump = {id, mode, from: from?.id};
+    if (locate(events, next) < 0) return open(id);
     stick.current = false;
-    expand(n => Math.max(n, events.length - index + 5));
-    remember(from ? {line: from.id, topic: id} : undefined);
-    navigate({id, change: !!from?.digest, review: !from});
+    expand(n => Math.max(n, events.length - start));
+    navigate(next);
   }
   useLayoutEffect(() => {
-    if (!destination || !feed.current) return;
-    const inline = destination.review && Array.from(feed.current.querySelectorAll<HTMLDetailsElement>(".recoveryTicket details"))
-      .find(el => el.closest<HTMLElement>("[data-ticket]")?.dataset.ticket === destination.id);
-    if (inline) inline.open = true;
-    const row = inline || Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current], .msg[data-recovery]"))
-      .find(el => el.dataset.case === destination.id);
-    if (row) {
+    if (!destination || !landing || !feed.current) return;
+    const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
+      .find(el => el.dataset.line === landing.id);
+    if (!row) return;
+    const {id, mode} = destination;
+    let target = row;
+    if (mode === "change") {
       const delta = row.querySelector<HTMLDetailsElement>(".evidenceDelta");
-      if (delta && destination.change) delta.open=true;
-      const target = destination.change
-        ? (delta?.querySelector<HTMLElement>("summary") ?? row)
-        : destination.review ? (row.querySelector<HTMLElement>(".reviewPanel textarea, .replyWait input") ?? row) : row;
-      target.focus({preventScroll:true});
-      target.scrollIntoView({block:target === row ? "start" : "center"});
-      more(true);
+      if (delta) {
+        delta.open = true;
+        target = delta.querySelector("summary") ?? row;
+      }
+    } else if (mode === "task") {
+      const kind = currentTarget(b.cases[id]).kind;
+      if (kind === "review" || kind === "draft" || kind === "follow_up") {
+        // An alert can host multiple tickets. Never focus the first sibling.
+        const ticket = Array.from(row.querySelectorAll<HTMLElement>(".recoveryTicket"))
+          .find(el => el.dataset.ticket === id);
+        const editor = ticket?.querySelector("details");
+        if (editor) editor.open = true;
+        const scope = ticket ?? (row.dataset.case === id ? row : undefined);
+        target = scope?.querySelector<HTMLElement>(kind === "follow_up"
+          ? ".replyWait input" : ".reviewPanel textarea") ?? row;
+      } else if (kind === "retry" || kind === "start") {
+        target = row.querySelector(".recheckCase") ?? row;
+      }
     }
-    navigate(undefined);
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:target === row ? "start" : "center"});
+    more(true);
+    // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
     save((old) => id + " " + old);
@@ -453,15 +503,17 @@ export function AgentChat({
               </p>
               <button onClick={sources}>查看來源狀態</button>
             </div>
-          ) : events.length > limit ? (
-            <button onClick={() => expand(limit + 40)}>較早的訊息</button>
+          ) : start > 0 ? (
+            <button onClick={() => expand(events.length - start + 40)}>較早的訊息</button>
           ) : (
             <p className="introText">
               新派單與監控異常會出現在這裡。回覆由你確認後自行送出。
             </p>
           )}
-          {events.slice(-limit).map((row) => {
+          {events.slice(start).map((row) => {
             const c = row.item;
+            const back = sourceIndex >= 0 && row === landing
+              ? <button className="backToList" onClick={returnToList}>回到原訊息</button> : null;
             return (
               <div className={row.mine ? "line mine" : "line"} key={row.id}>
                 {!row.mine && (
@@ -476,9 +528,7 @@ export function AgentChat({
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
-                    {canReturn && c && origin.topic === c.id && (row.current || row.id === c.id + "-closed") && (
-                      <button className="backToList" onClick={returnToList}>回到原訊息</button>
-                    )}
+                    {destination?.id === c?.id && back}
                   </div>
                   {row.title && <h3>{row.title}</h3>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
@@ -492,26 +542,26 @@ export function AgentChat({
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>
                       {row.recovered.map(ticket => (
                         <RecoveryTicket key={ticket.id} c={ticket} act={act}
+                          back={destination?.id === ticket.id ? back : null}
                           inspect={() => jump(ticket.id, row)} />
                       ))}
                     </section>
                   )}
                   {row.topics && row.title !== "確認對象" && (
                     <div className="topicLinks">
-                      {row.topics.map((id) =>
-                        id === "Runner Queue" ? (
-                          <button key={id} onClick={watch}>
-                            Runner Queue ↗
-                          </button>
-                        ) : (
-                          b.cases[id] && (
-                            <button key={id} data-topic={id} title={"查看案件 " + id}
-                              onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
-                              {id} {b.model.enabled ? "↑" : "↗"}
-                            </button>
-                          )
-                        ),
-                      )}
+                      {row.investigation && row.topics.length > 0 && <span>目前</span>}
+                      {row.topics.map(id => {
+                        if (id === "Runner Queue") return <button key={id} onClick={watch}>Runner Queue ↗</button>;
+                        const ticket = b.cases[id];
+                        if (!visibleCase(ticket)) return null;
+                        const link = row.investigation ? currentTarget(ticket) : undefined;
+                        if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
+                        return <button key={id} data-topic={id} data-target-kind={link?.kind}
+                          title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
+                          onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
+                          {link ? <><b>{id}</b>{link.label} →</> : <>{id} {b.model.enabled ? "↑" : "↗"}</>}
+                        </button>;
+                      })}
                     </div>
                   )}
                   {row.digest && !!row.topics?.length && (
@@ -561,12 +611,12 @@ export function AgentChat({
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button onClick={() => focus(c.id)}>追問這件事</button>
                       )}
-                      {!c.unlisted && c.contact?.next == null && (!row.turn || c.changed) &&
+                      {!c.unlisted && c.contact?.next == null && (!row.turn || c.changed || c.prompt?.kind === "retry") &&
                         c.sessions.standard?.state !== "running" && (
-                          <button
+                          <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}
                           >
-                            重新查證
+                            {c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
                           </button>
                         )}
                       {b.model.enabled && c.sessions.standard?.state === "running" && (

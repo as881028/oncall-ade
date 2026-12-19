@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.24 從查證回覆直接定位工單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.24.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.24</small><em>macOS arm64</em></div>
+<h1>從查證回覆直接定位工單</h1><p class="lead">按單號直達目前的覆核、草稿、跟進或重查位置，處理後可以回到原回覆。</p><h2>本階段結果</h2><p>以往從查證回覆點單號，會先回到工單對話。如果編輯器在告警恢復訊息下，還要再按一次才能處理。現在可以直接定位到該張單的覆核、草稿、跟進或查證按鈕，保留原操作所需的人工確認。</p><p>查證回覆上的連結跟著目前狀態更新。工作總覽仍然前往原案，異動摘要仍然優先顯示查證差異。純導覽不會新增派工或變更工單。</p>
+
+<div class="metrics">
+  <div><strong>2 → 1 次</strong><span>從回覆到關聯工單覆核欄的點擊</span></div>
+  <div><strong>45 則</strong><span>編輯時追加的訊息</span></div>
+  <div><strong>0 次</strong><span>導覽額外觸發的調查</span></div>
+</div>
+<section>
+<h2>同一則查證回覆，對應不同時點</h2>
+<table>
+  <tr><th scope="row">監控恢復</th><td>點 KUMA-1 到告警恢復訊息。點 LAB-101 只開啟這張單的確認欄。每次都能返回剛才點選的按鈕。</td></tr>
+  <tr><th scope="row">人工已覆核</th><td>同一個 LAB-101 入口可跳到已編輯的草稿。返回時修改內容與 15 分鐘設定都保留。</td></tr>
+  <tr><th scope="row">等待回覆</th><td>人工登記後直接前往跟進設定。再次巡檢到本人留言時保留原期限、未讀序號和調查次數。</td></tr>
+  <tr><th scope="row">報單人有新留言</th><td>過去的查證回覆改為引導至重查按鈕。已撤下舊草稿，未自行重查。</td></tr>
+</table>
+</section>
+<section class="split">
+<article><h3>獨立桌面</h3><p>REL-4827 在告警未解除時先開啟現況，解除後可從同一則回覆直接定位到影響確認欄。未送出的下一題保留，異動摘要仍能展開 HTTP 403 與 200 的差異。</p></article>
+<article><h3>長對話與多案</h3><p>在隔離的桌面副本以合成資料重播。初始顯示 40 則，跳到較早的第二張關聯工單，再加入 45 則訊息。畫面保留 94 則，焦點與編輯文字未遺失。另驗證跟進到期、移出清單與改派後的狀態。</p></article>
+</section>
+<section><h2>開發中發現的問題</h2>
+<p>初版定位會把顯示上限從 40 則縮成當時的 5 則。加入異動摘要和每日總結後，CI-3142 被擠出畫面。以相同的測試工作區重現，改成只擴大顯示範圍後，9 則訊息都在畫面中。重跑桌面流程通過。</p></section>
+<section><h2>驗證範圍</h2><p>macOS arm64 建置、簽章、獨立桌面、多來源整合與長對話定位通過。未使用 ChatGPT 訂閱。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 和合成工單等來源共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復，外部寫入 0 次。測試程式都已關閉。</p>
+<p>點擊數比較限於覆核放在恢復訊息的情境。未量測實際值班工時。未重測公司模型、正式 Jira、Ubuntu 或真實 ChatGPT 回覆。</p></section>
+</main></body></html>

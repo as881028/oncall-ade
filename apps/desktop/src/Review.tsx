@@ -149,7 +149,8 @@ export function recoveryGroups(visible: Item[]) {
   return { byAlert, hosted };
 }
 
-export function RecoveryTicket({ c, act, inspect }: {
+export function RecoveryTicket({ c, act, inspect, back }: {
+  back: React.ReactNode;
   c: Item;
   act: Action;
   inspect: () => void;
@@ -174,6 +175,7 @@ export function RecoveryTicket({ c, act, inspect }: {
       <div className="recoveryTitle">
         <button data-topic={c.id} onClick={inspect} title="查看工單對話">{c.id} ↑</button>
         <span>{c.title}</span>
+        {back}
       </div>
       {canReview(c) ? (
         <details ref={editor} open={following ? !until : c.review?.at ? true : undefined} onToggle={e => {
