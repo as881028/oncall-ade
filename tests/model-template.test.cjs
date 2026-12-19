@@ -149,6 +149,19 @@ test("a reply task query cannot supply case IDs, message text or an investigatio
   assert.equal(result.evidence.length, 0);
 });
 
+test("asking for a single priority cannot name a winner or order work via the coordinator", async () => {
+  const job = {kind:"chat", coordinator:true, required:["jira"], sources:{jira:"sample"},
+    question:"手頭上的工作哪件最要緊？"};
+  for (const query of ["first_task", "attention"]) {
+    const result = await simulate(job, JSON.stringify({query, answer:"fake", topics:["FAKE-1"], delegate:true}));
+    assert.equal(result.query, query);
+    assert.equal(result.usage.calls, 1);
+    assert.doesNotMatch(JSON.stringify(result), /fake/i);
+    assert.equal(result.evidence.length, 0);
+  }
+  await assert.rejects(simulate(job, JSON.stringify({query:"do_first_task"})), /invalid answer template/);
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

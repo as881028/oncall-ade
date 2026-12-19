@@ -309,7 +309,7 @@ mod tests {
             assert!(claim(&mut b, &job).unwrap());
             submit(&mut b, "查狀態 REL-4827", t).unwrap();
             let mut answer = platform::local(&job).unwrap();
-            answer.query = Some(workspace::Query::Open);
+            answer.query = Some(ReadQuery::List(workspace::Query::Open));
             finish(&mut b, &job, Some(answer), t);
             let m = b.agent.messages.last().unwrap();
             assert_eq!(m.page.is_some(), !scoped);
@@ -539,7 +539,7 @@ mod tests {
         let j = next(&b, t).unwrap();
         assert!(claim(&mut b, &j).unwrap());
         let mut answer = platform::local(&j).unwrap();
-        answer.query = Some(workspace::Query::Open);
+        answer.query = Some(ReadQuery::List(workspace::Query::Open));
         finish(&mut b, &j, Some(answer), t);
         let m = b.agent.messages.last().unwrap();
         assert!(m.page.is_none() && m.topics.is_empty() && m.text.contains("一般對話"));

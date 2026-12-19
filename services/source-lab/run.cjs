@@ -449,6 +449,11 @@ async function run() {
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
     assert.deepEqual(board.model.follows,{});
+    const suggested=board.agent.messages.filter(m=>m.first_task);
+    assert.equal(suggested.length,1);
+    assert.ok(!suggested[0].topics.length && !suggested[0].evidence.length && !suggested[0].page && !suggested[0].sent);
+    assert.doesNotMatch(JSON.stringify(suggested[0]),/LAB-101|KUMA-1|CI-3142|REL-4827/);
+    console.log("PASS live priority withdrawn during outage, restored for review, waiting skipped, edited ticket offered for retry");
     const lookups = board.agent.messages.filter(m=>m.case_status);
     assert.deepEqual(lookups.map(m=>m.topics),[["LAB-101"],["KUMA-1"]]);
     assert.ok(lookups.every(m=>!m.evidence.length && !/共用調查|KUMA-1|LAB-101|查證完成|已解除/.test(m.text)));

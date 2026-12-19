@@ -19,6 +19,10 @@ function rank(a: Task, b: Task) {
   return {order: a.id < b.id ? -1 : a.id > b.id ? 1 : 0, reason: "同順位依單號"};
 }
 
+export function priorityReason(first: Task, second?: Task) {
+  return second ? rank(first, second).reason : "目前唯一可立即處理的案件";
+}
+
 export function taskOrder(a: Task, b: Task) {
   return Number(!!a.observation.since) - Number(!!b.observation.since) ||
     a.prompt.until - b.prompt.until || rank(a, b).order;

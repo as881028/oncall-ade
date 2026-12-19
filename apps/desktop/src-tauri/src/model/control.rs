@@ -339,9 +339,32 @@ pub(super) fn return_status(
     Ok(true)
 }
 
+pub(super) fn first_task(b: &mut Board, q: &str, t: u64) {
+    b.agent.say(
+        t,
+        q,
+        "優先建議",
+        "依目前可處理的待辦顯示優先建議。".into(),
+        vec![],
+    );
+    b.agent.messages.last_mut().unwrap().first_task = true;
+}
+
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
     let request = query_body(cmd);
+    static FIRST_TASK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:我?(?:現在|目前)?|(?:現在|目前)我)(?:應該|該|要)?(?:優先|先)處理哪一?件事?$",
+        )
+        .unwrap()
+    });
+    let suggestion = query_body(cmd.strip_prefix("請問").unwrap_or(cmd).trim_start());
+    if matches!(suggestion, "優先建議" | "查看優先建議") || FIRST_TASK.is_match(suggestion)
+    {
+        first_task(b, q, t);
+        return Ok(true);
+    }
     static RETURN_QUERY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:目前|現在)?有?哪些工?單可以?轉回(?:給報單人)?$").unwrap()
     });
@@ -453,6 +476,127 @@ mod tests {
         b.agent.recent = vec!["JOB-2".into()];
         b
     }
+    #[test]
+    fn first_task_keeps_the_page_and_records_no_recommendation() {
+        let mut b = reminder_board();
+        changes::record(&Board::default(), &mut b, 100);
+        dispatch::submit(&mut b, "優先處理", 101).unwrap();
+        assert_eq!(
+            b.agent.messages[0].page,
+            Some((workspace::Query::Attention, 0))
+        );
+        let first = workspace::resolve(&b, "第一張").unwrap();
+        let before = b.clone();
+        for q in [
+            "優先建議",
+            "先處理哪一件",
+            "現在先處理哪一件？",
+            "我現在應該先處理哪一件？",
+            "請問我該先處理哪件事？",
+            "目前我應該優先處理哪一件？",
+        ] {
+            dispatch::submit(&mut b, q, 102).unwrap();
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.question, q);
+            assert!(m.first_task && m.title == "優先建議");
+            assert!(m.topics.is_empty() && m.evidence.is_empty() && m.advice.is_none());
+            assert!(m.page.is_none() && m.page_state.is_none() && m.sent.is_none());
+            assert!(!json!(m).to_string().contains("JOB-"));
+        }
+        assert!(b.cases == before.cases && b.model == before.model && b.pending.is_empty());
+        assert_eq!(b.notifications, before.notifications);
+        assert_eq!(b.agent.recent, before.agent.recent);
+        assert!(next(&b, 102).is_none());
+        let saved = json!(b.agent);
+        assert!(saved["messages"][0].get("first_task").is_none());
+        let restored: crate::agent::Agent = serde_json::from_value(saved).unwrap();
+        assert!(restored == b.agent);
+        assert_eq!(workspace::resolve(&b, "第一張").unwrap(), first);
+    }
+
+    #[test]
+    fn first_task_does_not_redirect_a_scoped_or_busy_request() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            dispatch::submit_case(&mut b, "JOB-1", "先處理哪一件？", 101).unwrap();
+            assert_eq!(b.model.question, "JOB-1 先處理哪一件？");
+            let job = next(&b, 101).unwrap();
+            assert_eq!(claim(&mut b, &job).unwrap(), cloud);
+            let active = b.model.clone();
+            dispatch::submit(&mut b, "我現在應該先處理哪一件？", 102).unwrap();
+            local_command(&mut b, "請幫我查看優先建議", 103).unwrap();
+            assert!(b.model == active && b.pending.is_empty());
+            assert_eq!(b.agent.messages.len(), 2);
+            assert!(b.agent.messages.iter().all(|m| m.first_task));
+            let before = b.clone();
+            for q in [
+                "JOB-1 該先處理哪一件？",
+                "本頁先處理哪一件？",
+                "請優先處理第一張",
+                "優先建議的規則是什麼？",
+                "先處理哪件，並重查 JOB-2",
+            ] {
+                assert!(!dispatch(&mut b, q, 104).unwrap(), "{q}");
+                assert!(local_command(&mut b, q, 104).is_err());
+            }
+            assert!(b == before);
+            if cloud {
+                finish(&mut b, &job, Some(first_task_reply()), 105);
+                let m = b.agent.messages.last().unwrap();
+                assert!(!m.first_task && m.text.contains("一般對話"));
+            }
+        }
+    }
+
+    fn first_task_reply() -> Reply {
+        serde_json::from_value(json!({
+            "query":"first_task", "answer":"JOB-2", "draft":"JOB-2", "evidence":["JOB-2"]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn first_task_cannot_expand_explicit_case_references() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        dispatch::submit(&mut b, "工作總覽", 101).unwrap();
+        for (q, ids) in [
+            ("JOB-1 先處理哪件事？", vec!["JOB-1"]),
+            ("第一張和第二張先處理哪一件？", vec!["JOB-1", "JOB-2"]),
+        ] {
+            dispatch::submit(&mut b, q, 102).unwrap();
+            let job = next(&b, 102).unwrap();
+            assert!(claim(&mut b, &job).unwrap());
+            finish(&mut b, &job, Some(first_task_reply()), 103);
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.sent.as_ref().unwrap().cases, ids);
+            assert!(!m.first_task && m.page.is_none(), "{q}");
+            assert!(m.text.contains("全部待辦"));
+        }
+    }
+
+    #[test]
+    fn first_task_from_model_is_a_read_only_request_and_not_a_page() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        let q = "現在手上的事最值得先做哪一件？";
+        dispatch::submit(&mut b, q, 101).unwrap();
+        let job = next(&b, 101).unwrap();
+        assert!(claim(&mut b, &job).unwrap());
+        dispatch::submit(&mut b, "工作總覽", 102).unwrap();
+        let page = workspace::resolve(&b, "第一張").unwrap();
+        finish(&mut b, &job, Some(first_task_reply()), 103);
+        let m = b.agent.messages.last().unwrap();
+        assert!(m.first_task && m.question == q && m.page.is_none());
+        assert!(!json!(m).to_string().contains("JOB-"));
+        assert_eq!(m.sent.as_ref().unwrap().time, 101);
+        assert_eq!(workspace::resolve(&b, "第一張").unwrap(), page);
+        assert!(next(&b, 103).is_none() && b.pending.is_empty());
+        assert!(serde_json::from_value::<workspace::Query>(json!("first_task")).is_err());
+        assert!(serde_json::from_value::<ReadQuery>(json!("cancel")).is_err());
+    }
+
     #[test]
     fn schedule_view_is_live_without_copying_cases_or_changing_the_numbered_list() {
         let mut b = reminder_board();
@@ -1044,6 +1188,7 @@ mod tests {
         finish(&mut b, &sop, sop.sop_reply(), t);
         dispatch::submit(&mut b, "CI-3142 可以轉回嗎？", t).unwrap();
         dispatch::submit(&mut b, "查狀態 REL-4827", t).unwrap();
+        dispatch::submit(&mut b, "先處理哪件事？", t).unwrap();
         dispatch::submit(&mut b, "還有嗎？", t + 1).unwrap();
         let expected = next(&b, t + 1).unwrap().manual;
         assert!(expected.is_some());

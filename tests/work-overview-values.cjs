@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask} = require("../apps/desktop/src/workOverview.ts");
+const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask, taskPriority} = require("../apps/desktop/src/workOverview.ts");
 
 const ticket = (id, kind="review", until=0) => ({
   id, title:"服務回報", assignee:"demo", closed:false, changed:false, unlisted:false, alert:kind==="alert",
@@ -73,6 +73,102 @@ test("only active work on a visible overview can be offered", () => {
   assert.equal(next().id, "B");
   b.cases.B.source_check = "retry";
   assert.equal(next().label, "待補查");
+});
+
+test("the all-task suggestion ranks only actionable work and explains its actual tie-break", () => {
+  const a = ticket("A"), b = ticket("B","retry"), c = ticket("C","review",120);
+  a.opened = b.opened = 30;
+  b.update = {seq:8};
+  c.prompt.severity = c.severity = 4;
+  const live = board(c,b,a);
+  const first = () => taskPriority(live, 100).pick;
+  assert.equal(first().item.id, "B");
+  assert.equal(first().reason,"同級優先重查");
+  a.prompt.severity = a.severity = 3;
+  assert.equal(first().item.id,"A");
+  assert.equal(first().reason,"嚴重度較高");
+  b.prompt.severity = b.severity = 3;
+  b.prompt.kind = "review";
+  b.opened = 20;
+  assert.equal(first().item.id, "B");
+  assert.equal(first().reason, "同順位較早開單");
+  a.opened = 20;
+  assert.equal(first().reason, "同順位依單號");
+  assert.equal(first().item.id, "A");
+  b.assignee = "other";
+  assert.match(first().reason,/唯一/);
+  a.prompt.until = 105;
+  assert.equal(first(),undefined);
+  assert.equal(taskPriority(live,130).pick,undefined);
+  c.prompt.until = 0;
+  assert.equal(first().item.id,"C");
+  live.model.enabled = false;
+  assert.equal(first(),undefined);
+});
+
+test("stale approvals, hidden aliases, observation and in-flight checks never win", () => {
+  const a = ticket("A","draft");
+  const live = board(a);
+  const first = () => taskPriority(live, 100).pick;
+  for (const change of [
+    {closed:true}, {assignee:"other"}, {observation:{since:60}}, {source_check:"tracked"},
+    {source_check:"running"}, {sessions:{standard:{state:"running"}}},
+    {prompt:{...a.prompt, revision:4}}, {review:{...a.review,draft:""}}, {id:"X"},
+  ]) {
+    live.cases.A = {...a,...change};
+    assert.equal(first(),undefined,JSON.stringify(change));
+  }
+  live.cases.A = {...a, reply_base:"before"};
+  const before = structuredClone(live);
+  assert.match(first().label, /確認是否已回覆/);
+  assert.deepEqual(live, before);
+});
+
+test("a missed heartbeat suspends priority except for a local due follow-up", () => {
+  const a = ticket("A","alert"), due = ticket("B","follow_up");
+  const live = {...board(a),kuma:{interval:10},sample:70};
+  assert.equal(taskPriority(live,95).pick.item.id, "A");
+  assert.equal(taskPriority(live,96).pick, undefined);
+  live.cases.B = due;
+  const priority = taskPriority(live,96);
+  assert.equal(priority.gap,true);
+  assert.equal(priority.pick.item.id,"B");
+  assert.match(priority.pick.label,/跟進時間已到/);
+  due.contact.next = due.prompt.until = 120;
+  assert.equal(taskPriority(live,96).pick,undefined);
+});
+
+test("an explicit shared investigation does not hide a sibling's own manual review", () => {
+  const root = ticket("A","alert"), peer = ticket("T","retry");
+  const live = {...board(root,peer),unified:true};
+  root.signal = peer.signal = {owner:"A"};
+  root.sessions.standard = {state:"running"};
+  assert.equal(taskPriority(live,100).pick,undefined);
+  peer.prompt.kind = "review";
+  assert.equal(taskPriority(live,100).pick.item.id,"T");
+  peer.prompt.kind = "retry";
+  peer.signal = {owner:"T"};
+  assert.equal(taskPriority(live,100).pick.item.id,"T");
+});
+
+test("a pending member of a shared recheck is not the next investigation", () => {
+  const b = board(ticket("FIRST"), ticket("T","retry"), ticket("A","alert"), ticket("I","retry"));
+  b.unified = true;
+  b.cases.A.signal = b.cases.T.signal = {owner:"A"};
+  b.cases.A.source_check = "running";
+  b.cases.A.sessions.standard = {state:"running"};
+  b.cases.T.source_check = "pending";
+  b.cases.T.changed = true;
+  const m = snapshot(["FIRST","T","A","I"]);
+  const next = () => nextOverviewTask(b,m,"FIRST",new Map(),100);
+  assert.equal(taskPriority(b,100).pick.item.id,"I");
+  assert.equal(next()?.id, "I");
+  b.cases.A.source_check = "retry";
+  b.cases.A.sessions.standard.state = "blocked";
+  assert.equal(next()?.id, "A");
+  b.cases.A.closed = true;
+  b.cases.T.source_check = "retry";
+  assert.equal(next()?.id, "T");
 });
 
 test("approval, own comment, missing source and follow-up follow the host's live work", () => {

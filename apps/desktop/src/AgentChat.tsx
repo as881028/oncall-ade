@@ -21,7 +21,8 @@ import { CaseStatusCard } from "./CaseStatusCard";
 import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
-import { NextAction, labels, sourceGap } from "./NextAction";
+import { NextAction, labels } from "./NextAction";
+import { FirstTaskCard } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
@@ -30,7 +31,7 @@ import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
 import { replyDays } from "./dailyReplies";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
-import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, type ChatDraft } from "./workOverview";
+import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
@@ -85,6 +86,7 @@ type Line = {
   reminderAt?: number;
   scheduleView?: "live" | "earlier";
   returnView?: "live" | "earlier";
+  firstTask?: "live" | "earlier";
   returnTicket?: Item;
   statusId?: string;
   overview?: Board["agent"]["messages"][number];
@@ -105,7 +107,7 @@ type Jump = {
   brief?: BriefVisit;
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
-  returnFrom?: "list" | "status" | "case" | "dailyReplies";
+  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -309,6 +311,8 @@ function lines(b: Board): Line[] {
     .find(m => m.number > b.model.reset_at && m.schedule_view);
   const latestReturns = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.return_view);
+  const latestFirst = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.first_task);
   const statuses = statusQueries(b);
   const lookups = statusQueries(b, "case_status");
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
@@ -362,6 +366,8 @@ function lines(b: Board): Line[] {
         ? (m === latestSchedule ? "live" : "earlier") : undefined,
       returnView: latestReturns && m.return_view && m.number > b.model.reset_at
         ? (m === latestReturns ? "live" : "earlier") : undefined,
+      firstTask: latestFirst && m.first_task && m.number > b.model.reset_at
+        ? (m === latestFirst ? "live" : "earlier") : undefined,
       returnTicket: currentQuery ? ticket : undefined,
       statusId: lookup && lookups.latest.get(lookup.id) === m.number ? lookup.id : undefined,
       overview: overview ? m : undefined,
@@ -476,13 +482,14 @@ export function AgentChat({
 
   const events = lines(b);
   const {updates, latest} = caseTimeline(b, events);
-  const sourcesReady = b.model.enabled && !sourceGap(b);
+  const now = Math.floor(Date.now() / 1000);
+  const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
+  const sourcesReady = b.model.enabled && !priority.gap;
   const cases = Object.values(b.cases);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
-  const now = Math.floor(Date.now() / 1000);
   const totals = React.useMemo(() => overviewCounts(b, now), [b, now]);
   const replies = React.useMemo(() => replyDays(b, now), [b, now]);
   const schedule = scheduleRows(b, now);
@@ -599,7 +606,10 @@ export function AgentChat({
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
+    const recommended = destination.returnFrom === "first" && source?.querySelector<HTMLButtonElement>(".firstTaskJump");
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
+      : destination.returnFrom === "first" ? (recommended && recommended.dataset.firstId === destination.id
+          ? recommended : source?.querySelector<HTMLElement>(".firstTask, .askFirstAgain"))
       : destination.returnFrom === "list" && source ? returnAnchor(source, destination.id)
       : destination.returnFrom === "status" ? Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-return-id]") ?? [])
           .find(el => el.dataset.returnId === destination.id) ?? source?.querySelector<HTMLButtonElement>(".returnStatusJump")
@@ -803,7 +813,7 @@ export function AgentChat({
       {requests.panel}
       {b.model.enabled && hint.show && !panel &&
         <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}/>}
-      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}
+      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources} priority={priority}
         summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
         replyTasks={totals.counts.reply_tasks ? {count:totals.counts.reply_tasks, sending,
           open:() => {showPanel(null); void send("回覆後待辦", {localOnly:true});}} : undefined}
@@ -871,6 +881,8 @@ export function AgentChat({
               ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
               : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
               ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
+              : destination?.returnFrom === "first" && sourceIndex >= 0
+              ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
@@ -915,7 +927,14 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.statusId
+                  {row.firstTask === "live"
+                    ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
+                        target={item => currentTarget(item, sourcesReady).kind}
+                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"first"}, true)}/>
+                    : row.firstTask === "earlier"
+                    ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
+                        onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>
+                    : row.statusId
                     ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources}
                         target={item => currentTarget(item, sourcesReady).kind}
                         visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"case"}, true)}/>

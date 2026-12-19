@@ -130,6 +130,7 @@ export type Board = {
       number: number;
       reminder_at?: number;
       schedule_view?: boolean;
+      first_task?: boolean;
       return_view?: boolean;
       return_status?: boolean;
       case_status?: boolean;
@@ -1532,6 +1533,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "first-task") {
+      const {testFirstTask} = await import("./testFirstTask");
+      await testFirstTask(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2673,6 +2680,13 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector(".pageReference")?.textContent?.includes("LAB-101"));
       sendButton().click();
       await wait(() => !lookup.value && statusState() === "ready");
+      document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+      await wait(() => !!document.querySelector(".askFirstTask"));
+      document.querySelector<HTMLButtonElement>(".askFirstTask")!.click();
+      const firstPick = () => document.querySelector<HTMLButtonElement>(".firstTaskJump");
+      await wait(() => !!firstPick());
+      if (firstPick()?.dataset.firstId !== overview.querySelector<HTMLButtonElement>("[data-topic]")?.dataset.topic)
+        throw Error("The live suggestion and the workspace disagreed on the first ready ticket");
       changes().click();
       await wait(() => !!row("LAB-101"));
       row("LAB-101")!.click();
@@ -2689,6 +2703,8 @@ void call<boolean>("testing").then(async (enabled) => {
       if (statusState() !== "gap" || document.querySelector(".returnJump") ||
           !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
         throw Error("A stale suggestion survived the Jira outage");
+      if (firstPick() || !document.querySelector(".firstTask .statusGap"))
+        throw Error("Priority recommendation kept a stale ticket while Jira was down");
       if (!overview.querySelector(".overviewGap") || liveEntry()?.dataset.updated !== "true" ||
           !liveEntry()?.textContent?.includes("來源待確認") || overview.textContent?.includes("轉回草稿"))
         throw Error("Work overview kept a stale draft or missed the unavailable source");
@@ -2701,6 +2717,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await done(() => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
         !sourceToggle());
       await reviewUpdate(true);
+      if (firstPick()?.dataset.targetKind !== "review" || document.querySelector(".firstTask .statusGap"))
+        throw Error("Priority suggestion did not return to a review after the outage");
       if (returns() || statusState() !== "review") throw Error("Unconfirmed tickets were offered for return");
       document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
       await mark(28, () => !!row("CI-3142") && !!row("LAB-101") && document.activeElement === row("LAB-101"));
@@ -2793,6 +2811,8 @@ void call<boolean>("testing").then(async (enabled) => {
       const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
+      if (!firstPick() || firstPick()!.dataset.firstId === "LAB-101")
+        throw Error("Priority suggestion kept a pending follow-up instead of actionable work");
       if (returns() || statusState() !== "waiting") throw Error("Recorded reply stayed on the return list");
       const baseline = await readWorkspace();
       const waiting = baseline.cases["LAB-101"];
@@ -3006,6 +3026,11 @@ void call<boolean>("testing").then(async (enabled) => {
             new Date(mixed.contact.at * 1000).toISOString() || registeredTask.querySelector(".replyInactive, .overviewAction time"))
         throw Error("The follow-up list confused the registered ticket, deadline and linked incident");
       await visitAndReturn(registeredTask, "LAB-101", retry);
+      const suggestedTask = firstPick();
+      if (suggestedTask?.dataset.firstId !== "LAB-101" || suggestedTask.dataset.targetKind !== "retry" ||
+          !suggestedTask.innerText.includes("待補查"))
+        throw Error("The changed Jira ticket did not outrank lower-priority reviews");
+      await visitAndReturn(suggestedTask, "LAB-101", retry);
       const afterReplies = await readWorkspace();
       if (question().value !== unsent || afterReplies.model.generation !== afterJump.model.generation ||
           afterReplies.pending.length || afterReplies.cases["LAB-101"].update?.seq !== mixed.update.seq)

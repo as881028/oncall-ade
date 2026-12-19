@@ -125,7 +125,7 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
         .agent
         .messages
         .iter()
-        .rfind(|m| !m.return_status && !m.case_status)
+        .rfind(|m| !m.return_status && !m.case_status && !m.first_task)
         .is_some_and(|m| {
             m.sop
                 && m.number > b.model.reset_at
@@ -747,12 +747,21 @@ pub struct Advice {
     pub next: String,
 }
 
+// A live suggestion is not a page and cannot become a numbered reference.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReadQuery {
+    FirstTask,
+    #[serde(untagged)]
+    List(workspace::Query),
+}
+
 #[derive(Deserialize)]
 struct Reply {
     #[serde(default)]
     advice: Option<Advice>,
     #[serde(default)]
-    query: Option<workspace::Query>,
+    query: Option<ReadQuery>,
     answer: String,
     draft: String,
     evidence: Vec<String>,
@@ -829,18 +838,29 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
                 let scoped = b.model.scope.is_some();
                 let (q, sent) = b.model.end_chat(t, false);
-                if scoped {
+                // Explicit IDs and resolved page numbers also restrict a recommendation,
+                // even if submitted in general chat rather than from a case.
+                let named = matches!(query, ReadQuery::FirstTask)
+                    && sent.as_ref().is_some_and(|s| !s.cases.is_empty());
+                if scoped || named {
                     b.model.status = "未取得案件查證".into();
-                    b.agent.say(
-                        t,
-                        &q,
-                        "未取得案件查證",
-                        "目前只追問所選案件。如需列出工作清單，請回一般對話。".into(),
-                        vec![],
-                    );
+                    let text = if named {
+                        "這次提問已指定案件。若要從全部待辦選出一件，請在一般對話輸入「優先建議」。"
+                    } else {
+                        "目前只追問所選案件。如需列出工作清單，請回一般對話。"
+                    };
+                    b.agent.say(t, &q, "未取得案件查證", text.into(), vec![]);
                 } else {
-                    b.model.status = "已更新工作清單".into();
-                    workspace::show(b, &q, query, t);
+                    match query {
+                        ReadQuery::FirstTask => {
+                            b.model.status = "已更新優先建議".into();
+                            control::first_task(b, &q, t);
+                        }
+                        ReadQuery::List(list) => {
+                            b.model.status = "已更新工作清單".into();
+                            workspace::show(b, &q, list, t);
+                        }
+                    }
                 }
                 if let Some(m) = b.agent.messages.last_mut() {
                     m.sent = sent;

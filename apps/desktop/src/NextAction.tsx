@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
-import { sourceGap, taskOrder } from "./workPriority";
+import type { taskPriority } from "./workOverview";
 export { sourceGap } from "./workPriority";
 
 export const labels = {
@@ -68,12 +68,13 @@ function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}
   </>;
 }
 
-export function NextAction({b, act, jump, sources, summary, returnPanel, toggleReturns, replyTasks}: {
+export function NextAction({b, act, jump, sources, priority, summary, returnPanel, toggleReturns, replyTasks}: {
   b: Board;
   act: Action;
   jump: (id: string) => void;
   sources: () => void;
   summary: string;
+  priority: ReturnType<typeof taskPriority>;
   returnPanel?: React.ReactNode;
   toggleReturns: () => void;
   replyTasks?: {count: number; sending: boolean; open: () => void};
@@ -86,13 +87,11 @@ export function NextAction({b, act, jump, sources, summary, returnPanel, toggleR
     const timeout = window.setTimeout(() => setSaved(""), 7000);
     return () => window.clearTimeout(timeout);
   }, [saved]);
-  const items = Object.values(b.cases).filter(c => !c.closed && (c.alert || c.assignee === "demo"));
-  const tasks = items.filter((c): c is Task => !!c.prompt).sort(taskOrder);
+  const {items, tasks, pick, gap} = priority;
   const following = tasks.filter(c => c.prompt.kind === "follow_up" && c.prompt.until > 0).length;
   const waiting = tasks.filter(c => c.prompt.until > 0).length - following;
   const watching = tasks.filter(c => c.observation.since > 0).length;
   const active = tasks.length - waiting - watching - following;
-  const gap = sourceGap(b);
   const checks = !gap && items.some(c => checkStates.some(([state]) => c.source_check === state));
   const reminder = tasks.find(c => c.id === saved && !c.observation.since &&
     c.prompt.kind !== "follow_up" && c.prompt.until > 0);
@@ -104,7 +103,7 @@ export function NextAction({b, act, jump, sources, summary, returnPanel, toggleR
   // An unrelated urgent task must stay visible while reviewing drafts.
   const visibleTasks = returnPanel
     ? tasks.filter(c => c.prompt.kind !== "draft" && !c.prompt.until && !c.observation.since).slice(0, 1)
-    : expanded ? tasks : tasks.slice(0, 1);
+    : expanded ? tasks : pick ? [pick.item] : tasks.slice(0, 1);
   return <><section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦"
     onKeyDown={e => {
       if (returnPanel && e.key === "Escape") {

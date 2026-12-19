@@ -225,7 +225,7 @@ fn valid_answers_and_withdrawn_evidence_are_not_retriable_failures() {
         let mut reply = platform::local(&j).unwrap();
         reply.evidence.clear();
         if kind == "query" {
-            reply.query = Some(workspace::Query::Open);
+            reply.query = Some(ReadQuery::List(workspace::Query::Open));
         }
         if kind == "stale" {
             progress::delegated(&mut b, &j, None, t);

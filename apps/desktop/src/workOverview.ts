@@ -1,6 +1,7 @@
 import type {Board, Item} from "./main";
+import type {Task} from "./NextAction";
 import {visibleCase} from "./laterUpdates.ts";
-import {sourceGap, active} from "./workPriority.ts";
+import {sourceGap, active, priorityReason, taskOrder} from "./workPriority.ts";
 import {returnStatus} from "./returnStatus.ts";
 import {localMidnight, registeredReply} from "./dailyReplies.ts";
 
@@ -137,6 +138,47 @@ function ticketStage(status: NonNullable<ReturnType<typeof returnStatus>>, c: It
   }
 }
 
+// Recommendations may skip tasks that still need to be visible in the full list.
+// A pending recovery check can share its investigation, never its manual review.
+function actionable(b: Board, c: Task, now: number, gap: boolean) {
+  const kind = c.prompt.kind;
+  if (c.sessions.standard?.state === "running" || c.source_check === "running" ||
+      c.source_check === "tracked" || (gap && kind !== "follow_up")) return;
+  if (kind === "retry" || kind === "start" || kind === "alert") {
+    if (c.source_check === "pending") return;
+    const root = b.unified && c.signal?.owner;
+    if (root && root !== c.id && !c.sessions.standard) {
+      const owner = b.cases[root];
+      if (visibleCase(owner) && !owner.closed && !owner.unlisted && owner.signal?.owner === root &&
+          owner.sessions.standard?.state === "running") return;
+    }
+  }
+  if (c.alert) return c.source_check === "retry" ? "待補查" : workStage(b, c, now).label;
+  const status = returnStatus(b, c, now);
+  if (!status || !["review","ready","check","due","retry","start","unlisted"].includes(status.state)) return;
+  return c.source_check === "retry" ? "待補查" : ticketStage(status, c);
+}
+
+// One ordering pass feeds both the task bar and the live priority answer.
+// Explain the difference from the runner-up among actionable tasks only.
+export function taskPriority(b: Board, now: number) {
+  const items = Object.entries(b.model.enabled ? b.cases : {})
+    .filter(([id, c]) => visibleCase(c) && id === c.id && !c.closed)
+    .map(([, c]) => c);
+  const tasks = items.filter((c): c is Task => !!c.prompt).sort(taskOrder);
+  const gap = sourceGap(b, now);
+  const choices = [];
+  for (const c of tasks) {
+    if (!active(c)) break;
+    const label = actionable(b, c, now, gap);
+    if (label) choices.push({item:c, label});
+    if (choices.length === 2) break;
+  }
+  const [first, second] = choices;
+  const pick = choices.length ? {...first, reason:priorityReason(first.item, second?.item)} : undefined;
+  return {items, tasks, gap, pick};
+}
+
 // Visit each row on this particular page once, starting after the current
 // row. A later unread event can bring a visited case back into this pass.
 // These sequence numbers are local to navigation and never mark work read.
@@ -147,22 +189,12 @@ export function nextOverviewTask(b: Board, m: Message, current: string, seen: Re
   for (let step = 1; step < m.topics.length; step++) {
     const id = m.topics[(start + step) % m.topics.length];
     const c = b.cases[id];
-    if (id === current || !active(c) || c.sessions.standard?.state === "running" ||
-        c.source_check === "running" || c.source_check === "tracked") continue;
+    if (id === current || !active(c)) continue;
     if (m.page?.[0] === "reply_tasks" && !replyTask(c, now)) continue;
     const earlier = seen.get(id);
     if (earlier !== undefined && (c.update?.seq ?? 0) <= earlier) continue;
-    // Only an already recorded, due follow-up survives a source gap.
-    if (gap && c.prompt.kind !== "follow_up") continue;
-    let label: string;
-    if (c.alert) {
-      label = workStage(b, c, now).label;
-    } else {
-      const status = returnStatus(b, c, now);
-      if (!status || !["review","ready","check","due","retry","start","unlisted"].includes(status.state)) continue;
-      label = ticketStage(status, c);
-    }
-    if (c.source_check === "retry") label = "待補查";
+    const label = actionable(b, c, now, gap);
+    if (!label) continue;
     return {id, label, reopened:earlier !== undefined,
       key:JSON.stringify([id, c.update?.seq, c.prompt.revision, c.prompt.updated, label])};
   }

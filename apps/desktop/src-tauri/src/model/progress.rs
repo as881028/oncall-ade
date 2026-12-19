@@ -331,7 +331,7 @@ mod tests {
                 Some(Reply {
                     advice: None,
                     answer: "工作總覽".into(),
-                    query: Some(workspace::Query::Open),
+                    query: Some(ReadQuery::List(workspace::Query::Open)),
                     draft: String::new(),
                     evidence: vec![],
                 })

@@ -55,6 +55,9 @@ pub struct Message {
     // Display the live review state. Do not persist a list of eligible cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_view: bool,
+    // Re-evaluate the highest-priority action on the current visible board.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) first_task: bool,
     // A single live lookup. Only topics[0] identifies the ticket.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_status: bool,
@@ -156,6 +159,7 @@ impl Agent {
         self.messages.push(Message {
             schedule_view: false,
             return_view: false,
+            first_task: false,
             return_status: false,
             case_status: false,
             reminder_at: None,

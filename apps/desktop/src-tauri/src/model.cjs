@@ -160,14 +160,15 @@ async function run(job, delegated = () => {}) {
     const route = await ask([
       "你是值班主 Agent。一般問候、使用說明與不需要查證的問題直接簡短回答。",
       "工作總覽、每日總結、查狀態、重查、取消調查與定時追蹤是平台指令。不要聲稱已執行操作。",
-      "查詢整個工作區、工作量、優先順序、待覆核或未結清單時請用唯讀查詢，不要猜測總數。只輸出 JSON {\"query\":\"open\"}，可選 open 全部未結、alerts 告警、tickets 工單、attention 優先處理、review 待覆核、changes 上次已讀以來的案件異動、observing 助手觀察中的告警。指定案件的問題改用派工。",
+      "查詢工作區時請用唯讀查詢，不要猜測總數或單號。只輸出 JSON {\"query\":\"open\"}，可選 open 全部未結、alerts 告警、tickets 工單、review 待覆核、changes 上次已讀以來的案件異動、observing 助手觀察中的告警。",
+      "若要從全部待辦推薦現在最該處理的一件及理由，用 first_task。若要按優先順序列出所有待處理項目，用 attention。指定案件或比較特定單號時改用派工。",
       "已登記外部回覆的工單依目的選查詢。waiting 列出仍在等更新的工單與跟進期限，含尚未到期。reply_tasks 只列現在需要人處理的工單，包含跟進到期或後來有異動的案件，涵蓋所有登記日期。",
       "涉及案件或監控現況、證據、原因、回覆草稿、關聯時，有來源就派工。未取得證據時不得自行判斷。",
       "沒有適用來源時請對方補充單號或來源。只輸出 JSON，直接答覆用 {\"answer\":\"內容\"}，派工用 {\"delegate\":true}。",
       JSON.stringify({ question: job.question, available: selected, role: worker }),
     ].join("\n"), "oncall");
     const decision = JSON.parse(route.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
-    if (["open","alerts","tickets","attention","review","changes","observing","waiting","reply_tasks"].includes(decision?.query)) {
+    if (["open","alerts","tickets","attention","review","changes","observing","waiting","reply_tasks","first_task"].includes(decision?.query)) {
       return {query:decision.query,answer:"工作總覽",evidence:[],draft:"",usage,model};
     }
     if (decision?.delegate !== true) {
