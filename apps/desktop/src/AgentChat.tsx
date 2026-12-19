@@ -20,7 +20,7 @@ import { statusQueries } from "./returnStatus";
 import { CaseStatusCard } from "./CaseStatusCard";
 import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
-import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
+import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
 import { FirstTaskActions, FirstTaskCard } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
@@ -105,6 +105,7 @@ type Jump = {
   id: string;
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
+  focusUnread?: boolean;
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
   returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first";
@@ -659,11 +660,20 @@ export function AgentChat({
     navigate(next);
   }
   function visitChange(origin: BriefVisit) {
-    visitCase({id: origin.id, mode: "task", brief: origin});
+    visitCase({id: origin.id, mode: "task", brief: origin, focusUnread:origin.refreshed});
   }
   function visitReturn(id: string, from?: Line) {
     showPanel(null);
     visitCase({id, mode: "task", returnFrom: from?.returnTicket ? "status" : "list", from: from?.id}, true);
+  }
+  function resumeReview(id: string) {
+    showPanel(null);
+    // Preserve the original navigation when refocusing that same editor.
+    if (destination?.id === id && destination.mode === "task") {
+      visitCase({...destination, restoring:false, focusUnread:false}, true);
+    } else {
+      visitCase({id, mode:"task"}, true);
+    }
   }
   useLayoutEffect(() => {
     if (!destination || destination.restoring || !landing || !feed.current) return;
@@ -672,7 +682,7 @@ export function AgentChat({
     if (!row) return;
     const {id, mode} = destination;
     let target = row;
-    if (destination.brief?.refreshed) {
+    if (destination.focusUnread) {
       target = row.querySelector(".latestUnread") ?? row;
     } else if (mode === "proof") {
       // A current turn can display its one copy of the evidence in the review panel.
@@ -705,7 +715,7 @@ export function AgentChat({
       }
     }
     target.focus({preventScroll:true});
-    target.scrollIntoView({block:destination.brief?.refreshed ? "nearest" : target === row ? "start" : "center"});
+    target.scrollIntoView({block:destination.focusUnread ? "nearest" : target === row ? "start" : "center"});
     more(true);
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
@@ -780,7 +790,7 @@ export function AgentChat({
     void send(q, {submitted: true});
   }
   return (
-    <div className="chat">
+    <ReviewEditors b={b} now={now}><div className="chat">
       <div className="chatTop">
         <div className="avatar">
           <Sparkles size={19} />
@@ -1110,6 +1120,7 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
+          <ResumeReviews visit={resumeReview}/>
           {resumes.length > 0 && (
             <div className="resumeDrafts" role="group" aria-label="未送出的追問">
               草稿
@@ -1256,6 +1267,6 @@ export function AgentChat({
         </form>
         <small>請勿輸入公司資料、個資或憑證。</small>
       </div>
-    </div>
+    </div></ReviewEditors>
   );
 }

@@ -20,7 +20,7 @@ import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
-import { ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
+import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
 
 export type Advice = { gap: string; next: string };
 export type Turn = {
@@ -1540,6 +1540,13 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (["resume-review", "resume-review-baseline"].includes(initial.config.scenario)) {
+      const {testResumeReview} = await import("./testResumeReview");
+      const step = await testResumeReview(initial, wait, readWorkspace, enterText);
+      await call("rendered", {step});
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2667,6 +2674,12 @@ void call<boolean>("testing").then(async (enabled) => {
         document.activeElement === jira.querySelector(".proposal textarea") &&
         jira.innerText.includes("可轉回給報單人") &&
         !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核") && !sourceToggle());
+      const queueNote = () => linked("CI-3142")?.querySelector<HTMLTextAreaElement>(".reviewPanel label textarea");
+      const queueResume = () => document.querySelector('.resumeReview[data-review-id="CI-3142"]');
+      enterText(queueNote()!, "來源中斷前的未確認筆記");
+      await wait(() => !!queueResume());
+      if (document.querySelector('.resumeReview[data-review-id="LAB-101"]'))
+        throw Error("An approved ticket still has a review note shortcut");
       document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
       const liveEntry = () => document.querySelector<HTMLButtonElement>('.workOverview [data-topic="LAB-101"]');
       await wait(() => liveEntry()?.dataset.targetKind === "draft");
@@ -2706,6 +2719,7 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("A stale suggestion survived the Jira outage");
       if (firstPick() || !document.querySelector(".firstTask .statusGap"))
         throw Error("Priority recommendation kept a stale ticket while Jira was down");
+      if (queueResume() || queueNote()) throw Error("Source gap left an invalid review accessible");
       if (!overview.querySelector(".overviewGap") || liveEntry()?.dataset.updated !== "true" ||
           !liveEntry()?.textContent?.includes("來源待確認") || overview.textContent?.includes("轉回草稿"))
         throw Error("Work overview kept a stale draft or missed the unavailable source");
@@ -2718,9 +2732,27 @@ void call<boolean>("testing").then(async (enabled) => {
       await done(() => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
         !sourceToggle());
       await reviewUpdate(true);
+      if (queueResume() || queueNote()?.value !== "")
+        throw Error("A replacement review restored a note from before the outage");
       if (firstPick()?.dataset.targetKind !== "review" || document.querySelector(".firstTask .statusGap"))
         throw Error("Priority suggestion did not return to a review after the outage");
       if (returns() || statusState() !== "review") throw Error("Unconfirmed tickets were offered for return");
+      // A refreshed unread summary and a review share a destination but have
+      // distinct focus targets. Keep the unread return while resuming the note.
+      const pendingReview = jira.querySelector<HTMLTextAreaElement>(".reviewPanel label textarea")!;
+      enterText(pendingReview, "來源恢復後再次核對");
+      const resumeLinked = () => document.querySelector<HTMLButtonElement>('.resumeReview[data-review-id="LAB-101"]');
+      await wait(() => !!resumeLinked());
+      pendingReview.closest("details")!.open = false;
+      const resumeButton = resumeLinked()!;
+      resumeButton.focus();
+      resumeButton.click();
+      await wait(() => document.activeElement !== resumeButton);
+      if (document.activeElement !== pendingReview || pendingReview.value !== "來源恢復後再次核對" ||
+          !document.querySelector(".latestUnread") || !document.querySelector(".backToBrief"))
+        throw Error("Resuming a refreshed linked review focused " + document.activeElement?.className);
+      enterText(pendingReview, "");
+      await wait(() => !resumeLinked());
       document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
       await mark(28, () => !!row("CI-3142") && !!row("LAB-101") && document.activeElement === row("LAB-101"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
@@ -3097,8 +3129,10 @@ void call<boolean>("testing").then(async (enabled) => {
       const gapText = "尚需確認用戶端結果 · " + "X".repeat(380);
       reviewTurn.advice = {gap:gapText, next:"核對用戶端"};
       reviewTurn.evidence = Array.from({length:8}, (_, i) => sample + i + "Y".repeat(260));
-      const renderReview = () => checkView.render(<ReviewPanel b={snapshot} c={reviewCase}
-        facts={buildReviewFacts(snapshot, reviewCase)} act={async () => {throw Error("Unexpected approval")}}/>);
+      const renderReview = () => checkView.render(<ReviewEditors b={snapshot} now={Math.floor(Date.now()/1000)}>
+        <ReviewPanel b={snapshot} c={reviewCase} facts={buildReviewFacts(snapshot, reviewCase)}
+          act={async () => {throw Error("Unexpected approval")}}/>
+      </ReviewEditors>);
       renderReview();
       await wait(() => !!example.querySelector(".reviewGap")?.textContent?.includes(gapText));
       const proof = example.querySelector<HTMLDetailsElement>(".reviewFacts .proofList")!;

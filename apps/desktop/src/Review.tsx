@@ -6,6 +6,37 @@ import { sourceGap } from "./NextAction";
 import { hasReturnDraft } from "./returnCases";
 import { followupTime, sameFollowup, type FollowupTime } from "./reminderTime";
 import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
+import { currentReviewNotes, editReviewNote, type ReviewNotes } from "./reviewNotes";
+
+const Notes = React.createContext<{
+  notes: ReviewNotes;
+  edit: (c: Item, text: string) => void;
+} | null>(null);
+
+// Keep unfinished text in this window, separate from the board, chat drafts
+// and model requests. Drop invalid versions before any editor can reuse them.
+export function ReviewEditors({b, now, children}: {b: Board; now: number; children: React.ReactNode}) {
+  const [saved, setSaved] = useState<ReviewNotes>(() => new Map());
+  const notes = currentReviewNotes(b, saved, now);
+  if (notes !== saved) setSaved(notes);
+  function edit(c: Item, text: string) {
+    setSaved(previous => editReviewNote(previous, c, text));
+  }
+  return <Notes.Provider value={{notes, edit}}>{children}</Notes.Provider>;
+}
+
+export function ResumeReviews({visit}: {visit: (id: string) => void}) {
+  const {notes} = React.useContext(Notes)!;
+  const entries = Array.from(notes).filter(([, note]) => note.text.trim());
+  if (!entries.length) return null;
+  return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核">
+    繼續覆核
+    {entries.map(([id, note]) =>
+      <button type="button" key={JSON.stringify([id, note.opened, note.revision])}
+        className="resumeReview" data-review-id={id} aria-label={"繼續覆核 " + id}
+        onClick={() => visit(id)}>{id}</button>)}
+  </div>;
+}
 
 export function Reply({
   c,
@@ -176,7 +207,8 @@ function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
 export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
   b: Board; c: Item; act: Action; facts?: Facts; onEdit?: (item: Item) => void; onConfirm?: () => void;
 }) {
-  const [note, setNote] = useState("");
+  const {notes, edit: editNote} = React.useContext(Notes)!;
+  const note = notes.get(c.id)?.text ?? "";
   const [draft, edit] = useState(c.review?.draft || "");
   const review = c.review;
   if (!review) return null;
@@ -205,7 +237,7 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     <ReviewFacts b={b} facts={facts}/>
     <label>請先核對使用者端與服務現況
       <textarea rows={2} maxLength={240} value={note}
-        onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
+        onChange={e=>editNote(c, e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
     </label>
     <button disabled={!note.trim()} onClick={() => {
       onConfirm?.();

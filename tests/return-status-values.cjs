@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {returnStatus, statusQueries} = require("../apps/desktop/src/returnStatus.ts");
 const {returnCases} = require("../apps/desktop/src/returnCases.ts");
+const {currentReviewNotes, editReviewNote} = require("../apps/desktop/src/reviewNotes.ts");
 
 function ticket() {
   return {
@@ -12,6 +13,57 @@ function ticket() {
   };
 }
 const board = c => ({model:{enabled:true, reset_at:0}, cases:{[c.id]:c}});
+
+function pending(id) {
+  const c = ticket();
+  c.id = id;
+  c.opened = 1;
+  c.prompt.kind = "review";
+  c.review = {revision:9, at:0, reason:"", note:"", draft:""};
+  return c;
+}
+
+test("unfinished reviews belong to each ticket even when they move to a shared alert", () => {
+  const a = pending("A"), other = pending("B"), b = board(a);
+  b.cases.B = other;
+  const before = structuredClone(b);
+  let notes = editReviewNote(new Map(), a, "A pending");
+  notes = editReviewNote(notes, other, "B pending");
+  assert.deepEqual(b, before);
+  b.unified = true;
+  a.signal = other.signal = {owner:"C"};
+  b.cases.C = {id:"C", closed:true, alert:true};
+  a.prompt.until = 120;
+  assert.equal(currentReviewNotes(b, notes, 100), notes);
+  const edited = editReviewNote(notes, a, "A edited");
+  assert.equal(edited.get("A").text, "A edited");
+  assert.equal(notes.get("A").text, "A pending");
+  const cleared = editReviewNote(edited, other, "");
+  assert.deepEqual([...cleared.keys()], ["A"]);
+  assert.equal(cleared.get("A").text, "A edited");
+});
+
+test("a stale or invisible review is discarded without affecting its sibling or reappearing", () => {
+  const c = pending("A"), other = pending("B"), b = board(c);
+  b.cases.B = other;
+  const notes = editReviewNote(editReviewNote(new Map(), c, "private"), other, "keep");
+  for (const change of [
+    {closed:true}, {alert:true}, {assignee:"other"}, {unlisted:true}, {changed:true}, {opened:2},
+    {id:"X"}, {review:undefined}, {review:{...c.review,at:20}}, {review:{...c.review,reason:"blocked"}},
+    {prompt:undefined}, {prompt:{...c.prompt,revision:10}}, {prompt:{...c.prompt,kind:"draft"}},
+    {prompt:{...c.prompt,revision:10}, review:{...c.review,revision:10}},
+    {updated:17}, {severity:3}, {contact:{at:18,next:25}}, {sessions:{standard:{state:"running"}}},
+    {source_check:"retry"}, {source_check:"tracked"}, {source_check:"running"},
+  ]) {
+    const changed = {...b,cases:{A:{...c,...change},B:other}};
+    const kept = currentReviewNotes(changed, notes, 100);
+    assert.deepEqual([...kept.keys()], ["B"], JSON.stringify(change));
+    assert.equal(currentReviewNotes(b, kept, 101).has("A"), false);
+  }
+  assert.deepEqual([...currentReviewNotes({...b,cases:{B:other}}, notes, 100).keys()], ["B"]);
+  for (const change of [{unknown:true},{jira_error:"offline"},{model:{enabled:false}},{kuma:{interval:10},sample:65}])
+    assert.equal(currentReviewNotes({...b,...change}, notes, 100).size, 0);
+});
 
 test("single-ticket status matches the list, including own comments and deferred approval", () => {
   const c = ticket(), b = board(c);

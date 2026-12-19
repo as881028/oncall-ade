@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.59 找回被急件打斷的覆核筆記｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.59.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.59</small><em>macOS arm64</em></div>
+<h1>找回被急件打斷的覆核筆記</h1><p class="lead">兩張急件插入後，按「繼續覆核」旁的單號，一次點擊回到原工單的筆記。</p><h2>本階段結果</h2><p>原案 RV-102 與第一張急件 RV-101 同屬一則已解除告警，第二張急件 RV-100 為獨立工單。測試依序恢復兩張急件的提醒，在三張工單各輸入不同筆記，另外保留一個未送出的問題。切換後原案的編輯器處於收合狀態。</p><p>在同一版 macOS 桌面程式建立兩個隔離工作區。從正在編輯第二張急件、待辦列已收合開始計數，直到焦點回到原案筆記。只計這段操作，不含輸入與處理急件的時間。</p>
+<table>
+<tr><th>操作方式</th><th>步驟</th><th>實測點擊</th></tr>
+<tr><td>原有待辦列</td><td>展開待辦列，再按 RV-102</td><td>2 次</td></tr>
+<tr><td>繼續覆核</td><td>直接按 RV-102</td><td>1 次</td></tr>
+</table>
+<p>兩條路徑都展開同一張關聯工單，原筆記、另外兩張工單的筆記和對話草稿各自保留。由於此次比較從收合的待辦列開始，若單號原本就顯示在待辦列上，兩種方式都只需一次點擊。</p>
+<h2>哪些內容會留下</h2>
+<table>
+<tr><th>操作</th><th>畫面與資料庫結果</th></tr>
+<tr><td>清空 RV-102 或只留空白</td><td>移除該單入口，其他筆記仍可繼續。</td></tr>
+<tr><td>確認 RV-101 的影響已解除</td><td>主機儲存已確認的覆核內容，移除該單入口。修改轉回草稿及跟進時間不會建立覆核入口。</td></tr>
+<tr><td>保留 RV-100 未確認的筆記並重新啟動</td><td>未完成筆記和一般提問沒有寫入資料庫。重啟後只保留 RV-101 已確認的覆核紀錄及原始建議回覆。</td></tr>
+</table>
+<p>兩個工作區都保留原始未讀序號及查證紀錄。派工、問答訊息及對外寫入均未增加。可用 <code>node tests/resume-review.cjs &lt;桌面執行檔&gt;</code> 重現。</p>
+<h2>來源恢復後的焦點修正</h2>
+<p>本機 Uptime Kuma、Grafana、Prometheus 搭配模擬 Jira、GitLab 和 Harbor。模擬 Jira 中斷後，CI-3142 的未確認筆記和入口撤下。恢復後核對新版本，編輯器為空白。</p>
+<p>測試加入查看 LAB-101 最新未讀異動、編輯並收合覆核，再點「繼續覆核」的步驟後，首次執行逾時。定位邏輯沿用了查看未讀摘要的焦點設定，工單仍然收合。修正後分開處理兩個入口。重跑時選取單號可展開原單、聚焦筆記，仍能回到原異動摘要，未自動標為已讀。</p>
+<h2>驗證範圍</h2>
+<p>兩次等候提醒實際到期。原本的「下一件」在新異動到達時撤下，按「查看最新異動」仍能聚焦最新提醒並由人員確認已讀。每次僅一則通知，沒有額外派工。共用來源演練的五筆紀錄合計三次調查、兩組關聯、兩次告警恢復及零次外部寫入。測試程序均已結束。</p>
+<p>macOS arm64 桌面建置、簽章、TypeScript、介面文字、120 項 Node 測試、226 項 Rust 測試及另行執行的 OpenCode 本機合約測試通過。優先建議和工作總覽各以三張工單驗證，兩者直接接續均維持 10 次點擊，逐次返回為 12 次。</p>
+<p>只使用合成資料，未呼叫線上 ChatGPT。尚未驗證 Ubuntu、正式 Jira、公司 Skill 或 MCP。筆記只在目前視窗保留，必須確認後才會寫入本機覆核紀錄。對外回覆仍由值班人員執行。</p>
+<p><a href="../planning/ROADMAP.md">下一步</a>將處理已改寫的轉回草稿，讓值班人員在被打斷後能繼續核對內容。</p>
+</main></body></html>
