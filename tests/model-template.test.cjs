@@ -19,7 +19,7 @@ function simulate(job, ...responses) {
     };
   };
   const run = vm.runInNewContext(
-    bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+    bridge.slice(bridge.indexOf("async function run(job,"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
     { oc, model: "test", subscription: false },
   );
   return run(job);
@@ -56,7 +56,7 @@ test("subscription accepts one explicit chat only, no planning or format retry",
     };
   };
   const run = vm.runInNewContext(
-    bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+    bridge.slice(bridge.indexOf("async function run(job,"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
     {oc, model:"test", subscription:true, provider:"openai"},
   );
   const job={kind:"chat",required:["mock"],sources:{mock:"樣本"},question:"?",single:true};
@@ -102,7 +102,7 @@ test("coordinator delegates each question to one isolated worker with no plannin
     };
   };
   const run = vm.runInNewContext(
-    bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+    bridge.slice(bridge.indexOf("async function run(job,"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
     { oc, model: "test", subscription: false },
   );
   const job = { kind:"chat", single:true, required:["service"], sources:{service:"sample"}, question:"?" };
@@ -126,4 +126,30 @@ test("coordinator can request waiting cases but cannot record a reply", async ()
   assert.equal(r.query,"waiting");
   assert.equal(r.usage.calls,1);
   await assert.rejects(simulate(job,JSON.stringify({query:"track_reply"})),/invalid answer template/);
+});
+
+test("only a delegated question signals progress, after its isolated session opens", async () => {
+  const events=[];
+  const replies=[{query:"waiting"},{answer:"您好"},{delegate:true},{回答:"已查",依據:"sample",下一步:"核對"}];
+  let n=0;
+  const oc=async (route,body)=>{
+    if(route==="session"){
+      events.push("start "+body.title);
+      return {id:"ses_"+(++n)};
+    }
+    events.push("run "+body.agent);
+    return {info:{modelID:"test",providerID:"openai",sessionID:"ses_"+n,finish:"stop"},
+      parts:[{type:"text",text:JSON.stringify(replies.shift())}]};
+  };
+  const run=vm.runInNewContext(
+    bridge.slice(bridge.indexOf("async function run(job,"),bridge.indexOf("(async () => {\n  const input"))+"\nrun",
+    {oc,model:"test",subscription:true,provider:"openai"});
+  const submit=()=>run({kind:"chat",coordinator:true,worker:"investigation",question:"?",single:true,
+      required:["sample"],sources:{sample:"data"}}, (...args)=>{assert.equal(args.length,0);events.push("delegated");});
+  assert.equal((await submit()).query,"waiting");
+  assert.equal((await submit()).answer,"您好");
+  assert.ok(!events.includes("delegated"));
+  events.length=0;
+  assert.equal((await submit()).usage.calls,2);
+  assert.deepEqual(events,["start Oncall oncall","run oncall","start Oncall investigation","delegated","run investigation"]);
 });

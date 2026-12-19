@@ -135,7 +135,10 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
     let cases = std::mem::take(&mut b.cases);
     let pending = std::mem::take(&mut b.pending);
     let history = std::mem::take(&mut b.history);
+    // A live source preview is neither chat history nor a resumable request.
+    let preview = b.model.progress.take();
     let data = serde_json::to_string(b);
+    b.model.progress = preview;
     b.cases = cases;
     b.pending = pending;
     b.history = history;

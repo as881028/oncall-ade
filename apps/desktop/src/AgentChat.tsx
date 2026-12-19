@@ -223,7 +223,7 @@ function lines(b: Board): Line[] {
         id: "waiting",
         time: b.model.since,
         title: b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
-        text: "正在比對案件和最新資料…",
+        text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
       },
     );
   }
@@ -231,6 +231,32 @@ function lines(b: Board): Line[] {
     (a, b) => a.time - b.time || (a.order ?? 0) - (b.order ?? 0),
   );
 }
+// The native host exposes readings only once a worker actually receives the job.
+function PendingCheck({model}: {model: Board["model"]}) {
+  const preview = model.progress;
+  const elapsed = Math.max(0, Math.floor(Date.now() / 1000) - model.since);
+  const clock = <span className="elapsed" aria-hidden="true">{elapsed} 秒</span>;
+  if (!preview) return <p className="checking" role="status">正在確認查詢範圍… {clock}</p>;
+  if (preview.stale) return <p className="checking withdrawn" role="status">
+    資料已變更或來源不完整，已撤下先前資料。{clock}
+  </p>;
+  const readings = Object.entries(preview.readings);
+  return <section className="pendingCheck" aria-label="本次查證進度">
+    <div className="checking" role="status">
+      <strong>{preview.role}中</strong>
+      <span>正核對 {readings.length} 個來源</span>{clock}
+    </div>
+    <details open>
+      <summary>本次送查資料 · 尚未核對</summary>
+      <dl>
+        {readings.map(([name, value]) => <div key={name}>
+          <dt>{name}</dt><dd>{value}</dd>
+        </div>)}
+      </dl>
+    </details>
+  </section>;
+}
+
 function time(t: number) {
   return new Date(t * 1000).toLocaleString("zh-TW", {
     month: "numeric",
@@ -291,7 +317,7 @@ export function AgentChat({
     if (!visible) return;
     if (stick.current) end();
     else more(true);
-  }, [visible, tail?.id, tail?.text, events.length]);
+  }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<{id: string; change: boolean; review: boolean}>();
   const [origin, remember] = useState<{line: string; topic: string}>();
   const canReturn = origin && events.slice(-limit).some(row =>
@@ -452,9 +478,9 @@ export function AgentChat({
                   </div>
                   {row.title && <h3>{row.title}</h3>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  <p className={row.title === "跨案件分析" ? "comparison" : ""}>
-                    {row.text}
-                  </p>
+                  {row.id === "waiting" && b.model.subscription
+                    ? <PendingCheck model={b.model}/>
+                    : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
                   {row.recovered && (
                     <section className="recoveryList" aria-label="關聯工單現況">
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>

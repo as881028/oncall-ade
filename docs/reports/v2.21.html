@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.21 查證期間先看來源資料｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.21.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.21</small><em>macOS arm64</em></div>
+<h1>查證期間先看來源資料</h1><p class="lead">主 Agent 派工後，在原對話先顯示已取得的觀測，資料失效時立即撤下。</p><h2>本階段結果</h2><p>在隔離的 macOS 桌面視窗輸入「請比較 CI-3142 和 REL-4827。這兩張單有證據是同一個故障嗎？各自卡在哪裡？」沿用 V2.20 的合成工單和相同問題。由視窗內的量測程式觀察實際畫面變化，未使用日常工作區。</p><p>送出後 0.08 秒出現查詢提示。4.55 秒看到 Azure DevOps、GitLab、Harbor 和 PromoteWorkflow 四個來源。畫面標明尚未核對，可直接看到 Runner 排隊 42 件、可用 0 台，以及 Harbor 讀取映像檔回傳 HTTP 403。</p><p>34.62 秒出現正式回覆，分別說明兩案的阻塞點，並指出缺乏同一故障的證據。這次可提前 30.07 秒查看資料。單次實測不能推論平均延遲、模型提速或真實值班工時改善。</p><p>OpenCode 1.19.6 使用 ChatGPT 訂閱及 openai/gpt-6.1-sol。主 Agent 與跨案子 Agent 各有一個獨立工作階段，均正常完成。查證期間無法重複送出，下一題的輸入仍保留。工作區只新增一筆正式答覆，預覽沒有寫入 SQLite，寫回佇列為空。</p><p>另以本機案例驗證資料失效、失去可見性及告警恢復後復發時撤下舊資料。多來源工作區驗證共 5 筆事件、3 次調查、2 組關聯、2 件恢復及 0 次外部寫入。測試程式及服務已結束，未改動既有桌面實例。</p><p>公司介面只用本機替身，未測正式 Jira、公司模型或 Ubuntu。使用者仍需自行判斷及執行外部操作。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、桌面、ChatGPT 實測與多來源整合通過。Rust 103 項、獨立 OpenCode 服務測試 1 項、橋接 8 項全部通過。</p></main></body></html>

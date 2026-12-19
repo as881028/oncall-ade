@@ -116,7 +116,7 @@ async function init() {
   });
   await ready(async () => (await oc("global/health")).version === "1.19.6");
 }
-async function run(job) {
+async function run(job, delegated = () => {}) {
   const alert = job.kind === "alert" && job.worker === "monitor";
   if (subscription && (!job.single || (job.kind !== "chat" && !alert))) throw Error("manual chat only");
   const worker = job.worker ?? "oncall";
@@ -127,6 +127,7 @@ async function run(job) {
     // Every child gets a clean session, without the coordinator's conversation.
     const s = await oc("session", { title: "Oncall " + agent });
     if (!/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) throw Error("session");
+    if (job.coordinator && job.kind === "chat" && agent !== "oncall") delegated();
     const r = await oc("session/" + s.id + "/message", {
       agent,
       parts: [{ type: "text", text }],
@@ -246,7 +247,8 @@ async function run(job) {
   for await (const line of input) {
     try {
       if (!base) await init();
-      const result = await run({ ...JSON.parse(line), coordinator: true });
+      const result = await run({ ...JSON.parse(line), coordinator: true },
+        () => process.stdout.write('{"event":"delegated"}\n'));
       process.stdout.write(JSON.stringify(result) + "\n");
       if (subscription) await close();
     } catch (e) {

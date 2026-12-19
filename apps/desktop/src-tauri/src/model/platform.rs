@@ -72,8 +72,8 @@ impl Worker for Platform {
     }
 }
 
-pub(super) struct Subscription;
-impl Worker for Subscription {
+pub(super) struct Subscription<'a>(pub &'a dyn Fn());
+impl Worker for Subscription<'_> {
     fn run(&self, input: &Value) -> Option<Reply> {
         if cfg!(test)
             || crate::testing()
@@ -84,7 +84,7 @@ impl Worker for Subscription {
         {
             return None;
         }
-        Runtime::launch()?.run(input)
+        Runtime::launch()?.run(input, self.0)
     }
 }
 
@@ -213,7 +213,7 @@ mod tests {
                 .answer,
             "handbook"
         );
-        assert!(Subscription
+        assert!(Subscription(&|| {})
             .run(&json!({"kind":"ticket","single":true}))
             .is_none());
     }

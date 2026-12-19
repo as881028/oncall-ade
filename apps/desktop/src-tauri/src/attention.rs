@@ -84,8 +84,13 @@ pub fn start(app: std::sync::Arc<crate::App>) {
     use std::{thread, time::Duration};
     thread::spawn(move || loop {
         thread::sleep(Duration::from_secs(1));
-        if app.board.lock().is_ok_and(|b| due(&b, crate::now())) && app.change(|_| Ok(())).is_err()
-        {
+        let t = crate::now();
+        let expired = app.board.lock().is_ok_and(|mut b| {
+            // An idle feed can expire even without a new sample or database write.
+            crate::model::progress::refresh(&mut b, t);
+            due(&b, t)
+        });
+        if expired && app.change(|_| Ok(())).is_err() {
             eprintln!("無法儲存待辦提醒狀態");
             thread::sleep(Duration::from_secs(5));
         }

@@ -80,6 +80,7 @@ export type Board = {
   model: {
     enabled: boolean;
     subscription: boolean;
+    progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: string[];
     follows: Record<string, {

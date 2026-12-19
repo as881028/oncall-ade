@@ -18,6 +18,7 @@ pub(crate) mod company;
 pub(crate) mod control;
 pub mod dispatch;
 mod platform;
+pub(crate) mod progress;
 pub(crate) mod workspace;
 use dispatch::next;
 pub mod follow;
@@ -29,6 +30,8 @@ pub fn enabled() -> bool {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    #[serde(skip_deserializing, skip_serializing_if = "progress::hidden")]
+    pub(crate) progress: Option<progress::Progress>,
     pub update_seq: u64,
     pub enabled: bool,
     pub question: String,
@@ -91,6 +94,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.progress = None;
     b.model.subscription = false;
     let active = !cfg!(test) && !crate::testing();
     b.model.company = active && crate::profile::current().company.is_some();
@@ -679,11 +683,19 @@ impl Runtime {
         let reader = BufReader::new(child.stdout.take()?);
         Some(Self { child, reader })
     }
-    fn run(&mut self, input: &Value) -> Option<Reply> {
+    fn run(&mut self, input: &Value, delegated: &dyn Fn()) -> Option<Reply> {
         validate(input).ok()?;
         writeln!(self.child.stdin.as_mut()?, "{input}").ok()?;
         let mut line = String::new();
         self.reader.read_line(&mut line).ok()?;
+        if line.trim_end() == r#"{"event":"delegated"}"# {
+            if input["kind"] != "chat" {
+                return None;
+            }
+            delegated();
+            line.clear();
+            self.reader.read_line(&mut line).ok()?;
+        }
         let v: Value = serde_json::from_str(&line).ok()?;
         validate(&v).ok()?;
         let r: Reply = serde_json::from_value(v).ok()?;
@@ -708,6 +720,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             return;
         }
     }
+    let stale_preview = progress::finish(b, j, t);
     // Read-only query decisions never reuse a stale model snapshot or invoke actions.
     if let Target::Chat(at) = &j.target {
         if b.model.since == *at && b.model.subscription {
@@ -722,7 +735,15 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         }
     }
     // A recovery or data gap can occur while a worker is running.
-    let result = if j.manual.is_some() {
+    let result = if stale_preview {
+        Some(Reply {
+            query: None,
+            answer: "查證期間資料已變更或來源不完整，已撤下先前資料。請核對最新狀態後再查證。"
+                .into(),
+            draft: String::new(),
+            evidence: vec![],
+        })
+    } else if j.manual.is_some() {
         result
     } else if let Some(state) = &b.kuma {
         let stale = if j.topics.is_empty() {
@@ -929,6 +950,7 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
         return Err("外部模型提問已處理".into());
     }
     b.model.claimed = true;
+    progress::begin(b, job);
     Ok(true)
 }
 pub fn start(app: Arc<App>) {
@@ -965,16 +987,23 @@ pub fn start(app: Arc<App>) {
             continue;
         }
         let automatic = cloud && matches!(job.target, Target::Case(..));
+        if cloud {
+            job.input["single"] = json!(true);
+        }
+        let delegated = |tool: Option<(&str, &str)>| {
+            if let Ok(mut board) = app.board.lock() {
+                progress::delegated(&mut board, &job, tool, now());
+            }
+        };
         let mut reply =
             if crate::profile::current().company.is_some() && (cloud || job.manual.is_some()) {
-                company::execute(&job)
+                company::execute(&job, &delegated)
             } else if cloud {
-                job.input["single"] = json!(true);
                 platform::execute(
                     &job,
                     &job.input["sources"],
                     &platform::Platform,
-                    &platform::Subscription,
+                    &platform::Subscription(&|| delegated(None)),
                 )
             } else {
                 platform::local(&job)
