@@ -11,15 +11,10 @@ import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
-import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
+import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
-
-export function lastInvestigation(turns: Turn[]) {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    if (!turns[i].sop) return turns[i];
-  }
-}
+import { lastInvestigation } from "./reviewFacts";
 
 function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
   const bySource = (turn: Turn) => new Map(turn.evidence.map(line => {
@@ -531,6 +526,8 @@ export function AgentChat({
           )}
           {events.slice(start).map((row) => {
             const c = row.item, page = row.page;
+            const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
+              ? reviewFacts(b, c) : undefined;
             const back = sourceIndex >= 0 && row === landing
               ? <button className="backToList" onClick={returnToList}>回到原訊息</button> : null;
             return (
@@ -561,7 +558,7 @@ export function AgentChat({
                     <section className="recoveryList" aria-label="關聯工單現況">
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>
                       {row.recovered.map(ticket => (
-                        <RecoveryTicket key={ticket.id} c={ticket} act={act}
+                        <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act}
                           back={destination?.id === ticket.id ? back : null}
                           inspect={() => jump(ticket.id, row)} />
                       ))}
@@ -624,14 +621,14 @@ export function AgentChat({
                     <Reply c={c} draft={edits[row.id] ?? suggested(c)}
                       edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
                   ))}
-                  {row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
+                  {row.evidence && facts?.history?.evidence !== row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
                   {c && row.current && b.model.enabled && !c.alert && (
                     row.reviewMoved ? (
                       <button className="goToReview" onClick={() => jump(c.id)}>
                         {c.prompt?.kind === "follow_up" ? "查看跟進" : c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
                       </button>
-                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} c={c} act={act}/>
+                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} b={b} c={c} act={act} facts={facts}/>
                   )}
                   {c && row.current && (
                     <div className="contextActions">

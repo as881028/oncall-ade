@@ -893,3 +893,28 @@
 }
 .pendingCheck dt {font-weight:600; color:#26544c}
 .pendingCheck dd {margin:0; white-space:pre-wrap; color:#344855}
+
+.reviewFacts {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #394f5f;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.reviewNow {color: #1a685d;}
+.reviewHistory {border-top: 1px solid #d4e5e0; padding-top: 6px;}
+.reviewFacts span {display: block;}
+.reviewFacts .reviewGap {
+  color: #804613;
+  background: #fff4df;
+  border-radius: 5px;
+  margin-top: 4px;
+  padding: 4px 7px;
+  max-height: 16vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.reviewFacts .proofList {margin: 2px 0 0; max-height: 24vh; overflow: auto;}
+.reviewFacts .proofList summary {color: #265977; padding: 2px 0;}

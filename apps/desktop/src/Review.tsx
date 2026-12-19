@@ -1,6 +1,9 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import type { Action, Item } from "./main";
+import type { Action, Board, Item } from "./main";
+import { Evidence } from "./Activity";
+import { sourceGap } from "./NextAction";
+import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
 
 export function Reply({
   c,
@@ -83,7 +86,55 @@ function FollowupControls({c, act}: {c: Item; act: Action}) {
   </div>;
 }
 
-export function ReviewPanel({c, act}: {c: Item; act: Action}) {
+type Facts = {alerts: Item[]; history?: ReviewHistory};
+
+export function reviewFacts(b: Board, c: Item): Facts | undefined {
+  if (c.prompt?.kind !== "review" || !canReview(c) || sourceGap(b)) return;
+  const alerts = linkedAlerts(b, c);
+  return {alerts, history: reviewHistory(b, c, alerts)};
+}
+
+function reading(b: Board, alert: Item) {
+  const origin = alert.signal?.origin;
+  if (!origin) return;
+  const at = b.source_times[origin];
+  if (!at || at < alert.updated || at > b.sample) return;
+  if (alert.kuma_id) {
+    const up = b.kuma?.monitors[alert.kuma_id]?.up;
+    if (up != null) return when(at) + (up ? " 探測正常" : " 探測異常");
+  } else if (b.source_checks[origin]) {
+    return when(at) + " " + b.source_checks[origin];
+  }
+}
+
+function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
+  const {alerts, history} = facts;
+  const labels = {ticket: "本單查證", linked: "本單與告警查證", alert: "關聯告警查證"};
+  return (
+    <div className="reviewFacts" data-scope={history?.scope ?? "none"} data-source-id={history?.id}
+      role="group" aria-label="覆核依據">
+      <div className="reviewNow">
+        {alerts.length === 0 ? "目前沒有明確關聯的告警" : alerts.map(a => {
+          const sample = reading(b, a);
+          return <div key={a.id}>
+            <b>{a.signal?.origin} {a.id}</b> · {a.closed ? when(a.updated) + " 已解除" : "尚未解除"}
+            {sample && <span>最近巡檢 · {sample}</span>}
+          </div>;
+        })}
+      </div>
+      <div className="reviewHistory">
+        {history ? <>
+          <b>{labels[history.scope]}</b> · {history.id} · {when(history.time)}
+          {history.scope === "alert" && <span>尚無本單查證依據，告警狀態無法確認使用者端影響。</span>}
+          {history.gap && <span className="reviewGap">當時待確認 · {history.gap}</span>}
+          <Evidence key={history.scope + history.id + history.time} rows={history.evidence} raw/>
+        </> : "尚無可核對的本單查證依據，請另外確認影響。"}
+      </div>
+    </div>
+  );
+}
+
+export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action; facts?: Facts}) {
   const [note, setNote] = useState("");
   const [draft, edit] = useState(c.review?.draft || "");
   const review = c.review;
@@ -105,8 +156,10 @@ export function ReviewPanel({c, act}: {c: Item; act: Action}) {
     <Reply c={c} draft={draft} edit={edit}/>
     <FollowupControls c={c} act={act}/>
   </div>;
+  if (!facts) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
   return <div className="reviewPanel">
     <strong>影響已解除嗎？</strong>
+    <ReviewFacts b={b} facts={facts}/>
     <label>請先核對使用者端與服務現況
       <textarea rows={2} maxLength={240} value={note}
         onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
@@ -149,7 +202,8 @@ export function recoveryGroups(visible: Item[]) {
   return { byAlert, hosted };
 }
 
-export function RecoveryTicket({ c, act, inspect, back }: {
+export function RecoveryTicket({ b, c, act, inspect, back }: {
+  b: Board;
   back: React.ReactNode;
   c: Item;
   act: Action;
@@ -179,7 +233,7 @@ export function RecoveryTicket({ c, act, inspect, back }: {
       </div>
       {canReview(c) ? (
         <details ref={editor} open={following ? !until : c.review?.at ? true : undefined} onToggle={e => {
-          if (e.currentTarget.open && !c.review?.at)
+          if (e.target === e.currentTarget && e.currentTarget.open && !c.review?.at)
             e.currentTarget.scrollIntoView({ block: "nearest" });
         }}>
           <summary>
@@ -188,7 +242,7 @@ export function RecoveryTicket({ c, act, inspect, back }: {
               c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
             {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
           </summary>
-          <ReviewPanel key={c.review?.revision} c={c} act={act}/>
+          <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)}/>
         </details>
       ) : (
         <div className="recoveryHold">

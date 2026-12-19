@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.27 在覆核欄核對查證依據｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.27.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.27</small><em>macOS arm64</em></div>
+<h1>在覆核欄核對查證依據</h1><p class="lead">在確認影響前，就近查看關聯告警現況、查證時間與仍待確認的事項。</p><h2>本階段結果</h2><p>值班人員從工作總覽、待辦或查證回覆進入確認欄時，可以直接看到關聯告警、查證時間和當時缺少的資料。需要核對細節時，在原處展開查證依據。</p><p>本版沿用目前工作區裡的紀錄。只有告警資料時會標明範圍，仍須人員核對使用者端影響。沒有可核對的依據時不會產生新的結論。</p>
+
+<section><h2>同一張工單的兩個時點</h2>
+<table>
+<tr><th scope="row">告警先發生</th><td>付款告警 KUMA-1 調查時，LAB-101 尚未進入工作區。當時的原文保留異常讀值 0。後來探測恢復，覆核欄另列告警解除時間，並說明只有關聯告警查證。</td></tr>
+<tr><th scope="row">人員追問工單</th><td>取得涵蓋 LAB-101 的新查證後，覆核欄顯示這張 Jira 工單和 KUMA-1 正常讀值 1。另一件 CI-3142 的排隊告警未混入。</td></tr>
+<tr><th scope="row">來源暫時中斷</th><td>來源不完整時撤下可操作的覆核資料。原本的轉回草稿仍須在恢復後重新確認。開合原文則保留已填寫的確認內容，沒有新增派工或送出操作。</td></tr>
+</table></section>
+<section class="split">
+<article><h3>從舊回覆進入</h3><p>在獨立桌面重查 REL-4827 後，從較早的 HTTP 403 回覆點入。覆核區只列出最近一次的 HTTP 200，原先回覆和兩輪差異仍能查看。</p></article>
+<article><h3>在窄視窗核對長文字</h3><p>以 380 像素寬度放入長缺口和八筆原始資料。清單能在原處捲動，十位數編號與特殊字元保留，也沒有遮住確認欄。測試未送出人工確認。</p></article>
+</section>
+<section><h2>驗證範圍</h2><p>macOS arm64 建置與簽章、7 組資料選擇測試、獨立桌面、380 像素窄視窗及本機多來源驗證通過。</p>
+<p>使用本機 Uptime Kuma、Grafana、Prometheus、Jira 測試介面與合成工單。多來源流程共 3 次調查、2 次事件關聯、2 次恢復及 0 次外部寫入。測試程序已關閉。</p>
+<p>這次修改桌面顯示，沿用平台現有覆核條件。未另跑完整 Rust 測試、Ubuntu、ChatGPT 訂閱或公司模型。尚未量測正式值班所節省的時間。<a href="../planning/ROADMAP.md">下一階段</a>將處理跨單切換時的追問草稿。</p></section></main></body></html>

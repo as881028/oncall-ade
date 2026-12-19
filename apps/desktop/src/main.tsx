@@ -17,7 +17,9 @@ import "./style.css";
 import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
 import { unreadCase } from "./ChangeBrief";
-import { AgentChat, lastInvestigation } from "./AgentChat";
+import { AgentChat } from "./AgentChat";
+import { lastInvestigation } from "./reviewFacts";
+import { ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
 
 export type Advice = { gap: string; next: string };
 export type Turn = {
@@ -43,6 +45,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  kuma_id: number;
   observation: {since:number;available:boolean;version:number;reason:string};
   update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
@@ -1457,6 +1460,20 @@ void call<boolean>("testing").then(async (enabled) => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
+    const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    const reviewFacts = (row: Element, scope: "ticket" | "linked" | "alert", id: string, evidence: string[]) => {
+      const facts = row.querySelector<HTMLElement>(".reviewPanel .reviewFacts");
+      const proof = facts?.querySelector<HTMLDetailsElement>("details.proofList[data-raw]");
+      if (!facts || facts.dataset.scope !== scope || facts.dataset.sourceId !== id ||
+          !facts.querySelector(".reviewNow")?.textContent?.trim() ||
+          !facts.querySelector(".reviewHistory")?.textContent?.trim() ||
+          facts.querySelector(".reviewGap") || !proof || proof.open)
+        throw Error("Incorrect review context for " + id);
+      const rows = Array.from(proof.querySelectorAll(".proofRow"), r => r.textContent);
+      if (!rows.length || JSON.stringify(rows) !== JSON.stringify(evidence))
+        throw Error("Review evidence differs from the selected investigation for " + id);
+      return {facts, proof, rows: rows.join("\n")};
+    };
     const visitFromAnswer = async (answer: Element, id: string, kind: string, target: Element) => {
       const link = answer.querySelector<HTMLButtonElement>(`.topicLinks [data-topic="${id}"]`);
       if (!link || link.dataset.targetKind !== kind)
@@ -1521,7 +1538,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const linked = (id: string) => tickets().find(el => el.dataset.ticket === id);
       const sourceToggle = () => document.querySelector<HTMLButtonElement>(".nextSummary .sourceChecksToggle");
       const blocked = () => tickets().length === 2 && tickets().every(el =>
-        el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea"));
+        el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea, .reviewFacts"));
       const ready = () => tickets().length === 2 && tickets().every(el =>
         el.querySelector("summary")?.textContent?.includes("待人工覆核"));
       await done(() => log().split("告警解除").length === 3 && blocked() &&
@@ -1554,8 +1571,27 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => document.activeElement === note && !!note.getClientRects().length);
       if (!jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.disabled)
         throw Error("Empty impact confirmation allowed");
+      const beforeProof = await readWorkspace();
+      const queueId = linked("CI-3142")!.closest<HTMLElement>(".msg")!.dataset.case!;
+      const paymentProof = reviewFacts(jira, "alert", "KUMA-1", beforeProof.cases["KUMA-1"].sessions.standard.turns[0].evidence);
+      const queueProof = reviewFacts(linked("CI-3142")!, "alert", queueId, beforeProof.cases[queueId].sessions.standard.turns[0].evidence);
+      const current = paymentProof.facts.querySelector(".reviewNow")!.textContent!;
+      if (!current.includes("KUMA-1") || !current.includes("已解除") ||
+          !paymentProof.rows.includes("異常 (0)") || /QUEUE-|CI-3142/.test(paymentProof.facts.textContent!) ||
+          !queueProof.rows.includes("Grafana " + queueId) || /KUMA-1|LAB-101/.test(queueProof.facts.textContent!))
+        throw Error("Review mixed current status with historical or unrelated alert evidence");
       enterText(note, "已核對使用者端與服務現況");
       await wait(() => !!jira.querySelector(".reviewPanel button:enabled"));
+      const proofToggle = paymentProof.proof.querySelector("summary")!;
+      proofToggle.click();
+      await wait(() => paymentProof.proof.open && paymentProof.proof.innerText.includes("異常 (0)"));
+      proofToggle.click();
+      await wait(() => !paymentProof.proof.open);
+      const afterProof = await readWorkspace();
+      if (!note.isConnected || note.value !== "已核對使用者端與服務現況" || !jira.querySelector("details")?.open ||
+          afterProof.cases["LAB-101"].review?.at !== 0 || afterProof.model.generation !== beforeProof.model.generation ||
+          afterProof.model.question || afterProof.model.queued.length || afterProof.pending.length)
+        throw Error("Reading evidence altered the note, confirmed the ticket or dispatched work");
       jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
       await mark(26, () => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
         document.activeElement === jira.querySelector(".proposal textarea") &&
@@ -1595,6 +1631,11 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitFromAnswer(answer, "LAB-101", "review", editor.querySelector(".reviewPanel textarea")!);
       if (!editor.open || linked("CI-3142")?.querySelector("details[open]"))
         throw Error("Wrong recovery editor opened");
+      const correlation = (await readWorkspace()).agent.messages.at(-1)!;
+      const linkedProof = reviewFacts(ticket(), "linked", "LAB-101", correlation.evidence);
+      if (!linkedProof.rows.includes("Jira LAB-101") || !linkedProof.rows.includes("Uptime Kuma KUMA-1") ||
+          !linkedProof.rows.includes("正常 (1)") || linkedProof.rows.includes("異常 (0)"))
+        throw Error("Latest linked evidence did not replace the earlier alert investigation");
       enterText(editor.querySelector("textarea")!, "已再次核對服務現況");
       await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
       editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
@@ -1604,7 +1645,6 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !!ticket().querySelector(".recordReply:disabled"));
       enterText(minutes,"15");
       await wait(() => !!ticket().querySelector(".recordReply:enabled"));
-      const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
       const prepared = (await readWorkspace()).cases["LAB-101"];
       const draft = ticket().querySelector<HTMLTextAreaElement>(".proposal textarea")!;
       const edited = draft.value + "（已核對）";
@@ -1745,6 +1785,30 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !list.open && list.offsetHeight === collapsed && !example.querySelector('[data-part="gap"]'));
       if (example.querySelector('[data-part="next"]')?.textContent !== "核對來源")
         throw Error("Missing next step");
+
+      // Use only a cloned board. No investigation, approval or clipboard action.
+      const snapshot = await readWorkspace();
+      const reviewCase = Object.values(snapshot.cases).find(c => c.prompt?.kind === "review")!;
+      const reviewTurn = lastInvestigation(reviewCase.sessions.standard.turns)!;
+      const gapText = "尚需確認用戶端結果 · " + "X".repeat(380);
+      reviewTurn.advice = {gap:gapText, next:"核對用戶端"};
+      reviewTurn.evidence = Array.from({length:8}, (_, i) => sample + i + "Y".repeat(260));
+      const renderReview = () => checkView.render(<ReviewPanel b={snapshot} c={reviewCase}
+        facts={buildReviewFacts(snapshot, reviewCase)} act={async () => {throw Error("Unexpected approval")}}/>);
+      renderReview();
+      await wait(() => !!example.querySelector(".reviewGap")?.textContent?.includes(gapText));
+      const proof = example.querySelector<HTMLDetailsElement>(".reviewFacts .proofList")!;
+      const field = example.querySelector("textarea")!;
+      if (proof.open || field.value) throw Error("Review should wait for input");
+      proof.querySelector("summary")!.click();
+      await wait(() => proof.open && proof.innerText.includes(sample));
+      if (example.scrollWidth > example.clientWidth + 1 || proof.scrollHeight <= proof.clientHeight ||
+          proof.getBoundingClientRect().bottom > field.getBoundingClientRect().top ||
+          proof.querySelectorAll(".proofRow").length !== 8 || proof.querySelector(".proofRow b"))
+        throw Error("Long review context overflowed or changed raw evidence");
+      snapshot.unknown=true;
+      renderReview();
+      await wait(() => !example.querySelector(".reviewFacts,textarea,button"));
     } finally {
       checkView.unmount();
       example.remove();
@@ -1919,6 +1983,11 @@ void call<boolean>("testing").then(async (enabled) => {
     if (document.querySelector(".returnHint")) throw Error("Repeated summary without new changes");
     await visitFromAnswer(answer, "REL-4827", "review",
       document.querySelector('.msg[data-current][data-case="REL-4827"] .reviewPanel textarea')!);
+    const release = (await readWorkspace()).cases["REL-4827"];
+    const fresh = reviewFacts(document.querySelector('.msg[data-current][data-case="REL-4827"]')!,
+      "ticket", release.id, release.sessions.standard.turns.at(-1)!.evidence);
+    if (!fresh.rows.includes("HTTP 200") || fresh.rows.includes("HTTP 403"))
+      throw Error("An older reply displaced the latest release evidence during review");
     if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問")
       throw Error("Lost unsent question during review navigation");
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
