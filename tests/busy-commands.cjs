@@ -56,18 +56,20 @@ async function run(dir) {
     while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
       await Promise.race([closed, delay(100)]);
       const b = read();
-      if (b.agent?.messages.at(-1)?.question === commands.at(-1)) {
+      if (output.includes("ADE rendered 4") && b.agent?.messages.at(-1)?.question === commands.at(-1)) {
         held = b;
         break;
       }
     }
-    assert.ok(held, "The four commands did not complete while the original question was pending");
+    assert.ok(held, "The desktop did not render all four commands in order while the question was pending");
     assert.equal(held.model.cloud_chat, true);
     assert.equal(held.model.subscription, true);
     assert.equal(held.model.question, question);
+    assert.deepEqual(held.model.sent, { time: held.model.since, after_message: 0, cases: ["BUSY-101"] });
     assert.equal(held.model.status, "ChatGPT 查證中");
     assert.deepEqual(held.model.queued, []);
     assert.deepEqual(held.agent.messages.map(m => m.question), commands);
+    for (const m of held.agent.messages) assert.equal(m.sent, undefined);
     assert.deepEqual([...held.agent.messages[0].topics].sort(), ids);
     for (const m of held.agent.messages.slice(1)) assert.deepEqual(m.topics, ["BUSY-102"]);
     assert.match(held.agent.messages.at(-1).text, /已取消/);
@@ -78,6 +80,8 @@ async function run(dir) {
     const b = read();
     assert.deepEqual(b.agent.messages.slice(0, -1), held.agent.messages);
     assert.equal(b.agent.messages.at(-1).question, question);
+    assert.deepEqual(b.agent.messages.at(-1).sent, held.model.sent);
+    assert.ok(b.agent.messages.at(-1).time >= held.agent.messages.at(-1).time);
     assert.match(b.agent.messages.at(-1).text, /訂閱查詢未取得有效回答/);
     assert.equal(b.model.question, "");
     assert.equal(b.model.subscription, false);
@@ -91,7 +95,7 @@ async function run(dir) {
     assert.doesNotMatch(JSON.stringify([b, rows]), /還有哪些影響需要確認|重查 BUSY-101 BUSY-102|下一筆指令草稿/);
     assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
     assert.equal(fs.existsSync(path.join(dir, ".local/share/oncall-ade/runtime")), false);
-    console.log("PASS busy desktop, 4 local commands, separate case and local drafts, rejected free text and multiple targets, late reply stayed local, no extra dispatch or outbox");
+    console.log("PASS busy desktop, 4 local commands in order, delayed reply links to original question and back, separate drafts, rejected free text and multiple targets, no extra dispatch or outbox");
   } finally {
     db.close();
     if (child.exitCode === null && child.signalCode === null) child.kill();

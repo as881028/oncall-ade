@@ -71,8 +71,9 @@ type Line = {
   topics?: string[];
   checked?: string[];
   evidence?: string[];
+  original?: {id: string; time: number; text: string};
 };
-type Jump = { id: string; mode: "task" | "case" | "change" | "proof"; from?: string; update?: LaterUpdate };
+type Jump = { id: string; mode: "task" | "case" | "change" | "proof" | "question"; from?: string; update?: LaterUpdate };
 
 const updateLabels = {
   recovery: "已解除",
@@ -107,11 +108,18 @@ function currentTarget(c: Item, sourcesReady: boolean) {
 
 function locate(events: Line[], jump: Jump) {
   const {id, mode, update} = jump;
+  if (mode === "question") return events.findIndex(row => row.mine && row.id === id);
   if (update?.kind === "proof") return events.findIndex(row => row.id === update.line);
   return events.findIndex(row =>
     (mode === "task" && row.recovered?.some(c => c.id === id && canReview(c))) ||
     (row.item?.id === id && (row.current || row.id === id + "-closed") &&
       (mode !== "task" || !row.reviewMoved)));
+}
+
+// The host numbers replies, including local actions. A question accepted
+// between two such replies belongs between them even at second precision.
+function position(sent: Board["model"]["sent"], time: number, order?: number) {
+  return sent ? {time: sent.time, order: sent.after_message * 2 + 1} : {time, order};
 }
 
 function lines(b: Board): Line[] {
@@ -247,26 +255,30 @@ function lines(b: Board): Line[] {
   // other messages arrive. Never fall back to an older list after a reset.
   const latestList = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.page);
+  const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
   for (const m of b.agent.messages) {
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
     if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
     const taskLinks = b.model.enabled && (m.daily_start !== undefined ||
       (!!m.question && !m.sop && m.evidence.length > 0));
-    if ((m.page || m.through !== undefined || taskLinks) &&
+    if (hidden(m.sent)) continue;
+    if ((m.sent || m.page || m.through !== undefined || taskLinks) &&
         m.topics.some(id => !visibleCase(b.cases[id]))) continue;
     const key = "agent-" + m.number;
-    if (m.question)
-      rows.push({
-        id: key + "-q",
-        order: m.number * 2,
-        time: m.time,
-        title: "",
-        text: m.question,
-        mine: true,
-      });
+    const sent = m.sent && m.sent.time <= m.time && m.sent.after_message < m.number
+      ? m.sent : undefined;
+    const question = m.question ? {
+      id: key + "-q",
+      ...position(sent, m.time, m.number * 2),
+      title: "",
+      text: m.question,
+      mine: true,
+    } : undefined;
+    if (question) rows.push(question);
     rows.push({
       id: key,
+      original: sent ? question : undefined,
       order: m.number * 2,
       time: m.time,
       title: m.title,
@@ -283,22 +295,33 @@ function lines(b: Board): Line[] {
       topics: m.topics,
     });
   }
-  if (b.model.question) {
+  if (b.model.question && !hidden(b.model.sent)) {
+    const active = position(b.model.sent, b.model.since);
     rows.push(
       {
         id: "asking",
         mine: true,
         title: "",
-        time: b.model.since,
+        ...active,
         text: b.model.question,
       },
       {
         id: "waiting",
-        time: b.model.since,
+        ...active,
         title: b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
         text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
       },
     );
+    b.model.queued.forEach((q, i) => {
+      if (hidden(q.sent)) return;
+      rows.push({
+        id: "queued-" + i,
+        ...position(q.sent, b.model.since),
+        title: "排隊中",
+        mine: true,
+        text: q.question,
+      });
+    });
   }
   return rows.sort(
     (a, b) => a.time - b.time || (a.order ?? 0) - (b.order ?? 0),
@@ -421,13 +444,15 @@ export function AgentChat({
   const landing = events[targetIndex];
   const sourceIndex = destination?.from ? events.findIndex(row => row.id === destination.from) : -1;
   // Keep both ends mounted when a poll adds more messages during an edit.
-  const start = Math.max(0, Math.min(events.length - limit,
+  const first = Math.max(0, Math.min(events.length - limit,
     targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex));
+  const start = first > 0 && events[first]?.original?.id === events[first - 1].id ? first - 1 : first;
   function returnToList() {
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
-    const button = Array.from(source?.querySelectorAll<HTMLButtonElement>(
+    const button = destination.mode === "question" ? source?.querySelector<HTMLButtonElement>(".originalQuestion")
+      : Array.from(source?.querySelectorAll<HTMLButtonElement>(
       destination.update ? "[data-later]" : "[data-topic]") ?? [])
       .find(el => (el.dataset.later ?? el.dataset.topic) === destination.id);
     expand(n => Math.max(n, events.length - start));
@@ -615,13 +640,16 @@ export function AgentChat({
               新派單與監控異常會出現在這裡。回覆由你確認後自行送出。
             </p>
           )}
-          {events.slice(start).map((row) => {
+          {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
             const back = sourceIndex >= 0 && row === landing
-              ? <button className="backToList" onClick={returnToList}>回到原訊息</button> : null;
+              ? <button className="backToList" onClick={returnToList}>
+                  {destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
+                </button> : null;
             return (
               <div className={row.mine ? "line mine" : "line"} key={row.id}>
                 {!row.mine && (
@@ -633,13 +661,21 @@ export function AgentChat({
                   data-follow-result={row.followResult && row.topics?.[0]}
                   ref={page ? list : undefined}
                   data-recovery={c && row.id === c.id+"-closed" || undefined}
-                  tabIndex={row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+                  tabIndex={row.mine || row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
-                    {(destination?.mode === "proof" || destination?.id === c?.id) && back}
+                    {(destination?.mode === "question" || destination?.mode === "proof" || destination?.id === c?.id) && back}
                   </div>
+                  {original && <button type="button" className="originalQuestion"
+                    onClick={() => {
+                      stick.current = false;
+                      navigate({mode: "question", id: original.id, from: row.id});
+                    }}>
+                    <span>查看原問題 · {time(original.time)}</span>
+                    <b>{original.text}</b>
+                  </button>}
                   {row.title && <h3>{row.title}</h3>}
                   {later && <div className="laterUpdates" role="group" aria-label="查證後的變化">
                     <span>後續進度</span>

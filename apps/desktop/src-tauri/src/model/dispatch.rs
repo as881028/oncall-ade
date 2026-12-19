@@ -56,7 +56,7 @@ pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), St
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
     }
-    accept_chat(b, q, Some(id.to_owned()), t);
+    accept_chat(b, q, Some(id.to_owned()), vec![id.to_owned()], t);
     b.model.subscription = b.model.cloud_chat;
     Ok(())
 }
@@ -165,6 +165,138 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, now());
         b
+    }
+
+    #[test]
+    fn sent_position_survives_commands_and_a_later_answer() {
+        let mut b = setup();
+        let t = now();
+        select_model(&mut b, "subscription").unwrap();
+        submit(&mut b, "工作總覽", t).unwrap();
+        let serial = b.agent.serial;
+        submit_case(&mut b, "CI-3142", "現況", t).unwrap();
+        let job = next(&b, t).unwrap();
+        assert!(claim(&mut b, &job).unwrap());
+        submit(&mut b, "查狀態 REL-4827", t + 1).unwrap();
+        finish(&mut b, &job, platform::local(&job), t + 7);
+        let m = b.agent.messages.last().unwrap();
+        assert_eq!(m.time, t + 7);
+        assert_eq!(m.number, serial + 2);
+        assert_eq!(m.topics, ["CI-3142"]);
+        let stored = serde_json::to_vec(&b.agent).unwrap();
+        let loaded: crate::agent::Agent = serde_json::from_slice(&stored).unwrap();
+        let saved = json!(loaded.messages.last().unwrap());
+        assert_eq!(
+            saved["sent"],
+            json!({"time":t,"after_message":serial,"cases":["CI-3142"]})
+        );
+        assert!(loaded == b.agent);
+        assert!(json!(b.model).get("sent").is_none());
+    }
+
+    #[test]
+    fn sent_position_also_applies_to_same_second_list_answers() {
+        for scoped in [true, false] {
+            let mut b = setup();
+            let t = now();
+            select_model(&mut b, "subscription").unwrap();
+            submit(&mut b, "工作總覽", t).unwrap();
+            let serial = b.agent.serial;
+            if scoped {
+                submit_case(&mut b, "CI-3142", "進度如何", t).unwrap();
+            } else {
+                submit(&mut b, "幫我看看有哪些還沒做完的事", t).unwrap();
+            }
+            let job = next(&b, t).unwrap();
+            assert!(claim(&mut b, &job).unwrap());
+            submit(&mut b, "查狀態 REL-4827", t).unwrap();
+            let mut answer = platform::local(&job).unwrap();
+            answer.query = Some(workspace::Query::Open);
+            finish(&mut b, &job, Some(answer), t);
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.page.is_some(), !scoped);
+            assert_eq!(m.number, serial + 2);
+            let sent = &json!(m)["sent"];
+            assert_eq!(sent["time"], t);
+            assert_eq!(sent["after_message"], serial);
+            assert_eq!(
+                sent["cases"],
+                if scoped {
+                    json!(["CI-3142"])
+                } else {
+                    Value::Null
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn sent_position_uses_enqueue_time_even_for_identical_questions() {
+        let mut b = setup();
+        let t = now();
+        select_model(&mut b, "platform").unwrap();
+        let serial = b.agent.serial;
+        for dt in [0, 1, 1] {
+            submit(&mut b, "CI-3142 進度", t + dt).unwrap();
+        }
+        submit(&mut b, "查狀態 REL-4827", t + 2).unwrap();
+        for (index, dt) in [0, 1, 1].into_iter().enumerate() {
+            let completed = t + 10 + index as u64;
+            let job = next(&b, completed).unwrap();
+            finish(&mut b, &job, platform::local(&job), completed);
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.time, completed);
+            assert_eq!(
+                json!(m)["sent"],
+                json!({"time":t+dt,"after_message":serial,"cases":["CI-3142"]})
+            );
+        }
+        assert!(b.model.queued.is_empty() && b.model.question.is_empty());
+    }
+
+    #[test]
+    fn sent_position_keeps_visibility_separate_from_citations() {
+        let mut b = setup();
+        let t = now();
+        select_model(&mut b, "subscription").unwrap();
+        submit(&mut b, "ＣＩ－３１４２ 進度", t).unwrap();
+        let job = next(&b, t).unwrap();
+        assert!(claim(&mut b, &job).unwrap());
+        for _ in 0..35 {
+            submit(&mut b, "查狀態 REL-4827", t).unwrap();
+        }
+        finish(&mut b, &job, None, t);
+        assert_eq!(b.agent.messages.len(), 32);
+        let reply = b.agent.messages.last().unwrap();
+        assert!(reply.topics.is_empty() && reply.evidence.is_empty());
+        let sent = reply.sent.as_ref().unwrap();
+        assert_eq!(sent.cases, ["CI-3142"]);
+        assert!(sent.after_message < b.agent.messages[0].number);
+        b.agent.forget("CI-3142");
+        assert_eq!(b.agent.messages.len(), 31);
+        assert!(b.agent.messages.iter().all(|m| m.sent.is_none()));
+    }
+
+    #[test]
+    fn sent_position_never_replays_an_interrupted_queue() {
+        let mut b = setup();
+        let t = now();
+        select_model(&mut b, "platform").unwrap();
+        submit(&mut b, "第一題", t).unwrap();
+        submit(&mut b, "第二題", t).unwrap();
+        for legacy in [true, false] {
+            let mut data = json!(b.model);
+            if legacy {
+                data.as_object_mut().unwrap().remove("sent");
+                data["queued"] = json!(["第二題"]);
+            }
+            let mut loaded = b.clone();
+            loaded.model = serde_json::from_value(data).unwrap();
+            prepare(&mut loaded, t + 1);
+            assert!(loaded.model.queued.is_empty() && loaded.model.question.is_empty());
+            assert!(loaded.model.sent.is_none() && !loaded.model.subscription);
+            assert!(loaded.agent == b.agent);
+        }
     }
 
     #[test]

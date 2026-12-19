@@ -23,8 +23,22 @@ pub struct Agent {
     needs_pair: bool,
     pub(crate) serial: u64,
 }
+// Chronology of an accepted question. Evidence, links and page numbers keep
+// using the reply's own time and number.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Sent {
+    pub time: u64,
+    pub after_message: u64,
+    // Even an unanswered question can name a private case. These are
+    // visibility checks only, never citations or model input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<String>,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sent: Option<Sent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub advice: Option<crate::model::Advice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +78,10 @@ impl Agent {
         self.reset();
         self.messages.retain(|m| {
             !m.topics.iter().any(|key| key == id)
+                && !m
+                    .sent
+                    .as_ref()
+                    .is_some_and(|s| s.cases.iter().any(|key| key == id))
                 && !m.question.to_uppercase().contains(id)
                 && !m.text.contains(id)
                 && !m.evidence.iter().any(|line| line.contains(id))
@@ -91,6 +109,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            sent: None,
             advice: None,
             page: None,
             pages: None,

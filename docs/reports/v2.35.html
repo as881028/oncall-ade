@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.35 從稍後回來的查證結果找回原問題｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.35.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.35</small><em>macOS arm64</em></div>
+<h1>從稍後回來的查證結果找回原問題</h1><p class="lead">原問題保留送出位置。處理其他案件後，仍可從回覆回看當時問了什麼，再返回原處。</p><h2>本階段結果</h2><p>先問一張單的進度，再處理另外一張單。主 Agent 回覆時，先前的問題仍留在原處。若中間插入其他訊息，回覆上方會顯示問題摘要和送出時間。按「查看原問題」可定位到原文，核對後按「回到回覆」繼續處理。</p>
+<section class="metrics" aria-label="隔離桌面實測">
+<div><strong>4 筆</strong><span>原問題等待期間完成的本機操作</span></div>
+<div><strong>42 件</strong><span>長對話中插入的工單</span></div>
+<div><strong>0 次</strong><span>回看或重啟觸發的重送</span></div>
+</section>
+<h2>同一個問題，回覆前後位置一致</h2>
+<table>
+<tr><th scope="row">剛送出</th><td>詢問 BUSY-101 進度。工作區已接受這一題，等待回覆。</td></tr>
+<tr><th scope="row">處理別張單</th><td>依序查總覽、重查 BUSY-102、取消這輪重查，再查 BUSY-102 狀態。第一題在四筆操作之前。</td></tr>
+<tr><th scope="row">收到回覆</th><td>BUSY-101 只出現一次提問，回覆列在四筆操作之後。按「查看原問題」定位原文，再回到同一筆回覆。剛輸入的指令仍保留在本機。</td></tr>
+</table>
+<h2>容易找錯原文的情況</h2>
+<section class="split">
+<article><h3>同秒、同樣的問題</h3><p>在同一秒的三筆本機操作之間插入兩個一模一樣的問題。兩筆回覆之前另有 42 張工單，兩個原問都超出初始顯示範圍。先點第二個回覆，再點第一個，各自回到正確問題。一般草稿、指定案件草稿與焦點都能恢復。</p></article>
+<article><h3>重啟和案件改派</h3><p>重開同一暫存工作區，順序與返回位置一致。舊版沒有送出時間的問答仍相鄰。已改派的測試問題即使沒有取得證據，也不顯示問題或回覆。排隊內容只存在執行中的程式，重啟不會再次派工。</p></article>
+</section>
+<h2>修正原因</h2>
+<p>過去問題與答案共用回覆時間，等待期間同秒的訊息也缺少排序依據。現在提問時記住時間和前一筆訊息序號，完成時保留原本的回答時間和序號。排隊中的問題沿用入列位置。原本的清單、證據、後續進度與派工判斷不需重算。</p>
+<p>另以 SQLite 重現新版排隊資料無法按舊版純文字清單讀取的問題。寫入時略過尚未處理的佇列，確認舊格式可讀，執行中連同送出時間一起保留。未進行完整舊版程式降版測試。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 162 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、42 張工單的對話導覽與本機多來源驗證通過。</p><p>桌面測試在送往線上模型前暫停原問題，四筆操作完成後以受控失敗結束。成功回覆和主 Agent 選擇工作清單由 Rust 合成資料驗證。另通過每日總結跨頁、案件導覽、追蹤到期與重啟驗證。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 和 Jira 測試介面共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復，外部寫入 0 次。未呼叫線上 ChatGPT，未驗證 Ubuntu、正式公司模型或 MCP。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>優先讓人員找回未取得有效結果的提問，保留原有草稿，由本人決定是否重送。查證速度仍往後排。</p></main></body></html>

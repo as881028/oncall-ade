@@ -135,9 +135,12 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
     let cases = std::mem::take(&mut b.cases);
     let pending = std::mem::take(&mut b.pending);
     let history = std::mem::take(&mut b.history);
-    // A live source preview is neither chat history nor a resumable request.
+    // Previews and queued questions are live only. Keep the queue empty on
+    // disk so older clients that expect an array of strings can still load it.
     let preview = b.model.progress.take();
+    let queued = std::mem::take(&mut b.model.queued);
     let data = serde_json::to_string(b);
+    b.model.queued = queued;
     b.model.progress = preview;
     b.cases = cases;
     b.pending = pending;
@@ -154,4 +157,27 @@ pub fn save(path: &Path, b: &mut Board, old: Option<&Board>) -> Result<(), Strin
         Ok(())
     })();
     result.map_err(|e| e.to_string())
+}
+
+#[test]
+fn queued_positions_stay_live_without_changing_the_legacy_snapshot_format() {
+    let mut db = Connection::open_in_memory().unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    let mut board = Board::default();
+    board.config.onboarded = true;
+    crate::model::prepare(&mut board, 10_000);
+    crate::model::ask(&mut board, "第一個問題", 10_001).unwrap();
+    crate::model::ask(&mut board, "稍後才處理的問題", 10_002).unwrap();
+    let live = serde_json::to_value(&board.model).unwrap();
+    let tx = db.transaction().unwrap();
+    write(&tx, &mut board, None).unwrap();
+    let raw: String = tx
+        .query_row("SELECT data FROM workspace", [], |row| row.get(0))
+        .unwrap();
+    let snapshot: Value = serde_json::from_str(&raw).unwrap();
+    let queued: Vec<String> = serde_json::from_value(snapshot["model"]["queued"].clone()).unwrap();
+    assert!(queued.is_empty() && !raw.contains("稍後才處理的問題"));
+    assert_eq!(snapshot["model"]["question"], "第一個問題");
+    assert_eq!(live["queued"][0]["sent"]["time"], 10_002);
+    assert_eq!(serde_json::to_value(&board.model).unwrap(), live);
 }

@@ -1,5 +1,6 @@
 use crate::{
     adapters::STAGE_SOP,
+    agent::Sent,
     domain::{Board, Case, Turn},
     now,
     privacy::{check_text, validate},
@@ -28,6 +29,12 @@ pub fn enabled() -> bool {
     crate::preview::enabled()
         && (!crate::testing() || std::env::var_os("ADE_PLATFORM_TEST").is_some())
 }
+#[derive(Clone, Serialize, PartialEq)]
+pub(crate) struct QueuedQuestion {
+    question: String,
+    sent: Sent,
+}
+
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
@@ -57,7 +64,12 @@ pub struct State {
     pub company: bool,
     #[serde(skip)]
     claimed: bool,
-    pub queued: std::collections::VecDeque<String>,
+    // Like active authorization, pending questions must not resume on reload.
+    // This also discards legacy queues containing only strings.
+    #[serde(skip_deserializing)]
+    pub(crate) queued: std::collections::VecDeque<QueuedQuestion>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    sent: Option<Sent>,
     pub follows: std::collections::BTreeMap<String, follow::Follow>,
     pub since: u64,
     pub runner: bool,
@@ -67,29 +79,43 @@ pub struct State {
     pub reset_at: u64,
 }
 impl State {
-    fn begin_chat(&mut self, q: String, scope: Option<String>, t: u64, follows_sop: bool) {
+    fn begin_chat(&mut self, q: QueuedQuestion, scope: Option<String>, t: u64, follows_sop: bool) {
         self.chat_id += 1;
         self.since = t;
-        self.question = q;
+        self.question = q.question;
+        self.sent = Some(q.sent);
         self.scope = scope;
         self.follows_sop = follows_sop;
     }
 
-    fn end_chat(&mut self, t: u64, answered_sop: bool) -> String {
+    fn end_chat(&mut self, t: u64, answered_sop: bool) -> (String, Option<Sent>) {
         self.claimed = false;
         self.subscription = false;
         self.progress = None;
         self.scope = None;
         self.follows_sop = false;
         let q = std::mem::take(&mut self.question);
+        let sent = self.sent.take();
         if let Some(next) = self.queued.pop_front() {
             self.begin_chat(next, None, t, answered_sop);
         }
-        q
+        (q, sent)
     }
 }
 
-fn accept_chat(b: &mut Board, q: String, scope: Option<String>, t: u64) {
+fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<String>, t: u64) {
+    let q = QueuedQuestion {
+        question: q,
+        sent: Sent {
+            time: t,
+            after_message: b.agent.serial,
+            cases,
+        },
+    };
+    if !b.model.question.is_empty() {
+        b.model.queued.push_back(q);
+        return;
+    }
     let following = b.agent.messages.last().is_some_and(|m| {
         m.sop && m.number > b.model.reset_at && scope.as_deref().is_none_or(|id| m.topics == [id])
     });
@@ -136,6 +162,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.sent = None;
     b.model.scope = None;
     b.model.follows_sop = false;
     b.model.progress = None;
@@ -189,15 +216,11 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     }
     let resolved = workspace::resolve(b, q)?;
     let q = resolved.as_str();
-    dispatch::check_scope(b, q)?;
-    if !b.model.question.is_empty() {
-        if b.model.queued.len() >= 8 {
-            return Err("已有 8 個問題排隊，請稍後再試".into());
-        }
-        b.model.queued.push_back(q.trim().into());
-        return Ok(());
+    let cases = dispatch::check_scope(b, q)?;
+    if !b.model.question.is_empty() && b.model.queued.len() >= 8 {
+        return Err("已有 8 個問題排隊，請稍後再試".into());
     }
-    accept_chat(b, q.trim().into(), None, t);
+    accept_chat(b, q.trim().into(), None, cases.into_iter().collect(), t);
     Ok(())
 }
 fn short(s: &str, n: usize) -> String {
@@ -788,7 +811,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         if b.model.subscription {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
                 let scoped = b.model.scope.is_some();
-                let q = b.model.end_chat(t, false);
+                let (q, sent) = b.model.end_chat(t, false);
                 if scoped {
                     b.model.status = "未取得案件查證".into();
                     b.agent.say(
@@ -801,6 +824,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 } else {
                     b.model.status = "已更新工作清單".into();
                     workspace::show(b, &q, query, t);
+                }
+                if let Some(m) = b.agent.messages.last_mut() {
+                    m.sent = sent;
                 }
                 return;
             }
@@ -885,7 +911,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     match &j.target {
         Target::Chat(_) => {
             let cloud = b.model.subscription && j.manual.is_none();
-            let q = b.model.end_chat(t, j.manual.is_some());
+            let (q, sent) = b.model.end_chat(t, j.manual.is_some());
             // Candidate topics are not citations. A direct answer or failure
             // must not replace the last confirmed investigation.
             let topics = if cloud && r.evidence.is_empty() {
@@ -926,6 +952,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             };
             b.agent.say(t, &q, &title, answer, topics);
             if let Some(m) = b.agent.messages.last_mut() {
+                m.sent = sent;
                 m.sop = j.manual.is_some();
                 m.advice = r.advice;
                 m.evidence = r.evidence

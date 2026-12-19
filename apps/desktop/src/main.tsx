@@ -96,6 +96,7 @@ export type Item = {
   sessions: Record<string, Session>;
 };
 import { PreviewTools } from "./PreviewTools";
+type QuestionPosition = {time: number; after_message: number; cases?: string[]};
 export type Board = {
   unified:boolean;
   kuma: null | {
@@ -110,10 +111,11 @@ export type Board = {
     subscription: boolean;
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
-    queued: string[];
+    queued: {question: string; sent: QuestionPosition}[];
     follows: Record<string, Follow>;
     question: string;
     since: number;
+    sent?: QuestionPosition;
     status: string;
     reset_at: number;
     restored: boolean;
@@ -125,6 +127,7 @@ export type Board = {
     choices: string[];
     messages: {
       number: number;
+      sent?: QuestionPosition;
       through?: number;
       page?: [string, number];
       pages?: number;
@@ -1688,11 +1691,64 @@ void call<boolean>("testing").then(async (enabled) => {
           JSON.stringify(after.agent) !== JSON.stringify(before.agent))
         throw Error("Following an update dispatched work or changed the conversation for " + id);
     };
+    if (initial.config.scenario === "question-history") {
+      const row = (key: string) => document.querySelector<HTMLElement>(`.messages .msg[data-line="agent-${key}"]`);
+      const question = "目前的調查進度如何？";
+      if (row("4-q") || row("5-q") || !find("較早的訊息") ||
+          document.querySelectorAll(".messages .originalQuestion").length !== 2)
+        throw Error("Expected two delayed replies with their original questions outside the window");
+      const general = "回看時的一般草稿", draft = "回看時的單案草稿";
+      enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
+      await wait(() => !sendButton().disabled);
+      const input = await selectCase("HIST-142");
+      enterText(input, draft);
+      await wait(() => !sendButton().disabled);
+      // Visit the newer question first. Equal text must never substitute for its message ID.
+      for (const id of ["5", "4"]) {
+        const link = row(id)?.querySelector<HTMLButtonElement>(".originalQuestion");
+        if (!link?.textContent?.includes(question) || !link.getClientRects().length)
+          throw Error("Missing original question on reply " + id);
+        link.click();
+        await wait(() => document.activeElement === row(id + "-q"));
+        const original = row(id + "-q")!;
+        const back = original.querySelector<HTMLButtonElement>(".backToList");
+        if (!back || original.querySelector("p")?.textContent !== question)
+          throw Error("Missing original question or return link for " + id);
+        back.click();
+        await wait(() => document.activeElement === link);
+        if (!scopeOf("HIST-142") || input.value !== draft || !input.isConnected)
+          throw Error("Looking up an earlier question changed the active draft");
+      }
+      find("較早的訊息")?.click();
+      await wait(() => !!row("1-q"));
+      const order = Array.from(document.querySelectorAll<HTMLElement>('.messages .msg[data-line^="agent-"]'),
+        el => el.dataset.line!.slice("agent-".length));
+      if (order.join() !== "1-q,1,4-q,2-q,2,5-q,3-q,3,4,5,6-q,6" ||
+          document.querySelectorAll(".messages .msg[data-current]").length !== 42 ||
+          row("6-q")?.querySelector("p")?.textContent !== "舊版提問" ||
+          row("6")?.querySelector("p")?.textContent !== "舊版回答" || row("6")?.querySelector(".originalQuestion") ||
+          /HIDDEN-1|已改派的提問|已改派的回覆/.test(document.querySelector(".messages")!.textContent!))
+        throw Error("Incorrect same-second order, legacy pair or reassigned question visibility");
+      await leaveCase(general);
+      const after = await readWorkspace();
+      if (after.model.generation !== initial.model.generation || after.model.question || after.model.queued.length ||
+          after.pending.length || JSON.stringify(after.agent) !== JSON.stringify(initial.agent))
+        throw Error("Following a question link changed the history or dispatched work");
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "busy-commands") {
       const input = () => document.querySelector<HTMLInputElement>(".composer input")!;
       const local = () => !!document.querySelector(".composer .localMode");
       const alert = () => document.querySelector('[role="alert"]');
       const question = "BUSY-101 目前進度如何？", draft = "重查 BUSY-102";
+      const checkOrder = () => {
+        const sent = Array.from(document.querySelectorAll(".messages .mine .msg > p"));
+        const expected = [question, "值班有什麼", "重查 BUSY-102", "取消調查 BUSY-102", "查狀態 BUSY-102"];
+        if (sent.length !== expected.length || sent.some((p, i) => p.textContent !== expected[i]))
+          throw Error("The initial question moved or was duplicated among the four commands");
+        return sent[0].closest(".msg")!;
+      };
       const sendText = async (text: string) => {
         enterText(input(), text);
         await wait(() => input().value === text && !sendButton().disabled);
@@ -1750,17 +1806,35 @@ void call<boolean>("testing").then(async (enabled) => {
       const stopped = await checkBusy(3);
       if (stopped.model.generation !== 1 || stopped.cases["BUSY-102"].sessions.standard?.state !== "cancelled")
         throw Error("Cancellation missed the standard investigation");
-      // The parent process releases the held model request only after this receipt commits.
+      // Release the held request only after checking the pending conversation on screen.
       const nextDraft = "下一筆指令草稿";
       enterText(input(), "查狀態 BUSY-102");
       await wait(() => local() && !sendButton().disabled);
       sendButton().click();
       enterText(input(), nextDraft);
+      await wait(() => document.querySelectorAll(".messages .mine .msg > p").length === 5);
+      checkOrder();
+      await checkBusy(4);
+      await call("rendered", {step: 4});
       await wait(() => !document.querySelector(".messages .checking") &&
         !!document.querySelector(".messages")?.textContent?.includes("訂閱查詢未取得有效回答"));
       if (!local() || input().value !== nextDraft || sendButton().disabled || alert())
         throw Error("The reply or command receipt stole the next command draft");
       const completed = await readWorkspace();
+      const original = checkOrder();
+      const receipt = (i: number) => document.querySelector<HTMLElement>(
+        `.messages .msg[data-line="agent-${completed.agent.messages.at(i)!.number}"]`)!;
+      const reply = receipt(-1);
+      const link = reply.querySelector<HTMLButtonElement>(".originalQuestion");
+      if (!(receipt(-2).compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+          !link?.textContent?.includes("BUSY-101") || !link.getClientRects().length)
+        throw Error("The delayed reply did not follow the final receipt or identify its question");
+      await visitAndReturn(link, "BUSY-101", original);
+      const returned = await readWorkspace();
+      if (!local() || input().value !== nextDraft || sendButton().disabled ||
+          JSON.stringify(returned.agent) !== JSON.stringify(completed.agent) ||
+          JSON.stringify(returned.model) !== JSON.stringify(completed.model))
+        throw Error("Returning to a delayed reply changed the draft, conversation or model");
       sendButton().click();
       await wait(() => !!alert() && !sendButton().disabled);
       const rejected = await readWorkspace();

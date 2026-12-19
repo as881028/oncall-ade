@@ -239,7 +239,11 @@ pub fn source_lab() -> bool {
 }
 #[tauri::command]
 pub fn rendered(step: u8) {
-    if source_lab() || (crate::testing() && std::env::var_os("ADE_KUMA_PORT").is_some()) {
+    if source_lab()
+        || (crate::testing()
+            && (std::env::var_os("ADE_KUMA_PORT").is_some()
+                || std::env::var_os("ADE_TEST_HOLD_CHAT").is_some()))
+    {
         println!("ADE rendered {step}")
     }
 }
