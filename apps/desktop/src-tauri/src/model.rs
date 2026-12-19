@@ -14,6 +14,8 @@ use std::{
     time::Duration,
 };
 mod control;
+pub mod dispatch;
+use dispatch::next;
 pub mod follow;
 const MODEL: &str = "Qwen 2.5 7B";
 pub fn enabled() -> bool {
@@ -27,6 +29,8 @@ pub struct State {
     // Consent belongs only to the active manual question. Never restore it from disk.
     #[serde(skip_deserializing)]
     pub subscription: bool,
+    #[serde(skip_deserializing)]
+    pub cloud_chat: bool,
     #[serde(skip)]
     claimed: bool,
     pub queued: std::collections::VecDeque<String>,
@@ -80,6 +84,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.subscription = false;
+    b.model.cloud_chat = false;
     b.model.claimed = false;
     b.model.status = "等待調查".into();
     b.config.jira = "preview".into();
@@ -114,6 +119,7 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if control::dispatch(b, q.trim(), t)? {
         return Ok(());
     }
+    dispatch::check_scope(b, q)?;
     if !b.model.question.is_empty() {
         if b.model.queued.len() >= 8 {
             return Err("已有 8 個問題排隊，請稍後再試".into());
@@ -179,8 +185,8 @@ fn recall(b: &Board, q: &str) -> Vec<String> {
         .iter()
         .any(|w| q.contains(w));
     let mut matches = Vec::new();
-    for c in b.cases.values() {
-        let direct = lower.contains(&c.id.to_lowercase());
+    for c in b.cases.values().filter(|c| control::visible(c)) {
+        let direct = dispatch::mentions(q, &c.id);
         let name = [
             "GitLab",
             "Harbor",
@@ -210,15 +216,8 @@ fn recall(b: &Board, q: &str) -> Vec<String> {
     }
     matches.sort_unstable_by(|a, b| b.cmp(a));
     let min = match matches.first().map(|x| x.0) {
-        Some(5)
-            if !q.contains("上次")
-                && !q.contains("兩件")
-                && !q.contains("比較")
-                && !q.contains("和") =>
-        {
-            5
-        }
-        Some(4 | 5) => 4,
+        Some(5) => 5,
+        Some(4) => 4,
         Some(2) if !q.contains("兩件") => 2,
         _ => 1,
     };
@@ -415,7 +414,7 @@ impl Job {
     }
 }
 
-fn next(b: &Board, t: u64) -> Option<Job> {
+fn plan(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
     if b.model.question.is_empty()
         && !b.model.runner
@@ -438,68 +437,43 @@ fn next(b: &Board, t: u64) -> Option<Job> {
             let topics = b
                 .cases
                 .keys()
-                .filter(|id| q.to_ascii_uppercase().contains(id.as_str()))
+                .filter(|id| control::visible(&b.cases[*id]) && dispatch::mentions(q, id))
                 .cloned()
                 .collect();
             return Some(sop_job(Target::Chat(b.model.since), topics, q, intent));
         }
         let mut topics = recall(b, q);
-        let named: Vec<_> = data
+        let mut named: Vec<_> = data
             .as_object()?
             .keys()
             .filter(|key| q.to_lowercase().contains(&key.to_lowercase()))
             .map(String::as_str)
             .collect();
-        if !named.is_empty() && !topics.iter().any(|id| q.to_uppercase().contains(id)) {
+        if topics.iter().any(|id| dispatch::mentions(q, id)) {
+            named.clear();
+        } else if !named.is_empty() {
             topics.retain(|id| {
                 let c = &b.cases[id];
                 named
                     .iter()
-                    .any(|k| c.title.contains(k) || c.description.contains(k))
+                    .any(|k| c.service == *k || c.title.contains(k) || c.description.contains(k))
             });
         }
-        let mut context = topics
+        let context = topics
             .iter()
-            .map(|id| card(&b.cases[id], t))
+            .map(|id| short(&card(&b.cases[id], t), 398))
             .collect::<Vec<_>>();
-        for m in b
-            .agent
-            .messages
-            .iter()
-            .rev()
-            .filter(|m| {
-                !b.model.subscription
-                    && m.title == "OpenCode"
-                    && m.text != ERROR
-                    && !m.sop
-                    && m.number > b.model.reset_at
-                    && m.topics.iter().any(|k| topics.contains(k))
-            })
-            .take(2)
-        {
-            context.push(format!(
-                "先前問：{} 答：{}",
-                short(&m.question, 80),
-                short(&m.text, 120)
-            ))
-        }
         let mut keys = named;
         for id in &topics {
             keys.extend(required(&b.cases[id]))
         }
         keys.sort_unstable();
         keys.dedup();
-        let mut scoped = data.clone();
-        if !keys.is_empty() {
-            scoped
-                .as_object_mut()?
-                .retain(|key, _| keys.contains(&key.as_str()));
-        }
         return Some(Job {
             manual: None,
             target: Target::Chat(b.model.since),
             topics,
-            input: json!({"kind":"chat","single":true,"context":short(&context.join("\n"),1200),"question":q,"sources":scoped,"required":keys}),
+            input: json!({"kind":"chat","single":true,"context":short(&context.join("\n"),1200),"question":q,"sources":data,"required":keys}),
         });
     }
     if b.model.runner {
@@ -525,18 +499,11 @@ fn next(b: &Board, t: u64) -> Option<Job> {
             intent,
         ));
     }
-    let previous = s
-        .turns
-        .iter()
-        .rev()
-        .find(|v| !v.sop)
-        .map(|v| short(&v.answer, 160))
-        .unwrap_or_default();
     Some(Job {
         manual: None,
         target: Target::Case(c.id.clone(), round.clone(), s.generation),
         topics: vec![c.id.clone()],
-        input: json!({"kind":if c.alert{"alert"}else{"ticket"},"context":format!("{} {} {}。前次回答（可能已過期）：{}",c.id,c.title,c.description,previous),"question":s.question,"required":required(c),"sources":data}),
+        input: json!({"kind":if c.alert{"alert"}else{"ticket"},"context":format!("{} {} {}",c.id,c.title,c.description),"question":s.question,"required":required(c),"sources":data}),
     })
 }
 #[derive(Deserialize)]
@@ -654,7 +621,12 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 r.answer
             };
-            b.agent.say(t, &q, title, answer, j.topics.clone());
+            let title = if j.manual.is_some() {
+                title.to_owned()
+            } else {
+                format!("{} · {}", title, j.role())
+            };
+            b.agent.say(t, &q, &title, answer, j.topics.clone());
             if let Some(m) = b.agent.messages.last_mut() {
                 m.sop = j.manual.is_some();
                 m.evidence = r.evidence

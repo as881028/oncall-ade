@@ -131,6 +131,14 @@ async function init() {
       },
     },
   };
+  for (const [name, role] of Object.entries({
+    investigation: "專注本案，直接回答問題，避免帶入其他案件。",
+    correlation: "分案核對證據，區分同時發生和因果關係。",
+    monitor: "依監控樣本說明狀態，明示資料缺口。",
+  })) {
+    const baseAgent = config.agent.oncall;
+    config.agent[name] = { ...baseAgent, prompt: baseAgent.prompt + role };
+  }
   fs.writeFileSync(path.join(work, "opencode.json"), JSON.stringify(config));
   start(subscription ? "opencode-1.19.6" : "opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
     ...(subscription ? { XDG_DATA_HOME: data } : {}),
@@ -144,12 +152,15 @@ async function init() {
 }
 async function run(job) {
   if (subscription && (job.kind !== "chat" || !job.single)) throw Error("manual chat only");
+  const worker = job.worker ?? "oncall";
+  if (!["investigation", "monitor", "correlation", "oncall"].includes(worker))
+    throw Error("unknown worker");
   const usage = { input: 0, output: 0, reasoning: 0, cached: 0, calls: 0 };
   const s = await oc("session", { title: "Oncall " + job.kind });
   if (!/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) throw Error("session");
   async function ask(text) {
     const r = await oc("session/" + s.id + "/message", {
-      agent: "oncall",
+      agent: worker,
       parts: [{ type: "text", text }],
     });
     if (

@@ -66,6 +66,7 @@ export type Board = {
   model: {
     enabled: boolean;
     subscription: boolean;
+    cloud_chat: boolean;
     queued: string[];
     follows: Record<string, {interval: number; next: number; until: number}>;
     question: string;
@@ -904,7 +905,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>OpenCode · Qwen 2.5 7B</b>
+          <b>OpenCode · {b.model.cloud_chat ? "ChatGPT 訂閱" : "Qwen 2.5 7B"}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1142,6 +1143,20 @@ function App() {
               <div className="preferences">
                 <section>
                   <h2>工作區設定</h2>
+                  {b.model.enabled && (
+                    <div className="setting">
+                      <label>主要對話模型
+                        <select className="chatModel" aria-label="主要對話模型"
+                          disabled={!!b.model.question || !!b.model.queued.length}
+                          value={b.model.cloud_chat ? "subscription" : "qwen"}
+                          onChange={e => void act("chat_model", "", e.target.value)}>
+                          <option value="qwen">本機 Qwen 2.5 7B</option>
+                          <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>
+                        </select>
+                      </label>
+                      <small>選擇訂閱後，每次模型提問都會把問題、案件摘要與證據傳至 OpenAI 並使用訂閱額度。限範例資料。背景調查與重啟後均使用本機。</small>
+                    </div>
+                  )}
                   {!isMac && (
                     <p>
                       <button onClick={() => void call("quit_desktop")}>
@@ -1368,14 +1383,25 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
         document.querySelectorAll(".messages .proofList").length >= 3,
     );
-    const selector = document.querySelector<HTMLSelectElement>(".modelPicker select")!;
+    if (document.querySelector(".composer select")) throw Error("Unexpected per-message picker");
+    find("設定")!.click();
+    await wait(() => !!document.querySelector(".chatModel"));
+    const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
     if (selector.value !== "qwen") throw Error("Unexpected cloud default");
     selector.value = "subscription";
     selector.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(() => !!document.querySelector(".modelPicker")?.textContent?.includes("使用訂閱額度"));
-    selector.value = "qwen";
-    selector.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(() => !!document.querySelector(".modelPicker")?.textContent?.includes("背景調查只用本機模型"));
+    await wait(() => document.body.innerText.includes("OpenCode · ChatGPT 訂閱"));
+    find("值班對話")!.click();
+    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+    find("設定")!.click();
+    await wait(() => !!document.querySelector(".chatModel"));
+    const saved = document.querySelector<HTMLSelectElement>(".chatModel")!;
+    if (saved.value !== "subscription") throw Error("Lost workspace selection");
+    saved.value = "qwen";
+    saved.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => document.body.innerText.includes("OpenCode · Qwen 2.5 7B"));
+    find("值班對話")!.click();
+    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("本機 Qwen"));
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
     find("每日總結")!.click();
@@ -1419,7 +1445,7 @@ void call<boolean>("testing").then(async (enabled) => {
     await done(() =>
       Array.from(document.querySelectorAll(".messages .topicLinks")).some(
         (links) =>
-          links.closest(".msg")?.querySelector("h3")?.textContent === "OpenCode" &&
+          links.closest(".msg")?.querySelector("h3")?.textContent === "OpenCode · 案件查證" &&
           links.textContent?.includes("REL-4827") &&
           links.previousElementSibling?.textContent?.includes("403"),
       ),

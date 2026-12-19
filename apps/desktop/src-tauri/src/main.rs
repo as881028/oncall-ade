@@ -77,9 +77,12 @@ fn action(
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
-                "subscription" => return model::ask_subscription(b, &value, now()),
-                "agent" => return model::ask(b, &value, now()),
+                "chat_model" => return model::dispatch::select_model(b, &value),
+                "agent" => return model::dispatch::submit(b, &value, now()),
                 "agent_reset" => {
+                    if !b.model.question.is_empty() {
+                        return Err("請等待提問完成再清除接續".into());
+                    }
                     b.model.reset_at = b.agent.serial;
                 }
                 _ => {}

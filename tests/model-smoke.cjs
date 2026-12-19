@@ -59,7 +59,8 @@ try {
       assert.doesNotMatch(evidence, /GitLab|DevVM/);
     }
   }
-  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "OpenCode"]);
+  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "OpenCode · 案件查證"]);
+  assert.equal(b.model.cloud_chat, false);
   assert.deepEqual(b.model.follows, {});
   assert.equal(b.model.queued.length, 0);
   assert.equal(b.model.question, "");

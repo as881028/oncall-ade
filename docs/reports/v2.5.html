@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.5 主 Agent 派工與上下文管理｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="#route">派工</a><a href="#scope">上下文</a><a href="#checks">驗收</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.5</small><em>合成資料 · macOS arm64</em></div>
+<h1>主 Agent 如何派工？</h1>
+<p class="lead">主 Agent 在本機決定工作類型與資料範圍。每個模型追問交給一個獨立的 OpenCode 工作階段，直接回傳結果。六項平台流程通過。Qwen 的四項回答品質檢查通過兩項。</p>
+<h2 id="route">同一個入口，三個執行角色</h2>
+<p>工作管理、追蹤、日結與本機 SOP 不需要推理。其他工作由 Rust 協調器指定 OpenCode 角色。三個角色共用模型和唯讀限制，各有自己的任務提示。主 Agent 不額外呼叫模型規劃或改寫答案。工作依序執行，多案研判也只建立一個工作階段。</p>
+<ul>
+<li><b>案件查證</b>　單案追問或工單調查，只收到該案需要的資料。</li>
+<li><b>跨案研判</b>　比對最多三個案件，合併並去除重複來源。</li>
+<li><b>監控查證</b>　處理告警或監控工作，限制可見的監控資料。</li>
+</ul>
+<p>從「設定 → 主要對話模型」選擇 Qwen 或 ChatGPT，聊天視窗顯示目前選擇。訂閱設定只在這次啟動有效，切換前須先完成目前提問和佇列。自動調查、監控、定時重查及案件內調查維持本機。測試只切換設定，未送出訂閱請求。</p>
+<h2 id="scope">跨案討論後，回到單一案件</h2>
+<p>例如先問 CI-3142 和 REL-4827 的關聯，再問「CI-3142 上次和現在」。第二題只送 CI 摘要及 GitLab 證據，不附前一題的跨案回答。單號依完整字串配對，ABC-1 不會誤中 ABC-100。拒絕不可見案件、已知專案不存在的單號和同時指名超過三案的問題。</p>
+<p>問題上限 900 字，對話案件摘要每案最多 398 字，總上限 1,200 字。來源最多八個，每個最多 320 字。這些上限不含系統提示和格式模板。先前回答不再回填，接續靠案號和證據。未指定單號或服務時，系統沿用最近案件或選取最多三個可見案件，仍可能選錯。精確列出全部未結工作請用「工作總覽」。</p>
+<h2 id="checks">驗收結果</h2>
+<ul>
+<li>Rust 一般測試 54 項通過。預設略過的三項另行執行，真模型歷史檢索及值班情境均通過。寫入 45 則無關訊息並重新載入 SQLite 後，Qwen 仍從同案證據找回先前 HTTP 403 和最新 HTTP 200。</li>
+<li>核心檢查 9 項、UI 文案、Node 測試 12 項、TypeScript、esbuild、Rust 格式及 debug、release 建置通過。macOS Demo 2.5.0 完成本機簽章驗證。模擬橋接驗證三種角色各用一個工作階段、一次對話推理，拒絕未知角色。</li>
+<li>桌面測試以本機 OpenCode 1.3.0 和 Qwen 2.5 7B 驗證設定跨頁保留、切回本機、工作總覽、日結、追蹤、SOP、回覆草稿和單案追問。外送佇列為空。</li>
+<li>OC-01、02、03、05、07、08 平台流程全部通過。回答品質獨立檢查通過 OC-02 和 OC-05。OC-01 沒有明確判斷是否應該重跑，OC-03 沒有說清楚 GitLab 與 Harbor 的因果證據是否足夠。保留原評分條件。</li>
+</ul>
+<h2>限制與下一步</h2>
+<p>這次驗證了派工角色和輸入邊界，沒有量測實際 token 節省比例。背景案件調查仍可能呼叫模型選擇來源和修正格式。尚未驗證 Ubuntu、線上訂閱推理、正式 Jira 或公司 Skill 與 MCP。下一步先用未見過的模糊提問評估是否應請使用者指定案件，再補每次派工的用量和延遲記錄。</p>
+<p><a href="../specs/Oncall-ADE-Spec-v2.5.md">V2.5 規格與驗收條件</a>　<a href="v2.4.md">前版模型對照實驗</a></p>
+</main></body></html>

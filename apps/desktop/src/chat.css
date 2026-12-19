@@ -543,16 +543,7 @@
 }
 .followList button { margin-left: auto; color: #814130; background: #fff5f1; }
 .contextActions { flex-wrap: wrap; }
-.modelPicker {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px 12px;
-  color: #435e6c;
-  font-size: 13px;
-  margin-bottom: 8px;
-}
-.modelPicker select {
+.setting .chatModel {
   padding: 4px 8px;
   color: #14655c;
   border: 1px solid #c6dfd9;
@@ -560,4 +551,3 @@
   background: #f5faf9;
   margin-left: 8px;
 }
-.modelPicker span { flex: 1 1 240px; line-height: 1.5; }

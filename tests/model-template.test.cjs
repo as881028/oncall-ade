@@ -87,3 +87,27 @@ test("subscription refuses API key credentials before starting a server", async 
     assert.deepEqual(fs.readdirSync(dir),["subscription"]);
   } finally {fs.rmSync(dir,{force:true,recursive:true});}
 });
+
+test("coordinator delegates each question to one isolated worker with no planning call", async () => {
+  const roles = [];
+  let sessions = 0;
+  const oc = async (route, payload) => {
+    if (route === "session") return { id: "ses_" + (++sessions) };
+    assert.equal(route, "session/ses_" + sessions + "/message");
+    roles.push(payload.agent);
+    return {
+      info: { modelID: "test", sessionID: "ses_" + sessions, finish: "stop" },
+      parts: [{ type: "text", text: JSON.stringify({回答:"待查",依據:"樣本",下一步:"確認"}) }],
+    };
+  };
+  const run = vm.runInNewContext(
+    bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+    { oc, model: "test", subscription: false },
+  );
+  const job = { kind:"chat", single:true, required:["service"], sources:{service:"sample"}, question:"?" };
+  for (const worker of ["investigation","correlation","monitor"])
+    assert.equal((await run({...job,worker})).usage.calls,1);
+  await assert.rejects(run({...job,worker:"unexpected"}),/unknown worker/);
+  assert.deepEqual(roles,["investigation","correlation","monitor"]);
+  assert.equal(sessions,3);
+});
