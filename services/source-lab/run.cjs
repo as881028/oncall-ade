@@ -425,6 +425,14 @@ async function run() {
     await rendered(13, "UP, recovery in chat");
     await wait("desktop exit", () => app.exitCode !== null);
     assert.equal(app.exitCode, 0);
+    // Suspending Kuma for a full desktop poll can expire the lab socket.
+    if (!socket.connected) {
+      beat = undefined;
+      socket.connect();
+      await wait("Kuma socket after timeout", () => socket.connected);
+      await send("login", {username:"ade",password:kp});
+    }
+    await wait("fresh recovery heartbeat", () => beat?.status === 1);
     assert.equal(beat.status, 1);
     assert.match(beat.msg, /200/);
     const {DatabaseSync} = require("node:sqlite");

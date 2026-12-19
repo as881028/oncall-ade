@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.10.1 訂閱實測與案件脈絡修正｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.10.1.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.10.1</small><em>macOS arm64</em></div>
+<h1>訂閱實測與案件脈絡修正</h1><p class="lead">確認主 Agent 和三種子 Agent 的實際角色與獨立工作階段。</p><h2>本階段結果</h2><p>以 V2.10 隔離建置、範例工單及實際 Uptime Kuma 執行，透過既有 OpenCode 1.19.6 訂閱 OAuth 取得六筆 openai / gpt-6.1-sol 回應。核對回傳角色、工作階段與結束狀態，六個工作階段均不同。未讀取日常工單。</p><p>一般問候由 oncall 回覆。CI-3142 查詢由 oncall 派給 investigation，查到排隊 42 件、可用 0 台。跨案比較由 oncall 派給 correlation，未將兩種故障判定為同一原因。Kuma 異常由 monitor 獨立查證。</p><p>實測發現問候誤掛三件工單、歷史數值 842 被截成 8。已用本機回歸案例重現並修正，未第二次傳送模型請求。</p><p>Kuma 首輪桌面觀察到恢復，測試端的最後一筆數值校驗未過。原腳本沒有記錄斷線原因。加入恢復時的心跳等待及必要的重新登入後，停用訂閱重跑 34 次探測，確認一次事件、一次查證、一次恢復，沒有外送。第二輪未重現斷線，不能證明首次錯誤一定由斷線造成。</p>
+<h2>驗證範圍</h2><p>六次訂閱呼叫、23 項本機模組測試與 Kuma 恢復複驗。未使用公司資料。</p></main></body></html>

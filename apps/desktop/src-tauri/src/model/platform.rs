@@ -181,7 +181,9 @@ mod tests {
         fn run(&self, input: &Value) -> Option<Reply> {
             assert_eq!(input["worker"], "monitor");
             assert_eq!(input["sources"].as_object()?.len(), 1);
-            assert_eq!(input["sources"]["sensor"].as_str()?.len(), 320);
+            let sample = input["sources"]["sensor"].as_str()?;
+            assert_eq!(sample.chars().count(), 320);
+            assert!(sample.ends_with('…'));
             Platform.run(input)
         }
     }

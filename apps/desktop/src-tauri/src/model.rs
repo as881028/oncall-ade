@@ -134,7 +134,21 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     Ok(())
 }
 fn short(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
+    if n == 0 {
+        return String::new();
+    }
+    if s.chars().nth(n).is_none() {
+        return s.to_owned();
+    }
+    let mut result: String = s.chars().take(n - 1).collect();
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+    if s.chars().nth(n - 1).is_some_and(part) {
+        while result.ends_with(part) {
+            result.pop();
+        }
+    }
+    result.push('…');
+    result
 }
 fn sources(b: &Board) -> Value {
     let queue = b
@@ -712,14 +726,17 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 b.model.question = next_q;
                 b.model.since = t;
             }
-            if ok && !j.topics.is_empty() {
-                b.agent.recent = j.topics.clone();
-            } else if ok {
-                b.agent.recent.clear();
-            }
-            if ok {
-                b.agent.comparing = j.topics.len() > 1;
-            }
+            // Candidate topics are not citations. A direct answer or failure
+            // must not replace the last confirmed investigation.
+            let topics = if cloud && r.evidence.is_empty() {
+                Vec::new()
+            } else {
+                if ok {
+                    b.agent.recent = j.topics.clone();
+                    b.agent.comparing = j.topics.len() > 1;
+                }
+                j.topics.clone()
+            };
             let title = if j.manual.is_some() {
                 "本機 SOP"
             } else if cloud {
@@ -737,7 +754,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 format!("{} · {}", title, j.role())
             };
-            b.agent.say(t, &q, &title, answer, j.topics.clone());
+            b.agent.say(t, &q, &title, answer, topics);
             if let Some(m) = b.agent.messages.last_mut() {
                 m.sop = j.manual.is_some();
                 m.evidence = r.evidence
@@ -946,6 +963,33 @@ mod tests {
         assert_eq!(b.model.question, "本機追問");
         let local = next(&b, t).unwrap();
         assert!(!claim(&mut b, &local).unwrap());
+    }
+    #[test]
+    fn clipped_history_never_changes_build_numbers() {
+        let line = format!("{}建置 842 成功", "資".repeat(111));
+        assert!(!short(&line, 115).contains("建置 8"));
+        assert!(short(&line, 115).ends_with('…'));
+        assert_eq!(short("版本 42", 5), "版本 42");
+    }
+    #[test]
+    fn direct_reply_has_no_inferred_case_links() {
+        let mut b = setup();
+        b.agent.recent = vec!["CI-3142".into()];
+        ask_subscription(&mut b, "你好", 10).unwrap();
+        let j = next(&b, 10).unwrap();
+        assert!(!j.topics.is_empty());
+        finish(
+            &mut b,
+            &j,
+            Some(Reply {
+                answer: "你好".into(),
+                draft: String::new(),
+                evidence: vec![],
+            }),
+            11,
+        );
+        assert!(b.agent.messages.last().unwrap().topics.is_empty());
+        assert_eq!(b.agent.recent, ["CI-3142"]);
     }
     #[test]
     fn sop_lookup() {
