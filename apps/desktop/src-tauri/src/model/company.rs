@@ -232,7 +232,7 @@ impl platform::Worker for Gateway<'_> {
             let response = self.complete(
                 concat!(
                     r#"你是值班主 Agent。只輸出 JSON。一般對話用 {"answer":"回答"}，工作區唯讀查詢用 {"query":"open"}。"#,
-                    "open 全部未結，tickets 工單，alerts 告警，attention 所有待處理項目，first_task 從全部待辦選最優先的一件並解釋理由，包含已讀案件。",
+                    "open 全部未結，tickets 工單，alerts 告警，attention 所有待處理項目，first_task 從全部待辦選最優先的一件並解釋理由，包含已讀案件，另附未讀待辦與未完成編輯。",
                     "review 待覆核，changes 未讀異動，observing 助手觀察中的告警。",
                     "unfinished_edits 找回目前視窗寫到一半的覆核筆記或改寫中的轉回草稿。由視窗顯示，不要猜測內容或數量。",
                     "return_view 查詢全部已覆核可轉回或需確認是否已回覆的工單，不限有無修改草稿。",

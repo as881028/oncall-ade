@@ -56,7 +56,7 @@ export function resumeKind(c: Item, edit: Edit) {
   return c.reply_base != null ? "check" : "draft";
 }
 
-// Both entry points use the same version-checked list. Never copy editor
+// All entry points use the same version-checked list. Never copy editor
 // values, original drafts or approval notes into the navigation data.
 export function unfinishedEdits(b: Board, current: ReviewEdits) {
   const groups = new Map<NonNullable<ReturnType<typeof resumeKind>>, {id: string; key: string}[]>();

@@ -1535,6 +1535,17 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (["priority-resume", "priority-resume-baseline"].includes(initial.config.scenario)) {
+      const {testPriorityResume} = await import("./testPriorityResume");
+      try {
+        const steps = await testPriorityResume(initial, wait, readWorkspace, enterText);
+        for (const step of steps) await call("rendered", {step});
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.config.scenario === "first-task") {
       const {testFirstTask} = await import("./testFirstTask");
       await testFirstTask(initial, wait, readWorkspace, enterText);
@@ -2730,7 +2741,15 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !!document.querySelector(".askFirstTask"));
       document.querySelector<HTMLButtonElement>(".askFirstTask")!.click();
       const firstPick = () => document.querySelector<HTMLButtonElement>(".firstTaskJump");
+      const priorityLink = (id: string) => {
+        const links = document.querySelectorAll<HTMLButtonElement>('.firstTask [data-priority-id="' + id + '"]');
+        if (links.length > 1) throw Error("Priority listed the same ticket more than once");
+        return links.item(0);
+      };
       await wait(() => !!firstPick());
+      if (priorityLink("LAB-101")?.dataset.editKind !== "draft" ||
+          priorityLink("CI-3142")?.dataset.editKind !== "review")
+        throw Error("Live priority omitted a pending edit on one of the two incidents");
       if (firstPick()?.dataset.firstId !== overview.querySelector<HTMLButtonElement>("[data-topic]")?.dataset.topic)
         throw Error("The live suggestion and the workspace disagreed on the first ready ticket");
       changes().click();
@@ -2749,7 +2768,7 @@ void call<boolean>("testing").then(async (enabled) => {
       if (statusState() !== "gap" || document.querySelector(".returnJump") ||
           !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
         throw Error("A stale suggestion survived the Jira outage");
-      if (firstPick() || !document.querySelector(".firstTask .statusGap"))
+      if (firstPick() || document.querySelector(".firstTask [data-priority-id]") || !document.querySelector(".firstTask .statusGap"))
         throw Error("Priority recommendation kept a stale ticket while Jira was down");
       if (queueResume() || queueNote() || resumeReply()) throw Error("Source gap left an invalid review or draft accessible");
       if (!editNotice()?.includes("不會保留") || document.querySelector(".unfinishedJump"))
@@ -2772,6 +2791,8 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Outage recovery restored stale entries in the live edit list");
       if (firstPick()?.dataset.targetKind !== "review" || document.querySelector(".firstTask .statusGap"))
         throw Error("Priority suggestion did not return to a review after the outage");
+      if (document.querySelector(".firstTask [data-edit-kind]"))
+        throw Error("Live priority restored edits from before the source outage");
       if (returns() || statusState() !== "review") throw Error("Unconfirmed tickets were offered for return");
       // A refreshed unread summary and a review share a destination but have
       // distinct focus targets. Keep the unread return while resuming the note.
@@ -2873,6 +2894,13 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!ticketStatus().textContent?.includes("確認是否已回覆")) throw Error("Case status missed the public comment");
       await visitAndReturn(ticketStatus(), "LAB-101", minutes);
       const checkEdited = resumeReply();
+      const checkPriority = priorityLink("LAB-101");
+      if (checkPriority?.dataset.editKind !== "check" || !checkPriority.textContent?.includes("確認是否已回覆"))
+        throw Error("Live priority did not account for the operator's own comment");
+      checkPriority.click();
+      await wait(() => document.activeElement === minutes && !!ticket().querySelector(".backToFirstTask"));
+      ticket().querySelector<HTMLButtonElement>(".backToFirstTask")!.click();
+      await wait(() => document.activeElement === checkPriority);
       if (beforeComment.isConnected || checkEdited?.dataset.kind !== "check" || editKind("LAB-101") !== "check" ||
           !checkEdited.ariaLabel?.includes("確認是否已回覆") ||
           ticket().querySelector(".reviewPanel .proposal")!.textContent?.includes("未送出"))
@@ -2894,7 +2922,7 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
       if (resumeReply() || editKind("LAB-101")) throw Error("A recorded reply was still offered as an edited draft");
-      if (!firstPick() || firstPick()!.dataset.firstId === "LAB-101")
+      if (!firstPick() || priorityLink("LAB-101"))
         throw Error("Priority suggestion kept a pending follow-up instead of actionable work");
       if (returns() || statusState() !== "waiting") throw Error("Recorded reply stayed on the return list");
       const baseline = await readWorkspace();

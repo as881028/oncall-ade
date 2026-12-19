@@ -129,8 +129,9 @@ export function useReturnHint(visible: boolean, b: Board, newest: number) {
   return {show: show && newest > 0, dismiss: () => setShow(false)};
 }
 
-export function ReturnHint({brief, open, dismiss, visit}: {
+export function ReturnHint({brief, open, dismiss, visit, priority}: {
   brief: Brief; open: () => void; dismiss: () => void; visit: (origin: BriefVisit) => void;
+  priority?: {open: () => void; sending: boolean; readFirst: boolean};
 }) {
   const first = brief.first;
   return <div className="returnHint">
@@ -138,7 +139,13 @@ export function ReturnHint({brief, open, dismiss, visit}: {
       <span role="status">{brief.counts}{brief.due > 0 && " · 稍後提醒到期 " + brief.due + " 件"}</span>
       <b>查看異動</b><ChevronRight size={14}/>
     </button>
-    <button type="button" aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
+    <div className="returnOptions">
+      {priority && <button type="button" className="askReturnPriority" disabled={priority.sending}
+        title="比較已讀和未讀待辦，找回未完成編輯" onClick={priority.open}>
+        {priority.readFirst && <small>已讀案件排在最前</small>}看優先建議
+      </button>}
+      <button type="button" aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
+    </div>
     {first && <button type="button" className="returnPriority"
       key={JSON.stringify([first.owner, first.item.id, first.item.update.seq])}
       data-target={first.item.id} data-owner={first.owner} title={first.item.title}
@@ -171,7 +178,7 @@ const changes: Record<string, string> = {
 };
 
 // Unread events accumulate. Do not imply that any one of them is the latest state.
-function unreadChanges(c: Unread) {
+export function unreadChanges(c: Unread) {
   const events = c.update.events.map(k => changes[k] ?? "狀態更新");
   if (c.update.reminder_due_at) events.unshift("稍後提醒到期");
   return events.length ? events.join("、") + " · " : "";

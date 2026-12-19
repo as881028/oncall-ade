@@ -1071,6 +1071,16 @@
   font-size: 13px;
 }
 .returnHint .returnSummary { text-align: left; }
+.returnHint .returnOptions { display: flex; align-items: center; gap: 4px; }
+.returnHint .askReturnPriority {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  background: #d6eee6;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.returnHint .askReturnPriority small { font-weight: 400; color: #385e5a; font-size: 12px; }
 .returnHint button b { margin-left: auto; white-space: nowrap; }
 .returnHint button:hover { background: #dff1ec; }
 .returnHint .returnPriority {

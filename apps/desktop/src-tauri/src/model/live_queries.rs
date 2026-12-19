@@ -21,6 +21,10 @@ fn routing_contract() {
             "return_view",
             "哪些工單已經覆核好，可以交回報單人了？請列出完整清單。",
         ),
+        (
+            "first_task",
+            "我回來了。先做哪件最要緊？也想一起看還沒讀的待辦和我改到一半的回覆。",
+        ),
     ];
     if let Some(r) = &replies {
         assert_eq!(r.len(), scenarios.len());
@@ -50,6 +54,7 @@ fn routing_contract() {
         assert!(match expected {
             "unfinished_edits" => m.unfinished_edits && m.page.is_none(),
             "return_view" => m.return_view && m.page.is_none(),
+            "first_task" => m.first_task && m.page.is_none(),
             "attention" => m.page == Some((workspace::Query::Attention, 0)),
             _ => false,
         });

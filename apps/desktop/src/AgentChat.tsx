@@ -22,7 +22,7 @@ import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
-import { FirstTaskActions, FirstTaskCard } from "./FirstTaskCard";
+import { FirstTaskActions, FirstTaskCard, priorityAnchor } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
@@ -109,7 +109,7 @@ type Jump = {
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
-  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first" | "edits";
+  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first" | "related" | "edits";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -603,7 +603,8 @@ export function AgentChat({
           visitCase({id, mode:"task", from:destination.from, overviewSeen:seen}, true);
         }}/>
     : null;
-  const firstActions = destination?.returnFrom === "first" && landing && events[sourceIndex]?.firstTask === "live"
+  const fromPriority = destination?.returnFrom === "first" || destination?.returnFrom === "related";
+  const firstActions = fromPriority && landing && events[sourceIndex]?.firstTask === "live"
     ? <FirstTaskActions priority={priority} current={destination.id} back={returnToList} sources={sources}
         advance={id => visitCase({id, mode:"task", from:destination.from, returnFrom:"first"}, true)}/>
     : null;
@@ -616,12 +617,10 @@ export function AgentChat({
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
-    const recommended = destination.returnFrom === "first" && source?.querySelector<HTMLButtonElement>(".firstTaskJump");
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
       : destination.returnFrom === "edits" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".unfinishedJump") ?? [])
           .find(el => el.dataset.editId === destination.id) ?? source?.querySelector<HTMLElement>(".unfinishedEdits, .askEditsAgain")
-      : destination.returnFrom === "first" ? (recommended && recommended.dataset.firstId === destination.id
-          ? recommended : source?.querySelector<HTMLElement>(".firstTask, .askFirstAgain"))
+      : fromPriority && source ? priorityAnchor(source, destination.id, destination.returnFrom === "related")
       : destination.returnFrom === "list" && source ? returnAnchor(source, destination.id)
       : destination.returnFrom === "status" ? Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-return-id]") ?? [])
           .find(el => el.dataset.returnId === destination.id) ?? source?.querySelector<HTMLButtonElement>(".returnStatusJump")
@@ -833,7 +832,11 @@ export function AgentChat({
       </div>
       {requests.panel}
       {b.model.enabled && hint.show && !panel &&
-        <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}/>}
+        <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}
+          priority={priority.pick ? {sending, readFirst:!priority.pick.item.update && priority.unread.size > 0, open:() => {
+            hint.dismiss();
+            void send("優先建議", {localOnly:true});
+          }} : undefined}/>}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources} priority={priority}
         summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
         replyTasks={totals.counts.reply_tasks ? {count:totals.counts.reply_tasks, sending,
@@ -904,7 +907,7 @@ export function AgentChat({
               ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
               : destination?.returnFrom === "edits" && events[sourceIndex]?.unfinished
               ? <button type="button" className="backToEdits backToList" onClick={returnToList}>回到未完成編輯</button>
-              : destination?.returnFrom === "first" && events[sourceIndex]?.firstTask === "earlier"
+              : fromPriority && events[sourceIndex]?.firstTask === "earlier"
               ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
@@ -919,7 +922,7 @@ export function AgentChat({
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live") ? list : undefined}
+                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -959,7 +962,7 @@ export function AgentChat({
                     : row.firstTask === "live"
                     ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
                         target={item => currentTarget(item, sourcesReady).kind}
-                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"first"}, true)}/>
+                        visit={(id, related) => visitCase({id, mode:"task", from:row.id, returnFrom:related ? "related" : "first"}, true)}/>
                     : row.firstTask === "earlier"
                     ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
                         onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>

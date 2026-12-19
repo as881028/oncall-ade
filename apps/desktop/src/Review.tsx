@@ -28,8 +28,13 @@ export function ReviewEditors({b, now, children}: {b: Board; now: number; childr
 
 const resumeLabels = {review:"繼續覆核", draft:"已改寫的轉回草稿", check:"確認是否已回覆"};
 
+// Consumers outside the editors only need navigation metadata.
+export function useUnfinishedEdits() {
+  return React.useContext(Editors)!.groups;
+}
+
 export function ResumeReviews({visit}: {visit: (id: string) => void}) {
-  const {groups} = React.useContext(Editors)!;
+  const groups = useUnfinishedEdits();
   if (!groups.length) return null;
   return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核與轉回草稿">
     {groups.map(([kind, rows]) => <React.Fragment key={kind}>
@@ -45,7 +50,7 @@ export function ResumeReviews({visit}: {visit: (id: string) => void}) {
 export function UnfinishedEdits({b, gap, sources, visit}: {
   b: Board; gap: boolean; sources: () => void; visit: (id: string) => void;
 }) {
-  const {groups} = React.useContext(Editors)!;
+  const groups = useUnfinishedEdits();
   const count = groups.reduce((n, [, rows]) => n + rows.length, 0);
   return <section className="unfinishedEdits" tabIndex={-1} aria-label="目前視窗的未完成編輯">
     <div role="status" className={count ? "editCount" : "unfinishedEmpty"}>

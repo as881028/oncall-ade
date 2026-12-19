@@ -6,7 +6,7 @@
   font-size: 14px;
   line-height: 1.5;
 }
-.chat .firstTaskJump {
+.chat .firstTaskJump, .chat .priorityRelated {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(42%) 16px;
   width: 100%;
@@ -22,12 +22,34 @@
   color: #314c5b;
 }
 .firstTaskJump strong, .firstTaskJump b { color: var(--accent); }
-.firstTaskJump:hover { background: #e0f1eb; }
+.chat .priorityRelated {
+  padding-block: 8px;
+  background: white;
+  font-size: 13px;
+  border-top: 1px solid #e6eeec;
+}
+.chat .firstTaskJump:hover, .chat .priorityRelated:hover { background: #e0f1eb; }
+.priorityContext { border-top: 1px solid #d4e5e1; }
+.priorityHeading { font-size: 12px; color: #506777; background: #f5f9f8; padding: 6px 12px; }
+.priorityOthers { max-height: min(32vh, 260px); overflow: auto; overscroll-behavior: contain; }
+.priorityTitle .priorityUnread { color: #805113; font-size: 12px; }
+.priorityTitle .priorityEdit {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #e5edf8;
+  color: #355174;
+  font-size: 12px;
+}
+.priorityRelated strong, .priorityAction { color: var(--accent); }
+.priorityAction small { display: block; color: #536c78; font-size: 12px; }
+.priorityRelated[data-edit-kind="check"] .priorityAction { color: #85460b; }
 .firstTaskReason, .firstTaskEmpty { padding: 8px 12px; }
 .firstTaskReason, .firstTaskEmpty small { display: block; color: #506777; font-size: 13px; }
 .firstTask:focus-visible, .firstTask button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 @media (max-width: 800px) {
-  .chat .firstTaskJump { grid-template-columns: minmax(0, 1fr) 16px; }
-  .firstTaskJump b { grid-area: 2 / 1; }
-  .firstTaskJump svg { grid-area: 1 / 2 / 3; }
+  .chat .firstTaskJump, .chat .priorityRelated { grid-template-columns: minmax(0, 1fr) 16px; }
+  .firstTaskJump b, .priorityAction { grid-area: 2 / 1; }
+  .firstTaskJump svg, .priorityRelated svg { grid-area: 1 / 2 / 3; }
 }

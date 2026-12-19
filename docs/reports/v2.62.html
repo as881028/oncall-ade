@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.62 回到對話先看最要緊的一件｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.62.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.62</small><em>macOS arm64</em></div>
+<h1>回到對話先看最要緊的一件</h1><p class="lead">在新異動提示按「看優先建議」，一起查看第一順位、其他未讀待辦與未完成編輯。已讀急件仍可排在最前。</p><h2>本階段結果</h2><p>回到對話後，值班人員想知道哪張最急、哪些還沒讀，以及剛才改到哪一張。使用兩個獨立的合成工作區，各有相同四張工單。兩條路徑都找出已讀急件 RES-100、未讀待辦 RES-101 和 RES-102。RES-102 同時有改寫中的草稿，在優先建議中只佔一列。已讀一般工單 RES-103 在開始寫筆記後才出現在其他項目。</p>
+<h2>哪些步驟減少了</h2>
+<table>
+<tr><th scope="col">同一段值班工作</th><th scope="col">分開查看</th><th scope="col">返回提示開啟優先建議</th></tr>
+<tr><td>找出第一順位、未讀待辦與未完成編輯</td><td>5 次</td><td>1 次</td></tr>
+<tr><td>開啟 RES-100、確認影響、登記已在外部回覆</td><td>3 次</td><td>3 次</td></tr>
+<tr><td>從輸入框捷徑回到 RES-102 原稿</td><td>1 次</td><td>1 次</td></tr>
+<tr><th scope="row">合計點擊</th><td>9 次</td><td>5 次</td></tr>
+</table>
+<p>分開查看先開「異動摘要」，再兩次從「更多」分別選「未完成編輯」和「先處理哪一件？」。有返回提示時可直接按「看優先建議」，沒有提示時也可從「更多」用 2 次點擊開啟整合建議。</p>
+<p>使用同一版 macOS 桌面程式在兩個隔離工作區計數。這是兩種指定路徑的比較，既有操作列也有捷徑。計數涵蓋實際觸發的按鈕點擊，未量測輸入、閱讀、捲動、外部回覆或完成整張工單所需的時間。可用 <code>node tests/priority-resume.cjs &lt;桌面執行檔&gt;</code> 重現。</p>
+<h2>實際 ChatGPT 查詢</h2>
+<p>使用現有 ChatGPT 訂閱，經 OpenCode 呼叫 <code>gpt-6.1-sol</code>。四題均抵達主 Agent，每題呼叫一次，沒有子 Agent 事件，回放後主機均開啟預期查詢。</p>
+<table>
+<tr><th scope="col">合成問題</th><th scope="col">預期與實際查詢</th></tr>
+<tr><td>我回來了。先做哪件最要緊？也想一起看還沒讀的待辦和我改到一半的回覆。</td><td>優先建議 <code>first_task</code></td></tr>
+<tr><td>剛被一通電話打斷，我有哪些工單的覆核筆記或回覆稿還沒寫完？想接著編輯。</td><td>未完成編輯 <code>unfinished_edits</code></td></tr>
+<tr><td>請按輕重緩急列出目前所有需要我手動處理的待辦。</td><td>全部人工待辦 <code>attention</code></td></tr>
+<tr><td>哪些工單已經覆核好，可以交回報單人了？請列出完整清單。</td><td>轉回清單 <code>return_view</code></td></tr>
+</table>
+<p>這四題在空白工作區驗證查詢選擇，沒有提供案件、來源或對話歷史。結果不能推估正式值班準確率。實際優先順序、清單和未完成狀態由本機計算。平常點按上述入口不使用訂閱。</p>
+<h2>避免漏列、誤讀與重複回覆</h2>
+<p>另以 19 張工單測試跨頁合併。第一順位與另一張已讀筆記都保留，12 張可處理的未讀工單全部列出，其他 5 張分別因改派、結束、查證中、觀察中或提醒尚未到期而排除。已延後且有未完成文字的工單另測可接續編輯及顯示提醒時間。點選旁列後可回原列，移除該列後回建議區。</p>
+<p>本機啟動 Uptime Kuma、Grafana 與 Prometheus，搭配模擬 Jira、GitLab 及 Harbor。中斷時優先建議撤下兩組事件的失效編輯。恢復後沒有復原舊稿。確認本人公開留言後，從優先建議進入 LAB-101 會先定位跟進欄位，登記 15 分鐘跟進後該列消失。全程 5 筆來源紀錄、3 次調查、2 組關聯、2 次恢復、0 次外部寫入。</p>
+<p>第一次完整演練等待 Kuma 就緒超過 30 秒。獨立啟動探測在 714 毫秒時得到 HTTP 200，當次未見連接埠衝突或資料庫錯誤。保留原有時限單獨重跑完整演練通過。第一次逾時的原因尚未確認。</p>
+<h2>驗證範圍</h2>
+<p>通過 macOS arm64 建置與本機簽章、TypeScript、介面文字、127 項 Node 測試、231 項 Rust 測試，以及分開執行的 OpenCode 隔離檢查與查詢回放。桌面回歸包含優先建議、未讀提醒、改期、連續處理、草稿、未完成編輯與忙碌時指令。查看建議沒有改變未讀狀態或新增調查。SQLite 未保存測試中的未送出文字。</p>
+<p>測試服務已關閉。未驗證 Ubuntu、正式 Jira、公司模型、Skill 或 MCP。暫存編輯仍在來源失效、改派或關閉視窗後清除。</p>
+<p><a href="../planning/ROADMAP.md">查看下一步開發順序</a></p>
+</main></body></html>

@@ -4,6 +4,7 @@ import {visibleCase} from "./laterUpdates.ts";
 import {sourceGap, active, priorityReason, taskOrder} from "./workPriority.ts";
 import {returnStatus} from "./returnStatus.ts";
 import {localMidnight, registeredReply} from "./dailyReplies.ts";
+import type {unfinishedEdits} from "./reviewEdits";
 
 type Message = Board["agent"]["messages"][number];
 export type ChatDraft = {text:string; page?:number};
@@ -168,15 +169,40 @@ export function taskPriority(b: Board, now: number) {
   const tasks = items.filter((c): c is Task => !!c.prompt).sort(taskOrder);
   const gap = sourceGap(b, now);
   const choices = [];
+  const unread = new Map<string, string>();
   for (const c of tasks) {
     if (!active(c)) break;
+    if (choices.length === 2 && !c.update) continue;
     const label = actionable(b, c, now, gap);
-    if (label) choices.push({item:c, label});
-    if (choices.length === 2) break;
+    if (!label) continue;
+    if (choices.length < 2) choices.push({item:c, label});
+    if (c.update) unread.set(c.id, label);
   }
   const [first, second] = choices;
   const pick = choices.length ? {...first, reason:priorityReason(first.item, second?.item)} : undefined;
-  return {items, tasks, gap, pick};
+  return {items, tasks, gap, pick, unread};
+}
+
+// The primary action stays independent of read and edit state. Include
+// interrupted work even if its reminder was postponed, without promoting it.
+export function priorityContext(priority: ReturnType<typeof taskPriority>, groups: ReturnType<typeof unfinishedEdits>) {
+  const {pick, tasks, unread, gap} = priority;
+  const edits = new Map<string, typeof groups[number][0]>();
+  if (!gap) {
+    for (const [kind, entries] of groups) {
+      for (const {id} of entries) edits.set(id, kind);
+    }
+  }
+  const related = [];
+  for (const item of tasks) {
+    if (item === pick?.item || item.observation.since) continue;
+    const edit = edits.get(item.id);
+    const label = unread.get(item.id);
+    if (!label && !edit) continue;
+    related.push({item, edit, unread:!!label, label:label ?? (edit === "review"
+      ? "繼續覆核" : edit === "check" ? "確認是否已回覆" : "繼續改寫")});
+  }
+  return {primaryEdit:pick && edits.get(pick.item.id), related};
 }
 
 // Visit each row on this particular page once, starting after the current

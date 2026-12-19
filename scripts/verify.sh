@@ -26,6 +26,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/daily-replies.cjs
  node tests/reply-tasks.cjs
  node tests/first-task.cjs
+ node tests/priority-resume.cjs
  node tests/resume-review.cjs
  node tests/resume-reply.cjs
  node tests/unfinished-edits.cjs

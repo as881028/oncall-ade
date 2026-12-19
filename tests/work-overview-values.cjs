@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask, taskPriority} = require("../apps/desktop/src/workOverview.ts");
+const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask, taskPriority, priorityContext} = require("../apps/desktop/src/workOverview.ts");
+const {currentReviewEdits, editReviewText, unfinishedEdits} = require("../apps/desktop/src/reviewEdits.ts");
 
 const ticket = (id, kind="review", until=0) => ({
   id, title:"服務回報", assignee:"demo", closed:false, changed:false, unlisted:false, alert:kind==="alert",
@@ -106,6 +107,75 @@ test("the all-task suggestion ranks only actionable work and explains its actual
   assert.equal(first(),undefined);
 });
 
+test("the recommendation, visible unread work and interrupted edits share one row per ticket across pages", () => {
+  const rows = Array.from({length: 19}, (_, i) => {
+    const c = ticket("U-" + (100 + i), i === 10 ? "draft" : "review");
+    c.opened = i;
+    if (i > 1) c.update = {seq:20-i};
+    return c;
+  });
+  const b = board(...rows.toReversed());
+  b.unified = true;
+  rows[8].signal = rows[10].signal = {owner:rows[0].id};
+  rows[14].assignee = "other";
+  rows[15].closed = true;
+  rows[16].sessions.standard = {state:"running"};
+  rows[17].observation.since = 70;
+  rows[18].prompt.until = 150;
+  let edits = new Map();
+  for (const i of [0, 1, 10]) edits = editReviewText(edits, rows[i], "暫存文字 " + i);
+  const current = () => {
+    const priority = taskPriority(b, 100);
+    const groups = unfinishedEdits(b, currentReviewEdits(b, edits, 100));
+    return {priority, ...priorityContext(priority, groups)};
+  };
+  const before = structuredClone(b);
+  const info = current();
+  assert.equal(info.priority.pick.item.id, "U-100");
+  assert.equal(info.primaryEdit, "review");
+  assert.deepEqual(info.related.map(r => r.item.id), rows.slice(1,14).map(c => c.id));
+  assert.equal(info.related.filter(row => row.unread).length, 12);
+  assert.equal(info.related[0].edit, "review");
+  assert.equal(info.related[0].unread, false);
+  assert.equal(info.related[9].edit, "draft");
+  assert.equal(info.related[9].unread, true);
+  assert.doesNotMatch(JSON.stringify(info), /暫存文字/);
+  assert.deepEqual(b, before);
+  delete rows[10].update;
+  assert.equal(current().related[9].unread, false);
+  assert.equal(current().related[9].edit, "draft");
+  rows[10].review.revision++;
+  assert.ok(!current().related.some(r => r.item.id === "U-110"));
+  rows[0].assignee = "other";
+  assert.equal(current().priority.pick.item.id,"U-101");
+  assert.equal(current().related[0].item.id,"U-102");
+});
+
+test("a delayed edit can be resumed without displacing due work, including after an own comment", () => {
+  const c = ticket("D","draft",140), a = ticket("A","follow_up"), other = ticket("C","follow_up");
+  const live = board(c,a,other);
+  c.source_version = "original";
+  c.update = {seq:1};
+  other.update = {seq:2};
+  let edits = editReviewText(new Map(), c, "私人改寫");
+  const list = () => {
+    edits = currentReviewEdits(live, edits, 100);
+    const p = taskPriority(live, 100);
+    const {related} = priorityContext(p, unfinishedEdits(live, edits));
+    return [p.pick?.item.id,...related.map(r => [r.item.id, r.edit, r.unread])];
+  };
+  assert.deepEqual(list(), ["A",["C",undefined,true],["D","draft",false]]);
+  c.reply_base = "original";
+  c.source_version = "comment";
+  assert.deepEqual(list(), ["A",["C",undefined,true],["D","check",false]]);
+  live.jira_error = "offline";
+  assert.deepEqual(list(), ["A",["C",undefined,true]]);
+  live.jira_error = "";
+  assert.deepEqual(list(), ["A",["C",undefined,true]]);
+  c.prompt.until = 0;
+  assert.deepEqual(list(), ["A",["C",undefined,true],["D",undefined,true]]);
+});
+
 test("stale approvals, hidden aliases, observation and in-flight checks never win", () => {
   const a = ticket("A","draft");
   const live = board(a);
@@ -169,9 +239,13 @@ test("an explicit shared investigation does not hide a sibling's own manual revi
   const live = {...board(root,peer),unified:true};
   root.signal = peer.signal = {owner:"A"};
   root.sessions.standard = {state:"running"};
+  root.update = {seq:1};
+  peer.update = {seq:2};
   assert.equal(taskPriority(live,100).pick,undefined);
+  assert.equal(taskPriority(live,100).unread.size,0);
   peer.prompt.kind = "review";
   assert.equal(taskPriority(live,100).pick.item.id,"T");
+  assert.deepEqual([...taskPriority(live,100).unread.keys()],["T"]);
   peer.prompt.kind = "retry";
   peer.signal = {owner:"T"};
   assert.equal(taskPriority(live,100).pick.item.id,"T");

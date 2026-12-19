@@ -119,12 +119,17 @@ export async function testFirstTask(
   if (document.activeElement !== note || note.value !== pending) throw Error("Lost the first review note");
   await deferOrResume(urgent);
   await wait(() => selected(edited, "retry"));
+  const deferredEdit = () => card()?.querySelector<HTMLButtonElement>('[data-priority-id="' + urgent + '"]');
+  if (deferredEdit()?.dataset.editKind !== "review" || !deferredEdit()?.innerText.includes("稍後提醒"))
+    throw Error("The deferred review was missing or offered as an immediate task");
   await back(card()!);
   await visit(edited, ".recheckCase");
   await deferOrResume(edited);
   await wait(() => !!card() && !jump());
   if (button(".nextFirstTask") || !document.querySelector(".firstTaskActions small"))
     throw Error("Empty recommendation still offered work");
+  if (!deferredEdit() || card()!.querySelector(".firstTaskEmpty")?.textContent?.includes(urgent))
+    throw Error("The next reminder duplicated a deferred edit or dropped its link");
   await back(card()!);
   await deferOrResume(urgent);
   await wait(() => selected(urgent, "review"));
