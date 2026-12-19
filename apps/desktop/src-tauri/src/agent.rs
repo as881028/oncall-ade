@@ -22,6 +22,9 @@ pub struct Agent {
     against: Vec<String>,
     needs_pair: bool,
     pub(crate) serial: u64,
+    // Removing a list must never make an earlier page's row numbers active again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) removed_page: Option<u64>,
 }
 // Chronology of an accepted question. Evidence, links and page numbers keep
 // using the reply's own time and number.
@@ -114,7 +117,7 @@ impl Agent {
         self.reset();
         self.messages.retain_mut(|m| {
             m.daily_activity.retain(|activity| activity.id != id);
-            !m.topics.iter().any(|key| key == id)
+            let keep = !m.topics.iter().any(|key| key == id)
                 && !m.page_owners.iter().any(|key| key == id)
                 && !m
                     .sent
@@ -126,7 +129,11 @@ impl Agent {
                 && !m
                     .advice
                     .as_ref()
-                    .is_some_and(|a| a.gap.contains(id) || a.next.contains(id))
+                    .is_some_and(|a| a.gap.contains(id) || a.next.contains(id));
+            if !keep && m.page.is_some() {
+                self.removed_page = Some(self.removed_page.unwrap_or(0).max(m.number));
+            }
+            keep
         });
     }
     fn remember(&mut self, ids: &[String]) {

@@ -103,6 +103,9 @@ fn action(
             return model::dispatch::submit_case(b, &id, &value, now());
         }
         if b.model.enabled {
+            if matches!(op.as_str(), "agent" | "local_command") {
+                model::workspace::check_draft(b, &id)?;
+            }
             match op.as_str() {
                 "notify_completed" => {
                     b.config.notify_completed = value.parse().map_err(|_| "通知設定無效")?;

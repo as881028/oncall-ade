@@ -4,6 +4,40 @@ import {sourceGap, active} from "./workPriority.ts";
 import {returnStatus} from "./returnStatus.ts";
 
 type Message = Board["agent"]["messages"][number];
+export type ChatDraft = {text:string; page?:number};
+
+// A hidden or removed page never hands its shortcuts to a previous list.
+export function numberedPage(b: Board) {
+  if (!b.model.enabled) return;
+  const after = Math.max(b.model.reset_at, b.agent.removed_page ?? 0);
+  const m = [...b.agent.messages].reverse().find(row => row.page && row.number > after);
+  if (!m || m.topics.length > 10 || [...m.topics, ...m.page_owners ?? [], ...m.sent?.cases ?? []]
+    .some(id => !visibleCase(b.cases[id]) || b.cases[id].id !== id)) return;
+  const rows = m.page_state?.rows;
+  if (rows && (rows.length !== m.topics.length || rows.some((r, i) => r.id !== m.topics[i]))) return;
+  return m;
+}
+
+const ordinal = /第\s*([0-9]+|[一二兩三四五六七八九十]+)\s*[張件筆]/g;
+
+// Only preview a single unambiguous row. The host decides what a question
+// means and rechecks the page, the selected case and its visibility.
+export function numberedPreview(text: string, current?: Message) {
+  if (!current) return;
+  const matches = [...text.normalize("NFKC").matchAll(ordinal)];
+  if (matches.length !== 1) return;
+  const token = matches[0][1];
+  const index = token === "兩" ? 2 : Number(token) || [..." 一二三四五六七八九十"].indexOf(token);
+  const id = current.topics[index - 1];
+  if (id) return "第 " + index + " 張 · " + id;
+}
+
+// Bind the draft when a reference first appears, including across a mode switch.
+export function numberedDraft(text: string, current: Message | undefined, previous?: ChatDraft): ChatDraft {
+  if (!text.normalize("NFKC").match(ordinal)) return {text};
+  return {text, page:previous?.page ?? current?.number ?? 0};
+}
+
 type PageRow = {
   id:string; kind?:string; until:number; revision:number; updated:number; severity:number;
   state:string; observing:boolean; owner?:string; own:boolean; unlisted:boolean; changed:boolean;

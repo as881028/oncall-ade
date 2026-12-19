@@ -61,8 +61,8 @@ try {
         assert.equal(c.prompt.until, recorded.next);
       }
       const messages = b.agent.messages;
-      assert.equal(messages.length, 6);
-      for (const [i, m] of messages.entries()) {
+      assert.equal(messages.length, 8);
+      for (const [i, m] of messages.slice(0, 6).entries()) {
         const second = i % 2;
         const expected = second ? ids.slice(10) : ids.slice(0, 10);
         if (i === 5) expected.reverse();
@@ -82,6 +82,10 @@ try {
       if (!run) assert.equal(status(3).kind, "draft");
       assert.equal(status(5).kind, "follow_up");
       assert.equal(status(5).until, recorded.at + 15 * 60);
+      assert.deepEqual(messages.slice(6).map(m => [m.question, m.topics, m.return_status, m.case_status, m.sent]), [
+        ["第二張可以轉回嗎？", ["OPS-111"], true, undefined, undefined],
+        ["查狀態 第 1 張", ["OPS-112"], undefined, true, undefined],
+      ]);
       assert.match(messages[3].text, /建議轉回/);
       assert.match(messages[5].text, /分鐘後跟進/);
       assert.doesNotMatch(JSON.stringify(messages), /使用者確認建置已恢復|GitLab · 建置完成/);
@@ -102,7 +106,7 @@ try {
       db.close();
     }
   }
-  console.log("PASS 12 cases, original page order, live review and draft, follow-up reordering and retime, legacy page, reassignment and restart, no dispatch or outbox");
+  console.log("PASS 12 cases, original page order, live review and draft, follow-up reordering and retime, second-page numbered lookups and invalid input, legacy page, reassignment and restart, no dispatch or outbox");
 } finally {
   fs.rmSync(home, {recursive:true, force:true, maxRetries:5});
 }

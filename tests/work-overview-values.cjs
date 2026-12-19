@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {overviewPage, overviewCounts, isOverview} = require("../apps/desktop/src/workOverview.ts");
+const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview} = require("../apps/desktop/src/workOverview.ts");
 
 const ticket = (id, kind="review", until=0) => ({
   id, title:"服務回報", assignee:"demo", closed:false, changed:false, unlisted:false, alert:kind==="alert",
@@ -16,6 +16,55 @@ const snapshot = (ids, kind="review") => ({
     id, kind, revision:3, updated:kind==="alert" ? 0 : 80, state:"", severity:2, until:0,
     observing:false, own:false, unlisted:false, changed:false,
   }))},
+});
+
+test("an incomplete, hidden or removed latest page never falls back to an older list", () => {
+  const b = board(ticket("A"), ticket("B"), {...ticket("C"), assignee:"other"});
+  b.model.reset_at = 0;
+  const earlier = {...snapshot(["B","A"]), number:3};
+  const page = {...snapshot(["A","B"]), number:5};
+  b.agent = {messages:[earlier, page, {number:6, topics:["C"]}]};
+  assert.equal(numberedPage(b), page);
+  for (const shape of [{page_owners:["C"]}, {sent:{cases:["C"]}}, {topics:["B","A"]}, {topics:["B"]}]) {
+    b.agent.messages[1] = {...page,...shape};
+    assert.equal(numberedPage(b), undefined);
+  }
+  b.agent.messages[1] = {...page, page_state:undefined};
+  assert.equal(numberedPage(b).number, 5);
+  b.cases.B.assignee = "other";
+  assert.equal(numberedPage(b), undefined);
+  b.cases.B.assignee = "demo";
+  b.agent.messages.splice(1,1);
+  b.agent.removed_page = 5;
+  assert.equal(numberedPage(b), undefined);
+  b.agent.messages.push({...page, number:7});
+  assert.equal(numberedPage(b).number, 7);
+  b.model.reset_at = 7;
+  assert.equal(numberedPage(b), undefined);
+});
+
+test("the operator can check the single row number and ID before sending or changing lists", () => {
+  const page = snapshot(["A","B"]);
+  for (const text of ["第二張可以轉回嗎？", "查狀態 第２筆", "第 2 件查轉回狀態"]) {
+    assert.equal(numberedPreview(text, page), "第 2 張 · B");
+    assert.equal(numberedPreview(text, snapshot(["B","A"])), "第 2 張 · A");
+    assert.equal(numberedPreview(text), undefined);
+  }
+  for (const text of ["第 0 張查狀態", "第十一張查狀態", "第一張及第二張", "查狀態 JOB-1"]) {
+    assert.equal(numberedPreview(text, page), undefined);
+  }
+});
+
+test("numbered drafts stay on their source page until explicit confirmation or removal of the reference", () => {
+  const old = {number:7}, current = {number:8};
+  for (const text of ["第 ２ 張查狀態", "第二張可以轉回嗎？", "查轉回狀態 第1件", "第十筆查狀態"]) {
+    const blocked = numberedDraft(text, undefined);
+    assert.equal(numberedDraft(text, current, blocked).page, 0);
+    const draft = numberedDraft(text, old);
+    assert.equal(numberedDraft(text + "？", current, draft).page, 7);
+    assert.equal(numberedDraft(text, current).page, 8);
+    assert.deepEqual(numberedDraft("查狀態 JOB-12", current, draft), {text:"查狀態 JOB-12"});
+  }
 });
 
 test("the original page keeps its positions while the live board gains, closes or reorders work", () => {

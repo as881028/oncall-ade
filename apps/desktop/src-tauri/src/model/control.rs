@@ -177,12 +177,43 @@ fn query_body(cmd: &str) -> &str {
 const STATUS_TITLE: &str = "案件狀態";
 const STATUS_TEXT: &str = "依目前工作區顯示案件與查證進度。";
 
+// Match the complete read-only question first. Treat lists of references
+// as a single argument so a mixed or repeated ordinal can be rejected here
+// without dispatching a model question or reparsing a management action.
+fn lookup_pattern(syntax: &str) -> Regex {
+    let reference = format!(
+        r"(?:[A-Za-z][A-Za-z0-9_-]*|{}(?:\s*(?:工?單|告警))?)",
+        workspace::ORDINAL
+    );
+    let targets = format!(r"({reference}(?:\s*(?:和|與|及|跟|或|、|,|/|\+)?\s*{reference})*)");
+    Regex::new(&syntax.replace("<target>", &targets)).unwrap()
+}
+
+fn lookup_id(b: &Board, token: &str, scope: Option<&str>) -> Result<Option<String>, String> {
+    if token.contains('第') {
+        if scope.is_some() {
+            return Err("清單編號請在一般對話或本機指令使用。追問本案時可省略編號。".into());
+        }
+        return workspace::lookup_row(b, token).map(Some);
+    }
+    // Leave explicit multi-case comparisons to the normal question flow.
+    if !token
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Ok(None);
+    }
+    let id = case_id(b, token)?;
+    if scope.is_some_and(|selected| selected != id) {
+        return Err("問題包含其他單號，請重新確認追問對象".into());
+    }
+    Ok(Some(id))
+}
+
 // Keep read-only lookups separate from the parser for recheck and cancel.
 fn status_token(request: &str) -> Option<&str> {
-    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:查狀態\s*([A-Za-z][A-Za-z0-9_-]*)|([A-Za-z][A-Za-z0-9_-]*)\s*查狀態)$")
-            .unwrap()
-    });
+    static QUERY: LazyLock<Regex> =
+        LazyLock::new(|| lookup_pattern(r"^(?:查狀態\s*<target>|<target>\s*查狀態)$"));
     let captures = QUERY.captures(request)?;
     captures.get(1).or(captures.get(2)).map(|v| v.as_str())
 }
@@ -222,7 +253,13 @@ pub(super) fn case_status(
     if !q.contains("查狀態") {
         return Ok(false);
     }
-    let request = query_body(q);
+    let normalized = q.nfkc().collect::<String>();
+    let request = query_body(
+        normalized
+            .strip_prefix("請問")
+            .unwrap_or(&normalized)
+            .trim_start(),
+    );
     let token = if request == "查狀態" {
         scope.ok_or("請先選擇「追問這件事」或輸入完整單號，例如「查狀態 CI-3142」。")?
     } else if let Some(token) = status_token(request) {
@@ -230,18 +267,17 @@ pub(super) fn case_status(
     } else {
         return Ok(false);
     };
-    let id = case_id(b, token)?;
-    if scope.is_some_and(|selected| selected != id) {
-        return Err("問題包含其他單號，請重新確認追問對象".into());
-    }
+    let Some(id) = lookup_id(b, token, scope)? else {
+        return Ok(false);
+    };
     b.agent
         .say(t, q, STATUS_TITLE, STATUS_TEXT.into(), vec![id]);
     b.agent.messages.last_mut().unwrap().case_status = true;
     Ok(true)
 }
 
-// Only the scoped composer may supply an implicit ticket. Never infer a
-// transfer target from chat history, a numbered list or a related incident.
+// Only the scoped composer may supply an implicit ticket. Elsewhere
+// require an explicit ID or an explicit position on a numbered page.
 pub(super) fn return_status(
     b: &mut Board,
     q: &str,
@@ -252,11 +288,11 @@ pub(super) fn return_status(
         return Ok(false);
     }
     static QUERY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        lookup_pattern(
             r"(?x)^(?:(?:目前|現在)\s*)?(?:
-                (?:查詢?|查看)\s*轉回狀態\s*(?:(?:工單|單號)\s*)?([A-Za-z][A-Za-z0-9_-]*)?
+                (?:查詢?|查看)\s*轉回狀態\s*(?:(?:工單|單號)\s*)?<target>?
               | (?:查詢?|查看)?\s*
-                (?:(?:(?:工單|單號)\s*)?([A-Za-z][A-Za-z0-9_-]*)|這張(?:工?單)?|這單|此單|該單)?
+                (?:(?:(?:工單|單號)\s*)?<target>|這張(?:工?單)?|這單|此單|該單)?
                 \s*(?:(?:目前|現在)\s*)?
                 (?: (?:的|查詢?|查看)?轉回狀態
                   | (?:可以?|能)轉回(?:給報單人)?了?嗎
@@ -265,7 +301,6 @@ pub(super) fn return_status(
                 )
             )$",
         )
-        .unwrap()
     });
     let request = query_body(q.strip_prefix("請問").unwrap_or(q).trim_start());
     let normalized = request.nfkc().collect::<String>();
@@ -287,10 +322,9 @@ pub(super) fn return_status(
         .map(|v| v.as_str())
         .or(scope)
         .ok_or("請先選擇「追問這件事」或輸入完整單號，例如「查轉回狀態 CI-3142」。")?;
-    let id = case_id(b, token)?;
-    if scope.is_some_and(|selected| selected != id) {
-        return Err("問題包含其他單號，請重新確認追問對象".into());
-    }
+    let Some(id) = lookup_id(b, token, scope)? else {
+        return Ok(false);
+    };
     if b.cases[&id].alert {
         return Err("告警沒有工單轉回狀態，請指定工單單號。".into());
     }

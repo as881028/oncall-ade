@@ -29,7 +29,7 @@ import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./la
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
 import { OverviewCard } from "./OverviewCard";
-import { isOverview, overviewCounts, overviewPage } from "./workOverview";
+import { isOverview, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
@@ -302,8 +302,7 @@ function lines(b: Board): Line[] {
   }
   // The host resolves page commands against the latest list, even while
   // other messages arrive. Never fall back to an older list after a reset.
-  const latestList = b.model.enabled && [...b.agent.messages].reverse()
-    .find(m => m.number > b.model.reset_at && m.page);
+  const latestList = numberedPage(b);
   const latestSchedule = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.schedule_view);
   const latestReturns = b.model.enabled && [...b.agent.messages].reverse()
@@ -498,9 +497,10 @@ export function AgentChat({
   const cloud = b.model.cloud_chat;
   // The empty key is general chat. A submit captures the exact edit it sent.
   const [scope, selectScope] = useState("");
-  const [drafts, setDrafts] = useState(() => new Map<string, {text: string}>());
+  const currentPage = numberedPage(b);
+  const [drafts, setDrafts] = useState(() => new Map<string, ChatDraft>());
   const [mode, changeMode] = useState<"command" | "draft">();
-  const [command, setCommand] = useState<{text: string}>();
+  const [command, setCommand] = useState<ChatDraft>();
   // Keep edits on the failed turn, independent of the underlying composer.
   const [editing, setEditing] = useState<number>();
   const [revisions, setRevisions] = useState(() => new Map<number, string>());
@@ -527,8 +527,11 @@ export function AgentChat({
     (!mode && !scope && !draft && (busy || !!command)));
   const q = editing !== undefined ? (stopped ? "" : revisions.get(editing) ?? revision?.text ?? "")
     : local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
+  const draftPage = editing === undefined && b.model.enabled ? (local ? command : draft)?.page : undefined;
+  const pageChanged = draftPage !== undefined && draftPage !== (currentPage?.number ?? 0);
+  const rowPreview = draftPage !== undefined && numberedPreview(q, currentPage);
   const blocked = editing !== undefined ? stopped || !!b.model.question
-    : !local && (unavailable || busy || (!!b.model.question && !!scope));
+    : pageChanged || (!local && (unavailable || busy || (!!b.model.question && !!scope)));
   const resumes = Array.from(drafts.keys()).filter(id =>
     id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
   const [sending, lock] = useState(false),
@@ -691,10 +694,10 @@ export function AgentChat({
     changeMode(next);
     prompt.current?.focus();
   }
-  function edit(id: string, text: string) {
+  function edit(id: string, value: ChatDraft) {
     setDrafts(old => {
       const next = new Map(old);
-      if (text) next.set(id, {text});
+      if (value.text) next.set(id, value);
       else next.delete(id);
       return next;
     });
@@ -716,6 +719,7 @@ export function AgentChat({
       }
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
       const submittedCommand = options.submitted && local;
+      const pageId = options.submitted && draftPage !== undefined ? "page:" + draftPage : "";
       const ok = options.submitted && !local && scope
         ? await act("ask_case", scope, text.trim())
         : options.page !== undefined
@@ -723,8 +727,8 @@ export function AgentChat({
           : daily
             ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
             : submittedCommand || busy || options.localOnly
-              ? await act("local_command", "", text.trim())
-              : await act("agent", options.choice ?? "", text.trim());
+              ? await act("local_command", pageId, text.trim())
+              : await act("agent", options.choice ?? pageId, text.trim());
       if (ok) {
         if (submittedCommand) setCommand(old => old === command ? undefined : old);
         else if (options.submitted) {
@@ -1091,7 +1095,7 @@ export function AgentChat({
               </button>
               {command && !scope && !draft && <button type="button" className="moveToGeneral"
                 disabled={sending} onClick={() => {
-                  edit("", command.text);
+                  edit("", command);
                   setCommand(undefined);
                   switchMode("draft");
                 }}>移到一般草稿</button>}
@@ -1156,6 +1160,15 @@ export function AgentChat({
               {command ? "回本機指令草稿" : "本機指令"}
             </button>
           </div>}
+          {pageChanged ? <div className="routing pageChanged" role="status">
+            <strong>{currentPage ? "清單已更新，請先核對編號。" : "原清單已失效，請重新列出或輸入完整單號。"}</strong>
+            {currentPage?.page && <button type="button" disabled={sending} onClick={() => {
+              const updated = numberedDraft(q, currentPage);
+              if (local) setCommand(updated);
+              else edit("", updated);
+              prompt.current?.focus();
+            }}>改用最新清單第 {currentPage.page[1] + 1} 頁{rowPreview && "，" + rowPreview}</button>}
+          </div> : rowPreview && <div className="routing pageReference" role="status">本頁{rowPreview}</div>}
           <div>
             <input
               ref={prompt}
@@ -1167,8 +1180,8 @@ export function AgentChat({
               onChange={(e) => {
                 const text = e.target.value;
                 if (editing !== undefined) setRevisions(old => new Map(old).set(editing, text));
-                else if (local) setCommand(text ? {text} : undefined);
-                else edit(scope, text);
+                else if (local) setCommand(text ? numberedDraft(text, currentPage, command) : undefined);
+                else edit(scope, scope || !b.model.enabled ? {text} : numberedDraft(text, currentPage, draft));
               }}
               placeholder={
                 editing !== undefined ? stopped ? "請回到原輸入" : "確認問題與單號後再送出…"

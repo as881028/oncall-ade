@@ -358,11 +358,49 @@ fn display(
     m.daily_answers = daily_answers;
 }
 fn last(b: &Board) -> Option<&crate::agent::Message> {
+    let after = b.model.reset_at.max(b.agent.removed_page.unwrap_or(0));
     b.agent
         .messages
         .iter()
         .rev()
-        .find(|m| m.number > b.model.reset_at && m.page.is_some())
+        .find(|m| m.number > after && m.page.is_some())
+}
+
+// Check the latest message as a whole, just like the chat view. A hidden
+// page must not expose its remaining rows or reactivate another page.
+fn numbered_page(b: &Board) -> Result<&crate::agent::Message, String> {
+    let m = last(b).ok_or("請先開啟工作總覽，再指定本頁編號。")?;
+    let visible = m
+        .topics
+        .iter()
+        .chain(&m.page_owners)
+        .chain(m.sent.iter().flat_map(|sent| &sent.cases))
+        .all(|id| {
+            b.cases
+                .get(id)
+                .is_some_and(|c| c.id == *id && control::visible(c))
+        });
+    if !visible
+        || m.topics.len() > PAGE
+        || m.page_state
+            .as_ref()
+            .is_some_and(|s| !s.rows.iter().map(|r| &r.id).eq(&m.topics))
+    {
+        return Err("清單已變更，請重新列出或輸入完整單號。".into());
+    }
+    Ok(m)
+}
+
+// A model reply can open another list after the operator begins typing.
+// Compare the draft's page sequence under the same lock as dispatch.
+pub(crate) fn check_draft(b: &Board, id: &str) -> Result<(), String> {
+    if let Some(number) = id.strip_prefix("page:") {
+        let page = numbered_page(b)?;
+        if number.parse::<u64>().ok() != Some(page.number) {
+            return Err("輸入期間清單已換頁，請核對本頁編號或輸入完整單號。".into());
+        }
+    }
+    Ok(())
 }
 // Buttons are bound to one message. A stale click cannot page another list.
 pub(crate) fn navigate(b: &mut Board, id: &str, cmd: &str, t: u64) -> Result<(), String> {
@@ -418,34 +456,58 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
     show(b, cmd, query, t);
     Ok(true)
 }
-pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
-    static INDEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"第\s*([0-9]+|[一二兩三四五六七八九十])\s*[張件筆]").unwrap()
-    });
-    let Some(cap) = INDEX.captures(q) else {
-        return Ok(q.into());
-    };
-    let n = match &cap[1] {
+pub(super) const ORDINAL: &str = r"第\s*(?:[0-9]+|[一二兩三四五六七八九十]+)\s*[張件筆]";
+static INDEX: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(ORDINAL).unwrap());
+
+fn row<'a>(b: &'a Board, token: &str) -> Result<&'a Case, String> {
+    let m = numbered_page(b)?;
+    let n = match token
+        .trim_start_matches('第')
+        .trim_end_matches(['張', '件', '筆'])
+        .trim()
+    {
         "兩" => 2,
         s => s.parse::<usize>().unwrap_or_else(|_| {
             " 一二三四五六七八九十"
                 .chars()
-                .position(|c| s.starts_with(c))
+                .position(|c| s.chars().eq([c]))
                 .unwrap_or(0)
         }),
     };
-    let id = last(b)
-        .and_then(|m| n.checked_sub(1).and_then(|i| m.topics.get(i)))
+    let id = n
+        .checked_sub(1)
+        .and_then(|i| m.topics.get(i))
         .ok_or("請先開啟清單並指定本頁的有效編號")?;
-    let c = b
-        .cases
-        .get(id)
-        .filter(|c| control::visible(c))
-        .ok_or("該案件已無法查看，請更新清單")?;
+    Ok(&b.cases[id])
+}
+
+pub(super) fn lookup_row(b: &Board, target: &str) -> Result<String, String> {
+    let single = "請一次指定本頁的一個編號或一個完整單號。";
+    let token = INDEX
+        .find(target)
+        .filter(|m| m.start() == 0)
+        .ok_or(single)?;
+    let kind = target[token.end()..].trim();
+    if !matches!(kind, "" | "單" | "工單" | "告警") {
+        return Err(single.into());
+    }
+    let item = row(b, token.as_str())?;
+    if !kind.is_empty() && (kind == "告警") != item.alert {
+        return Err("本頁該編號的案件類型不符，請核對編號或輸入完整單號。".into());
+    }
+    Ok(item.id.clone())
+}
+
+pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
+    let Some(token) = INDEX.find(q) else {
+        return Ok(q.into());
+    };
+    let c = row(b, token.as_str())?;
+    let id = &c.id;
     if c.closed && !last(b).is_some_and(|m| matches!(m.page, Some((Query::Changes, _)))) {
         return Err(format!("{id} 已結束，請更新工作總覽"));
     }
-    let token = cap.get(0).unwrap();
     let tail = resolve(b, &q[token.end()..])?;
     Ok(format!("{} {id} {}", &q[..token.start()], tail)
         .trim()
@@ -472,6 +534,153 @@ mod tests {
         }
         crate::review::reconcile(&mut b, 100);
         b
+    }
+
+    #[test]
+    fn numbered_lookups_keep_the_visible_page_original_question_and_current_job() {
+        for cloud in [false, true] {
+            let mut b = work(12);
+            b.config.onboarded = true;
+            b.model.cloud_chat = cloud;
+            follow::daily(&mut b, 90, 100).unwrap();
+            dispatch::submit(&mut b, "下一頁", 101).unwrap();
+            let page = last(&b).unwrap().clone();
+            assert_eq!(page.topics, ["JOB-11", "JOB-12"]);
+            // The first row on a freshly sorted board would now be different.
+            b.cases.get_mut("JOB-12").unwrap().severity = 3;
+            let before = b.clone();
+            for (q, id, transfer) in [
+                ("第二張可以轉回嗎？", "JOB-12", true),
+                ("請幫我查狀態 第 １ 張。", "JOB-11", false),
+                ("第二件查狀態", "JOB-12", false),
+                ("請問第一張工單還缺哪一步才能轉回？", "JOB-11", true),
+                ("查看轉回狀態 第兩筆", "JOB-12", true),
+            ] {
+                dispatch::submit(&mut b, q, 102).unwrap();
+                let m = b.agent.messages.last().unwrap();
+                assert_eq!(m.topics, [id], "{q}");
+                assert_eq!(m.question, q);
+                assert_eq!(m.return_status, transfer);
+                assert_eq!(m.case_status, !transfer);
+                assert!(m.sent.is_none() && m.page.is_none() && m.evidence.is_empty());
+            }
+            assert!(b.cases == before.cases && b.model == before.model);
+            assert!(b.agent.recent == before.agent.recent && last(&b) == Some(&page));
+            assert!(b.pending.is_empty() && next(&b, 102).is_none());
+
+            dispatch::submit(&mut b, "JOB-5 的建置為何停住？", 103).unwrap();
+            let job = next(&b, 103).unwrap();
+            assert_eq!(claim(&mut b, &job).unwrap(), cloud);
+            let busy = b.model.clone();
+            control::local_command(&mut b, "第 1 張查狀態", 104).unwrap();
+            dispatch::submit(&mut b, "第二張的轉回狀態", 105).unwrap();
+            assert!(b.agent.messages.last().unwrap().return_status);
+            assert!(b.model == busy && b.pending.is_empty());
+            assert_eq!(next(&b, 105).unwrap().input, job.input);
+        }
+    }
+
+    #[test]
+    fn numbered_lookups_reject_ambiguous_missing_and_hidden_targets_without_dispatch() {
+        let mut b = work(3);
+        b.config.onboarded = true;
+        b.cases.get_mut("JOB-1").unwrap().alert = true;
+        dispatch::submit(&mut b, "未結工單", 100).unwrap();
+        dispatch::submit(&mut b, "工作總覽", 101).unwrap();
+        let before = b.clone();
+        for q in [
+            "第0張查狀態",
+            "第十一張可以轉回嗎？",
+            "第 4 張查狀態",
+            "第一張可以轉回嗎",
+            "第一張和第二張查狀態",
+            "查轉回狀態 第2張 第3張",
+            "JOB-3 和第2張可以轉回嗎",
+            "第二張和 JOB-2 可以轉回嗎",
+            "第 2 張告警查狀態",
+        ] {
+            assert!(dispatch::submit(&mut b, q, 102).is_err(), "{q}");
+        }
+        assert!(dispatch::submit_case(&mut b, "JOB-2", "第三張查狀態", 102).is_err());
+        assert!(dispatch::submit_case(&mut b, "JOB-2", "第二張可以轉回嗎", 102).is_err());
+        assert!(b == before);
+        dispatch::submit(&mut b, "第一張查狀態", 103).unwrap();
+        assert_eq!(b.agent.messages.last().unwrap().topics, ["JOB-1"]);
+        for kind in ["row", "owner", "origin", "mismatch", "reset", "forgotten"] {
+            let mut invalid = b.clone();
+            let m = invalid.agent.messages.get_mut(1).unwrap();
+            match kind {
+                "row" => invalid.cases.get_mut("JOB-3").unwrap().assignee = "other".into(),
+                "owner" => m.page_owners.push("GONE-1".into()),
+                "origin" => {
+                    m.sent = Some(Sent {
+                        time: 100,
+                        after_message: 0,
+                        cases: vec!["GONE-1".into()],
+                    })
+                }
+                "mismatch" => m.topics.swap(0, 1),
+                "reset" => invalid.model.reset_at = m.number,
+                "forgotten" => invalid.agent.forget("JOB-1"),
+                _ => unreachable!(),
+            }
+            let saved = invalid.clone();
+            assert!(
+                dispatch::submit(&mut invalid, "第二張可以轉回嗎", 104).is_err(),
+                "{kind}"
+            );
+            assert!(
+                control::local_command(&mut invalid, "查狀態 第2張", 104).is_err(),
+                "{kind}"
+            );
+            assert!(invalid == saved);
+        }
+    }
+
+    #[test]
+    fn numbered_lookups_bind_the_draft_and_survive_legacy_pages_and_removal() {
+        let mut b = work(12);
+        assert!(check_draft(&b, "page:0").is_err());
+        dispatch::submit(&mut b, "工作總覽", 101).unwrap();
+        let first = format!("page:{}", last(&b).unwrap().number);
+        check_draft(&b, &first).unwrap();
+        dispatch::submit(&mut b, "下一頁", 102).unwrap();
+        assert!(check_draft(&b, &first).is_err());
+        assert!(check_draft(&b, "page:0").is_err());
+        b.agent.messages.last_mut().unwrap().page_state = None;
+        let page = format!("page:{}", last(&b).unwrap().number);
+        b.cases.get_mut("JOB-11").unwrap().closed = true;
+        check_draft(&b, &page).unwrap();
+        dispatch::submit(&mut b, "查狀態 第一張", 103).unwrap();
+        assert_eq!(b.agent.messages.last().unwrap().topics, ["JOB-11"]);
+        b.agent.forget("JOB-11");
+        b.agent = serde_json::from_value(json!(b.agent)).unwrap();
+        assert!(last(&b).is_none());
+        assert!(check_draft(&b, &first).is_err() && check_draft(&b, &page).is_err());
+        assert!(dispatch::submit(&mut b, "查狀態 第一張", 104).is_err());
+        dispatch::submit(&mut b, "工作總覽", 105).unwrap();
+        dispatch::submit(&mut b, "第十張查狀態", 106).unwrap();
+        assert_eq!(b.agent.messages.last().unwrap().topics, ["JOB-10"]);
+    }
+
+    #[test]
+    fn numbered_lookups_do_not_intercept_technical_questions_or_execute_commands() {
+        for q in [
+            "第二張查狀態異常的原因",
+            "第二張的資料庫可以轉回嗎？",
+            "第2張重查",
+            "第2張取消調查",
+        ] {
+            let mut b = work(2);
+            dispatch::submit(&mut b, "工作總覽", 100).unwrap();
+            let expected = resolve(&b, q).unwrap();
+            let before = b.clone();
+            assert!(control::local_command(&mut b, q, 101).is_err());
+            assert!(b == before);
+            dispatch::submit(&mut b, q, 102).unwrap();
+            assert_eq!(b.model.question, expected);
+            assert!(b.cases == before.cases && b.agent == before.agent);
+        }
     }
     fn complete(b: &mut Board, id: &str, session: &str, time: u64, sop: bool) {
         let case = b.cases.get_mut(id).unwrap();

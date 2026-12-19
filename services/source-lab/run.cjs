@@ -459,8 +459,10 @@ async function run() {
     assert.equal(bySource("Jira").prompt.kind,"retry");
     console.log("PASS original overview reflects linked review, Jira outage, comment, deadline and retry without redispatch");
     const statuses = board.agent.messages.filter(m=>m.return_status);
-    assert.deepEqual(statuses.map(m=>m.topics), [["LAB-101"]]);
-    assert.doesNotMatch(statuses[0].text,/可轉回|已回覆|確認影響|待覆核/);
+    assert.deepEqual(statuses.map(m=>m.topics), [["LAB-101"], ["LAB-101"]]);
+    assert.equal(statuses[1].question,"第 "+(pages[0].topics.indexOf("LAB-101")+1)+" 張可以轉回嗎？");
+    assert.ok(statuses.every(m=>!m.sent && !m.evidence.length && !/可轉回|已回覆|確認影響|待覆核/.test(m.text)));
+    console.log("PASS",statuses[1].question,"resolved to LAB-101 on the original overview");
     console.log("PASS linked return status follows active alert, review, approval, Jira outage, own comment, follow-up and retry");
     assert.deepEqual(board.agent.messages.filter(m=>m.title==="追蹤排程").map(m=>m.question),
       ["追蹤 LAB-101 每 10 分鐘 共 60 分鐘"]);

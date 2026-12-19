@@ -30,7 +30,7 @@ async function run(dir) {
   }
 
   const question = "BUSY-101 目前進度如何？";
-  const commands = ["值班有什麼", "重查 BUSY-102", "取消調查 BUSY-102", "查狀態 BUSY-102"];
+  const commands = ["值班有什麼", "重查 BUSY-102", "取消調查 BUSY-102", "查狀態 第 2 張"];
   const child = spawn(
     process.argv[2] || path.resolve(__dirname, "../apps/desktop/src-tauri/target/debug/oncall-ade"),
     [],

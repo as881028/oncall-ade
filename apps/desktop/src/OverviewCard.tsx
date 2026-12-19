@@ -32,7 +32,8 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
       : original?.gap && <div>查詢時來源不完整，現已恢復。</div>}
     {rows.length > 0 && <>
       <div className="overviewHint">
-        <span>{latest ? "依本頁編號顯示目前狀態" : "保留原順序，請點選單號查看現況"}</span>
+        <span>{latest ? "可問「第 1 張查狀態」" + (rows[0].c.alert ? "" : "或「第 1 張可以轉回嗎？」")
+          : "保留原順序，請點選單號查看現況"}</span>
         {!!changed && <strong>本頁 {changed} 件已更新</strong>}
       </div>
       <div className="topicLinks">

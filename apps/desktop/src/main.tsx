@@ -122,6 +122,7 @@ export type Board = {
     runner: boolean;
   };
   agent: {
+    removed_page?: number;
     recent: string[];
     comparing: boolean;
     choices: string[];
@@ -1865,7 +1866,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const question = "BUSY-101 目前進度如何？", draft = "重查 BUSY-102";
       const checkOrder = () => {
         const sent = Array.from(document.querySelectorAll(".messages .mine .msg > p"));
-        const expected = [question, "值班有什麼", "重查 BUSY-102", "取消調查 BUSY-102", "查狀態 BUSY-102"];
+        const expected = [question, "值班有什麼", "重查 BUSY-102", "取消調查 BUSY-102", "查狀態 第 2 張"];
         if (sent.length !== expected.length || sent.some((p, i) => p.textContent !== expected[i]))
           throw Error("The initial question moved or was duplicated among the four commands");
         return sent[0].closest(".msg")!;
@@ -1908,6 +1909,7 @@ void call<boolean>("testing").then(async (enabled) => {
       if (overview.title !== "工作總覽" || [...overview.topics].sort().join(",") !== "BUSY-101,BUSY-102")
         throw Error("The busy workspace did not show both cases");
       await reject("重查 BUSY-101 BUSY-102", 1);
+      await reject("第一張和第二張可以轉回嗎？", 1);
       enterText(input(), "");
       document.querySelector<HTMLButtonElement>('.msg[data-current][data-case="BUSY-101"] .askCase')!.click();
       await wait(() => !local() && !!scopeOf("BUSY-101") && input().value === draft);
@@ -1929,8 +1931,9 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Cancellation missed the standard investigation");
       // Release the held request only after checking the pending conversation on screen.
       const nextDraft = "下一筆指令草稿";
-      enterText(input(), "查狀態 BUSY-102");
-      await wait(() => local() && !sendButton().disabled);
+      enterText(input(), "查狀態 第 2 張");
+      await wait(() => local() && !sendButton().disabled &&
+        !!document.querySelector(".pageReference")?.textContent?.includes("BUSY-102"));
       sendButton().click();
       enterText(input(), nextDraft);
       await wait(() => document.querySelectorAll(".messages .mine .msg > p").length === 5);
@@ -2644,6 +2647,13 @@ void call<boolean>("testing").then(async (enabled) => {
       if (liveEntry()!.dataset.updated || !liveEntry()!.textContent?.includes("核對轉回草稿"))
         throw Error("A fresh overview did not show the valid draft");
       await visitFromAnswer(overview, "LAB-101", "draft", jira.querySelector(".proposal textarea")!);
+      const position = liveEntry()!.querySelector(".overviewIndex")!.textContent;
+      const lookup = document.querySelector<HTMLInputElement>(".composer input")!;
+      enterText(lookup, "第 " + position + " 張可以轉回嗎？");
+      await wait(() => !sendButton().disabled &&
+        !!document.querySelector(".pageReference")?.textContent?.includes("LAB-101"));
+      sendButton().click();
+      await wait(() => !lookup.value && statusState() === "ready");
       changes().click();
       await wait(() => !!row("LAB-101"));
       row("LAB-101")!.click();
