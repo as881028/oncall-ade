@@ -312,22 +312,27 @@ impl Bridge {
             let root = vec!["付款調查".into()];
             let child = vec!["付款調查".into(), "紀錄比對".into()];
             let leaf = vec!["付款調查".into(), "紀錄比對".into(), "追蹤分析".into()];
+            let ticket = if crate::preview::enabled() {
+                "PAY-4827"
+            } else {
+                "DEMO-101"
+            };
             self.view.cards = vec![
                 Card::new(
                     "question",
-                    "DEMO-101".into(),
+                    ticket.into(),
                     root,
                     json!({"id":format!("q{}",self.round),"questions":[q]}),
                 )?,
                 Card::new(
                     "permission",
-                    "DEMO-101".into(),
+                    ticket.into(),
                     child,
-                    json!({"id":format!("p{}",self.round),"permission":"read","patterns":["/demo/payment.log"]}),
+                    json!({"id":format!("p{}",self.round),"permission":"read","patterns":["/var/log/payments/gateway.log"]}),
                 )?,
                 Card::new(
                     "question",
-                    "DEMO-101".into(),
+                    ticket.into(),
                     leaf,
                     json!({"id":format!("t{}",self.round),"questions":[{"question":"要回查多久？","options":[{"label":"15 分鐘","description":"告警前後"},{"label":"1 小時","description":"涵蓋部署"}]}]}),
                 )?,
@@ -406,7 +411,7 @@ pub async fn inbox(state: tauri::State<'_, Shared>, decision: Option<Decision>) 
     tauri::async_runtime::spawn_blocking(move || {
         let mut b = shared.lock().map_err(|_| OFF)?;
         if let Some(d) = decision {
-            if d.action == "demo" && !crate::fixtures() {
+            if d.action == "demo" && !crate::fixtures() && !crate::preview::enabled() {
                 return Err(INVALID);
             }
             b.decide(d)?

@@ -15,6 +15,9 @@ impl Jira for Demo {
         page: u32,
         now: u64,
     ) -> Result<(Vec<Case>, bool), (&'static str, u64)> {
+        if mode == "preview" {
+            return Ok((crate::preview::tickets(now), true));
+        }
         if mode == "limited" {
             return Err(("Jira 限流，120 秒後重試", 120));
         }
@@ -171,11 +174,25 @@ impl Investigator for Demo {
                 "先確認收到回報，再請對方提供發生時間與遮蔽後的請求識別碼。不承諾修復時間，也不把推測寫成根因。"
             } else if r.question.contains("證據") || r.question.contains("缺") {
                 "還缺同時段的請求追蹤與服務端耗時。歷史單的版本不同，無法直接套用結論。"
+            } else if r.id == "PAY-4827" {
+                evidence.push(
+                    "logs.read · POST /payments · gateway timeout 30s · trace 8c2f-6a91".into(),
+                );
+                "付款閘道在 30 秒後逾時。這筆請求沒有回傳交易結果，不能判斷是否已扣款。先查支付端的交易狀態，再對照訂單回呼。"
+            } else if r.id == "OPS-3142" {
+                evidence.push("monitor.read · GET /orders · 3 / 20 次 HTTP 504".into());
+                "失敗集中在跨月查詢，單日查詢正常。建議保留一筆失敗請求的追蹤編號，核對資料庫查詢耗時。"
+            } else if r.id.starts_with("API-LATENCY") && r.skill == "stage-api-v3" {
+                evidence.push(
+                    "monitor.read · stage · POST /payments · p95 3.8 s · threshold 2 s · 5 min"
+                        .into(),
+                );
+                "過去 5 分鐘付款請求的 p95 為 3.8 秒，超過 2 秒門檻。健康檢查仍有回應，建議比對閘道與支付端的耗時。"
             } else if r.id == "DEMO-101" {
                 "回報提到付款等待超過 30 秒。歷史單 OLD-42 的版本不同，還不能判定是同一個問題。建議先比對請求追蹤。"
             } else if r.id == "DEMO-102" {
                 "這次是間歇性查詢逾時。只有相同服務與時段，還不足以和付款逾時合併。需要一筆失敗請求做比對。"
-            } else if r.id.starts_with("DEMO-") {
+            } else if r.id.starts_with("DEMO-") || r.id.starts_with("PAY-") {
                 "目前只確認訂單畫面沒有更新，尚無交易紀錄可以判定扣款結果。請先核對付款回呼與訂單狀態。"
             } else {
                 ""

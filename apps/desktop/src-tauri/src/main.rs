@@ -4,6 +4,7 @@ mod commands;
 mod domain;
 mod feedback;
 mod notify;
+mod preview;
 mod privacy;
 mod requests;
 mod skills;
@@ -70,7 +71,21 @@ fn action(
             .map_err(|_| "狀態鎖定".into());
     }
     state.change(|b| {
-        if fixtures() {
+        if fixtures()
+            || (preview::enabled()
+                && matches!(
+                    op.as_str(),
+                    "agent"
+                        | "auto"
+                        | "standard"
+                        | "personal"
+                        | "related"
+                        | "reply"
+                        | "correction"
+                        | "cancel"
+                        | "watch_check"
+                ))
+        {
             return b.apply(&op, &id, &value, now());
         }
         match op.as_str() {
@@ -99,6 +114,19 @@ fn action(
         }
         Ok(())
     })
+}
+#[tauri::command]
+fn send_preview(state: tauri::State<Arc<App>>, event: String) -> Result<(), String> {
+    if !preview::enabled() {
+        return Err("此工作區無法發送預覽事件".into());
+    }
+    state.change(|b| match event.as_str() {
+        "assignment" => b.apply("demo_assign", "", "", now()),
+        "outage" => b.apply("demo_outage", "", "", now()),
+        "queue" => b.start_watch("30", "10", now()),
+        _ => Err("未知事件".into()),
+    })?;
+    Ok(())
 }
 fn visible_test() -> bool {
     testing() && std::env::var("ADE_TEST_VISIBLE").as_deref() == Ok("1")
@@ -141,7 +169,10 @@ fn testing() -> bool {
 }
 #[tauri::command]
 fn fixtures() -> bool {
-    testing() && !sources::source_lab() && std::env::var_os("ADE_EMPTY_WORKSPACE").is_none()
+    testing()
+        && !preview::enabled()
+        && !sources::source_lab()
+        && std::env::var_os("ADE_EMPTY_WORKSPACE").is_none()
 }
 fn schedule(state: Arc<App>) {
     std::thread::spawn(move || loop {
@@ -242,7 +273,9 @@ fn main() {
                 app.path().app_data_dir()?
             };
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join(if fixtures() {
+            let path = dir.join(if preview::enabled() {
+                "preview.sqlite"
+            } else if fixtures() {
                 "demo.sqlite"
             } else {
                 "workspace.sqlite"
@@ -252,7 +285,9 @@ fn main() {
                 notify::authorize(false)
             }
             board.config.onboarded = true;
-            if fixtures() {
+            if preview::enabled() {
+                preview::prepare(&mut board, now())?
+            } else if fixtures() {
                 board.tick(now());
             }
             storage::save(&path, &mut board, None)?;
@@ -265,6 +300,8 @@ fn main() {
             });
             if sources::source_lab() {
                 sources::start(state.clone())
+            } else if preview::enabled() {
+                schedule(state.clone());
             } else if fixtures() {
                 schedule(state.clone());
                 upload(state.clone());
@@ -275,6 +312,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            send_preview,
             sources::source_lab,
             sources::rendered,
             requests::inbox,

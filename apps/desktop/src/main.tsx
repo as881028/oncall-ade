@@ -56,7 +56,9 @@ export type Item = {
   comparison?: string;
   sessions: Record<string, Session>;
 };
+import { PreviewTools } from "./PreviewTools";
 export type Board = {
+  demo_outage: boolean;
   agent: {
     recent: string[];
     comparing: boolean;
@@ -867,6 +869,7 @@ function App() {
   const status = (
     <section>
       <h2>資料來源</h2>
+      {cfg.jira === "preview" && <small>預覽工作區 · 僅使用本機範例資料</small>}
       <p className="evidence">
         Jira ·{" "}
         {b.jira_error ||
@@ -1112,6 +1115,9 @@ function App() {
                       自動調查
                     </label>
                   </p>
+                  {cfg.jira === "preview" && (
+                    <PreviewTools board={b} pending={requests.count} go={go} />
+                  )}{" "}
                 </section>
                 {status}
               </div>
@@ -1317,12 +1323,57 @@ void call<boolean>("testing").then(async (enabled) => {
       (b) => b.getClientRects().length > 0 && b.innerText.includes(label),
     );
   await wait(() => !!document.querySelector(".composer input"));
+  const initial = await call<Board>("action", {
+    op: "read",
+    id: "",
+    value: "",
+  });
+  if (initial.config.jira === "preview") {
+    const chat = () => document.querySelector(".messages")?.textContent || "";
+    await wait(() => chat().includes("PAY-4827") && chat().includes("3.8"));
+    const hidden = () => {
+      if (document.querySelector(".previewTools") || find("送出新派單"))
+        throw Error("tools in chat");
+    };
+    hidden();
+    async function trigger(label: string) {
+      find("設定")!.click();
+      await wait(() => !!document.querySelector(".previewTools"));
+      if (document.querySelector(".previewTools[open]") || find(label))
+        throw Error("tools expanded");
+      document.querySelector<HTMLElement>(".previewTools summary")!.click();
+      await wait(() => !!find(label));
+      find(label)!.click();
+      await wait(
+        () =>
+          !!document.querySelector(".composer input")?.getClientRects().length,
+      );
+      hidden();
+    }
+    if (!initial.cases["PAY-4828"]) {
+      await trigger("送出新派單");
+      await wait(() => chat().includes("PAY-4828"));
+      await trigger("送出代理提問");
+      await wait(() => !!find("3 件待回覆"));
+    }
+    await call("smoke_done");
+    return;
+  }
   if (!(await call<boolean>("fixtures"))) {
     await wait(() => !!find("查看來源狀態"));
     find("查看來源狀態")!.click();
     await wait(() => document.body.innerText.includes("Jira · 未連線"));
     find("設定")!.click();
     await wait(() => document.body.innerText.includes("工作區設定"));
+    if (document.querySelector(".previewTools"))
+      throw Error("preview tools in clean workspace");
+    if (
+      await call("send_preview", { event: "assignment" }).then(
+        () => true,
+        () => false,
+      )
+    )
+      throw Error("unexpected preview");
     let refused = false;
     try {
       await call("inbox", { decision: { key: "", action: "demo" } });

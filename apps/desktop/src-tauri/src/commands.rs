@@ -17,7 +17,11 @@ impl Board {
             }
             "demo_assign" if self.config.onboarded && self.jira_error.is_empty() => {
                 self.demo_assignment += 1;
-                let key = format!("DEMO-{}", 102 + self.demo_assignment);
+                let key = if self.config.jira == "preview" {
+                    format!("PAY-{}", 4827 + self.demo_assignment)
+                } else {
+                    format!("DEMO-{}", 102 + self.demo_assignment)
+                };
                 self.cases.insert(
                     key.clone(),
                     crate::domain::Case {

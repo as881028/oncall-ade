@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.9 值班對話與事件工具｜Oncall ADE</title><link rel="stylesheet" href="report.css">
+<style>img{width:100%;border:1px solid #d5e0df;border-radius:14px}figure{margin:20px 0}figcaption{font-size:14px;color:#536a76}summary{cursor:pointer}</style></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../../CHANGELOG.md">版本紀錄</a></div></header>
+<main><div class="heading"><small>2026.12.19　/　V1.9</small><em>本機預覽</em></div>
+<h1>從一張結帳逾時的派單開始</h1>
+<p class="lead">付款 API 的 p95 已升到 3.8 秒。三分鐘後，QA 回報結帳畫面停在處理中。Agent 提醒你先確認交易狀態，避免把逾時誤判成扣款失敗。</p>
+<figure><img src="chat-v1.9.png" alt="付款延遲告警與 PAY-4827 回覆草稿"><figcaption>可以展開查證依據，或追問「PAY-4827 和 OPS-3142 有關嗎？」草稿需自行確認，不會自動回寫 Jira。</figcaption></figure>
+<h2>要看下一件事時，再打開設定</h2>
+<p>展開「事件工具」即可送出派單、切換服務中斷與恢復、請代理提出問題，或啟動 Runner 排隊巡檢。回到對話後，只會看到處理事件需要的操作。</p>
+<figure><img src="tools-v1.9.png" alt="工作區設定展開事件工具後的四個按鈕"><figcaption>每次進入設定都會收合。兩張圖使用本版前端搭配本機預覽資料快照。</figcaption></figure>
+<section class="split"><article><h2>已驗證</h2><p>在 macOS 隱藏視窗送出新派單與三層代理提問，確認回到聊天、重開不重複建立案件。另驗證服務中斷、恢復及啟動巡檢。乾淨工作區拒絕預覽指令。</p></article>
+<article><h2>上線前</h2><p>預覽使用獨立資料庫和本機規則。外部測試採用本機 Jira API 替身及實際監控服務。公司 Jira、模型與 Ubuntu 桌面仍待驗收。</p></article></section>
+<div class="links"><a href="../specs/Oncall-ADE-Spec-v1.9.md">驗收條件</a><a href="../../README.md">啟動與切換工作區</a></div></main></body></html>

@@ -386,3 +386,15 @@
   color: #54657a;
   font-size: 12px;
 }
+.previewTools summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.previewTools fieldset {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: none;
+  padding: 0;
+  margin: 0;
+}

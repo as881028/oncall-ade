@@ -245,6 +245,7 @@ impl Board {
                     case.sources.retain(|v| v != name)
                 }
             }
+            let preview = self.config.jira == "preview";
             for (rule, level, previous) in rows {
                 // The two fixture sources explicitly map the same occurrence to the same key.
                 let c = self.cases.entry(rule.clone()).or_insert_with(|| {
@@ -254,6 +255,8 @@ impl Board {
                         previous,
                         title: if rule == "API-DOWN" || rule.starts_with("API-DOWN-") {
                             "付款 API 健康檢查失敗"
+                        } else if preview {
+                            "付款 API 延遲超過門檻"
                         } else {
                             "API 延遲超過正式告警門檻"
                         }
@@ -359,7 +362,11 @@ impl Board {
             .sessions
             .entry(round.to_string())
             .or_insert_with(|| Session {
-                id: format!("demo:{id}:{round}"),
+                id: if self.config.jira == "preview" {
+                    format!("{id} · {round}")
+                } else {
+                    format!("demo:{id}:{round}")
+                },
                 actor: "demo".into(),
                 model: "template-1".into(),
                 runtime: "mock@1".into(),

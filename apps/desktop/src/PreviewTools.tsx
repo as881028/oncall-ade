@@ -1,0 +1,53 @@
+import React, { useState } from "react";
+import type { Board } from "./main";
+
+export function PreviewTools({
+  board,
+  pending,
+  go,
+}: {
+  board: Board;
+  pending: number;
+  go: (page: string) => void;
+}) {
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  async function send(event: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const call = window.__TAURI__.core.invoke;
+      if (event === "question")
+        await call("inbox", { decision: { key: "", action: "demo" } });
+      else await call("send_preview", { event });
+      go(event === "queue" ? "主動巡檢" : "值班對話");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details className="previewTools">
+      <summary>事件工具</summary>
+      <p>只在本機預覽工作區新增事件，不會寫入外部系統。</p>
+      <fieldset disabled={busy}>
+        <button onClick={() => void send("assignment")}>送出新派單</button>
+        <button onClick={() => void send("outage")}>
+          {board.demo_outage ? "送出服務恢復" : "送出服務中斷"}
+        </button>
+        <button disabled={pending > 0} onClick={() => void send("question")}>
+          {pending ? "已有待回覆提問" : "送出代理提問"}
+        </button>
+        <button
+          disabled={!!board.watch.next}
+          onClick={() => void send("queue")}
+        >
+          {board.watch.next ? "排隊巡檢中" : "啟動排隊超標巡檢"}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </details>
+  );
+}
