@@ -223,11 +223,7 @@ pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
             Ok(false)
         };
     };
-    let id = if b.cases.contains_key(&cap[2]) {
-        cap[2].to_owned()
-    } else {
-        cap[2].to_ascii_uppercase()
-    };
+    let id = control::case_id(b, &cap[2])?;
     let message = if &cap[1] == "追蹤" {
         let minutes = |i: usize| {
             cap.get(i)

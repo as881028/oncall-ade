@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.34 主 Agent 查證時仍能在對話管理工作｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.34.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.34</small><em>macOS arm64</em></div>
+<h1>主 Agent 查證時仍能在對話管理工作</h1><p class="lead">等候一張單的回覆時，可以查總覽、管理其他案件，再回原單繼續寫。</p><h2>本階段結果</h2><p>值班人員等一張單的回覆時，仍能在原對話處理其他工作。一般輸入框空白會顯示「本機指令」。若已在撰寫下一題，可先切換到指令欄，做完再回到原單繼續寫。</p><p>本機指令無法辨識時會保留文字。即使主 Agent 此時已經回覆，這段文字也不會自動送出。若本來想問下一題，可在一般草稿空白時手動移過去。</p>
+<section class="metrics" aria-label="隔離桌面的一次等待期間">
+<div><strong>4 筆</strong><span>已完成的本機操作</span></div>
+<div><strong>1 輪</strong><span>指定重查，開始前已取消</span></div>
+<div><strong>0 題</strong><span>額外送出或排隊的模型問題</span></div>
+</section>
+<h2>等待 BUSY-101 回覆時</h2>
+<table>
+<tr><th scope="row">值班有什麼</th><td>在原對話列出兩張單。BUSY-101 的進度問題仍在查證。</td></tr>
+<tr><th scope="row">重查 BUSY-102</th><td>明確指定另一張單，新增一輪標準調查。原追問對象和草稿保留。</td></tr>
+<tr><th scope="row">取消調查 BUSY-102</th><td>取消剛才排入的調查。BUSY-101 的問題繼續等待。</td></tr>
+<tr><th scope="row">查狀態 BUSY-102</th><td>回報已取消。送出後馬上輸入下一段文字，指令完成和原問題結束都沒有清除草稿。</td></tr>
+</table>
+<p>測試還輸入一段一般問題和一筆含兩個單號的重查。兩筆都被拒絕，沒有寫入對話或加入佇列。在指定案件的追問欄寫下其他單的重查指令也沒有執行。</p>
+<section class="split">
+<article><h3>原查證不受插入操作影響</h3><p>先前每次決定派工都會重新查看最後一則訊息。插入工作總覽，可能讓已送出的「還有嗎？」失去 SOP 脈絡。現在開始問題時就記住是否接續 SOP。另用合成證據驗證成功回覆仍屬於原案。</p></article>
+<article><h3>避免取消錯案或清除期限</h3><p>先前把單號一律轉成大寫，可能取消了另一張單。現在先查完整單號，只有唯一符合才容許不同大小寫。取消按鈕核對調查輪次。已有回覆跟進時，文字重查會保留期限並提示先核對。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 156 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、隔離桌面和本機多來源驗證通過。</p><p>本機 Uptime Kuma、Grafana、Prometheus 和 Jira 測試介面共產生 5 筆紀錄，完成 3 次調查、2 次關聯與 2 次恢復，外部寫入 0 次。另驗證 23 件每日總結的跨頁導覽、定時追蹤到期及重啟去重。</p>
+<p>桌面測試用暫存 SQLite 和合成工單。在送往模型前暫停原問題，四筆操作完成後以受控失敗結束，確認未自動重送。成功回覆用 Rust 合成資料測試。這一輪未呼叫線上 ChatGPT，也未驗證 Ubuntu、正式公司模型或 MCP。</p>
+<p>目前回覆抵達時，原問題在畫面上可能移到中途的指令之後。<a href="../planning/ROADMAP.md">下一階段</a>會保留原問題的送出順序，讓值班人員能核對遲來的回覆。查證速度仍排在後面。</p></main></body></html>

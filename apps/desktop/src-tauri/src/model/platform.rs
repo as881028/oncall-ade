@@ -76,6 +76,20 @@ impl Worker for Platform {
 pub(super) struct Subscription<'a>(pub &'a dyn Fn());
 impl Worker for Subscription<'_> {
     fn run(&self, input: &Value) -> Option<Reply> {
+        // The hidden desktop can exercise commands after a claim without a
+        // provider. Keep the ordinary test denial below, even on timeout.
+        if crate::testing()
+            && input["kind"] == "chat"
+            && std::env::var_os("ADE_TEST_HOLD_CHAT").is_some()
+        {
+            if let Some(root) = std::env::var_os("ADE_TEST_HOME") {
+                let release = std::path::PathBuf::from(root).join("release-chat");
+                let start = std::time::Instant::now();
+                while !release.exists() && start.elapsed() < std::time::Duration::from_secs(30) {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+        }
         if cfg!(test)
             || crate::testing()
             || crate::profile::current().company.is_some()

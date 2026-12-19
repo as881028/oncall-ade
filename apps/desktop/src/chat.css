@@ -298,6 +298,17 @@
   border-radius: 50%;
   padding: 7px;
 }
+.composer button.runCommand {
+  flex: none;
+  border-radius: 9px;
+  padding: 6px 13px;
+}
+.composer .localMode, .composer .commandChoice {
+  gap: 5px 9px;
+  margin-bottom: 4px;
+}
+.composer .localMode strong { overflow-wrap: anywhere; }
+.composer .localMode button { white-space: normal; overflow-wrap: anywhere; }
 .composer > small {
   display: block;
   text-align: center;

@@ -124,6 +124,8 @@ fn action(
                 "track_reply" => return review::track_reply(b, &id, &value, now()),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),
+                "local_command" => return model::control::local_command(b, &value, now()),
+                "cancel_standard" => return model::control::cancel_standard(b, &id, &value, now()),
                 "agent" => return model::dispatch::submit(b, &value, now()),
                 "agent_reset" => {
                     if !b.model.question.is_empty() {

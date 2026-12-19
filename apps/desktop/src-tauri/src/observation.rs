@@ -196,7 +196,7 @@ pub fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     } else {
         return Ok(false);
     };
-    let id = token.trim().to_ascii_uppercase();
+    let id = crate::model::control::case_id(b, token.trim())?;
     let c = b
         .cases
         .get(&id)

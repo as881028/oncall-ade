@@ -17,6 +17,7 @@ node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.t
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs
+ node tests/busy-commands.cjs
  node tests/clean-workspace.cjs
  node tests/desktop-smoke.cjs
  node tests/feedback-smoke.mjs

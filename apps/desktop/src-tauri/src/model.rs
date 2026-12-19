@@ -45,6 +45,9 @@ pub struct State {
     chat_id: u64,
     #[serde(skip)]
     scope: Option<String>,
+    // Later management receipts must not change the routing of an accepted question.
+    #[serde(skip)]
+    follows_sop: bool,
     // Consent belongs only to the active manual question. Never restore it from disk.
     #[serde(skip_deserializing)]
     pub subscription: bool,
@@ -64,24 +67,33 @@ pub struct State {
     pub reset_at: u64,
 }
 impl State {
-    fn begin_chat(&mut self, q: String, scope: Option<String>, t: u64) {
+    fn begin_chat(&mut self, q: String, scope: Option<String>, t: u64, follows_sop: bool) {
         self.chat_id += 1;
         self.since = t;
         self.question = q;
         self.scope = scope;
+        self.follows_sop = follows_sop;
     }
 
-    fn end_chat(&mut self, t: u64) -> String {
+    fn end_chat(&mut self, t: u64, answered_sop: bool) -> String {
         self.claimed = false;
         self.subscription = false;
         self.progress = None;
         self.scope = None;
+        self.follows_sop = false;
         let q = std::mem::take(&mut self.question);
         if let Some(next) = self.queued.pop_front() {
-            self.begin_chat(next, None, t);
+            self.begin_chat(next, None, t, answered_sop);
         }
         q
     }
+}
+
+fn accept_chat(b: &mut Board, q: String, scope: Option<String>, t: u64) {
+    let following = b.agent.messages.last().is_some_and(|m| {
+        m.sop && m.number > b.model.reset_at && scope.as_deref().is_none_or(|id| m.topics == [id])
+    });
+    b.model.begin_chat(q, scope, t, following);
 }
 pub fn tickets(t: u64) -> Vec<Case> {
     const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
@@ -125,6 +137,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.scope = None;
+    b.model.follows_sop = false;
     b.model.progress = None;
     b.model.subscription = false;
     let active = !cfg!(test) && !crate::testing();
@@ -155,21 +168,11 @@ pub fn prepare(b: &mut Board, t: u64) {
     }
 }
 pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
-    // The current request retains its claim and scope while the operator reads the board.
-    if b.model.enabled && !b.model.question.is_empty() {
-        check_text(q)?;
-        if q.chars().count() <= 900
-            && workspace::command(
-                b,
-                q.trim().trim_end_matches(['。', '！', '？', '?']).trim(),
-                t,
-            )?
-        {
-            return Ok(());
-        }
-    }
-    if !b.model.enabled || !b.model.question.is_empty() {
+    if !b.model.enabled {
         return Err("外部模型提問不能排隊，請等目前的問題完成。".into());
+    }
+    if !b.model.question.is_empty() {
+        return control::local_command(b, q, t);
     }
     ask(b, q, t)?;
     // Local management commands do not set a pending question.
@@ -194,7 +197,7 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
         b.model.queued.push_back(q.trim().into());
         return Ok(());
     }
-    b.model.begin_chat(q.trim().into(), None, t);
+    accept_chat(b, q.trim().into(), None, t);
     Ok(())
 }
 fn short(s: &str, n: usize) -> String {
@@ -556,13 +559,10 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         return None;
     }
     if !q.is_empty() {
-        let following = b.agent.messages.last().is_some_and(|m| {
-            m.sop && m.number > b.model.reset_at && scope.is_none_or(|id| m.topics == [id])
-        });
         let prompt = scope
             .and_then(|id| q.strip_prefix(id))
             .map_or(q.as_str(), str::trim_start);
-        if let Some(intent) = manual_intent(prompt, following) {
+        if let Some(intent) = manual_intent(prompt, b.model.follows_sop) {
             let topics = match scope {
                 Some(id) => vec![id.to_owned()],
                 None if b.kuma.is_some() || b.model.company => vec![],
@@ -788,7 +788,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         if b.model.subscription {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
                 let scoped = b.model.scope.is_some();
-                let q = b.model.end_chat(t);
+                let q = b.model.end_chat(t, false);
                 if scoped {
                     b.model.status = "未取得案件查證".into();
                     b.agent.say(
@@ -885,7 +885,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     match &j.target {
         Target::Chat(_) => {
             let cloud = b.model.subscription && j.manual.is_none();
-            let q = b.model.end_chat(t);
+            let q = b.model.end_chat(t, j.manual.is_some());
             // Candidate topics are not citations. A direct answer or failure
             // must not replace the last confirmed investigation.
             let topics = if cloud && r.evidence.is_empty() {

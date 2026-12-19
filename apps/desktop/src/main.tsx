@@ -33,6 +33,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
+  generation: number;
   runtime: string;
   draft: string;
   started: number;
@@ -370,7 +371,9 @@ function Details({
             </div>
             <div className="compose">
               {active ? (
-                <button onClick={() => act("cancel", c.id, round)}>
+                <button onClick={() => b.model.enabled && round === "standard"
+                  ? act("cancel_standard", c.id, String(s.generation))
+                  : act("cancel", c.id, round)}>
                   取消調查
                 </button>
               ) : (
@@ -1685,6 +1688,96 @@ void call<boolean>("testing").then(async (enabled) => {
           JSON.stringify(after.agent) !== JSON.stringify(before.agent))
         throw Error("Following an update dispatched work or changed the conversation for " + id);
     };
+    if (initial.config.scenario === "busy-commands") {
+      const input = () => document.querySelector<HTMLInputElement>(".composer input")!;
+      const local = () => !!document.querySelector(".composer .localMode");
+      const alert = () => document.querySelector('[role="alert"]');
+      const question = "BUSY-101 目前進度如何？", draft = "重查 BUSY-102";
+      const sendText = async (text: string) => {
+        enterText(input(), text);
+        await wait(() => input().value === text && !sendButton().disabled);
+        sendButton().click();
+      };
+      const checkBusy = async (count: number) => {
+        const b = await readWorkspace();
+        if (!b.model.cloud_chat || !b.model.subscription || b.model.question !== question ||
+            b.model.queued.length || b.agent.messages.length !== count || b.pending.length ||
+            b.cases["BUSY-101"].sessions.standard)
+          throw Error("Local commands disturbed the pending question");
+        return b;
+      };
+      const reject = async (text: string, count: number) => {
+        await sendText(text);
+        await wait(() => !!alert() && !sendButton().disabled);
+        if (!local() || input().value !== text || (await checkBusy(count)).model.generation)
+          throw Error("Unsupported input started work or lost the draft");
+      };
+      const command = async (text: string) => {
+        if (!local()) throw Error("Not in local command mode");
+        await sendText(text);
+        await wait(() => !input().value && !alert());
+      };
+      await call("action", {op:"chat_model", id:"", value:"subscription"});
+      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+      enterText(await selectCase("BUSY-101"), draft);
+      await wait(() => !sendButton().disabled);
+      await leaveCase();
+      await sendText(question);
+      await wait(() => local() && !input().value);
+      await done(async () => (await readWorkspace()).model.status === "ChatGPT 查證中");
+      await reject("還有哪些影響需要確認？", 0);
+      await command("值班有什麼");
+      const overview = (await checkBusy(1)).agent.messages[0];
+      if (overview.title !== "工作總覽" || [...overview.topics].sort().join(",") !== "BUSY-101,BUSY-102")
+        throw Error("The busy workspace did not show both cases");
+      await reject("重查 BUSY-101 BUSY-102", 1);
+      enterText(input(), "");
+      document.querySelector<HTMLButtonElement>('.msg[data-current][data-case="BUSY-101"] .askCase')!.click();
+      await wait(() => !local() && !!scopeOf("BUSY-101") && input().value === draft);
+      if (!sendButton().disabled) throw Error("The scoped draft became a command");
+      document.querySelector<HTMLButtonElement>(".composer .localToggle")!.click();
+      await wait(() => local() && !input().value);
+      document.querySelector<HTMLButtonElement>(".composer .leaveLocal")!.click();
+      await wait(() => !!scopeOf("BUSY-101") && input().value === draft && sendButton().disabled);
+      await leaveCase();
+      if (!local()) document.querySelector<HTMLButtonElement>(".composer .localToggle")!.click();
+      await wait(local);
+      await command("重查 BUSY-102");
+      const active = await checkBusy(2);
+      if (active.model.generation !== 1 || active.cases["BUSY-102"].sessions.standard?.state !== "running")
+        throw Error("Recheck did not start on the selected case");
+      await command("取消調查 BUSY-102");
+      const stopped = await checkBusy(3);
+      if (stopped.model.generation !== 1 || stopped.cases["BUSY-102"].sessions.standard?.state !== "cancelled")
+        throw Error("Cancellation missed the standard investigation");
+      // The parent process releases the held model request only after this receipt commits.
+      const nextDraft = "下一筆指令草稿";
+      enterText(input(), "查狀態 BUSY-102");
+      await wait(() => local() && !sendButton().disabled);
+      sendButton().click();
+      enterText(input(), nextDraft);
+      await wait(() => !document.querySelector(".messages .checking") &&
+        !!document.querySelector(".messages")?.textContent?.includes("訂閱查詢未取得有效回答"));
+      if (!local() || input().value !== nextDraft || sendButton().disabled || alert())
+        throw Error("The reply or command receipt stole the next command draft");
+      const completed = await readWorkspace();
+      sendButton().click();
+      await wait(() => !!alert() && !sendButton().disabled);
+      const rejected = await readWorkspace();
+      if (!local() || input().value !== nextDraft || rejected.model.question || rejected.model.subscription ||
+          rejected.model.queued.length || JSON.stringify(rejected.agent) !== JSON.stringify(completed.agent))
+        throw Error("Local-only text escaped to the model after the reply");
+      document.querySelector<HTMLButtonElement>(".composer .moveToGeneral")!.click();
+      await wait(() => !local() && input().value === nextDraft && !sendButton().disabled);
+      await selectCase("BUSY-101", draft);
+      await leaveCase(nextDraft);
+      const finished = await readWorkspace();
+      if (finished.model.question || finished.model.subscription || finished.model.queued.length ||
+          finished.pending.length || finished.agent.messages.length !== 5 || finished.model.generation !== 1)
+        throw Error("The pending question did not finish exactly once");
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "follow-results") {
       const result = (id: string) => document.querySelector<HTMLElement>(`.msg[data-follow-result="${id}"]`);
       const summary = (id: string) => result(id)?.querySelector(".followSummary")?.textContent ?? "";

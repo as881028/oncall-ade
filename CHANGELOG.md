@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.34 | [主 Agent 查證時仍能在對話管理工作](docs/reports/v2.34.html) | macOS arm64 建置與簽章、Rust 156 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、隔離桌面和本機多來源驗證通過。 |
 | v2.33 | [定時追蹤到期後回報結果與缺口](docs/reports/v2.33.html) | macOS arm64 建置與簽章、Rust 151 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、追蹤到期與重啟、多來源整合驗證通過。 |
 | v2.32 | [直接在案件設定定時追蹤](docs/reports/v2.32.html) | macOS arm64 建置與簽章、Rust 144 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、桌面和本機多來源驗證通過。 |
 | v2.31 | [回覆後直接從定時查證改為等待更新](docs/reports/v2.31.html) | macOS arm64 建置與簽章、Rust 140 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、桌面和本機多來源驗證通過。 |

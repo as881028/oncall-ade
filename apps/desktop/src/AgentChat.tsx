@@ -379,12 +379,19 @@ export function AgentChat({
   // The empty key is general chat. A submit captures the exact edit it sent.
   const [scope, selectScope] = useState("");
   const [drafts, setDrafts] = useState(() => new Map<string, {text: string}>());
+  const [mode, changeMode] = useState<"command" | "draft">();
+  const [command, setCommand] = useState<{text: string}>();
   const selected = b.cases[scope];
   const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
   const draft = drafts.get(scope);
   const hidden = !!scope && !visibleCase(selected);
-  const q = hidden ? "" : draft?.text ?? "";
-  const blocked = unavailable || (!!b.model.question && (cloud || !!scope));
+  const busy = b.model.enabled && cloud && !!b.model.question;
+  // An unfinished command stays local even if the reply arrives before Enter.
+  // Never reinterpret a general or case draft as a management action.
+  const local = b.model.enabled && (mode === "command" ||
+    (!mode && !scope && !draft && (busy || !!command)));
+  const q = local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
+  const blocked = !local && (unavailable || busy || (!!b.model.question && !!scope));
   const resumes = Array.from(drafts.keys()).filter(id =>
     id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
   const [sending, lock] = useState(false),
@@ -483,7 +490,12 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    changeMode(undefined);
     selectScope(id);
+    prompt.current?.focus();
+  }
+  function switchMode(next: "draft" | "command") {
+    changeMode(next);
     prompt.current?.focus();
   }
   function edit(id: string, text: string) {
@@ -499,20 +511,27 @@ export function AgentChat({
     lock(true);
     try {
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
-      const ok = options.submitted && scope
+      const submittedCommand = options.submitted && local;
+      const ok = options.submitted && !local && scope
         ? await act("ask_case", scope, text.trim())
         : options.page !== undefined
           ? await act("list_page", String(options.page), text)
           : daily
             ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
-            : await act("agent", options.choice ?? "", text.trim());
+            : submittedCommand || busy
+              ? await act("local_command", "", text.trim())
+              : await act("agent", options.choice ?? "", text.trim());
       if (ok) {
-        if (options.submitted) setDrafts(old => {
-          if (old.get(scope) !== draft) return old;
-          const next = new Map(old);
-          next.delete(scope);
-          return next;
-        });
+        if (submittedCommand) setCommand(old => old === command ? undefined : old);
+        else if (options.submitted) {
+          if (!scope && mode === "draft") changeMode(old => old === "draft" ? undefined : old);
+          setDrafts(old => {
+            if (old.get(scope) !== draft) return old;
+            const next = new Map(old);
+            next.delete(scope);
+            return next;
+          });
+        }
         end();
       }
     } finally {
@@ -732,7 +751,7 @@ export function AgentChat({
                           </button>
                         )}
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
-                        <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
+                        <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>取消調查</button>
                       )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
                       <FollowControl c={c} b={b} act={act}/>
@@ -759,7 +778,20 @@ export function AgentChat({
                 onClick={() => focus(id)}>{id}</button>)}
             </div>
           )}
-          {scope ? (
+          {local ? (
+            <div className="routing localMode">
+              <strong id="commandMode" role="status">{busy ? "查證中 · " : ""}本機指令，僅在此裝置執行</strong>
+              <button type="button" className="leaveLocal" onClick={() => switchMode("draft")}>
+                {scope && !hidden ? "回到 " + scope + " 追問" : scope ? "回到追問" : "回一般草稿"}
+              </button>
+              {command && !scope && !draft && <button type="button" className="moveToGeneral"
+                disabled={sending} onClick={() => {
+                  edit("", command.text);
+                  setCommand(undefined);
+                  switchMode("draft");
+                }}>移到一般草稿</button>}
+            </div>
+          ) : scope ? (
             <div className="routing" data-scope={hidden ? "" : scope}>
               <strong aria-live="polite" id="questionScope">
                 {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : "")}
@@ -773,14 +805,14 @@ export function AgentChat({
               {agent.choices.map((id, i) => (
                 <button
                   type="button"
-                  disabled={sending}
+                  disabled={sending || busy}
                   key={id}
                   onClick={() => send(id, {choice: id})}
                 >
                   {i + 1} · {id} {b.cases[id]?.title}
                 </button>
               ))}
-              <button type="button" onClick={() => act("agent_reset")}>
+              <button type="button" disabled={!!b.model.question} onClick={() => act("agent_reset")}>
                 取消
               </button>
             </div>
@@ -794,6 +826,7 @@ export function AgentChat({
                 <button
                   type="button"
                   aria-label="清除追問脈絡"
+                  disabled={!!b.model.question}
                   onClick={() => act("agent_reset")}
                 >
                   <X size={13} />
@@ -802,7 +835,7 @@ export function AgentChat({
               {agent.recent.length >= 2 && !agent.comparing && (
                 <button
                   type="button"
-                  disabled={sending}
+                  disabled={sending || busy}
                   onClick={() => send("這兩件事有關係嗎？")}
                 >
                   比對最近兩件
@@ -810,17 +843,28 @@ export function AgentChat({
               )}
             </div>
           )}
+          {!local && (busy || !!command) && <div className="routing commandChoice">
+            {busy && <span>查證中，可先寫下一題。</span>}
+            <button type="button" className="localToggle" onClick={() => switchMode("command")}>
+              {command ? "回本機指令草稿" : "本機指令"}
+            </button>
+          </div>}
           <div>
             <input
               ref={prompt}
-              aria-label="傳訊給值班 Agent"
-              aria-describedby={scope ? "questionScope" : undefined}
+              aria-label={local ? "輸入本機指令" : "傳訊給值班 Agent"}
+              aria-describedby={local ? "commandMode" : scope ? "questionScope" : undefined}
               value={q}
-              readOnly={unavailable}
+              readOnly={!local && unavailable}
               maxLength={900}
-              onChange={(e) => edit(scope, e.target.value)}
+              onChange={(e) => {
+                const text = e.target.value;
+                if (local) setCommand(text ? {text} : undefined);
+                else edit(scope, text);
+              }}
               placeholder={
-                unavailable ? "案件狀態已變更，請回一般對話"
+                local ? "工作總覽、查狀態 單號、重查 單號…"
+                : unavailable ? "案件狀態已變更，請回一般對話"
                 : scope ? "直接輸入問題，無需重複單號…"
                 : agent.choices.length
                   ? "輸入編號，或直接問新的問題…"
@@ -830,11 +874,11 @@ export function AgentChat({
               }
             />
             <button
-              className="primary"
-              aria-label="送出追問"
+              className={local ? "primary runCommand" : "primary"}
+              aria-label={local ? "執行本機指令" : "送出追問"}
               disabled={!q.trim() || sending || blocked}
             >
-              <ArrowUp size={18} />
+              {local ? "執行" : <ArrowUp size={18} />}
             </button>
           </div>
         </form>

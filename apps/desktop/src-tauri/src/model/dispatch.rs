@@ -56,7 +56,7 @@ pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), St
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
     }
-    b.model.begin_chat(q, Some(id.to_owned()), t);
+    accept_chat(b, q, Some(id.to_owned()), t);
     b.model.subscription = b.model.cloud_chat;
     Ok(())
 }
@@ -65,7 +65,7 @@ pub(crate) fn expire_scope(b: &mut Board, t: u64) -> bool {
     if !b.model.scope.as_deref().is_some_and(|id| !available(b, id)) {
         return false;
     }
-    b.model.end_chat(t);
+    b.model.end_chat(t, false);
     b.model.status = "追問已停止".into();
     b.agent.say(
         t,
