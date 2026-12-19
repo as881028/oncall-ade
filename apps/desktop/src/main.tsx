@@ -40,6 +40,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  prompt?: import("./NextAction").Prompt;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
   closed_after_message: number;
@@ -1450,6 +1451,26 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
         document.querySelectorAll(".messages .proofList").length >= 3,
     );
+    const firstTask = () => document.querySelector<HTMLElement>(".taskRow");
+    await wait(() => firstTask()?.dataset.kind === "alert");
+    const alertId = firstTask()!.dataset.task;
+    firstTask()!.querySelector<HTMLButtonElement>(".deferTask")!.click();
+    await wait(() => firstTask()?.dataset.kind === "review");
+    const task = firstTask()!.dataset.task;
+    firstTask()!.querySelector<HTMLButtonElement>(".jumpTask")!.click();
+    await wait(() => document.activeElement?.matches(".reviewPanel textarea") === true &&
+      document.activeElement.closest<HTMLElement>(".msg")?.dataset.case === task);
+    const area = document.activeElement!.getBoundingClientRect();
+    const viewport = document.querySelector(".messages")!.getBoundingClientRect();
+    if (area.top < viewport.top || area.bottom > viewport.bottom) throw Error("Review not in view");
+    document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
+    await wait(() => document.querySelectorAll(".taskRow").length === 2);
+    const delayed = Array.from(document.querySelectorAll<HTMLElement>(".taskRow"))
+      .find(row => row.dataset.task === alertId)!;
+    if (!delayed.innerText.includes("現在處理")) throw Error("Missing reminder");
+    delayed.querySelector<HTMLButtonElement>(".deferTask")!.click();
+    await wait(() => firstTask()?.dataset.task === alertId);
+    document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
     if (document.querySelector(".composer select")) throw Error("Unexpected per-message picker");
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));

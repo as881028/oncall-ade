@@ -35,9 +35,11 @@ pub fn notification_status() -> i32 {
 }
 // Never forward case identifiers, log text or user-provided content to the lock screen.
 fn summary(items: &[String]) -> String {
-    let mut counts = [0usize; 6];
+    let mut counts = [0usize; 7];
     for item in items {
-        if item == "待回覆" {
+        if item.starts_with("提醒到期 · ") {
+            counts[6] += 1
+        } else if item == "待回覆" {
             counts[5] += 1
         } else if item.starts_with("本輪 ") {
             counts[0] += item
@@ -59,13 +61,21 @@ fn summary(items: &[String]) -> String {
             counts[3] += 1
         }
     }
-    ["新事件", "升級", "受阻", "恢復", "查證完成", "待回覆"]
-        .iter()
-        .zip(counts)
-        .filter(|(_, n)| *n > 0)
-        .map(|(k, n)| format!("{k} {n} 件"))
-        .collect::<Vec<_>>()
-        .join(" · ")
+    [
+        "新事件",
+        "升級",
+        "受阻",
+        "恢復",
+        "查證完成",
+        "待回覆",
+        "待辦提醒",
+    ]
+    .iter()
+    .zip(counts)
+    .filter(|(_, n)| *n > 0)
+    .map(|(k, n)| format!("{k} {n} 件"))
+    .collect::<Vec<_>>()
+    .join(" · ")
 }
 #[cfg(target_os = "linux")]
 static LINUX_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -99,4 +109,5 @@ fn notification_summary() {
         "新事件 20 件 · 受阻 1 件 · 恢復 1 件"
     );
     assert_eq!(summary(&["一般調查完成".into()]), "");
+    assert_eq!(summary(&["提醒到期 · PRIVATE-012".into()]), "待辦提醒 1 件");
 }

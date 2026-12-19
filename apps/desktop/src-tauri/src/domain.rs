@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<crate::attention::Prompt>,
     pub review: crate::review::Review,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,

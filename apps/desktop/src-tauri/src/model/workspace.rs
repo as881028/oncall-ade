@@ -23,18 +23,6 @@ impl Query {
         }
     }
 }
-fn review(b: &Board, c: &Case) -> bool {
-    !c.alert
-        && c.review.at == 0
-        && (c
-            .sessions
-            .get("standard")
-            .is_some_and(|s| s.state == "done")
-            || (crate::unified::root(c) != c.id
-                && b.cases
-                    .get(crate::unified::root(c))
-                    .is_some_and(|owner| owner.closed)))
-}
 fn blocked(c: &Case) -> bool {
     c.changed
         || c.sessions
@@ -42,6 +30,7 @@ fn blocked(c: &Case) -> bool {
             .is_some_and(|s| matches!(s.state.as_str(), "blocked" | "interrupted"))
 }
 pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
+    crate::review::reconcile(b, t);
     let mut cases: Vec<_> = b
         .cases
         .values()
@@ -50,16 +39,23 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             Query::Open => true,
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
-            Query::Attention => {
-                c.alert
-                    || blocked(c)
-                    || review(b, c)
-                    || (c.review.at == 0 && !c.sessions.contains_key("standard"))
-            }
-            Query::Review => review(b, c),
+            Query::Attention => c.prompt.is_some(),
+            Query::Review => c
+                .prompt
+                .as_ref()
+                .is_some_and(|p| p.kind == crate::attention::Kind::Review),
         })
         .collect();
-    cases.sort_by_key(|c| (Reverse(c.severity), !blocked(c), c.opened, &c.id));
+    cases.sort_by_key(|c| {
+        let (delay, priority) = if query == Query::Attention {
+            c.prompt.as_ref().map_or((0, false), |p| {
+                (p.until, p.kind == crate::attention::Kind::Retry)
+            })
+        } else {
+            (0, blocked(c))
+        };
+        (delay, Reverse(c.severity), !priority, c.opened, &c.id)
+    });
     let total = cases.len();
     let pages = total.div_ceil(PAGE).max(1);
     let page = page.min(pages - 1);
@@ -75,12 +71,11 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     }
     let mut ids = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
-        let state = if c.review.at > 0 {
-            "建議轉回，尚未送出"
-        } else if review(b, c) && !blocked(c) {
-            "待人工覆核"
+        let state = control::status(c);
+        let later = if c.prompt.as_ref().is_some_and(|p| p.until > t) {
+            " · 稍後提醒"
         } else {
-            control::status(c)
+            ""
         };
         let owner = crate::unified::root(c);
         let link = if owner != c.id {
@@ -89,7 +84,7 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             String::new()
         };
         lines.push(format!(
-            "{}. {} · {} · {}{}",
+            "{}. {} · {}{later} · {}{}",
             i + 1,
             c.id,
             state,
@@ -182,6 +177,54 @@ pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn review_list_matches_confirmation_while_incident_is_active() {
+        use crate::domain::{Session, Turn};
+        let mut b = Board::default();
+        b.model.enabled = true;
+        let mut c = Case {
+            id: "T-9".into(),
+            service: "service".into(),
+            assignee: "demo".into(),
+            ..Default::default()
+        };
+        c.sessions.insert(
+            "standard".into(),
+            Session {
+                state: "done".into(),
+                turns: vec![Turn {
+                    sop: false,
+                    question: "q".into(),
+                    answer: "answer".into(),
+                    time: 1,
+                    evidence: vec!["proof".into()],
+                }],
+                ..Default::default()
+            },
+        );
+        b.cases.insert(c.id.clone(), c);
+        b.cases.insert(
+            "A".into(),
+            Case {
+                id: "A".into(),
+                alert: true,
+                service: "service".into(),
+                ..Default::default()
+            },
+        );
+        crate::review::reconcile(&mut b, 2);
+        assert!(!b.cases["T-9"].review.reason.is_empty());
+        command(&mut b, "待覆核", 2).unwrap();
+        assert!(last(&b).unwrap().topics.is_empty());
+        b.cases.get_mut("A").unwrap().closed = true;
+        crate::review::reconcile(&mut b, 3);
+        command(&mut b, "待覆核", 3).unwrap();
+        assert_eq!(last(&b).unwrap().topics, ["T-9"]);
+        b.unknown = true;
+        crate::review::reconcile(&mut b, 4);
+        command(&mut b, "待覆核", 4).unwrap();
+        assert!(last(&b).unwrap().topics.is_empty());
+    }
     #[test]
     fn agent_only_requests_read_only_filters() {
         let mut b = Board::default();

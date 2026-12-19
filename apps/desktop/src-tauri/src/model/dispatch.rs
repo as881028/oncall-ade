@@ -115,6 +115,10 @@ mod tests {
             let job = next(&b, t + n).unwrap();
             assert!(claim(&mut b, &job).unwrap());
             assert!(submit(&mut b, "排隊", t + n).is_err());
+            submit(&mut b, "優先處理", t + n).unwrap();
+            assert_eq!(b.agent.messages.last().unwrap().title, "工作總覽");
+            assert_eq!(b.model.question, "CI-3142 現況");
+            assert!(b.model.subscription && b.model.claimed && b.model.queued.is_empty());
             finish(&mut b, &job, None, t + n);
             assert!(b.model.cloud_chat && !b.model.subscription);
         }

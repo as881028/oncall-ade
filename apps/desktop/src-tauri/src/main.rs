@@ -1,5 +1,6 @@
 mod adapters;
 mod agent;
+mod attention;
 mod commands;
 mod domain;
 mod feedback;
@@ -79,6 +80,9 @@ fn action(
     state.change(|b| {
         if b.model.enabled {
             match op.as_str() {
+                "snooze" | "resume_prompt" => {
+                    return attention::defer(b, &id, &value, op == "snooze", now())
+                }
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
@@ -370,6 +374,9 @@ fn main() {
                 board: Mutex::new(board),
                 path,
             });
+            if model::enabled() {
+                attention::start(state.clone());
+            }
             if let Some(cfg) = kuma {
                 model::start(state.clone());
                 kuma::start(state.clone(), cfg);

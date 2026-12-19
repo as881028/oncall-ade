@@ -11,6 +11,7 @@ import {
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
+import { NextAction } from "./NextAction";
 import { tw, Evidence } from "./Activity";
 
 export function lastInvestigation(turns: Turn[]) {
@@ -135,7 +136,7 @@ function lines(b: Board): Line[] {
           title: c.id,
           text: t.question,
         });
-      const current = i === turns.length - 1 && !c.closed && s.state === "done";
+      const current = i === turns.length - 1 && !c.closed && !c.changed && s.state === "done";
       rows.push({
         id: c.id + "-a" + i,
         time: t.time,
@@ -149,7 +150,7 @@ function lines(b: Board): Line[] {
         current,
       });
     });
-    if (!c.closed && (!s || s.state !== "done" || c.changed)) {
+    if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
       const status = !s
         ? shared ? (shared.closed
             ? shared.id + (c.review?.at ? " 已恢復，影響已由值班人員確認。" : " 已恢復。請確認此單的影響是否解除，尚未轉回。")
@@ -310,6 +311,26 @@ export function AgentChat({
     if (stick.current) end();
     else more(true);
   }, [visible, tail?.id, tail?.text, events.length]);
+  const [destination, navigate] = useState<{id:string}>();
+  function jump(id: string) {
+    const index = events.findIndex(row => row.current && row.item?.id === id);
+    if (index < 0) return;
+    stick.current = false;
+    expand(n => Math.max(n, events.length - index + 5));
+    navigate({id});
+  }
+  useLayoutEffect(() => {
+    if (!destination || !feed.current) return;
+    const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current]"))
+      .find(el => el.dataset.case === destination.id);
+    if (row) {
+      const target = row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row;
+      target.focus({preventScroll:true});
+      target.scrollIntoView({block:target === row ? "start" : "center"});
+      more(true);
+    }
+    navigate(undefined);
+  }, [destination]);
   function focus(id: string) {
     save((old) => id + " " + old);
     prompt.current?.focus();
@@ -368,6 +389,7 @@ export function AgentChat({
 
         </div>
       )}
+      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}/>}
       {b.model.enabled && Object.keys(b.model.follows).length > 0 && (
         <div className="followList">
           {Object.entries(b.model.follows).map(([id, w]) => (
@@ -427,7 +449,8 @@ export function AgentChat({
                     <Sparkles size={16} />
                   </div>
                 )}
-                <div className="msg" data-case={c?.id}>
+                <div className="msg" data-case={c?.id} data-current={row.current || undefined}
+                  tabIndex={row.current ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>

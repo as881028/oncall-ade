@@ -16,22 +16,47 @@ pub struct Review {
     pub draft: String,
     pub revision: u64,
 }
-fn reason(b: &Board, c: &Case, t: u64) -> &'static str {
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Gate {
+    Ready,
+    Changed,
+    Source,
+    Pending,
+    Active,
+    Linked,
+    Missing,
+    Hidden,
+}
+impl Gate {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Ready => "",
+            Self::Hidden => "工單已結束或不再可見。",
+            Self::Changed => "工單已更新，請重新查證。",
+            Self::Source => "來源資料不完整或過期，請先確認最新狀態。",
+            Self::Pending => "尚未取得本次完整查證結果。",
+            Self::Active => "查證來源仍有未解除告警。",
+            Self::Linked => "關聯告警仍在持續，請等候恢復。",
+            Self::Missing => "缺少查證證據，請先重新查證。",
+        }
+    }
+}
+fn gate(b: &Board, c: &Case, t: u64) -> Gate {
     if c.changed {
-        return "工單已更新，請重新查證。";
+        return Gate::Changed;
     }
     if b.unknown
         || !b.monitor_error.is_empty()
         || !b.jira_error.is_empty()
         || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))
     {
-        return "來源資料不完整或過期，請先確認最新狀態。";
+        return Gate::Source;
     }
     if c.sessions
         .get("standard")
         .is_some_and(|s| s.state != "done")
     {
-        return "尚未取得本次完整查證結果。";
+        return Gate::Pending;
     }
     if b.demo_outage
         || b.cases.values().any(|a| {
@@ -49,7 +74,7 @@ fn reason(b: &Board, c: &Case, t: u64) -> &'static str {
                         }))
         })
     {
-        return "查證來源仍有未解除告警。";
+        return Gate::Active;
     }
     if let Some(sig) = &c.signal {
         if b.cases.values().any(|a| {
@@ -60,11 +85,11 @@ fn reason(b: &Board, c: &Case, t: u64) -> &'static str {
                         && a.env == c.env
                         && a.signal.as_ref().is_some_and(|s| s.symptom == sig.symptom)))
         }) {
-            return "關聯告警仍在持續，請等候恢復。";
+            return Gate::Linked;
         }
         if let Some(owner) = b.cases.get(&sig.owner) {
             if owner.alert && owner.closed {
-                return "";
+                return Gate::Ready;
             }
         }
     }
@@ -72,37 +97,48 @@ fn reason(b: &Board, c: &Case, t: u64) -> &'static str {
         s.turns
             .iter()
             .rev()
-            .any(|v| !v.sop && !v.evidence.is_empty())
+            .find(|v| !v.sop)
+            .is_some_and(|v| !v.evidence.is_empty())
     }) {
-        return "缺少查證證據，請先重新查證。";
+        return Gate::Missing;
     }
-    ""
+    Gate::Ready
 }
 pub fn reconcile(b: &mut Board, t: u64) {
     if !b.model.enabled {
         return;
     }
-    let changes: Vec<_> = b
+    let states: Vec<_> = b
         .cases
         .values()
-        .filter(|c| !c.alert)
-        .filter_map(|c| {
-            let why = if c.closed || !control::visible(c) {
-                "工單已結束或不再可見。"
+        .map(|c| {
+            let state = if c.closed || !control::visible(c) {
+                Gate::Hidden
+            } else if c.alert {
+                Gate::Active
             } else {
-                reason(b, c, t)
+                gate(b, c, t)
             };
-            (why != c.review.reason || (!why.is_empty() && c.review.at != 0))
-                .then(|| (c.id.clone(), why))
+            (c.id.clone(), state)
         })
         .collect();
-    for (id, why) in changes {
+    let mut due = Vec::new();
+    for (id, state) in states {
         let c = b.cases.get_mut(&id).unwrap();
-        c.review = Review {
-            reason: why.into(),
-            revision: c.review.revision + 1,
-            ..Default::default()
-        };
+        let why = state.reason();
+        if !c.alert && (why != c.review.reason || (!why.is_empty() && c.review.at != 0)) {
+            c.review = Review {
+                reason: why.into(),
+                revision: c.review.revision + 1,
+                ..Default::default()
+            };
+        }
+        if crate::attention::refresh(c, state, t) {
+            due.push(id)
+        }
+    }
+    for id in due {
+        b.notice(format!("提醒到期 · {id}"));
     }
 }
 #[derive(Deserialize)]
@@ -126,7 +162,7 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
     if c.review.revision != request.revision || c.review.at != 0 {
         return Err("工單狀態已變更，請更新後覆核".into());
     }
-    let why = reason(b, c, t);
+    let why = gate(b, c, t).reason();
     if !why.is_empty() {
         return Err(why.into());
     }
@@ -169,10 +205,16 @@ mod tests {
         assert!(confirm(&mut b, "TASK-1", input, 1).is_err());
         b.cases.get_mut("A").unwrap().closed = true;
         confirm(&mut b, "TASK-1", input, 2).unwrap();
+        reconcile(&mut b, 2);
+        assert_eq!(
+            b.cases["TASK-1"].prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Draft
+        );
         assert!(!b.cases["TASK-1"].closed && b.pending.is_empty());
         assert!(confirm(&mut b, "TASK-1", input, 3).is_err());
         b.unknown = true;
         reconcile(&mut b, 4);
         assert!(b.cases["TASK-1"].review.draft.is_empty());
+        assert!(b.cases["TASK-1"].prompt.is_none());
     }
 }

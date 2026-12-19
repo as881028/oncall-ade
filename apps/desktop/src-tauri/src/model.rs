@@ -118,6 +118,19 @@ pub fn prepare(b: &mut Board, t: u64) {
     }
 }
 pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
+    // The current request retains its claim and scope while the operator reads the board.
+    if b.model.enabled && !b.model.question.is_empty() {
+        check_text(q)?;
+        if q.chars().count() <= 900
+            && workspace::command(
+                b,
+                q.trim().trim_end_matches(['。', '！', '？', '?']).trim(),
+                t,
+            )?
+        {
+            return Ok(());
+        }
+    }
     if !b.model.enabled || !b.model.question.is_empty() {
         return Err("外部模型提問不能排隊，請等目前的問題完成。".into());
     }

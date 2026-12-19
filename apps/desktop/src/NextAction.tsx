@@ -1,0 +1,73 @@
+import React, { useState } from "react";
+import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
+import type { Action, Board, Item } from "./main";
+
+const labels = {
+  alert: "查看未解除告警",
+  start: "待查證",
+  retry: "需重新查證",
+  review: "確認影響",
+  draft: "核對轉回草稿",
+};
+export type Prompt = {
+  kind: keyof typeof labels;
+  until: number;
+  severity: number;
+  revision: number;
+  updated: number;
+};
+type Task = Item & { prompt: Prompt };
+
+function order(a: Task, b: Task) {
+  return a.prompt.until - b.prompt.until ||
+    b.severity - a.severity ||
+    Number(b.prompt.kind === "retry") - Number(a.prompt.kind === "retry") ||
+    a.opened - b.opened || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+export function NextAction({b, act, jump, sources}: {
+  b: Board;
+  act: Action;
+  jump: (id: string) => void;
+  sources: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const tasks = Object.values(b.cases)
+    .filter((c): c is Task => !!c.prompt && !c.closed && (c.alert || c.assignee === "demo"))
+    .sort(order);
+  const waiting = tasks.filter(c => c.prompt.until > 0).length;
+  const active = tasks.length - waiting;
+  const gap = b.unknown || b.monitor_error || b.jira_error ||
+    (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
+  if (!tasks.length && !gap) return null;
+  return <section className="nextAction" aria-label="值班待辦">
+    <div className="nextSummary">
+      <span role="status">待處理 {active} 件{waiting > 0 && " · 稍後 " + waiting + " 件"}</span>
+      {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
+      {tasks.length > 1 && (
+        <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? <>收合 <ChevronUp size={14}/></> : <>全部待辦 <ChevronDown size={14}/></>}
+        </button>
+      )}
+    </div>
+    <div className="taskRows">
+      {tasks.slice(0, expanded ? tasks.length : 1).map(c => {
+        const {kind, until} = c.prompt;
+        const later = until > 0;
+        const label = later
+          ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + " 提醒"
+          : labels[kind];
+        return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
+          <button className="jumpTask" title={"前往對話 · " + c.title}
+            onClick={() => {setExpanded(false); jump(c.id);}}>
+            <strong>{label}</strong><b>{c.id}</b><span>{c.title}</span><ArrowDown size={14}/>
+          </button>
+          <button className="deferTask" aria-label={c.id + (later ? " 取消稍後提醒" : " 10 分鐘後提醒")}
+            onClick={() => void act(later ? "resume_prompt" : "snooze", c.id, JSON.stringify(c.prompt))}>
+            <AlarmClock size={14}/>{later ? "現在處理" : "10 分鐘後"}
+          </button>
+        </div>;
+      })}
+    </div>
+  </section>;
+}

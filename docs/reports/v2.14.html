@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.14 主動待辦與稍後提醒｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.14.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.14</small><em>macOS arm64</em></div>
+<h1>主動待辦與稍後提醒</h1><p class="lead">在值班對話中提示下一件工作，直接定位查證或覆核位置。</p><h2>本階段結果</h2><p>重現兩個會增加值班操作的問題。告警還沒解除時，已調查工單會列為待覆核。主 Agent 忙碌時，本機清單也會被外部模型的排隊限制攔下。兩個案例都先重現失敗，再確認修正通過。</p><p>使用三筆模擬案件操作 macOS 桌面。待辦列顯示一筆告警和一筆可覆核工單，與告警有關的另一張工單留在未結工作。延後告警後，點擊下一件可直接定位覆核欄位，確認焦點與欄位可見範圍，再展開清單恢復原告警。全程未切換到案件頁。</p><p>以模擬時鐘及臨時 SQLite 驗證提醒可跨重啟、到期只提醒一次、正常心跳不提前喚回。告警升級、工單異動會重新提示，恢復或不可見的案件不再提醒。沒有新增派工、對話或外送紀錄。</p><p>未連接真實模型、公司服務或實際值班資料。本輪未驗證 Ubuntu、作業系統實際彈出通知或完整班次所節省的時間。提醒時長先固定為 10 分鐘，後續按使用情況調整。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、型別檢查與離線桌面流程通過。Rust 80 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

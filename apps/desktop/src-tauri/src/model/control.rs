@@ -4,7 +4,7 @@ use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
 
-pub(super) fn status(c: &Case) -> &'static str {
+pub(super) fn status(c: &Case) -> &str {
     if c.closed {
         return "已結束";
     }
@@ -17,7 +17,16 @@ pub(super) fn status(c: &Case) -> &'static str {
         Some("interrupted") => "中斷，可重新查證",
         Some("blocked") => "受阻，可重新查證",
         _ if c.changed => "資料有更新，待重新查證",
-        Some("done") => "調查完成，待人工覆核",
+        Some("done") if c.alert => "調查完成，告警尚未解除",
+        _ if c
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.kind == crate::attention::Kind::Review) =>
+        {
+            "待人工覆核"
+        }
+        _ if !c.review.reason.is_empty() => &c.review.reason,
+        Some("done") => "調查完成",
         _ if crate::unified::root(c) != c.id => "已關聯共用調查",
         _ => "尚未啟動",
     }
