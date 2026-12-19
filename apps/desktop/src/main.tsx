@@ -50,7 +50,7 @@ export type Item = {
   observation: {since:number;available:boolean;version:number;reason:string};
   update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
-  contact?: {at:number; next:number|null};
+  contact?: {at:number; next:number|null; stopped_follow?:boolean};
   source_version?: string;
   source_check?: "pending" | "retry" | "running" | "tracked";
   reply_base?: string;
@@ -94,7 +94,7 @@ export type Board = {
     company: boolean; cloud_chat: boolean;
     queued: string[];
     follows: Record<string, {
-      interval: number; next: number; until: number; checked: number; unchanged: number;
+      serial: number; interval: number; next: number; until: number; checked: number; unchanged: number;
       last: "waiting" | "busy" | "unavailable" | "same" | "recheck";
     }>;
     question: string;
@@ -1468,6 +1468,26 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    const startTracking = async (id: string) => {
+      const input = document.querySelector<HTMLInputElement>(".composer input")!;
+      document.querySelector<HTMLButtonElement>(`.msg[data-current][data-case="${id}"] .trackCase`)!.click();
+      await wait(() => input.value === `追蹤 ${id} 每 10 分鐘 共 60 分鐘`);
+      document.querySelector<HTMLFormElement>(".composer form")!.requestSubmit();
+      await wait(() => !!document.querySelector(".followToggle") && !input.value);
+      const schedule = (await readWorkspace()).model.follows[id];
+      if (schedule?.interval !== 600 || schedule.until - schedule.next !== 3000)
+        throw Error("Incorrect initial schedule for " + id);
+      return schedule;
+    };
+    const switchButton = (row: Element) => {
+      const notice = row.querySelector(".followupControls .existingFollow")?.textContent;
+      const action = row.querySelector<HTMLButtonElement>(".recordReply.switchFollow");
+      if (!notice || !/10\s*分鐘/.test(notice) || !notice.includes("截止") ||
+          action?.textContent?.trim() !== "已在外部回覆，停止定時查證並等待更新" ||
+          row.querySelector(".recordReply:not(.switchFollow)"))
+        throw Error("Switching reminders did not disclose the existing schedule");
+      return action;
+    };
     const keydown = (el: Element, key: string, options: KeyboardEventInit = {}) =>
       el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...options}));
     const finder = () => document.querySelector<HTMLDialogElement>(".caseFinder[open]");
@@ -1787,6 +1807,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const afterRead = await call<Board>("action", {op:"read", id:"", value:""});
       if (JSON.stringify(beforeRead.agent) !== JSON.stringify(afterRead.agent))
         throw Error("Reading changes altered the conversation");
+      const schedule = await startTracking("LAB-101");
       await submitCase("LAB-101", "和哪一個事件有關？目前還需要做什麼？");
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
@@ -1814,7 +1835,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
       editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
       await wait(() => !!ticket().querySelector(".proposal textarea") && !!ticket().querySelector(".recordReply"));
-      const minutes = ticket().querySelector<HTMLInputElement>(".followupControls input")!;
+      switchButton(ticket());
+      const minutes = ticket().querySelector<HTMLInputElement>('.followupControls input[type="number"]')!;
       enterText(minutes,"0");
       await wait(() => !!ticket().querySelector(".recordReply:disabled"));
       enterText(minutes,"15");
@@ -1826,18 +1848,27 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitFromAnswer(answer, "LAB-101", "draft", draft);
       await mark(30, () => draft.value===edited && minutes.value==="15");
       await done(() => !!ticket().querySelector(".ownComment"));
-      const seen = (await readWorkspace()).cases["LAB-101"];
+      const beforeSwitch = await readWorkspace();
+      const seen = beforeSwitch.cases["LAB-101"];
       if (!prepared.source_version || seen.reply_base!==prepared.source_version ||
           seen.contact || seen.prompt?.kind!=="draft" || seen.review?.revision!==prepared.review?.revision ||
           seen.update?.seq!==prepared.update?.seq || !draft.isConnected || draft.value!==edited ||
           !minutes.isConnected || minutes.value!=="15")
         throw Error("Own comment was treated as confirmation or discarded pending input");
-      ticket().querySelector<HTMLButtonElement>(".recordReply")!.click();
+      if (JSON.stringify(beforeSwitch.model.follows["LAB-101"]) !== JSON.stringify(schedule))
+        throw Error("Editing a draft or seeing an own comment stopped the schedule");
+      switchButton(ticket()).click();
       const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
       const baseline = await readWorkspace();
       const waiting = baseline.cases["LAB-101"];
+      if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
+          waiting.contact?.stopped_follow !== true || baseline.model.follows["LAB-101"] ||
+          document.querySelector(".followToggle") || baseline.model.generation !== beforeSwitch.model.generation ||
+          baseline.model.question || baseline.model.queued.length || baseline.pending.length ||
+          JSON.stringify(beforeSwitch.agent) !== JSON.stringify(baseline.agent))
+        throw Error("Switching reminders left a schedule, started a job or changed the conversation");
       if (!waiting.contact || !waiting.contact.next || waiting.contact.next-waiting.contact.at!==900 ||
           waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next ||
           !waiting.source_version || !waiting.update || waiting.reply_base!==prepared.source_version)
@@ -1848,6 +1879,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const verifyWaiting = (board: Board) => {
         const c = board.cases["LAB-101"];
         if (!c.source_version || c.source_version===waiting.source_version || c.reply_base!==waiting.reply_base ||
+            c.contact?.stopped_follow !== true || board.model.follows["LAB-101"] ||
             c.changed || c.prompt?.kind!=="follow_up" || c.prompt.until!==waiting.prompt?.until ||
             c.contact?.at!==waiting.contact?.at || c.contact?.next!==waiting.contact?.next ||
             c.update?.seq!==waiting.update?.seq || c.review?.draft!==waiting.review?.draft ||
@@ -2078,16 +2110,33 @@ void call<boolean>("testing").then(async (enabled) => {
     if (document.querySelector(".messages .msg[data-case='CI-3142'][data-current] .trackCase") == null ||
         Array.from(document.querySelectorAll(".messages button")).some(el => el.textContent === "較早的訊息"))
       throw Error("Navigation hid earlier cases after the daily summary");
-    document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();
-    await wait(() => !!document.querySelector<HTMLInputElement>(".composer input")?.value.includes("追蹤 CI-3142"));
-    document.querySelector<HTMLFormElement>(".composer form")!.requestSubmit();
-    await wait(() => !!document.querySelector(".followToggle"));
+    const ciSchedule = await startTracking("CI-3142");
     if (document.querySelector(".followList")) throw Error("Schedule expanded by default");
+    const ci = document.querySelector('.msg[data-current][data-case="CI-3142"]')!;
+    enterText(ci.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")!, "已核對建置狀況");
+    await wait(() => !!ci.querySelector(".reviewPanel button:enabled"));
+    ci.querySelector<HTMLButtonElement>(".reviewPanel button:enabled")!.click();
+    await wait(() => !!ci.querySelector(".reviewPanel .proposal textarea"));
+    switchButton(ci);
+    const ciDraft = ci.querySelector<HTMLTextAreaElement>(".reviewPanel .proposal textarea")!;
+    const ciMinutes = ci.querySelector<HTMLInputElement>('.followupControls input[type="number"]')!;
+    const ciText = ciDraft.value + "（待核對）";
+    enterText(ciDraft, ciText);
+    enterText(ciMinutes, "15");
+    const stillScheduled = await readWorkspace();
+    if (stillScheduled.cases["CI-3142"].contact ||
+        JSON.stringify(stillScheduled.model.follows["CI-3142"]) !== JSON.stringify(ciSchedule))
+      throw Error("Preparing a reply changed scheduled checks without an operator action");
     document.querySelector<HTMLButtonElement>(".followToggle")!.click();
     await wait(() => !!document.querySelector(".followList button"));
     document.querySelector<HTMLButtonElement>(".followList button")!.click();
     await wait(() => !document.querySelector(".followToggle") && !document.querySelector(".followList") &&
       !!document.querySelector(".messages")?.textContent?.includes("已停止後續追蹤"));
+    await wait(() => !!ci.querySelector(".recordReply:not(.switchFollow):enabled"));
+    if (ci.querySelector(".existingFollow, .switchFollow, .replyWait") ||
+        !ciDraft.isConnected || ciDraft.value !== ciText || !ciMinutes.isConnected || ciMinutes.value !== "15" ||
+        (await readWorkspace()).cases["CI-3142"].contact)
+      throw Error("Stopping checks manually lost the draft or recorded an external reply");
     find("通知與來源")!.click();
     await wait(() => !!document.querySelector(".activityItem"));
     document.querySelector<HTMLButtonElement>(".activityItem")!.click();

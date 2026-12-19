@@ -901,6 +901,15 @@
 .followupControls button:disabled {opacity:.5}
 .followupControls .undoReply {background:none; text-decoration:underline}
 .followupControls small {flex-basis:100%}
+.followupControls .existingFollow {
+  color: #704607;
+  background: #fff5df;
+  border-radius: 6px;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+}
+.followupControls .switchFollow {white-space:normal; text-align:left; max-width:100%}
+.followupControls .switchedFollow {color:#17645a; font-weight:600}
 .followupControls small[role="alert"] {color:#99401c}
 
 .msg .checking {

@@ -401,9 +401,9 @@ async function run() {
     limited=false;
     await rendered(28, "Sources restored, fresh confirmation required");
     await rendered(29, "Explicit Jira follow-up via correlation worker");
-    await rendered(30, "Editable draft, operator has not recorded a reply");
+    await rendered(30, "Editable draft with scheduled checks, operator has not recorded a reply");
     updateTicket("lab-user");
-    await rendered(31, "Own comment preserved draft edits, manual 15 minute follow-up recorded");
+    await rendered(31, "Own comment preserved draft edits, operator replaced scheduled checks with one 15 minute follow-up");
     const previous=jiraPolls;
     await wait("unchanged Jira refresh",()=>jiraPolls>previous);
     updateTicket("lab-user");
@@ -448,6 +448,9 @@ async function run() {
     assert.equal(release.signal.owner,release.id);
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
+    assert.deepEqual(board.model.follows,{});
+    assert.deepEqual(board.agent.messages.filter(m=>m.title==="追蹤排程").map(m=>m.question),
+      ["追蹤 LAB-101 每 10 分鐘 共 60 分鐘"]);
     const answer=board.agent.messages.at(-1);
     assert.equal(answer.question,"LAB-101 和哪一個事件有關？目前還需要做什麼？");
     assert.deepEqual(answer.topics,["LAB-101",bySource("Uptime Kuma").id]);
@@ -468,6 +471,7 @@ async function run() {
     assert.equal(edited.source_version,revision);
     assert.ok(!edited.reply_base);
     assert.ok(edited.contact.at>0 && edited.contact.next===null && edited.changed);
+    assert.equal(edited.contact.stopped_follow,true);
     assert.ok(edited.update.events.includes("Edited") && !edited.update.events.includes("FollowupDue"));
     assert.ok(edited.update.events.includes("Invalidated"));
     assert.equal(bySource("GitLab").update,undefined);

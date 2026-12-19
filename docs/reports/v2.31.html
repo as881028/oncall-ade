@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.31 回覆後直接從定時查證改為等待更新｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.31.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.31</small><em>macOS arm64</em></div>
+<h1>回覆後直接從定時查證改為等待更新</h1><p class="lead">在轉回草稿旁核對排程，外部回覆後一次停止這張單的定時查證並設定跟進提醒。</p><h2>本階段結果</h2><p>原本值班人員會在登記回覆時才得知已有排程。必須先去「追蹤」停止查證，再回到工單登記跟進。現在草稿旁就會列出這張單的排程，填好時間後可以一次完成切換。</p><p>人員仍要在外部實際回覆。只查看草稿、編輯文字或收到本人留言，助手都保留原排程。切換後可以撤銷回覆紀錄，舊排程不會自動恢復。</p>
+
+<section class="metrics" aria-label="共用工作區實測">
+<div><strong>每 10 分鐘</strong><span>LAB-101 原先的定時查證</span></div>
+<div><strong>15 分鐘後</strong><span>人員選擇的跟進期限</span></div>
+<div><strong>0 次</strong><span>切換新增的派工或外部寫入</span></div>
+</section>
+<h2>兩種操作都保留人員的選擇</h2>
+<table>
+<tr><th scope="row">CI-3142<br>只準備草稿</th><td>在獨立桌面開啟每 10 分鐘比對、共 60 分鐘的排程。編輯轉回草稿與 15 分鐘跟進設定後，定時查證仍在。另由追蹤清單手動停止後，草稿和分鐘數都保留，沒有產生回覆紀錄。</td></tr>
+<tr><th scope="row">LAB-101<br>已在外部回覆</th><td>核對共用工作區的轉回草稿。0 分鐘無法提交，改成 15 分鐘後，收到本人留言也沒有代為切換。人員按下按鈕後，原排程消失，工單只剩一個 900 秒的跟進期限。</td></tr>
+<tr><th scope="row">LAB-101<br>後續有新動態</th><td>再次看到本人留言與 Jira 暫時失聯時，原期限都保留下來。資料恢復後，系統讀到包含其他人的新留言，提前將工單放回待辦，不再保留舊期限。</td></tr>
+</table>
+<section class="split">
+<article><h3>過期操作不誤停排程</h3><p>同一秒先停再開、排程剛比對過、來源中斷、告警復發及工單版本不同時，舊的切換請求都被拒絕。重送成功過的請求也不會產生第二份跟進。</p></article>
+<article><h3>儲存途中失敗</h3><p>在隔離 SQLite 測試中，寫完工單後刻意讓工作區寫入失敗。重新讀取記憶體及資料庫，原排程和工單都沒有改變。另驗證成功儲存後重載，舊時間不派工、新期限只提醒一次，另一張單的排程保留。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 140 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、桌面和本機多來源驗證通過。</p>
+<p>使用合成資料、本機 Uptime Kuma、Prometheus、Grafana 與 Jira 測試介面。共用流程共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復、0 次外部寫入。另驗證每日總結、找案與多張工單草稿。</p>
+<p>測試程序已關閉，原有 V2.20 桌面維持執行。這次沒有使用 ChatGPT 訂閱，未驗證 Ubuntu、公司模型、正式 MCP 或外部回覆是否送達。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將改善在編寫追問時設定定時查證的操作。</p></main></body></html>

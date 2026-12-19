@@ -4,6 +4,9 @@ use std::sync::LazyLock;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Follow {
+    // The creating message distinguishes identical schedules started in the same second.
+    #[serde(default)]
+    pub serial: u64,
     pub interval: u64,
     pub next: u64,
     pub until: u64,
@@ -133,6 +136,7 @@ pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         b.model.follows.insert(
             id.clone(),
             Follow {
+                serial: b.agent.serial + 1,
                 interval: step * 60,
                 next: t + step * 60,
                 until: t + total * 60,

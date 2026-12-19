@@ -413,6 +413,7 @@ mod tests {
         for (id, deadline) in [("JOB-2", 101), ("JOB-3", 300)] {
             b.cases.get_mut(id).unwrap().contact = Some(crate::review::Contact {
                 at: 95,
+                stopped_follow: false,
                 next: Some(deadline),
             });
         }

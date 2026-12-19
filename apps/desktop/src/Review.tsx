@@ -60,27 +60,52 @@ function when(at: number) {
   });
 }
 
-function FollowupControls({c, act}: {c: Item; act: Action}) {
+function FollowupControls({c, act, follow}: {
+  c: Item; act: Action; follow?: Board["model"]["follows"][string];
+}) {
   const [duration, setDuration] = useState("60");
+  const [saving, setSaving] = useState(false);
   const minutes = Number(duration);
   const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
   const active = c.prompt?.kind === "follow_up";
-  function change(action: "record" | "extend" | "now" | "undo") {
+  const stop = follow && {
+    serial:follow.serial, interval:follow.interval, next:follow.next, until:follow.until,
+  };
+  async function change(action: "record" | "extend" | "now" | "undo") {
+    if (saving) return;
     const delay = action === "record" || action === "extend" ? minutes : undefined;
-    void act("track_reply", c.id, JSON.stringify({revision: c.review?.revision, action, minutes: delay}));
+    setSaving(true);
+    try {
+      await act("track_reply", c.id, JSON.stringify({
+        revision:c.review?.revision, action, minutes:delay, stop_follow:action === "record" ? stop : undefined,
+      }));
+    } finally {
+      setSaving(false);
+    }
   }
   return <div className="followupControls">
+    {follow && <small className="existingFollow" role="status">
+      <strong>{c.id} 定時查證中</strong> · 每 {follow.interval / 60} 分鐘
+      {follow.next < follow.until ? " · 下次 " + when(follow.next) : " · 本期已無下一輪"}
+      {" · 截止 " + when(follow.until)}
+    </small>}
     <label>下次跟進
-      <input type="number" value={duration} min={1} max={1440}
+      <input type="number" value={duration} min={1} max={1440} disabled={saving}
         onChange={e => setDuration(e.target.value)} aria-label={c.id + " 幾分鐘後跟進"}/>
       分鐘後</label>
-    <button className={active ? "extendReply" : "recordReply"} disabled={!valid}
+    <button key={stop ? JSON.stringify(stop) : "ordinary"}
+      className={active ? "extendReply" : follow ? "recordReply switchFollow" : "recordReply"}
+      disabled={!valid || saving}
       onClick={() => change(active ? "extend" : "record")}>
-      {active ? "重新計時" : "已在外部回覆，等待更新"}
+      {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "已在外部回覆，等待更新"}
     </button>
-    {active && !!c.contact?.next && <button onClick={() => change("now")}>提前跟進</button>}
-    {active && <button className="undoReply" onClick={() => change("undo")}>撤銷回覆紀錄</button>}
+    {active && !!c.contact?.next && <button disabled={saving} onClick={() => change("now")}>提前跟進</button>}
+    {active && <button className="undoReply" disabled={saving} onClick={() => change("undo")}>撤銷回覆紀錄</button>}
     {!valid && <small role="alert">請填 1 至 1440 的整數</small>}
+    {follow && <small>若要保留定時查證，請略過這一步。</small>}
+    {active && c.contact?.stopped_follow && <small className="switchedFollow" role="status">
+      已停止這張單的定時查證。撤銷回覆紀錄不會恢復原排程。
+    </small>}
     <small>{active ? "有其他更新會提早提醒，撤銷只影響本機紀錄。" :
       "請在外部實際回覆後再記錄。系統不會送出、改派或結案。"}</small>
   </div>;
@@ -154,7 +179,7 @@ export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action;
       ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
       : <small>已確認影響解除 · 尚未轉單</small>}
     <Reply c={c} draft={draft} edit={edit}/>
-    <FollowupControls c={c} act={act}/>
+    <FollowupControls c={c} act={act} follow={b.model.follows[c.id]}/>
   </div>;
   if (!facts) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
   return <div className="reviewPanel">

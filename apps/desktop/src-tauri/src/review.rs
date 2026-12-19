@@ -23,6 +23,8 @@ pub struct Review {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Contact {
     pub at: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped_follow: bool,
     // None keeps history after an update. Zero means due now.
     pub next: Option<u64>,
 }
@@ -219,12 +221,41 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectedFollow {
+    serial: u64,
+    interval: u64,
+    next: u64,
+    until: u64,
+}
+impl ExpectedFollow {
+    fn matches(&self, current: &crate::model::follow::Follow, t: u64) -> bool {
+        self.serial == current.serial
+            && self.interval == current.interval
+            && self.next == current.next
+            && self.until == current.until
+            && t < current.next
+            && t < current.until
+    }
+}
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum ReplyAction {
-    Record { revision: u64, minutes: u64 },
-    Extend { revision: u64, minutes: u64 },
-    Now { revision: u64 },
-    Undo { revision: u64 },
+    Record {
+        revision: u64,
+        minutes: u64,
+        stop_follow: Option<ExpectedFollow>,
+    },
+    Extend {
+        revision: u64,
+        minutes: u64,
+    },
+    Now {
+        revision: u64,
+    },
+    Undo {
+        revision: u64,
+    },
 }
 pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), String> {
     let request: ReplyAction = serde_json::from_str(input).map_err(|_| "跟進格式無效")?;
@@ -242,18 +273,26 @@ pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), S
         }
     };
     let mut contact = c.contact.clone();
+    let mut replace = false;
     let revision = match request {
-        ReplyAction::Record { revision, minutes }
-            if c.followup().is_none()
-                && state == Gate::Ready
-                && c.review.at > 0
-                && !c.review.draft.is_empty() =>
+        ReplyAction::Record {
+            revision,
+            minutes,
+            stop_follow,
+        } if c.followup().is_none()
+            && state == Gate::Ready
+            && c.review.at > 0
+            && !c.review.draft.is_empty() =>
         {
-            if b.model.follows.contains_key(id) {
-                return Err("此單已有定時查證，請先停止追蹤".into());
-            }
+            replace = match (b.model.follows.get(id), stop_follow) {
+                (None, None) => false,
+                (Some(w), Some(expected)) if expected.matches(w, t) => true,
+                (Some(_), None) => return Err("此單已有定時查證，請確認是否改為等待更新".into()),
+                _ => return Err("定時查證排程已變更或到期，請核對後再登記".into()),
+            };
             contact = Some(Contact {
                 at: t,
+                stopped_follow: replace,
                 next: Some(deadline(minutes)?),
             });
             revision
@@ -274,6 +313,11 @@ pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), S
     };
     if revision != c.review.revision || !matches!(state, Gate::Ready | Gate::Source) {
         return Err("工單已變更，請更新後再操作".into());
+    }
+    // App::change commits the schedule and contact together. Mutate neither until
+    // the active review, requested deadline and exact schedule have all passed.
+    if replace {
+        b.model.follows.remove(id);
     }
     let c = b.cases.get_mut(id).unwrap();
     c.contact = contact;
@@ -349,6 +393,172 @@ mod tests {
         b
     }
     const RECORD: &str = r#"{"revision":1,"action":"record","minutes":1}"#;
+    const START: &str = "追蹤 TASK-1 每 1 分鐘 共 10 分鐘";
+    fn tracked() -> Board {
+        let mut b = reviewed();
+        crate::model::ask(&mut b, START, 2).unwrap();
+        b
+    }
+    fn switch_input(b: &Board) -> serde_json::Value {
+        let w = serde_json::json!(b.model.follows["TASK-1"]);
+        serde_json::json!({
+            "action":"record", "minutes":2, "revision":b.cases["TASK-1"].review.revision,
+            "stop_follow":{"serial":w["serial"], "interval":w["interval"], "next":w["next"], "until":w["until"]}
+        })
+    }
+    #[test]
+    fn switch_replaces_only_selected_schedule_and_fires_once() {
+        let mut b = tracked();
+        let mut other = b.cases["TASK-1"].clone();
+        other.id = "TASK-2".into();
+        b.cases.insert(other.id.clone(), other);
+        crate::model::ask(&mut b, "追蹤 TASK-2 每 5 分鐘 共 10 分鐘", 2).unwrap();
+        let before = b.clone();
+        let switch = switch_input(&b).to_string();
+        assert!(track_reply(&mut b, "TASK-1", RECORD, 3).is_err());
+        track_reply(&mut b, "TASK-1", &switch, 3).unwrap();
+        crate::reconcile_board(&before, &mut b, 3, false);
+        assert!(b.agent == before.agent && b.pending.is_empty());
+        assert_eq!(b.model.follows.len(), 1);
+        assert!(b.model.follows["TASK-2"] == before.model.follows["TASK-2"]);
+        assert!(track_reply(&mut b, "TASK-1", &switch, 4).is_err());
+        assert!(crate::model::ask(&mut b, START, 4).is_err());
+        assert_eq!(b.cases["TASK-1"].followup(), Some(123));
+        let dir = std::env::temp_dir().join(format!(
+            "ade-switch-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("switch.sqlite");
+        crate::storage::load(&file).unwrap();
+        crate::storage::save(&file, &mut before.clone(), None).unwrap();
+        crate::storage::save(&file, &mut b, Some(&before)).unwrap();
+        let mut b = crate::storage::load(&file).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!b.model.follows.contains_key("TASK-1"));
+        assert!(b.cases["TASK-1"].contact.as_ref().unwrap().stopped_follow);
+        assert_eq!(b.cases["TASK-1"].followup(), Some(123));
+        for (t, expected) in [(62, ""), (123, "待辦提醒 1 件"), (124, "")] {
+            let before = b.clone();
+            crate::model::follow::tick(&mut b, t);
+            let brief = crate::reconcile_board(&before, &mut b, t, false);
+            assert_eq!(crate::notify::take(&mut b, brief), expected);
+        }
+        assert_eq!(b.cases["TASK-1"].followup(), Some(0));
+        assert_eq!(b.model.generation, 0);
+        assert!(b.pending.is_empty());
+    }
+    #[test]
+    fn switch_rejects_stale_or_invalid_requests_without_mutation() {
+        fn rejected(mut b: Board, input: &serde_json::Value, t: u64) {
+            let before = serde_json::json!(b);
+            assert!(track_reply(&mut b, "TASK-1", &input.to_string(), t).is_err());
+            assert!(before == serde_json::json!(b));
+        }
+        let mut b = tracked();
+        let input = switch_input(&b);
+        for key in ["revision", "minutes", "serial", "interval", "next", "until"] {
+            let mut invalid = input.clone();
+            if key == "revision" || key == "minutes" {
+                invalid[key] = 0.into();
+            } else {
+                invalid["stop_follow"][key] = 0.into();
+            }
+            rejected(b.clone(), &invalid, 3);
+        }
+        for reason in [
+            "closed", "unlisted", "other", "changed", "incident", "source",
+        ] {
+            let mut copy = b.clone();
+            let c = copy.cases.get_mut("TASK-1").unwrap();
+            match reason {
+                "closed" => c.closed = true,
+                "unlisted" => c.unlisted = true,
+                "other" => c.assignee = "other".into(),
+                "changed" => c.changed = true,
+                "incident" => copy.cases.get_mut("A").unwrap().closed = false,
+                _ => copy.unknown = true,
+            }
+            rejected(copy, &input, 3);
+        }
+        rejected(b.clone(), &input, 62);
+        rejected(b.clone(), &input, 602);
+        let mut advanced = b.clone();
+        advanced.unknown = true;
+        crate::model::follow::tick(&mut advanced, 62);
+        advanced.unknown = false;
+        assert_ne!(
+            b.model.follows["TASK-1"].next,
+            advanced.model.follows["TASK-1"].next
+        );
+        rejected(advanced, &input, 63);
+
+        crate::model::ask(&mut b, "停止追蹤 TASK-1", 2).unwrap();
+        rejected(b.clone(), &input, 3);
+        crate::model::ask(&mut b, START, 2).unwrap();
+        assert_ne!(
+            switch_input(&b)["stop_follow"]["serial"],
+            input["stop_follow"]["serial"]
+        );
+        rejected(b, &input, 3);
+    }
+
+    #[test]
+    fn switching_legacy_schedule_and_undo_never_restarts_it() {
+        let mut snapshot = serde_json::json!(tracked());
+        snapshot["model"]["follows"]["TASK-1"]
+            .as_object_mut()
+            .unwrap()
+            .remove("serial");
+        let mut b: Board = serde_json::from_value(snapshot).unwrap();
+        let input = switch_input(&b);
+        assert_eq!(input["stop_follow"]["serial"], 0);
+        track_reply(&mut b, "TASK-1", &input.to_string(), 3).unwrap();
+        reconcile(&mut b, 3);
+        track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"undo"}"#, 4).unwrap();
+        reconcile(&mut b, 4);
+        assert!(b.model.follows.is_empty() && b.cases["TASK-1"].contact.is_none());
+        assert_eq!(
+            b.cases["TASK-1"].prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Draft
+        );
+    }
+
+    #[test]
+    fn failed_workspace_write_keeps_schedule_and_rolls_back_contact() {
+        let mut b = tracked();
+        let input = switch_input(&b).to_string();
+        let dir = std::env::temp_dir().join(format!(
+            "ade-rollback-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("rollback.sqlite");
+        crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        // The case row is written before the workspace row in the same transaction.
+        rusqlite::Connection::open(&path).unwrap().execute_batch(
+            "CREATE TRIGGER test_failure BEFORE UPDATE ON workspace BEGIN SELECT RAISE(ABORT, 'test failure'); END;"
+        ).unwrap();
+        let app = crate::App {
+            path,
+            board: std::sync::Mutex::new(b.clone()),
+        };
+        let error = app
+            .change(|copy| track_reply(copy, "TASK-1", &input, 3))
+            .err()
+            .unwrap();
+        assert!(error.contains("test failure"));
+        let disk = crate::storage::load(&app.path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        for saved in [disk, app.board.into_inner().unwrap()] {
+            assert!(saved.cases["TASK-1"] == b.cases["TASK-1"]);
+            assert!(saved.model.follows == b.model.follows);
+        }
+    }
+
     #[test]
     fn reply_deadline_survives_restart_and_fires_once() {
         let mut b = reviewed();
