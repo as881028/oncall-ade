@@ -22,7 +22,7 @@ function investigation(c: Item) {
 
 // Match only the source keys emitted by unified::evidence. Text in the
 // payload (including ticket numbers) cannot establish a relationship.
-function belongs(line: string, c: Item) {
+export function belongs(line: string, c: Item) {
   return !!c.signal?.origin && line.startsWith(c.signal.origin + " " + c.id + " · ");
 }
 

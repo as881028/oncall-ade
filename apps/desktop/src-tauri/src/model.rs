@@ -17,6 +17,7 @@ use std::{
 pub(crate) mod changes;
 pub(crate) mod company;
 pub(crate) mod control;
+pub(crate) mod daily;
 pub mod dispatch;
 mod platform;
 pub(crate) mod progress;

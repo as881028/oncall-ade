@@ -180,16 +180,17 @@ fn display(
     }
     // Only the opening request has a fresh local midnight. On later pages
     // report live work without relabelling yesterday's activity as today's.
-    if let (Some(start), None) = (start, target) {
+    let daily_activity = if let (Some(start), None) = (start, target) {
         let tracked = cases
             .iter()
             .filter(|c| b.model.follows.get(&c.id).is_some_and(|f| f.until > t))
             .count();
-        lines.push(format!(
-            "{} · 定時追蹤 {tracked} 件",
-            follow::activity(b, start, t)
-        ));
-    }
+        let (summary, activity) = daily::summary(b, start, t);
+        lines.push(format!("{summary} · 定時追蹤 {tracked} 件"));
+        activity
+    } else {
+        Vec::new()
+    };
     lines.push(format!(
         "{}共 {total} 件 · 第 {}/{} 頁",
         query.label(),
@@ -210,6 +211,7 @@ fn display(
     }
     let page_prefix = prefix(&cases, page);
     let mut ids = vec![];
+    let mut page_owners = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
         let state = match c.prompt.as_ref().map(|p| p.kind) {
             Some(crate::attention::Kind::Start) if !c.closed => "待查證",
@@ -239,7 +241,10 @@ fn display(
             String::new()
         };
         let owner = crate::unified::root(c);
-        let link = if owner != c.id {
+        let link = if owner != c.id && b.cases.get(owner).is_some_and(control::visible) {
+            if !page_owners.iter().any(|id| id == owner) {
+                page_owners.push(owner.to_owned());
+            }
             format!(" · 關聯 {owner}")
         } else {
             String::new()
@@ -272,8 +277,10 @@ fn display(
     m.through = (query == Query::Changes).then_some(b.model.update_seq);
     m.page = Some((query, page));
     m.pages = Some(pages);
+    m.page_owners = page_owners;
     m.page_prefix = Some(page_prefix);
     m.daily_start = start;
+    m.daily_activity = daily_activity;
 }
 fn last(b: &Board) -> Option<&crate::agent::Message> {
     b.agent
@@ -391,6 +398,173 @@ mod tests {
         crate::review::reconcile(&mut b, 100);
         b
     }
+    fn complete(b: &mut Board, id: &str, session: &str, time: u64, sop: bool) {
+        let case = b.cases.get_mut(id).unwrap();
+        case.sessions
+            .entry(session.into())
+            .or_default()
+            .turns
+            .push(Turn {
+                after_message: Some(b.agent.serial),
+                advice: None,
+                sop,
+                time,
+                question: "調查內容".into(),
+                answer: "調查回覆".into(),
+                evidence: if session == "personal" {
+                    vec![]
+                } else {
+                    vec!["來源內容".into()]
+                },
+            });
+    }
+    #[test]
+    fn daily_records_only_completed_visible_activity_without_changing_the_open_list() {
+        let mut b = work(6);
+        b.agent.say(90, "聊天", "主助手", "文字回覆".into(), vec![]);
+        b.cases.get_mut("JOB-1").unwrap().closed = true;
+        b.cases.get_mut("JOB-2").unwrap().assignee = "other".into();
+        for (id, updated) in [("JOB-3", 80), ("JOB-4", 100), ("JOB-6", 95)] {
+            let c = b.cases.get_mut(id).unwrap();
+            c.alert = true;
+            c.closed = true;
+            c.updated = updated;
+        }
+        for (time, sop) in [
+            (79, false),
+            (80, false),
+            (95, true),
+            (100, false),
+            (101, false),
+        ] {
+            complete(&mut b, "JOB-1", "standard", time, sop);
+        }
+        complete(&mut b, "JOB-1", "personal", 92, false);
+        complete(&mut b, "JOB-2", "standard", 92, false);
+        complete(&mut b, "JOB-3", "standard", 89, false);
+        complete(&mut b, "JOB-6", "standard", 83, false);
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, ["JOB-5"]);
+        assert_eq!(resolve(&b, "第一張").unwrap(), "JOB-5");
+        assert_eq!(
+            m.text.lines().next().unwrap(),
+            "今日新開工單 0 件 · 新告警 0 件 · 完成調查 5 輪 · 解除告警 3 件 · 定時追蹤 0 件"
+        );
+        assert_eq!(
+            serde_json::to_value(m).unwrap()["daily_activity"],
+            json!([
+                {"id":"JOB-1", "rounds":[
+                    {"session":"standard","index":3,"time":100},
+                    {"session":"personal","index":0,"time":92},
+                    {"session":"standard","index":1,"time":80}
+                ]},
+                {"id":"JOB-4","rounds":[],"recovered_at":100},
+                {"id":"JOB-6","rounds":[{"session":"standard","index":0,"time":83}],"recovered_at":95},
+                {"id":"JOB-3","rounds":[{"session":"standard","index":0,"time":89}],"recovered_at":80}
+            ])
+        );
+        assert!(b.pending.is_empty() && b.model.question.is_empty() && b.model.queued.is_empty());
+    }
+    #[test]
+    fn daily_ignores_invalid_recoveries_and_reads_legacy_messages() {
+        let mut b = work(6);
+        for (id, opened, updated, alert, closed) in [
+            ("JOB-1", 1, 79, true, true),
+            ("JOB-2", 1, 101, true, true),
+            ("JOB-3", 99, 98, true, true),
+            ("JOB-4", 80, 90, false, true),
+            ("JOB-5", 1, 100, true, false),
+            ("JOB-6", 0, 0, true, true),
+        ] {
+            let c = b.cases.get_mut(id).unwrap();
+            c.opened = opened;
+            c.updated = updated;
+            c.alert = alert;
+            c.closed = closed;
+        }
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        assert!(m
+            .text
+            .contains("今日新開工單 1 件 · 新告警 1 件 · 完成調查 0 輪 · 解除告警 0 件"));
+        let legacy = serde_json::to_value(m).unwrap();
+        assert!(legacy.get("daily_activity").is_none());
+        let restored: crate::agent::Message = serde_json::from_value(legacy).unwrap();
+        assert!(restored == *m);
+        follow::daily(&mut b, 0, 0).unwrap();
+        assert!(last(&b).unwrap().daily_activity.is_empty());
+    }
+    #[test]
+    fn daily_snapshot_stays_fixed_until_reopened_and_forget_prunes_only_one_case() {
+        let mut b = work(2);
+        for id in ["JOB-1", "JOB-2"] {
+            b.cases.get_mut(id).unwrap().closed = true;
+            complete(&mut b, id, "standard", 100, false);
+        }
+        follow::daily(&mut b, 80, 100).unwrap();
+        complete(&mut b, "JOB-1", "standard", 100, false);
+        let original = serde_json::to_value(last(&b).unwrap()).unwrap();
+        assert_eq!(
+            original["daily_activity"][0]["rounds"],
+            json!([{"session":"standard","index":0,"time":100}])
+        );
+        follow::daily(&mut b, 80, 100).unwrap();
+        let updated = serde_json::to_value(last(&b).unwrap()).unwrap();
+        assert_eq!(updated["daily_activity"][0]["rounds"][0]["index"], 1);
+        assert!(last(&b).unwrap().text.contains("完成調查 3 輪"));
+        b.cases.get_mut("JOB-2").unwrap().assignee = "other".into();
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        assert!(m.text.contains("完成調查 2 輪"));
+        assert_eq!(m.daily_activity.len(), 1);
+        assert_eq!(m.daily_activity[0].id, "JOB-1");
+        b.acknowledged.push("JOB-1".into());
+        b.clear_closed("JOB-1").unwrap();
+        assert_eq!(b.agent.messages.len(), 3);
+        assert!(!serde_json::to_string(&b.agent).unwrap().contains("JOB-1"));
+        assert_eq!(b.agent.messages[0].daily_activity[0].id, "JOB-2");
+        assert!(last(&b).unwrap().daily_activity.is_empty());
+    }
+    #[test]
+    fn daily_only_links_to_visible_owners() {
+        let mut b = work(11);
+        for id in ["JOB-1", "JOB-2"] {
+            b.cases.get_mut(id).unwrap().signal = Some(crate::unified::Signal {
+                owner: "JOB-11".into(),
+                origin: "monitor".into(),
+                symptom: "latency".into(),
+            });
+        }
+        follow::daily(&mut b, 80, 100).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.text.matches("關聯 JOB-11").count(), 2);
+        assert_eq!(m.page_owners, ["JOB-11"]);
+        assert_eq!(m.topics.len(), PAGE);
+        assert_eq!(resolve(&b, "第十張").unwrap(), "JOB-10");
+        let first_page = m.topics.clone();
+        command(&mut b, "下一頁", 101).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, ["JOB-11"]);
+        assert!(serde_json::to_value(m)
+            .unwrap()
+            .get("page_owners")
+            .is_none());
+        b.cases.get_mut("JOB-11").unwrap().assignee = "other".into();
+        follow::daily(&mut b, 80, 102).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, first_page);
+        assert!(!m.text.contains("JOB-11"), "{}", m.text);
+        assert!(m.page_owners.is_empty());
+        b.cases.remove("JOB-11");
+        follow::daily(&mut b, 80, 103).unwrap();
+        let m = last(&b).unwrap();
+        assert!(!m.text.contains("JOB-11"));
+        assert!(m.page_owners.is_empty());
+        b.agent.forget("JOB-11");
+        assert_eq!(b.agent.messages.len(), 2);
+        assert!(!serde_json::to_string(&b.agent).unwrap().contains("JOB-11"));
+    }
     #[test]
     fn summary_partitions_visible_work_in_reminder_order() {
         let mut b = work(9);
@@ -507,12 +681,16 @@ mod tests {
     #[test]
     fn daily_owns_its_pages_and_references_while_busy() {
         let mut b = work(21);
+        complete(&mut b, "JOB-21", "personal", 99, false);
         b.model.question = "調查中".into();
         b.model.subscription = true;
         ask_subscription(&mut b, "未結告警", 100).unwrap();
+        assert!(last(&b).unwrap().daily_activity.is_empty());
         follow::daily(&mut b, 95, 100).unwrap();
+        assert_eq!(last(&b).unwrap().daily_activity[0].id, "JOB-21");
         assert_eq!(resolve(&b, "第一張").unwrap(), "JOB-1");
         ask_subscription(&mut b, "下一頁", 101).unwrap();
+        assert!(last(&b).unwrap().daily_activity.is_empty());
         assert_eq!(resolve(&b, "第十張").unwrap(), "JOB-20");
         ask_subscription(&mut b, "下一頁", 102).unwrap();
         let page = last(&b).unwrap();
@@ -521,8 +699,14 @@ mod tests {
         assert!(page.through.is_none() && page.text.contains("第 3/3 頁"));
         ask_subscription(&mut b, "上一頁", 103).unwrap();
         assert_eq!(resolve(&b, "第二張").unwrap(), "JOB-12");
+        ask_subscription(&mut b, "上一頁", 104).unwrap();
+        assert!(last(&b).unwrap().daily_activity.is_empty());
+        assert!(!last(&b).unwrap().text.contains("解除告警"));
+        ask_subscription(&mut b, "工作總覽", 105).unwrap();
+        assert!(last(&b).unwrap().daily_activity.is_empty());
+        assert!(last(&b).unwrap().daily_start.is_none());
         assert_eq!(b.model.question, "調查中");
-        assert!(b.model.subscription && b.model.queued.is_empty());
+        assert!(b.model.subscription && b.model.queued.is_empty() && b.pending.is_empty());
     }
     #[test]
     fn priority_does_not_skip_the_next_item_after_completion() {

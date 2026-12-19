@@ -451,7 +451,15 @@ async function run() {
     assert.deepEqual(board.model.follows,{});
     assert.deepEqual(board.agent.messages.filter(m=>m.title==="追蹤排程").map(m=>m.question),
       ["追蹤 LAB-101 每 10 分鐘 共 60 分鐘"]);
-    const answer=board.agent.messages.at(-1);
+    const daily=board.agent.messages.at(-1);
+    assert.equal(daily.title,"每日總結");
+    const activity=daily.daily_activity || [];
+    const rounds=cases.flatMap(c=>c.sessions.standard?.turns || []).filter(t=>t.time>=daily.daily_start);
+    assert.equal(activity.flatMap(entry=>entry.rounds).length,rounds.length);
+    const recovered=cases.filter(c=>c.closed && c.alert && c.updated>=daily.daily_start);
+    assert.deepEqual(activity.filter(entry=>entry.recovered_at).map(entry=>entry.id).sort(),recovered.map(c=>c.id).sort());
+    console.log("PASS daily summary",rounds.length,"original investigations and",recovered.length,"recovered alerts");
+    const answer=board.agent.messages.at(-2);
     assert.equal(answer.question,"LAB-101 和哪一個事件有關？目前還需要做什麼？");
     assert.deepEqual(answer.topics,["LAB-101",bySource("Uptime Kuma").id]);
     assert.equal(answer.evidence.length,2);

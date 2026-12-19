@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.37 每日總結列出當日查證與解除告警｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.37.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.37</small><em>macOS arm64</em></div>
+<h1>每日總結列出當日查證與解除告警</h1><p class="lead">從每日總結查看每輪調查的原始依據。告警解除後，仍可直接前往待補查或待覆核的關聯工單。</p><h2>本階段結果</h2><p>值班人員可以從「更多」開啟「每日總結」，直接核對哪一張單查過幾次、各輪查了哪些資料，以及哪些告警已經解除。遇到仍待處理的工單，可直接到該單的操作位置再回到原明細。</p>
+
+<section class="metrics" aria-label="隔離桌面測試">
+<div><strong>12 件</strong><span>有調查或解除紀錄的案件</span></div>
+<div><strong>13 輪</strong><span>當日已完成的案件查證</span></div>
+<div><strong>0 次</strong><span>翻頁、定位與重啟新增的派工</span></div>
+</section>
+<h2>告警解除後，工單還需要做什麼</h2>
+<p>本機實際啟動 Uptime Kuma、Grafana、Prometheus，搭配合成工單及測試來源。共收到 5 筆紀錄，完成 3 次案件調查、2 次關聯與 2 次告警解除，外部寫入 0 次。每日總結仍可核對解除前的證據。</p>
+<table>
+<tr><th scope="row">Uptime Kuma 與 Jira</th><td>付款監控恢復後，Jira 在中斷期間收到新的回報。從解除紀錄點入 LAB-101，直接定位到待補查按鈕。返回後仍保留尚未送出的問題。</td></tr>
+<tr><th scope="row">Grafana 與 GitLab</th><td>佇列告警解除後，關聯工單 CI-3142 仍待人工覆核。每日總結列出相應的未結工單，沒有自動結案。</td></tr>
+<tr><th scope="row">Harbor</th><td>獨立事件保有自己的調查紀錄，沒有被歸入另外兩件告警。</td></tr>
+</table>
+<section class="split">
+<article><h3>核對原始依據</h3><p>同一張已結案工單保留兩輪標準調查和一輪個人查證。前一天的紀錄與中間的手冊查詢不計入。重啟前後都能逐輪讀取原始資料，未結清單和明細可各自翻頁。</p></article>
+<article><h3>改派後的關聯</h3><p>工單改派後，舊清單可能露出關聯單號，或把同一份總結的其他調查一起隱藏。新清單會記錄顯示過的關聯單號。分別模擬頁內、頁外工單改派並重啟，確認原未結清單隱藏，仍能回看當時的統計與其他可見案件。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 172 項、獨立 OpenCode 測試 1 項、前端資料測試 27 項、桌面重啟與本機多來源驗證通過。</p>
+<p>另驗證 23 件未結案翻頁、42 件長對話、查證中的管理指令、追蹤到期與重新提問。測試程序均已結束，未使用線上 ChatGPT 或公司服務，未在 Ubuntu 執行。</p>
+<h2>使用限制與後續</h2>
+<p>總結以開啟當下仍可查看的資料計算，原始依據若已不存在，不會取用其他輪次補上。舊版總結只有原文，無法補回當時的明細與跨頁關聯紀錄。訊息沿用最近 32 則的上限，未提供完整歷史報表。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將另列今日有查證依據的對話追問，方便重看已經查過的內容。查證速度仍往後排。</p>
+</main></body></html>

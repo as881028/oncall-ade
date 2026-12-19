@@ -133,6 +133,8 @@ export type Board = {
       page?: [string, number];
       pages?: number;
       daily_start?: number;
+      page_owners?: string[];
+      daily_activity?: import("./dailyActivity").DayCase[];
       sop?: boolean;
       evidence: string[];
       time: number;
@@ -1971,6 +1973,88 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "daily-activity") {
+      const general = "總結回看草稿", draft = "總結回看草稿 · 單案";
+      enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
+      await wait(() => !sendButton().disabled);
+      const first = !initial.agent.messages.length;
+      if (first) {
+        document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+        await wait(() => !!find("每日總結"));
+        find("每日總結")!.click();
+      }
+      const panel = () => document.querySelector<HTMLDetailsElement>('.messages .msg[data-line="agent-1"] details.dailyActivity');
+      await wait(() => !!panel()?.querySelector(":scope > summary"));
+      const activity = panel()!, summary = activity.closest(".msg")!;
+      const hidden = ["DAY-100", "DAY-103"].find(id => initial.cases[id].assignee === "other");
+      if (hidden) {
+        activity.querySelector("summary")!.click();
+        await wait(() => !!activity.querySelector('[data-daily-id="DAY-101"]'));
+        if (summary.textContent?.includes(hidden) || !summary.textContent?.includes("完成調查 13 輪") ||
+            summary.querySelector(".listPages, .topicLinks") || summary.textContent?.includes("未結工作共"))
+          throw Error("Reassigned case exposed old page text or hid independent daily activity");
+        await call("smoke_done");
+        return;
+      }
+      const input = await selectCase("DAY-102");
+      enterText(input, draft);
+      await wait(() => !sendButton().disabled);
+      if (!activity.open) activity.querySelector<HTMLElement>(":scope > summary")!.click();
+      const entries = () => Array.from(activity.querySelectorAll<HTMLElement>(".dailyEntry"), row => row.dataset.dailyId);
+      const entry = (id: string) => activity.querySelector<HTMLElement>(`.dailyEntry[data-daily-id="${id}"]`);
+      const snapshot = (await readWorkspace()).agent.messages[0].daily_activity!;
+      await wait(() => entries().length === 10);
+      const closed = entry("DAY-100")!;
+      if (entries().join() !== snapshot.slice(0, 10).map(row => row.id).join() ||
+          !/3\s*輪/.test(closed.querySelector("header")!.innerText) ||
+          closed.querySelectorAll("details.dailyRound").length !== 3 ||
+          /OTHER-1|SOP-1|OLD-1/.test(activity.textContent!))
+        throw Error("Incorrect daily activity order, visibility or completed rounds");
+      for (const [session, index, label] of [
+        ["standard", 1, "第一次"], ["standard", 3, "第二次"], ["personal", 0, "個人查證"],
+      ]) {
+        const round = closed.querySelector<HTMLDetailsElement>(
+          `details.dailyRound[data-session="${session}"][data-index="${index}"]`)!;
+        round.querySelector<HTMLElement>(":scope > summary")!.click();
+        await wait(() => round.open);
+        const proof = Array.from(round.querySelectorAll(".proofRow"), row => row.textContent);
+        if (proof.length !== 1 || proof[0] !== "Jira DAY-100 · " + label)
+          throw Error("Incorrect evidence for " + session + " turn " + index);
+      }
+      activity.querySelector<HTMLButtonElement>("button.activityNext:enabled")!.click();
+      await wait(() => entries().join() === "DAY-110,DAY-111");
+      const recovered = entry("DAY-111")!;
+      if (!recovered.innerText.includes("告警解除") || recovered.querySelector(".dailyRound") ||
+          !recovered.querySelector('.dailyRelated [data-daily-target="DAY-101"]') ||
+          recovered.textContent?.includes("OTHER-1") || activity.querySelector("button.activityNext:enabled"))
+        throw Error("Incorrect recovered alert or linked open tickets");
+      await visitAndReturn(recovered.querySelector<HTMLButtonElement>('button[data-daily-target="DAY-111"]')!,
+        "DAY-111", document.querySelector('.msg[data-line="DAY-111-closed"]')!);
+      await visitAndReturn(recovered.querySelector<HTMLButtonElement>('.dailyRelated [data-daily-target="DAY-101"]')!,
+        "DAY-101", document.querySelector('.recoveryTicket[data-ticket="DAY-101"] .reviewPanel textarea')!);
+      await visitAndReturn(entry("DAY-110")!.querySelector<HTMLButtonElement>('button[data-daily-target="DAY-110"]')!,
+        "DAY-110", document.querySelector('.msg[data-current][data-case="DAY-110"] .reviewPanel textarea')!);
+      if (first) {
+        summary.querySelector<HTMLButtonElement>(".listPages button:enabled")!.click();
+        await wait(() => !!document.querySelector('.msg[data-line="agent-2"] .listPages button:enabled'));
+      }
+      if (!activity.open || entries().join() !== "DAY-110,DAY-111" ||
+          !activity.querySelector(".activityPages")?.textContent?.includes("第 2 / 2 頁") ||
+          document.querySelectorAll(".messages .dailyActivity").length !== 1 ||
+          !document.querySelector('.msg[data-line="agent-2"]')?.textContent?.includes("未結工作共 12 件 · 第 2/2 頁"))
+        throw Error("Activity pagination changed with the open-work list");
+      activity.querySelector<HTMLButtonElement>("button.activityPrev:enabled")!.click();
+      await wait(() => entries().length === 10 && !!entry("DAY-100"));
+      if (!scopeOf("DAY-102") || input.value !== draft || !input.isConnected)
+        throw Error("Reviewing daily activity changed the active draft");
+      await leaveCase(general);
+      const after = await readWorkspace();
+      if (after.agent.messages.length !== 2 || after.model.generation || after.model.question ||
+          after.model.queued.length || after.pending.length)
+        throw Error("Reviewing daily activity created messages or dispatched work");
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "daily-pages") {
       const composer = document.querySelector<HTMLInputElement>(".composer input")!;
       const draft = "尚未送出的追問";
@@ -2309,6 +2393,32 @@ void call<boolean>("testing").then(async (enabled) => {
           !mixed.update || mixed.update.seq<=waiting.update.seq || !mixed.update.events.includes("Edited"))
         throw Error("An operator comment hid another user's update");
       await call("rendered",{step:34});
+      document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+      await wait(() => !!find("每日總結"));
+      find("每日總結")!.click();
+      await done(() => !!document.querySelector('.messages .msg h3') && log().includes("今日新開工單"));
+      const recap = (await readWorkspace()).agent.messages.at(-1)!;
+      if (recap.daily_start === undefined || question().value !== unsent)
+        throw Error("Daily summary was not saved or replaced an unsent question");
+      // The lab can cross local midnight. Only check recoveries from this day.
+      const resolved = Object.values(afterJump.cases).filter(c =>
+        c.alert && c.closed && c.updated >= recap.daily_start!);
+      if (resolved.length) {
+        const details = document.querySelector<HTMLDetailsElement>(".messages .dailyActivity")!;
+        details.querySelector("summary")!.click();
+        await wait(() => details.querySelectorAll(".dailyRelated").length === resolved.length);
+        for (const alert of resolved) {
+          const row = details.querySelector<HTMLElement>(`[data-daily-id="${alert.id}"]`)!;
+          const related = Object.values(afterJump.cases).find(c => !c.alert && c.signal?.owner === alert.id)!;
+          const link = row.querySelector<HTMLButtonElement>(".dailyRelated [data-daily-target]")!;
+          if (link.dataset.dailyTarget !== related.id || !link.innerText.includes("未結"))
+            throw Error("Recovered alert did not link to its own open ticket");
+          const turn = alert.sessions.standard.turns[0];
+          if (turn.time >= recap.daily_start && !row.textContent?.includes(turn.evidence[0]))
+            throw Error("Daily summary changed original evidence after recovery");
+          if (related.id === "LAB-101") await visitAndReturn(link, related.id, retry);
+        }
+      }
       await call("smoke_done");
       return;
     }

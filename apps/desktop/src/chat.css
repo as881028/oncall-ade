@@ -203,6 +203,28 @@
   font-size: 13px;
   color: #597184;
 }
+.msg .dailyActivity {
+  padding: 8px 12px;
+  border-left: 3px solid #459488;
+  background: var(--soft);
+  font-size: 13px;
+}
+.dailyActivity summary { cursor: pointer; padding: 4px 0; }
+.dailyActivity > summary { font-weight: 600; color: var(--accent); }
+.dailyEntry { border-top: 1px solid #dce4e7; margin-top: 8px; padding: 8px 0 2px; }
+.dailyEntry header, .dailyRelated, .activityPages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 4px 0;
+}
+.dailyEntry header b { color: #176d60; font-weight: 550; }
+.dailyRelated { margin-top: 8px; }
+.dailyActivity button { font-size: 13px; padding: 4px 8px; white-space: normal; }
+.dailyActivity .dailyRound { margin: 2px 0; }
+.dailyRound .proofRow { display: block; white-space: pre-wrap; background: white; }
+.activityPages { justify-content: center; padding-top: 8px; }
 .contextActions button {
   font-size: 13px;
   border: 1px solid #dce4e7;

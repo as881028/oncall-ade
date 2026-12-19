@@ -58,8 +58,13 @@ pub struct Message {
     pub(crate) page: Option<(crate::model::workspace::Query, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pages: Option<usize>,
+    // Referenced by the page text but never added to the numbered list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) page_owners: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) daily_start: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) daily_activity: Vec<crate::model::daily::Activity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) page_prefix: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -87,8 +92,10 @@ impl Agent {
     }
     pub fn forget(&mut self, id: &str) {
         self.reset();
-        self.messages.retain(|m| {
+        self.messages.retain_mut(|m| {
+            m.daily_activity.retain(|activity| activity.id != id);
             !m.topics.iter().any(|key| key == id)
+                && !m.page_owners.iter().any(|key| key == id)
                 && !m
                     .sent
                     .as_ref()
@@ -125,7 +132,9 @@ impl Agent {
             advice: None,
             page: None,
             pages: None,
+            page_owners: vec![],
             daily_start: None,
+            daily_activity: vec![],
             page_prefix: None,
             through: None,
             sop: false,

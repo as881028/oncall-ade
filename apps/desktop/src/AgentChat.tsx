@@ -18,6 +18,8 @@ import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
+import { DailySummary } from "./DailySummary";
+import type { Day } from "./dailyActivity";
 import { revisionFor, type Revision } from "./questionRevision";
 
 function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
@@ -67,6 +69,7 @@ type Line = {
   taskLinks?: boolean;
   followResult?: FollowResult;
   page?: {number:number; index:number; pages:number};
+  day?: Day;
   previous?: Turn;
   digest?: {number:number; through:number};
   topics?: string[];
@@ -75,7 +78,13 @@ type Line = {
   original?: {id: string; time: number; text: string};
   revision?: Revision;
 };
-type Jump = { id: string; mode: "task" | "case" | "change" | "proof" | "question"; from?: string; update?: LaterUpdate };
+type Jump = {
+  id: string;
+  mode: "task" | "case" | "change" | "proof" | "question";
+  from?: string;
+  update?: LaterUpdate;
+  dailyButton?: HTMLButtonElement;
+};
 
 const updateLabels = {
   recovery: "已解除",
@@ -144,7 +153,8 @@ function lines(b: Board): Line[] {
         topics: [c.id],
       });
     }
-    const shared = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
+    const owner = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
+    const shared = visibleCase(owner) ? owner : undefined;
     const title = (c.signal ? c.signal.origin + " · " : "") + (c.alert
       ? (c.severity ? "監控告警 · " : "監控資料中斷 · ") + c.title
       : "已派給你 · " + c.title);
@@ -265,9 +275,20 @@ function lines(b: Board): Line[] {
     const taskLinks = b.model.enabled && (m.daily_start !== undefined ||
       (!!m.question && !m.sop && m.evidence.length > 0));
     if (hidden(m.sent)) continue;
-    if ((m.sent || m.page || m.through !== undefined || taskLinks) &&
-        m.topics.some(id => !visibleCase(b.cases[id]))) continue;
     const key = "agent-" + m.number;
+    const day = taskLinks && m.daily_start !== undefined && m.daily_activity?.length
+      ? {entries: m.daily_activity, start: m.daily_start, at: m.time} : undefined;
+    const unavailable = (id: string) => !visibleCase(b.cases[id]);
+    if ((m.sent || m.page || m.through !== undefined || taskLinks) &&
+        (m.topics.some(unavailable) || m.page_owners?.some(unavailable))) {
+      // Only the first line of a new daily summary contains aggregate counts.
+      // Drop the entire numbered list, including links, if its scope changed.
+      if (day) rows.push({
+        id: key, order: m.number * 2, time: m.time, title: m.title, day, taskLinks,
+        text: m.text.split("\n", 1)[0] + "\n可查看的案件已變更，請重新開啟每日總結查看未結工作。",
+      });
+      continue;
+    }
     const sent = m.sent && m.sent.time <= m.time && m.sent.after_message < m.number
       ? m.sent : undefined;
     const question = m.question ? {
@@ -289,6 +310,7 @@ function lines(b: Board): Line[] {
       advice: m.advice,
       evidence: m.evidence,
       checked: taskLinks ? checkedTopics(b, m) : undefined,
+      day,
       taskLinks,
       page: m === latestList && m.page && m.pages && m.pages > 1
         ? {number:m.number, index:m.page[1], pages:m.pages} : undefined,
@@ -477,15 +499,17 @@ export function AgentChat({
       .find(el => (el.dataset.later ?? el.dataset.topic) === destination.id);
     expand(n => Math.max(n, events.length - start));
     navigate(undefined);
-    const anchor = button ?? source;
+    const daily = destination.dailyButton;
+    const anchor = daily ? (daily.getClientRects().length ? daily
+      : source?.querySelector<HTMLElement>(".dailyActivity > summary") ?? source) : button ?? source;
     anchor?.focus({ preventScroll: true });
     anchor?.scrollIntoView({ block: "center" });
   }
-  function jump(id: string, from?: Line, update?: LaterUpdate, stayInChat = false) {
+  function jump(id: string, from?: Line, update?: LaterUpdate, stayInChat = false, dailyButton?: HTMLButtonElement) {
     if (!visibleCase(b.cases[id])) return;
     const mode = update?.kind === "proof" ? "proof" : update ? "task"
       : from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
-    const next: Jump = {id, mode, from: from?.id, update};
+    const next: Jump = {id, mode, from: from?.id, update, dailyButton};
     if (locate(events, next) < 0) {
       if (!stayInChat) open(id);
       return;
@@ -721,7 +745,10 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.followResult
+                  {row.day
+                    ? <DailySummary day={row.day} b={b} text={row.text} time={time}
+                        jump={(id, button) => jump(id, row, undefined, true, button)}/>
+                    : row.followResult
                     ? <FollowSummary result={row.followResult} time={time}/>
                     : row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>

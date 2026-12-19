@@ -381,20 +381,6 @@ pub fn daily(b: &mut Board, start: u64, t: u64) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn activity(b: &Board, start: u64, t: u64) -> String {
-    let today = |time: u64| (start..=t).contains(&time);
-    let cases: Vec<_> = b.cases.values().filter(|c| control::visible(c)).collect();
-    let opened = cases.iter().filter(|c| !c.alert && today(c.opened)).count();
-    let alerts = cases.iter().filter(|c| c.alert && today(c.opened)).count();
-    let turns = cases
-        .iter()
-        .flat_map(|c| c.sessions.values())
-        .flat_map(|s| &s.turns)
-        .filter(|turn| !turn.sop && today(turn.time))
-        .count();
-    format!("今日新開工單 {opened} 件 · 新告警 {alerts} 件 · 完成調查 {turns} 輪")
-}
-
 #[cfg(test)]
 mod expiry_tests;
 
