@@ -185,7 +185,7 @@ fn main() {
     let mut context = tauri::generate_context!();
     if visible_test() {
         for window in &mut context.config_mut().app.windows {
-            window.title = "Oncall ADE · 自動測試（合成資料）".into();
+            window.title = "Oncall ADE · 自動測試".into();
         }
     }
     if hidden {

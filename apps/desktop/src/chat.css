@@ -348,3 +348,17 @@
   color: #14655c;
   background: #f0f8f6;
 }
+.localScenarios:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 8px 24px;
+  background: #f6faf9;
+  border-bottom: 1px solid #dce6e3;
+}
+.chatActions button[aria-controls="local-scenarios"][aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--soft);
+}

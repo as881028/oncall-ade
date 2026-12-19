@@ -1,0 +1,24 @@
+// Keep operational labels independent of the data provider. Exclude saved content and docs.
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const root = path.join(__dirname, "..");
+for (const dir of [
+  "apps/desktop/src",
+  "apps/desktop/src-tauri/src",
+  "prototype",
+]) {
+  for (const name of fs.readdirSync(path.join(root, dir), {
+    recursive: true,
+  })) {
+    if (!/\.(tsx?|js|rs|html|m)$/.test(name) || name === "tests.rs") continue;
+    const file = path.join(dir, name);
+    const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!line.trimStart().startsWith("//")) {
+        assert.doesNotMatch(line, /模擬|演練|合成資料/, file + ":" + (i + 1));
+      }
+    });
+  }
+}
+console.log("PASS UI copy");

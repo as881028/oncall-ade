@@ -81,12 +81,14 @@ export function useRequests() {
       {count} 件待回覆{" "}
       {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
     </button>
-  ) : view && !view.live ? (
-    <button disabled={busy} onClick={() => send("", "demo")}>
-      <MessagesSquare size={15} />
-      模擬提問
-    </button>
   ) : null;
+  const localQuestion =
+    view && !view.live && !count ? (
+      <button disabled={busy} onClick={() => send("", "demo")}>
+        <MessagesSquare size={15} />
+        新增提問
+      </button>
+    ) : null;
   const panel = (
     <>
       {!view ? (
@@ -116,7 +118,9 @@ export function useRequests() {
           aria-label="待回覆清單"
         >
           <div className="requestHead">
-            <b>{view?.live ? "OpenCode · 即時請求" : "演練 · 不執行指令"}</b>
+            <b>
+              {view?.live ? "OpenCode · 即時請求" : "本機提問 · 不會執行指令"}
+            </b>
             <button onClick={() => toggle(false)}>稍後處理</button>
           </div>
           {view!.cards.map((c) => (
@@ -126,7 +130,7 @@ export function useRequests() {
       )}
     </>
   );
-  return { button, panel, count };
+  return { button, localQuestion, panel, count };
 }
 function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
   const [confirm, ask] = useState(false);

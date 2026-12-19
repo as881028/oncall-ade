@@ -1,9 +1,10 @@
 # Oncall ADE 版本紀錄
 
-Git 使用附註標籤 v主版.次版。從 V1.6 起每版一起更新規格、驗收結果、HTML 報告及套件版號，再將標籤指向該版最終 commit。已交付的標籤保持原位。
+Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 起每版一起更新規格、驗收結果、HTML 報告及套件版號，再將標籤指向該版最終 commit。已交付的標籤保持原位。
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v1.7.1 | [介面用語與本機情境](docs/reports/v1.7.1.html) | 收合本機操作，新增文案檢查，保留原有歷史紀錄 |
 | v1.7 | [多來源實測](docs/reports/v1.7.html) | 本機 Uptime Kuma、Grafana、Prometheus，模擬 Jira Cloud API |
 | v1.6 | [主聊天接收 Session 與子代理提問](docs/reports/v1.6.html) | macOS 桌面演練、OpenCode 1.3.0 本機合成模型，Ubuntu 與公司介面待驗 |
 | v1.5 | [接續追問與跨案比較](docs/reports/v1.5.html) | 本機規則，a47c58a |

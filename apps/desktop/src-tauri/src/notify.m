@@ -49,7 +49,7 @@ void ade_notify(const char *message) {
         UNUserNotificationCenter *c=center();
         if (!c) return;
         UNMutableNotificationContent *content=[UNMutableNotificationContent new];
-        content.title=@"Oncall ADE · 演練";
+        content.title=@"Oncall ADE";
         content.body=[NSString stringWithUTF8String:message];
         UNNotificationRequest *request=[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:content trigger:nil];
         [c addNotificationRequest:request withCompletionHandler:^(NSError *err){ if (err) status=4; }];

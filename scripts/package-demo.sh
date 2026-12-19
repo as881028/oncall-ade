@@ -10,9 +10,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.oncall.ade.desktop</string>
 <key>CFBundleExecutable</key><string>oncall-ade</string>
-<key>CFBundleName</key><string>Oncall ADE Demo</string>
+<key>CFBundleName</key><string>Oncall ADE</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.7.0</string>
+<key>CFBundleShortVersionString</key><string>1.7.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

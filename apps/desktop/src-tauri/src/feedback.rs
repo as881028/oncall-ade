@@ -16,7 +16,7 @@ fn key() -> Option<String> {
 pub(crate) use crate::privacy::validate;
 pub fn exchange(pending: &[Value], cursor: i64) -> Result<Value, String> {
     pending.iter().try_for_each(validate)?;
-    let token = format!("Bearer {}", key().ok_or("缺少本機演練金鑰")?);
+    let token = format!("Bearer {}", key().ok_or("缺少本機回饋金鑰")?);
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)

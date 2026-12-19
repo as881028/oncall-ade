@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.7.1 介面用語與本機情境｜Oncall ADE</title><link rel="stylesheet" href="report.css">
+</head><body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../../CHANGELOG.md">版本紀錄</a></div></header>
+<main>
+<div class="heading"><small>2026.12.19　/　V1.7.1　/　介面用語</small><em>本機模式</em></div>
+<h1>值班對話只顯示當下需要的操作</h1>
+<p class="lead">右上角「本機情境」預設收合。展開後可新增派單、提問，或切換服務中斷與恢復。當代理等待你的決定時，待回覆按鈕會直接出現在標題列。</p>
+<img style="width:100%;height:auto;border-radius:12px" src="chat-v1.7.1.png" alt="值班對話預設收起本機情境，顯示派單建議回覆與監控告警">
+<p>以隔離測試資料重現的聊天畫面。案件編號及歷史紀錄保留原值。</p>
+<section><h2>常用入口</h2>
+<table><thead><tr><th>位置</th><th>操作</th></tr></thead><tbody>
+<tr><th>初始設定</th><td>選擇團隊後按「進入工作區」。</td></tr>
+<tr><th>主動巡檢</th><td>按「開始巡檢」，需要驗證缺少資料時按「中斷取樣」。</td></tr>
+<tr><th>案件詳情</th><td>「在本機標記為已結案」只更新本機狀態，不會寫回 Jira。</td></tr>
+<tr><th>設定</th><td>「工作區設定」可調整查證開關與逾時上限。</td></tr>
+</tbody></table></section>
+<section class="split"><article><h2>驗證</h2><p>例行檢查加入介面文案掃描。桌面自動測試確認情境按鈕預設隱藏，展開後可操作派單、提問與服務事件。</p></article>
+<article><h2>資料來源</h2><p>一般啟動仍使用本機案件與固定規則。正式 Jira 與公司模型尚未接入。多來源實測沿用 V1.7 獨立腳本。</p></article></section>
+<div class="links"><a href="v1.7.html">多來源實測</a><a href="../../README.md">操作說明</a></div>
+</main></body></html>

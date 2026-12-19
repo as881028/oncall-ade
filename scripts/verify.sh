@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 node tests/core.test.cjs
+node tests/ui-copy.cjs
 node --test tests/phase0.test.cjs tests/feedback.test.mjs
 (
  cd apps/desktop

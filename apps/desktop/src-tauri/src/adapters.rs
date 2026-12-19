@@ -32,7 +32,7 @@ impl Jira for Demo {
             description: match id {
                 "DEMO-101" => "付款操作等待超過 30 秒，請確認影響範圍。",
                 "DEMO-102" => "查詢 API 間歇逾時，請與其他報案交叉查證。",
-                _ => "切到設定模擬資料過期，確認未知狀態，再追問缺少哪些證據。",
+                _ => "在設定中選擇資料過期，確認未知狀態，再追問缺少哪些證據。",
             }
             .into(),
             service: service.into(),
@@ -134,7 +134,7 @@ impl Investigator for Demo {
                 continue;
             }
             let detail = match tool {
-                "config.read" => "stage · 演練設定 v2".into(),
+                "config.read" => "stage · 設定 v2".into(),
                 "sop.read" => "SOP-STAGE-7 現行版 · 核對延遲與樣本時間".to_string(),
                 "jira.search" => "OLD-42 · 版本不同且無解決證據，採現行 SOP".into(),
                 "monitor.read" if r.sample == 0 || now.saturating_sub(r.sample) > 900 => {
@@ -142,7 +142,7 @@ impl Investigator for Demo {
                 }
                 "monitor.read" => format!("{} · stage · 最新有效樣本 {}", r.service, r.sample),
                 _ => format!(
-                    "192.0.2.7 · 演練日誌 {}–{}",
+                    "192.0.2.7 · 日誌 {}–{}",
                     r.opened.saturating_sub(900),
                     if r.closed && r.alert {
                         r.recovered_at

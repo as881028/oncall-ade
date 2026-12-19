@@ -123,7 +123,7 @@ impl Board {
             "close" => {
                 let c = self.cases.get_mut(id).ok_or("無案件")?;
                 if c.closed || c.alert {
-                    return Err("無法模擬結案".into());
+                    return Err("無法在本機標記結案".into());
                 }
                 c.closed = true;
                 self.queue(id, "closed", now, json!(true))

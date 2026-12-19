@@ -234,6 +234,7 @@ export function AgentChat({
   const feed = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
+  const [showLocal, setShowLocal] = useState(false);
   const down = b.demo_outage;
   const tail = events.slice(-1)[0];
   function end() {
@@ -277,7 +278,7 @@ export function AgentChat({
           <div>
             <b>值班 Agent · 本機整合測試</b>
             <small>
-              Uptime Kuma　·　Grafana / Prometheus　·　Jira 模擬 API
+              Uptime Kuma　·　Grafana / Prometheus　·　Jira 本機 API
             </small>
           </div>
         </div>
@@ -290,25 +291,39 @@ export function AgentChat({
             <b>值班 Agent</b>
             <small>
               {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}　·　
-              {b.config.ai ? "本機合成演練" : "模擬 AI 離線"}
+              {b.config.ai ? "本機規則" : "查證已停用"}
             </small>
           </div>
           <div className="chatActions">
             {requests.button}
             <button
-              disabled={!!b.jira_error}
-              onClick={() => act("demo_assign")}
+              aria-expanded={showLocal}
+              aria-controls="local-scenarios"
+              onClick={() => setShowLocal(!showLocal)}
             >
-              <Plus size={15} />
-              模擬派單
-            </button>
-            <button onClick={() => act("demo_outage")}>
-              <Radio size={15} />
-              {down ? "模擬恢復" : "模擬服務中斷"}
+              本機情境
             </button>
           </div>
         </div>
-      )}{" "}
+      )}
+      {!lab && (
+        <div
+          className="localScenarios"
+          id="local-scenarios"
+          hidden={!showLocal}
+        >
+          <small>只變更本機資料</small>
+          {requests.localQuestion}
+          <button disabled={!!b.jira_error} onClick={() => act("demo_assign")}>
+            <Plus size={15} />
+            新增派單
+          </button>
+          <button onClick={() => act("demo_outage")}>
+            <Radio size={15} />
+            {down ? "服務恢復" : "服務中斷"}
+          </button>
+        </div>
+      )}
       {!lab && requests.panel}
       <div
         ref={feed}
@@ -480,7 +495,7 @@ export function AgentChat({
               </button>
             </div>
           </form>
-          <small>本機規則演練 · 未連公司 AI，請勿輸入真實資料。</small>
+          <small>請勿輸入公司資料、個資或憑證。</small>
         </div>
       )}
     </div>

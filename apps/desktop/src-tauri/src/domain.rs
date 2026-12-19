@@ -412,7 +412,7 @@ impl Board {
         if self.last_check == 0 || now >= self.last_check + 14400 {
             self.last_check = now;
             if self.config.skill == "training-1" {
-                self.notice("有新版演練 Skill，可至設定檢查".into())
+                self.notice("有新版 Skill，可至設定檢查".into())
             }
         }
         if self.config.auto {

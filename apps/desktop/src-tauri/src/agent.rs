@@ -190,7 +190,7 @@ impl Board {
             .abs_diff(times.min().unwrap_or_default());
         let linked = cases.iter().any(|c| ids.contains(&c.related));
         let result = if runner {
-            "缺少 Runner 工作與服務部署之間的對應。演練時鐘與案件時間不同，不能據此判定有因果關係。"
+            "缺少 Runner 工作與服務部署之間的對應。巡檢時間軸與案件時間不同，不能據此判定有因果關係。"
         } else if !same {
             "服務或環境不同，尚無共同依賴的證據，先分開追查。"
         } else if linked && cases.len() == 2 {

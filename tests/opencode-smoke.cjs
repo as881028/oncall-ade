@@ -202,5 +202,5 @@ run().finally(async () => {
   if (server?.pid && server.exitCode === null && server.kill())
     await once(server, "exit");
   fixture.close();
-  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });

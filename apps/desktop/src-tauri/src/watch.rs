@@ -73,7 +73,7 @@ impl Board {
         if !self.config.ai {
             if !w.blocked {
                 w.blocked = true;
-                self.notice("Runner 查證受阻，請檢查模擬 AI Proxy".into())
+                self.notice("Runner 查證受阻，請檢查本機查證設定".into())
             }
             return Ok(());
         }

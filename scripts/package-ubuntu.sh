@@ -30,7 +30,7 @@ mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
 install -m755 "$out/oncall-ade" "$stage/usr/bin/oncall-ade"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: oncall-ade-demo
-Version: 1.7.0+git$revision
+Version: 1.7.1+git$revision
 Architecture: $arch
 Maintainer: Oncall ADE <demo@example.invalid>
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0t64, libsqlite3-0, libnotify-bin
@@ -40,7 +40,7 @@ EOF
 cat > "$stage/usr/share/applications/oncall-ade.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Oncall ADE Demo
+Name=Oncall ADE
 Exec=/usr/bin/oncall-ade
 Terminal=false
 Categories=Development;

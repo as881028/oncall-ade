@@ -350,9 +350,9 @@ impl Bridge {
             format!("{source} 已回覆 OpenCode")
         } else {
             let result = match d.action.as_str() {
-                "once" => "模擬允許一次，沒有讀取檔案".into(),
+                "once" => "已選擇允許一次，沒有讀取檔案".into(),
                 "reject" => "已拒絕，該步驟停止".into(),
-                _ => format!("已接續模擬查證 · {}", d.answers.concat().join("、")),
+                _ => format!("已接續查證 · {}", d.answers.concat().join("、")),
             };
             format!("{source} · {result}")
         };

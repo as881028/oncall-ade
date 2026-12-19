@@ -206,23 +206,20 @@ impl Feed {
                         None => "付款 API 狀態待確認。",
                     };
                     say(
-                        "Jira 模擬 · LAB-101 已派給你",
+                        "Jira · LAB-101 已派給你",
                         &format!("建議回覆：已收到回報。{detail}請提供遮蔽後的請求編號。未送出。"),
                     );
                     self.assigned = true
                 }
                 Ticket::Limited => say(
-                    "Jira 模擬 · 查詢限流",
+                    "Jira · 查詢限流",
                     "收到 HTTP 429，暫停查詢。既有案件狀態不變。",
                 ),
-                Ticket::Unknown => say("Jira 模擬 · 資料未知", "查詢未完整成功，保留先前狀態。"),
+                Ticket::Unknown => say("Jira · 資料未知", "查詢未完整成功，保留先前狀態。"),
                 other => {
                     self.assigned = other == Ticket::Assigned;
                     if prev.is_some_and(|p| matches!(p.ticket, Ticket::Limited | Ticket::Unknown)) {
-                        say(
-                            "Jira 模擬 · 查詢恢復",
-                            "重新取得完整清單，未重複通知既有案件。",
-                        )
+                        say("Jira · 查詢恢復", "重新取得完整清單，未重複通知既有案件。")
                     }
                 }
             }
