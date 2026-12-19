@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.20 回覆後的工單跟進｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.20.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.20</small><em>macOS arm64</em></div>
+<h1>回覆後的工單跟進</h1><p class="lead">登記已在外部回覆後，助手等到期限或工單更新再提醒。</p><h2>本階段結果</h2><p>在恢復訊息中確認影響並準備草稿後，可記錄已在外部回覆，設定下次跟進時間。只有值班人員能做這項紀錄。複製草稿不會觸發跟進，助手也不會改派或結案。</p><p>修正 Jira 同標題更新漏報。舊版只改更新時間時漏掉異動，現在會標記需重新查證。此訊號無法判定誰改了什麼，值班人員自己的回覆也可能觸發提醒。</p><p>桌面實測先讓兩件告警恢復，驗證資料不完整時會撤回建議。來源恢復並再次覆核後，設定 15 分鐘跟進。下一輪資料相同時沒有額外派工，只變更 Jira 更新時間就提早回到待辦，另一張工單仍待覆核。</p><p>本機 Uptime Kuma、Prometheus 和 Grafana 搭配 Jira、GitLab、Harbor 測試資料，共 5 筆事件、3 次調查、2 組關聯、2 件告警恢復及 0 次外部寫入。到期與重啟以 SQLite 及可控時間驗證。測試使用平台模式與橋接替身，沒有呼叫付費模型。</p><p>修正橋接測試仍預留舊規劃回應的問題。保留目前訂閱單次請求限制。尚未驗證正式 Jira、公司模型或 Ubuntu，也沒有實際值班工時資料。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、桌面與多來源整合通過。Rust 98 項、橋接替身 7 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

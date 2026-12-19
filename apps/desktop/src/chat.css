@@ -773,3 +773,27 @@
 .briefNext { color: var(--accent); background: #e8f5f0; border-radius: 6px; padding: 3px 6px; }
 .briefGroup > button { font-size: 12px; justify-content: center; min-width: 83px; }
 .changePanel .moreGroups { margin: 8px auto 14px; }
+
+.followupControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  border-top: 1px solid #d7e7e2;
+  padding-top: 9px;
+}
+.followupControls label {display:flex; align-items:center; gap:4px}
+.followupControls input {
+  font:inherit;
+  width:5em;
+  border:1px solid #a4c8bd;
+  border-radius:6px;
+  background:white;
+  padding:5px;
+}
+.followupControls button {font-size:13px; padding:7px 10px; background:var(--soft); color:#17564e}
+.followupControls .recordReply, .followupControls .extendReply {background:#126d60; color:white}
+.followupControls button:disabled {opacity:.5}
+.followupControls .undoReply {background:none; text-decoration:underline}
+.followupControls small {flex-basis:100%}
+.followupControls small[role="alert"] {color:#99401c}

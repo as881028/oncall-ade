@@ -16,10 +16,24 @@ pub struct Review {
     pub draft: String,
     pub revision: u64,
 }
+// A local record of the operator's action, never a Jira delivery receipt.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Contact {
+    pub at: u64,
+    // None keeps history after an update. Zero means due now.
+    pub next: Option<u64>,
+}
+impl Case {
+    pub fn followup(&self) -> Option<u64> {
+        self.contact.as_ref()?.next
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Gate {
     Ready,
     Changed,
+    Unlisted,
     Source,
     Pending,
     Active,
@@ -32,6 +46,7 @@ impl Gate {
         match self {
             Self::Ready => "",
             Self::Hidden => "工單已結束或不再可見。",
+            Self::Unlisted => "最近一次完整 Jira 清單沒有此工單，請至來源確認指派與處理狀態。",
             Self::Changed => "工單已更新，請重新查證。",
             Self::Source => "來源資料不完整或過期，請先確認最新狀態。",
             Self::Pending => "尚未取得本次完整查證結果。",
@@ -42,6 +57,9 @@ impl Gate {
     }
 }
 fn gate(b: &Board, c: &Case, t: u64) -> Gate {
+    if c.unlisted {
+        return Gate::Unlisted;
+    }
     if c.changed {
         return Gate::Changed;
     }
@@ -133,6 +151,12 @@ pub fn reconcile(b: &mut Board, t: u64) {
                 ..Default::default()
             };
         }
+        // A temporary source failure invalidates the draft but not the operator's deadline.
+        if !matches!(state, Gate::Ready | Gate::Source) {
+            if let Some(contact) = &mut c.contact {
+                contact.next = None;
+            }
+        }
         if crate::attention::refresh(c, state, t) {
             due.push(id)
         }
@@ -159,7 +183,7 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
         .get(id)
         .filter(|c| !c.alert && !c.closed && control::visible(c))
         .ok_or("找不到可覆核工單")?;
-    if c.review.revision != request.revision || c.review.at != 0 {
+    if c.review.revision != request.revision || c.review.at != 0 || c.followup().is_some() {
         return Err("工單狀態已變更，請更新後覆核".into());
     }
     let why = gate(b, c, t).reason();
@@ -173,6 +197,69 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
     c.review.revision += 1;
     // The conversation reads the live review. A separate message would survive
     // a recurrence or a source outage, incorrectly keeping the advice actionable.
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum ReplyAction {
+    Record { revision: u64, minutes: u64 },
+    Extend { revision: u64, minutes: u64 },
+    Now { revision: u64 },
+    Undo { revision: u64 },
+}
+pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), String> {
+    let request: ReplyAction = serde_json::from_str(input).map_err(|_| "跟進格式無效")?;
+    let c = b
+        .cases
+        .get(id)
+        .filter(|c| !c.alert && !c.closed && control::visible(c))
+        .ok_or("找不到工單")?;
+    let state = gate(b, c, t);
+    let deadline = |minutes: u64| {
+        if (1..=1440).contains(&minutes) {
+            Ok(t.saturating_add(minutes * 60))
+        } else {
+            Err("跟進時間請填 1 至 1440 分鐘")
+        }
+    };
+    let mut contact = c.contact.clone();
+    let revision = match request {
+        ReplyAction::Record { revision, minutes }
+            if c.followup().is_none()
+                && state == Gate::Ready
+                && c.review.at > 0
+                && !c.review.draft.is_empty() =>
+        {
+            if b.model.follows.contains_key(id) {
+                return Err("此單已有定時查證，請先停止追蹤".into());
+            }
+            contact = Some(Contact {
+                at: t,
+                next: Some(deadline(minutes)?),
+            });
+            revision
+        }
+        ReplyAction::Extend { revision, minutes } if c.followup().is_some() => {
+            contact.as_mut().unwrap().next = Some(deadline(minutes)?);
+            revision
+        }
+        ReplyAction::Now { revision } if c.followup().is_some_and(|at| at > 0) => {
+            contact.as_mut().unwrap().next = Some(0);
+            revision
+        }
+        ReplyAction::Undo { revision } if c.followup().is_some() => {
+            contact = None;
+            revision
+        }
+        _ => return Err("請查看最新工單與覆核狀態".into()),
+    };
+    if revision != c.review.revision || !matches!(state, Gate::Ready | Gate::Source) {
+        return Err("工單已變更，請更新後再操作".into());
+    }
+    let c = b.cases.get_mut(id).unwrap();
+    c.contact = contact;
+    c.review.revision += 1;
     Ok(())
 }
 #[cfg(test)]
@@ -217,5 +304,133 @@ mod tests {
         reconcile(&mut b, 4);
         assert!(b.cases["TASK-1"].review.draft.is_empty());
         assert!(b.cases["TASK-1"].prompt.is_none());
+    }
+    fn reviewed() -> Board {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.unknown = false;
+        for (id, alert) in [("A", true), ("TASK-1", false)] {
+            b.cases.insert(
+                id.into(),
+                Case {
+                    id: id.into(),
+                    assignee: "demo".into(),
+                    alert,
+                    closed: alert,
+                    signal: Some(unified::Signal {
+                        origin: if alert { "Uptime Kuma" } else { "Jira" }.into(),
+                        owner: "A".into(),
+                        symptom: "latency".into(),
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        confirm(&mut b, "TASK-1", r#"{"revision":0,"note":"已恢復"}"#, 1).unwrap();
+        reconcile(&mut b, 1);
+        b
+    }
+    const RECORD: &str = r#"{"revision":1,"action":"record","minutes":1}"#;
+    #[test]
+    fn reply_deadline_survives_restart_and_fires_once() {
+        let mut b = reviewed();
+        for n in [0, 1441] {
+            assert!(track_reply(
+                &mut b,
+                "TASK-1",
+                &RECORD.replace("minutes\":1", &format!("minutes\":{n}")),
+                2
+            )
+            .is_err());
+        }
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        reconcile(&mut b, 2);
+        assert!(track_reply(&mut b, "TASK-1", RECORD, 3).is_err());
+        crate::model::ask(&mut b, "優先處理", 3).unwrap();
+        assert!(b.agent.messages.last().unwrap().text.contains("共 0 件"));
+        crate::model::ask(&mut b, "等待更新", 3).unwrap();
+        assert!(b
+            .agent
+            .messages
+            .last()
+            .unwrap()
+            .text
+            .contains("已在外部回覆"));
+        let dir =
+            std::env::temp_dir().join(format!("ade-wait-{}-{}", std::process::id(), crate::now()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("wait.sqlite");
+        crate::storage::load(&file).unwrap();
+        crate::storage::save(&file, &mut b, None).unwrap();
+        let mut b = crate::storage::load(&file).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(b.cases["TASK-1"].followup(), Some(62));
+        for (t, expected) in [(61, ""), (62, "待辦提醒 1 件"), (100, "")] {
+            let before = b.clone();
+            let brief = crate::reconcile_board(&before, &mut b, t, true);
+            assert_eq!(crate::notify::take(&mut b, brief), expected);
+        }
+        let c = &b.cases["TASK-1"];
+        assert_eq!(c.followup(), Some(0));
+        assert!(serde_json::to_string(&c.update)
+            .unwrap()
+            .contains("FollowupDue"));
+        assert!(!c.closed && b.pending.is_empty() && b.model.generation == 0);
+        assert!(track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"undo"}"#, 101).is_err());
+    }
+    #[test]
+    fn wait_can_be_changed_without_contacting_source() {
+        let mut b = reviewed();
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"now"}"#, 3).unwrap();
+        reconcile(&mut b, 3);
+        assert_eq!(b.cases["TASK-1"].followup(), Some(0));
+        track_reply(
+            &mut b,
+            "TASK-1",
+            r#"{"revision":3,"action":"extend","minutes":2}"#,
+            4,
+        )
+        .unwrap();
+        assert_eq!(b.cases["TASK-1"].followup(), Some(124));
+        track_reply(&mut b, "TASK-1", r#"{"revision":4,"action":"undo"}"#, 5).unwrap();
+        reconcile(&mut b, 5);
+        let c = &b.cases["TASK-1"];
+        assert!(c.contact.is_none() && !c.review.draft.is_empty() && b.pending.is_empty());
+        assert_eq!(
+            c.prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Draft
+        );
+    }
+    #[test]
+    fn gap_is_not_a_reply_and_an_edit_retires_old_deadline() {
+        let mut b = reviewed();
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        reconcile(&mut b, 2);
+        for (t, gap) in [(3, true), (4, false)] {
+            let before = b.clone();
+            b.unknown = gap;
+            crate::reconcile_board(&before, &mut b, t, false);
+            let c = &b.cases["TASK-1"];
+            assert_eq!(c.followup(), Some(62));
+            assert!(c.update.is_none() && c.review.draft.is_empty());
+            assert_eq!(
+                c.prompt.as_ref().unwrap().kind,
+                crate::attention::Kind::FollowUp
+            );
+        }
+        let before = b.clone();
+        b.cases.get_mut("TASK-1").unwrap().changed = true;
+        let brief = crate::reconcile_board(&before, &mut b, 5, false);
+        assert_eq!(brief.text(), "內容更新 1 件");
+        let c = &b.cases["TASK-1"];
+        assert_eq!(c.contact.as_ref().unwrap().at, 2);
+        assert_eq!(c.followup(), None);
+        assert_eq!(
+            c.prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Retry
+        );
+        reconcile(&mut b, 63);
+        assert!(b.notifications.is_empty() && b.pending.is_empty());
     }
 }

@@ -28,8 +28,13 @@ fn register(b: &mut Board, mut c: Case, origin: &str, symptom: &str, t: u64) {
             .is_some_and(|s| s.origin == origin && s.symptom == symptom)
             && old.service == c.service
             && old.env == c.env
-            && (old.description != c.description || old.title != c.title)
+            && (old.unlisted
+                || old.description != c.description
+                || old.title != c.title
+                || old.source_version != c.source_version)
         {
+            old.unlisted = false;
+            old.source_version = c.source_version;
             old.description = c.description;
             old.title = c.title;
             old.updated = t;
@@ -45,6 +50,7 @@ fn register(b: &mut Board, mut c: Case, origin: &str, symptom: &str, t: u64) {
         for prior in b.cases.values() {
             let Some(sig) = &prior.signal else { continue };
             if !prior.closed
+                && !prior.unlisted
                 && prior.id == sig.owner
                 && sig.origin != origin
                 && prior.env == c.env
@@ -106,6 +112,8 @@ pub struct Ticket {
     pub service: String,
     pub env: String,
     pub symptom: String,
+    #[serde(default)]
+    pub updated: String,
 }
 #[derive(Deserialize)]
 pub struct Observation {
@@ -195,17 +203,52 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
             register(b, c, &row.origin, &v.symptom, t);
         }
     }
-    match sample.tickets {
+    // Do not silently keep a previous incident link when a key changes scope.
+    let tickets = sample.tickets.and_then(|rows| {
+        if rows.iter().any(|row| {
+            b.cases.get(&row.id).is_some_and(|c| {
+                c.service != row.service
+                    || c.env != row.env
+                    || !c
+                        .signal
+                        .as_ref()
+                        .is_some_and(|s| s.origin == "Jira" && s.symptom == row.symptom)
+            })
+        }) {
+            Err("Jira 工單關聯資料變更，請確認來源")
+        } else {
+            Ok(rows)
+        }
+    });
+    match tickets {
         Ok(rows) => {
             b.jira_error.clear();
             b.jira_at = t;
             b.source_times.insert("Jira".into(), t);
+            // A complete assigned-to-me search is not proof of closure or transfer.
+            let listed: BTreeSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
+            for c in b.cases.values_mut().filter(|c| {
+                !c.closed
+                    && !c.alert
+                    && !c.unlisted
+                    && c.signal.as_ref().is_some_and(|s| s.origin == "Jira")
+                    && !listed.contains(c.id.as_str())
+            }) {
+                c.unlisted = true;
+                c.changed = true;
+                c.updated = t;
+                b.model.follows.remove(&c.id);
+                for session in c.sessions.values_mut().filter(|s| s.state == "running") {
+                    session.state = "cancelled".into();
+                }
+            }
             for row in rows {
                 if !b.cases.contains_key(&row.id) {
                     b.notice(format!("本輪 1 件新派單 · {}", row.id));
                 }
                 let ticket = Case {
                     id: row.id,
+                    source_version: row.updated,
                     title: row.title,
                     service: row.service,
                     env: row.env,
@@ -226,6 +269,7 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
             .values()
             .filter(|c| {
                 !c.closed
+                    && !c.unlisted
                     && root(c) == c.id
                     && c.sessions
                         .get("standard")
@@ -248,10 +292,19 @@ pub fn evidence(b: &Board, c: &Case) -> (String, String) {
     let value = match origin {
         "Uptime Kuma" => b.kuma.as_ref().unwrap().evidence(c),
         "Grafana" => b.source_checks.get(origin).cloned().unwrap_or_default(),
+        "Jira" if c.unlisted => "最近一次完整清單未列出此工單，無法確認目前指派或結案狀態。".into(),
         "Jira" if !b.jira_error.is_empty() => {
             format!("{}。上次回報：{}，目前狀態待確認。", b.jira_error, c.title)
         }
-        "Jira" => format!("{}，已指派，尚未確認結案。", c.title),
+        "Jira" => format!(
+            "{}，已指派，尚未確認結案。{}",
+            c.title,
+            if c.source_version.is_empty() {
+                String::new()
+            } else {
+                format!(" 來源更新時間 {}", c.source_version)
+            }
+        ),
         _ if b.source_checks.contains_key("observations") => {
             format!("上次觀測：{}，目前狀態待確認。", c.description)
         }
@@ -278,10 +331,26 @@ mod tests {
         }
     }
     fn poll(b: &mut Board, at: u64) {
+        // Replay the same assignment on every successful complete poll.
+        let rows = b
+            .cases
+            .values()
+            .filter_map(|c| {
+                let sig = c.signal.as_ref()?;
+                (sig.origin == "Jira" && !c.closed).then(|| Ticket {
+                    id: c.id.clone(),
+                    title: c.title.clone(),
+                    service: c.service.clone(),
+                    env: c.env.clone(),
+                    symptom: sig.symptom.clone(),
+                    updated: c.source_version.clone(),
+                })
+            })
+            .collect();
         update(
             b,
             Sample {
-                tickets: Ok(vec![]),
+                tickets: Ok(rows),
                 queue: Some(1),
                 observations: Some(vec![]),
             },

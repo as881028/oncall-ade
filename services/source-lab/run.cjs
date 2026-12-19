@@ -26,6 +26,8 @@ let last429 = 0,
   socket,
   down = false,
   assigned = false,
+  revision = "2026-12-19T08:00:00Z",
+  jiraPolls = 0,
   queue = 2,
   limited = false,
   wrong = 0,
@@ -67,6 +69,7 @@ const service = http.createServer((req, res) => {
       res.writeHead(429, { "Retry-After": "2" });
       return res.end();
     }
+    jiraPolls++;
     res.setHeader("Content-Type", "application/json");
     return res.end(
       JSON.stringify({
@@ -78,6 +81,7 @@ const service = http.createServer((req, res) => {
                 key: "LAB-101",
                 fields: {
                   summary: "付款 API 回報服務異常",
+                  updated: u.searchParams.get("fields")?.split(",").includes("updated") ? revision : undefined,
                   service:"ade-payment",environment:"lab",symptom:"availability",
                   assignee: { accountId: "lab-user" },
                   status: { name: "Open" },
@@ -331,16 +335,17 @@ async function run() {
     );
   }
   if (interactive) {
-    console.log("共用工作區已啟動。依個人設定巡檢，輸入 down、jira、queue、gitlab、up 控制本機測試來源。完全結束桌面程式後停止服務。");
+    console.log("共用工作區已啟動。依個人設定巡檢，輸入 down、jira、queue、gitlab、up、update 控制本機測試來源。完全結束桌面程式後停止服務。");
     const commands = require("node:readline").createInterface({input:process.stdin});
     commands.on("line",line=>{
       switch(line.trim()){
         case "down": down=true; break;
         case "jira": assigned=true; break;
+        case "update": revision=new Date().toISOString(); break;
         case "queue": queue=42; break;
         case "gitlab": runnerReport=true; break;
         case "up": down=false;queue=3; break;
-        default: console.log("down / jira / queue / gitlab / up"); return;
+        default: console.log("down / jira / queue / gitlab / up / update"); return;
       }
       console.log("來源已更新，請等待下一次巡檢。");
     });
@@ -381,6 +386,11 @@ async function run() {
     limited=false;
     await rendered(28, "Sources restored, fresh confirmation required");
     await rendered(29, "Explicit Jira follow-up via correlation worker");
+    await rendered(30, "Operator recorded external reply, waiting 15 minutes");
+    const previous=jiraPolls;
+    await wait("unchanged Jira refresh",()=>jiraPolls>previous);
+    revision="2026-12-19T08:01:00Z";
+    await rendered(31, "Same title, new update time returns Jira to attention");
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     const {DatabaseSync}=require("node:sqlite");
@@ -415,11 +425,15 @@ async function run() {
     assert.ok(!board.agent.messages.some(m=>["關聯工單待覆核","建議轉回"].includes(m.title)));
     for(const origin of ["Jira","GitLab"]){
       const ticket=bySource(origin);
-      assert.equal(ticket.prompt.kind,"review");
+      assert.equal(ticket.prompt.kind,origin==="Jira"?"retry":"review");
       assert.equal(ticket.review.at,0);
       assert.equal(ticket.review.draft,"");
     }
-    assert.ok(bySource("Jira").update.events.includes("Invalidated"));
+    const edited=bySource("Jira");
+    assert.equal(edited.source_version,revision);
+    assert.ok(edited.contact.at>0 && edited.contact.next===null && edited.changed);
+    assert.ok(edited.update.events.includes("Edited") && !edited.update.events.includes("FollowupDue"));
+    assert.ok(edited.update.events.includes("Invalidated"));
     assert.equal(bySource("GitLab").update,undefined);
     assert.equal(bySource("Grafana").update,undefined);
     assert.equal(cases.filter(c=>c.update).length,3);

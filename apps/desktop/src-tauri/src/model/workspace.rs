@@ -13,10 +13,12 @@ pub(crate) enum Query {
     Review,
     Changes,
     Observing,
+    Waiting,
 }
 impl Query {
     fn label(self) -> &'static str {
         match self {
+            Self::Waiting => "等待更新",
             Self::Observing => "助手觀察中",
             Self::Open => "未結工作",
             Self::Alerts => "未結告警",
@@ -45,7 +47,10 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
             Query::Observing => c.observation.since > 0,
-            Query::Attention => c.prompt.is_some() && c.observation.since == 0,
+            Query::Waiting => c.followup().is_some(),
+            Query::Attention => {
+                c.followup().unwrap_or(0) == 0 && c.prompt.is_some() && c.observation.since == 0
+            }
             Query::Review => c
                 .prompt
                 .as_ref()
@@ -53,7 +58,7 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
         })
         .collect();
     cases.sort_by_key(|c| {
-        let (delay, priority) = if query == Query::Attention {
+        let (delay, priority) = if matches!(query, Query::Attention | Query::Waiting) {
             c.prompt.as_ref().map_or((0, false), |p| {
                 (p.until, p.kind == crate::attention::Kind::Retry)
             })
@@ -91,10 +96,12 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
         } else {
             String::new()
         };
-        let later = if c.prompt.as_ref().is_some_and(|p| p.until > t) {
-            " · 稍後提醒"
+        let later = if let Some(next) = c.followup().filter(|next| *next > t) {
+            format!(" · {} 分鐘後跟進", (next - t).div_ceil(60))
+        } else if c.prompt.as_ref().is_some_and(|p| p.until > t) {
+            " · 稍後提醒".into()
         } else {
-            ""
+            String::new()
         };
         let owner = crate::unified::root(c);
         let link = if owner != c.id {
@@ -144,6 +151,7 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
         | "有什麼事要處理"
         | "值班有什麼"
         | "現在值班有什麼" => Query::Open,
+        "等待更新" | "等待回覆" => Query::Waiting,
         "觀察中" | "助手觀察中" => Query::Observing,
         "異動摘要" | "未讀異動" => Query::Changes,
         "待覆核" => Query::Review,

@@ -113,7 +113,7 @@ function status(c: Unread) {
   if (c.closed) return c.alert ? "告警已解除" : "工單已結束";
   if (c.observation.since) return "助手觀察中";
   if (c.prompt?.until) return new Date(c.prompt.until * 1000).toLocaleTimeString("zh-TW",
-    {hour: "2-digit", minute: "2-digit", hour12: false}) + " 提醒";
+    {hour: "2-digit", minute: "2-digit", hour12: false}) + (c.prompt.kind === "follow_up" ? " 跟進" : " 提醒");
   if (c.prompt) return labels[c.prompt.kind];
   if (c.sessions.standard?.state === "running") return "調查中";
   return c.review?.reason || "查看現況";
@@ -121,7 +121,7 @@ function status(c: Unread) {
 
 // These are historical changes. The action always comes from the current case.
 const changes: Record<string, string> = {
-  Assigned: "新派單", Alert: "新告警", Escalated: "嚴重度升級", Edited: "內容更新",
+  FollowupDue: "跟進到期", Assigned: "新派單", Alert: "新告警", Escalated: "嚴重度升級", Edited: "內容更新",
   Evidence: "證據異動", Blocked: "查證曾受阻", Invalidated: "轉回建議曾失效",
   Reviewable: "曾開放覆核", Recovered: "告警解除", Handback: "觀察有變", Closed: "工單結束",
 };

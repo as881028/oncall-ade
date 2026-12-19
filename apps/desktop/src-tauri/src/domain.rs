@@ -11,6 +11,11 @@ pub struct Case {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<crate::attention::Prompt>,
     pub review: crate::review::Review,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact: Option<crate::review::Contact>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source_version: String,
+    pub unlisted: bool,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,
     pub id: String,
@@ -426,6 +431,9 @@ impl Board {
         }
         check_text(q)?;
         let case = self.cases.get_mut(id).ok_or("找不到案件")?;
+        if case.unlisted {
+            return Err("最近一次 Jira 未結清單未列出此工單，請先到來源核對".into());
+        }
         if case.closed {
             return Err("案件已結束".into());
         }

@@ -102,13 +102,15 @@ function lines(b: Board): Line[] {
         text: tw(t.answer),
         reply:
           t === draftTurn && !c.closed && s.state === "done" &&
-          !c.alert && !c.changed && !c.review?.at && (!b.model.enabled || !!s.draft),
+          !c.alert && !c.changed && c.contact?.next == null && !c.review?.at && (!b.model.enabled || !!s.draft),
         current,
       });
       if(!t.sop) previous=t;
     });
     if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
-      const status = !s
+      const status = c.unlisted ? "未列於最近一次完整 Jira 清單，請確認工單狀態。"
+        : c.changed && !s ? "工單有更新，請核對最新資料。"
+        : !s
         ? shared ? (shared.closed
             ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
@@ -327,7 +329,7 @@ export function AgentChat({
       if (delta && destination.change) delta.open=true;
       const target = destination.change
         ? (delta?.querySelector<HTMLElement>("summary") ?? row)
-        : destination.review ? (row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row) : row;
+        : destination.review ? (row.querySelector<HTMLElement>(".reviewPanel textarea, .replyWait input") ?? row) : row;
       target.focus({preventScroll:true});
       target.scrollIntoView({block:target === row ? "start" : "center"});
       more(true);
@@ -498,6 +500,9 @@ export function AgentChat({
                     助手已停止觀察 · {c.observation.reason}
                   </small>}
                   {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
+                  {row.current && c?.contact?.next === null && <small className="reviewBlock">
+                    {new Date(c.contact.at * 1000).toLocaleString("zh-TW")} 曾記錄已在外部回覆
+                  </small>}
                   {row.reply && c && (b.model.enabled ? (
                     <details className="draftPreview" onToggle={e => {
                       if (e.currentTarget.open) e.currentTarget.scrollIntoView({block: "nearest"});
@@ -516,16 +521,16 @@ export function AgentChat({
                   {c && row.current && b.model.enabled && !c.alert && (
                     row.reviewMoved ? (
                       <button className="goToReview" onClick={() => jump(c.id)}>
-                        {c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
+                        {c.prompt?.kind === "follow_up" ? "查看跟進" : c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
                       </button>
                     ) : <ReviewPanel key={c.id+"-"+c.review?.revision} c={c} act={act}/>
                   )}
                   {c && row.current && (
                     <div className="contextActions">
-                      {c.sessions.standard?.state !== "running" && (
+                      {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button onClick={() => focus(c.id)}>追問這件事</button>
                       )}
-                      {(!row.turn || c.changed) &&
+                      {!c.unlisted && c.contact?.next == null && (!row.turn || c.changed) &&
                         c.sessions.standard?.state !== "running" && (
                           <button
                             onClick={() => act("standard", c.id, "重新查證")}
@@ -536,7 +541,7 @@ export function AgentChat({
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
                         <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
                       )}
-                      {b.model.enabled && !b.model.follows[c.id] && (
+                      {b.model.enabled && !c.unlisted && c.contact?.next == null && !b.model.follows[c.id] && (
                         <button className="trackCase" disabled={!!q.trim()} onClick={() => {
                           save("追蹤 " + c.id + " 每 10 分鐘 共 60 分鐘");
                           prompt.current?.focus();

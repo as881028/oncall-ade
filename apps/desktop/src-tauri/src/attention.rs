@@ -13,6 +13,8 @@ pub enum Kind {
     Start,
     Review,
     Draft,
+    FollowUp,
+    Check,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +32,8 @@ fn action(c: &Case, state: Gate) -> Option<Kind> {
     match state {
         Gate::Hidden => None,
         _ if c.alert => Some(Kind::Alert),
+        Gate::Unlisted => Some(Kind::Check),
+        Gate::Ready | Gate::Source if c.followup().is_some() => Some(Kind::FollowUp),
         _ if session == Some("running") => None,
         Gate::Ready if c.review.at > 0 => Some(Kind::Draft),
         Gate::Ready => Some(Kind::Review),
@@ -54,7 +58,16 @@ pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> bool {
         updated: if c.alert { 0 } else { c.updated },
     };
     let mut expired = false;
-    if let Some(old) = &c.prompt {
+    if kind == Kind::FollowUp {
+        next.until = c.followup().unwrap();
+        if next.until > 0 && next.until <= t {
+            c.contact.as_mut().unwrap().next = Some(0);
+            next.until = 0;
+            c.review.revision += 1;
+            next.revision = c.review.revision;
+            expired = true;
+        }
+    } else if let Some(old) = &c.prompt {
         next.until = old.until;
         if old != &next {
             next.until = 0
@@ -84,6 +97,7 @@ fn due(b: &Board, t: u64) -> bool {
         (c.observation.available && crate::observation::stale(b, t))
             || c.prompt.as_ref().is_some_and(|p| {
                 (p.until > 0 && p.until <= t)
+                    || (stale && p.kind == Kind::FollowUp && c.review.at > 0)
                     || (stale && matches!(p.kind, Kind::Draft | Kind::Review))
             })
     })
@@ -96,7 +110,7 @@ pub fn defer(b: &mut Board, id: &str, value: &str, snooze: bool, t: u64) -> Resu
         .get_mut(id)
         .filter(|c| c.observation.since == 0)
         .and_then(|c| c.prompt.as_mut())
-        .filter(|p| **p == shown && (p.until == 0) == snooze)
+        .filter(|p| p.kind != Kind::FollowUp && **p == shown && (p.until == 0) == snooze)
         .ok_or("待辦已更新，請查看最新狀態")?;
     p.until = if snooze { t.saturating_add(600) } else { 0 };
     Ok(())

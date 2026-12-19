@@ -1,6 +1,6 @@
 # Oncall ADE 值班工作平台
 
-[V2.19 規格書](docs/specs/Oncall-ADE-Spec-v2.19.md) · [階段報告](docs/reports/v2.19.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.20 規格書](docs/specs/Oncall-ADE-Spec-v2.20.md) · [階段報告](docs/reports/v2.20.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
 
@@ -9,6 +9,8 @@
 回到對話時若有新異動，助手會整理目前未讀的重點。按「異動摘要」依事件查看、定位覆核或標為已讀。按「逐筆摘要」或直接輸入「異動摘要」可在對話中保留分頁清單。
 
 多來源工作區會把關聯工單列在告警恢復訊息內。來源齊全且符合條件時，按「待人工覆核」即可在原處確認影響、複製轉回草稿。告警復發或來源失效時會撤下建議，系統不會自動送出或轉單。公司環境請使用[獨立設定與本機代理](docs/specs/Oncall-ADE-Spec-v2.13.md)，啟用後無法切換到個人訂閱。
+
+在外部回覆後，按「已在外部回覆，等待更新」並設定跟進時間。複製草稿不會登記已回覆。輸入「等待更新」查看清單，到期或工單更新時會提醒。更新可能來自自己的操作，請到來源確認。完全結束程式後，下次啟動才檢查逾期。
 
 ## 快速建置
 
@@ -23,7 +25,7 @@ sh scripts/package-demo.sh
 ```
 
 - 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.10.md)。
-- 已有 release 建置時，執行 sh scripts/shared-workspace.command 啟動共用工作區。使用 down、jira、queue、gitlab、up 控制測試來源。完全結束程式才會停止服務。自動回歸使用 ADE_SHARED_LAB=1 sh scripts/source-lab.sh。
+- 已有 release 建置時，執行 sh scripts/shared-workspace.command 啟動共用工作區。使用 down、jira、queue、gitlab、up 控制測試來源。輸入 update 可只改變已派 Jira 工單的更新時間。完全結束程式才會停止服務。自動回歸使用 ADE_SHARED_LAB=1 sh scripts/source-lab.sh。
 - 訂閱使用原有 OpenCode 1.19.6 專用環境。設定頁可切換「來源摘要」，或在個人設定加入 `"chatgpt": false` 停用預設訂閱。無模型模式仍可使用工作區與本機操作。
 
 ### macOS 啟動

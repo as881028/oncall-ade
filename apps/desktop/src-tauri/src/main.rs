@@ -112,6 +112,7 @@ fn action(
                 }
                 "ack_group" => return model::changes::acknowledge_group(b, &id, &value),
                 "ack_changes" => return model::changes::acknowledge(b, &id),
+                "track_reply" => return review::track_reply(b, &id, &value, now()),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),
                 "agent" => return model::dispatch::submit(b, &value, now()),

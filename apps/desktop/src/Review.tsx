@@ -51,17 +51,56 @@ export function Reply({
     </div>
   );
 }
+function when(at: number) {
+  return new Date(at * 1000).toLocaleString("zh-TW", {
+    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+  });
+}
+
+function FollowupControls({c, act}: {c: Item; act: Action}) {
+  const [duration, setDuration] = useState("60");
+  const minutes = Number(duration);
+  const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
+  const active = c.prompt?.kind === "follow_up";
+  function change(action: "record" | "extend" | "now" | "undo") {
+    const delay = action === "record" || action === "extend" ? minutes : undefined;
+    void act("track_reply", c.id, JSON.stringify({revision: c.review?.revision, action, minutes: delay}));
+  }
+  return <div className="followupControls">
+    <label>下次跟進
+      <input type="number" value={duration} min={1} max={1440}
+        onChange={e => setDuration(e.target.value)} aria-label={c.id + " 幾分鐘後跟進"}/>
+      分鐘後</label>
+    <button className={active ? "extendReply" : "recordReply"} disabled={!valid}
+      onClick={() => change(active ? "extend" : "record")}>
+      {active ? "重新計時" : "已在外部回覆，等待更新"}
+    </button>
+    {active && !!c.contact?.next && <button onClick={() => change("now")}>提前跟進</button>}
+    {active && <button className="undoReply" onClick={() => change("undo")}>撤銷回覆紀錄</button>}
+    {!valid && <small role="alert">請填 1 至 1440 的整數</small>}
+    <small>{active ? "工單有更新會提早提醒，撤銷只影響本機紀錄。" :
+      "請在外部實際回覆後再記錄。系統不會送出、改派或結案。"}</small>
+  </div>;
+}
+
 export function ReviewPanel({c, act}: {c: Item; act: Action}) {
   const [note, setNote] = useState("");
   const [draft, edit] = useState(c.review?.draft || "");
   const review = c.review;
   if (!review) return null;
+  if (c.prompt?.kind === "follow_up" && c.contact) return <div className="reviewPanel replyWait">
+    <strong>{c.contact.next ? "等待更新 · " + when(c.contact.next) + " 跟進" : "跟進時間已到，請查看工單現況"}</strong>
+    <small>{when(c.contact.at)} 記錄已在外部回覆</small>
+    {review.reason && <small role="status">{review.reason}</small>}
+    <FollowupControls c={c} act={act}/>
+  </div>;
   if (review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
   if (!canReview(c)) return null;
   if (review.at) return <div className="reviewPanel">
     <strong>可轉回給報單人</strong>
     <small>已確認影響解除 · 尚未轉單</small>
     <Reply c={c} draft={draft} edit={edit}/>
+    <FollowupControls c={c} act={act}/>
   </div>;
   return <div className="reviewPanel">
     <strong>影響已解除嗎？</strong>
@@ -78,6 +117,7 @@ export function ReviewPanel({c, act}: {c: Item; act: Action}) {
 // Only the platform's current prompt and revision authorize an editor. A
 // recovered monitor alone says nothing about the impact on the reporter.
 export function canReview(c: Item) {
+  if (c.prompt?.kind === "follow_up") return !!c.review && c.contact?.next != null;
   return !!c.review && !c.review.reason &&
     c.prompt?.kind === (c.review.at ? "draft" : "review");
 }
@@ -121,6 +161,7 @@ export function RecoveryTicket({ c, act, inspect }: {
     }
     previousApproval.current = c.review?.at;
   }, [c.review?.at]);
+  const following = c.prompt?.kind === "follow_up";
   const until = c.prompt?.until;
   const later = until ? new Date(until * 1000).toLocaleTimeString("zh-TW", {
     hour: "2-digit", minute: "2-digit", hour12: false,
@@ -132,13 +173,14 @@ export function RecoveryTicket({ c, act, inspect }: {
         <span>{c.title}</span>
       </div>
       {canReview(c) ? (
-        <details ref={editor} open={c.review?.at ? true : undefined} onToggle={e => {
+        <details ref={editor} open={following ? !until : c.review?.at ? true : undefined} onToggle={e => {
           if (e.currentTarget.open && !c.review?.at)
             e.currentTarget.scrollIntoView({ block: "nearest" });
         }}>
           <summary>
-            {c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
-            {later && " · " + later + " 提醒"}
+            {following ? (until ? "已在外部回覆 · 等待更新" : "已在外部回覆 · 待跟進") :
+              c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
+            {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
           </summary>
           <ReviewPanel key={c.review?.revision} c={c} act={act}/>
         </details>

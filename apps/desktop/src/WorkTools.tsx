@@ -101,7 +101,7 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
       </button>
       {panel === "more" && (
         <section className="workPanel workCommands" aria-label="更多值班操作">
-          {["優先處理", "待覆核", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
+          {["優先處理", "待覆核", "等待更新", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
             <button key={text} onClick={() => command(text)}>{text}</button>
           )}
           <button className="sourceStatus" onClick={() => { setPanel(null); sources(); }}>

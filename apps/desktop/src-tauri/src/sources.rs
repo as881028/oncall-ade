@@ -355,26 +355,44 @@ pub struct Workspace {
 }
 fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
     let page: Value = serde_json::from_str(text).ok()?;
-    if page["isLast"] != true {
+    if page["isLast"] != true || !page["nextPageToken"].is_null() {
         return None;
     }
     let mut out = vec![];
+    let mut keys = std::collections::BTreeSet::new();
     for v in page["issues"].as_array()? {
         let f = &v["fields"];
         if f["assignee"]["accountId"] != "lab-user" || f["status"]["name"] != "Open" {
-            continue;
+            return None;
         }
         let key = v["key"].as_str()?;
-        if !key.starts_with("LAB-") || key[4..].parse::<u64>().is_err() {
+        if !keys.insert(key) || !key.starts_with("LAB-") || key[4..].parse::<u64>().is_err() {
             return None;
         }
         let field = |name: &str| -> Option<String> {
-            let value = f[name].as_str().unwrap_or("").trim();
+            let value = f[name].as_str()?.trim();
+            if name == "summary" && value.is_empty() {
+                return None;
+            }
             crate::privacy::check_text(value).ok()?;
             (value.chars().count() <= 160).then(|| value.to_owned())
         };
+        let updated = match f.get("updated") {
+            None => String::new(),
+            Some(raw) => {
+                let s = raw.as_str()?;
+                static STAMP: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+                    regex::Regex::new(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:?[0-9]{2})$").unwrap()
+                });
+                if !STAMP.is_match(s) {
+                    return None;
+                }
+                s.to_owned()
+            }
+        };
         out.push(crate::unified::Ticket {
             id: key.into(),
+            updated,
             title: field("summary")?,
             service: field("service")?,
             env: field("environment")?,
@@ -395,7 +413,7 @@ impl Workspace {
             match fetch(
                 http,
                 self.service,
-                &format!("{JQL},service,environment,symptom"),
+                &format!("{JQL},service,environment,symptom,updated"),
                 &self.jira_auth,
             ) {
                 Ok(s) => issues(&s).ok_or("Jira 資料不完整"),
@@ -447,4 +465,76 @@ fn shared_client_preserves_retry_after() {
     let reply = fetch(&crate::kuma::client(), port, "test", "");
     thread.join().unwrap();
     assert!(matches!(reply,Err(Failure::Limited(wait)) if wait.as_secs()==7));
+}
+
+#[cfg(test)]
+mod ticket_activity {
+    use super::*;
+    fn poll(b: &mut crate::domain::Board, at: u64, updated: &str) {
+        let page = serde_json::json!({
+            "isLast":true,
+            "issues":[{"key":"LAB-9","fields":{"status":{"name":"Open"},
+                "assignee":{"accountId":"lab-user"},"summary":"Report unavailable",
+                "service":"reports","environment":"local","symptom":"delay","updated":updated}}]
+        });
+        let rows = issues(&page.to_string()).unwrap();
+        crate::unified::update(
+            b,
+            crate::unified::Sample {
+                tickets: Ok(rows),
+                queue: Some(0),
+                observations: Some(vec![]),
+            },
+            at,
+        );
+    }
+    #[test]
+    fn empty_page_requires_a_complete_successful_poll() {
+        assert!(issues(r#"{"isLast":false,"issues":[]}"#).is_none());
+        assert!(issues(r#"{"isLast":true,"issues":[{}]}"#).is_none());
+        let mut b = crate::domain::Board::default();
+        b.model.enabled = true;
+        b.config.auto = false;
+        b.unified = true;
+        poll(&mut b, 10, "2026-12-19T09:00:00Z");
+        let sample = |tickets| crate::unified::Sample {
+            tickets,
+            queue: Some(0),
+            observations: Some(vec![]),
+        };
+        crate::unified::update(&mut b, sample(Err("limited")), 11);
+        assert!(!b.cases["LAB-9"].unlisted);
+        let old = b.clone();
+        crate::unified::update(
+            &mut b,
+            sample(Ok(issues(r#"{"isLast":true,"issues":[]}"#).unwrap())),
+            12,
+        );
+        crate::reconcile_board(&old, &mut b, 12, false);
+        let c = &b.cases["LAB-9"];
+        assert!(c.unlisted && !c.closed && c.update.is_some());
+        assert_eq!(
+            c.prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Check
+        );
+        assert!(b.schedule("LAB-9", "standard", "查證", 13).is_err());
+        poll(&mut b, 14, "2026-12-19T09:00:00Z");
+        assert!(!b.cases["LAB-9"].unlisted && b.cases["LAB-9"].changed);
+    }
+    #[test]
+    fn identical_title_new_revision_is_material() {
+        let mut b = crate::domain::Board::default();
+        b.config.auto = false;
+        b.unified = true;
+        b.model.enabled = true;
+        poll(&mut b, 100, "2026-12-19T09:00:00Z");
+        poll(&mut b, 101, "2026-12-19T09:00:00Z");
+        assert!(!b.cases["LAB-9"].changed);
+        let before = b.clone();
+        poll(&mut b, 102, "2026-12-19T09:01:00Z");
+        crate::reconcile_board(&before, &mut b, 102, false);
+        let c = &b.cases["LAB-9"];
+        assert!(c.changed && c.updated == 102 && c.update.is_some());
+        assert!(b.model.generation == 0 && b.pending.is_empty());
+    }
 }

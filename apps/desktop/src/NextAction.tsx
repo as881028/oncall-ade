@@ -8,6 +8,8 @@ export const labels = {
   retry: "需重新查證",
   review: "確認影響",
   draft: "核對轉回草稿",
+  follow_up: "跟進回覆",
+  check: "確認工單狀態",
 };
 export type Prompt = {
   kind: keyof typeof labels;
@@ -41,14 +43,16 @@ export function NextAction({b, act, jump, sources}: {
   const tasks = Object.values(b.cases)
     .filter((c): c is Task => !!c.prompt && !c.closed && (c.alert || c.assignee === "demo"))
     .sort(taskOrder);
-  const waiting = tasks.filter(c => c.prompt.until > 0).length;
+  const following = tasks.filter(c => c.prompt.kind === "follow_up" && c.prompt.until > 0).length;
+  const waiting = tasks.filter(c => c.prompt.until > 0).length - following;
   const watching = tasks.filter(c => c.observation.since > 0).length;
-  const active = tasks.length - waiting - watching;
+  const active = tasks.length - waiting - watching - following;
   const gap = sourceGap(b);
   if (!tasks.length && !gap) return null;
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
+    (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
-  const compact = !gap && !waiting && !watching && !(expanded && tasks.length > 1);
+  const compact = !gap && !waiting && !watching && !following && !(expanded && tasks.length > 1);
   return <section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
     <div className="nextSummary">
       {tasks.length > 1 ? (
@@ -66,14 +70,14 @@ export function NextAction({b, act, jump, sources}: {
         const later = until > 0;
         const obs = c.observation;
         const label = obs.since ? "助手觀察中" : later
-          ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + " 提醒"
+          ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + (kind === "follow_up" ? " 跟進" : " 提醒")
           : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + c.title}
             onClick={() => {setExpanded(false); jump(c.id);}}>
             <strong>{label}</strong><b>{c.id}</b><span>{c.title}</span><ArrowDown size={14}/>
           </button>
-          {obs.since > 0 ?
+          {kind === "follow_up" ? null : obs.since > 0 ?
             <button className="takeBack" onClick={() => void act("take_back", c.id, String(obs.version))}>
               現在接回
             </button> : <>

@@ -9,6 +9,7 @@ enum Event {
     Alert,
     Escalated,
     Edited,
+    FollowupDue,
     Evidence,
     Blocked,
     Invalidated,
@@ -24,6 +25,7 @@ impl Event {
             Self::Assigned => "新派單",
             Self::Alert => "新告警",
             Self::Escalated => "嚴重度升級",
+            Self::FollowupDue => "跟進到期",
             Self::Edited => "內容更新",
             Self::Evidence => "證據異動",
             Self::Blocked => "查證受阻",
@@ -71,7 +73,7 @@ fn latest(c: &Case) -> Option<&Turn> {
         .find(|v| !v.sop)
 }
 
-fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
+fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
     let Some(old) = old.filter(|v| control::visible(v)) else {
         return if c.closed {
             vec![]
@@ -97,10 +99,18 @@ fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
     if c.severity > old.severity {
         events.push(Event::Escalated)
     }
-    if (!old.changed && c.changed) || old.title != c.title || old.description != c.description {
+    if (!old.changed && c.changed)
+        || old.title != c.title
+        || old.description != c.description
+        || old.source_version != c.source_version
+        || old.unlisted != c.unlisted
+    {
         events.push(Event::Edited);
     }
-    if old.review.at != 0 && c.review.at == 0 {
+    if old.followup().is_some_and(|at| at > 0 && at <= t) && c.followup() == Some(0) {
+        events.push(Event::FollowupDue);
+    }
+    if old.review.at != 0 && c.review.at == 0 && old.followup().is_none() {
         events.push(Event::Invalidated)
     }
     let ready = |v: &Case| {
@@ -152,7 +162,7 @@ pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief
         if previous == Some(c) {
             continue;
         }
-        let events = collect(previous, c);
+        let events = collect(previous, c, t);
         // Pick one reason per case and commit, even if escalation also ends observation.
         let reason = if events.contains(&Event::Recovered) {
             Some("恢復")

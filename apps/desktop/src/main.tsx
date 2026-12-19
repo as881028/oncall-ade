@@ -44,6 +44,8 @@ export type Item = {
   observation: {since:number;available:boolean;version:number;reason:string};
   update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
+  contact?: {at:number; next:number|null};
+  unlisted: boolean;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
   closed_after_message: number;
@@ -215,7 +217,9 @@ function Details({
           <h2>{c.title}</h2>
           <p>{c.description}</p>
           <span>
-            {c.closed ? "已結束" : "進行中"}　·　值班者　·　
+            {c.closed ? "已結束" : c.unlisted ? "指派狀態待確認" : c.contact?.next != null
+              ? (c.contact.next ? "等待更新 · " + clock(c.contact.next) + " 跟進" : "待跟進")
+              : "進行中"}　·　值班者　·　
             {clock(c.opened)}
           </span>
         </div>
@@ -223,7 +227,8 @@ function Details({
       {c.previous && (
         <button onClick={() => open(c.previous)}>上次事件 {c.previous}</button>
       )}
-      {c.changed && <p className="warning">案件已更新，可手動重新查證。</p>}
+      {c.unlisted ? <p className="warning">{c.review?.reason}</p>
+        : c.changed && <p className="warning">案件已更新，可手動重新查證。</p>}
       <nav className="tabs">
         {(
           [
@@ -290,7 +295,7 @@ function Details({
                     </small>
                     <p>{tw(t.answer)}</p>
                     {b.model.enabled &&
-                      s.draft &&
+                      s.draft && c.contact?.next == null && !c.review?.at &&
                       t === lastInvestigation(s.turns) &&
                       !c.changed &&
                       s.state === "done" && (
@@ -335,7 +340,7 @@ function Details({
                   取消調查
                 </button>
               ) : (
-                !c.closed && (
+                !c.closed && !c.unlisted && (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -1220,7 +1225,7 @@ function App() {
                           onChange={e => void act("notify_completed","",String(e.target.checked))}/>
                         桌面也通知一般查證完成
                       </label>
-                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
+                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
                   <div className="setting">
@@ -1500,6 +1505,11 @@ void call<boolean>("testing").then(async (enabled) => {
       changes().click();
       await wait(() => !!row("CI-3142"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
+      for (const id of ["LAB-101","CI-3142"]) {
+        const c=beforeRead.cases[id];
+        if (c.prompt?.kind!=="review" || c.review?.at!==0 || c.review?.draft!=="")
+          throw Error("Approval survived a gap");
+      }
       if (beforeRead.cases["CI-3142"].update?.events.includes("Invalidated"))
         throw Error("Unrelated ticket invalidated");
       const queue = row("CI-3142")!.closest(".briefGroup")!;
@@ -1514,6 +1524,27 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Reading changes altered the conversation");
       await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
+      const ticket = () => linked("LAB-101")!;
+      const editor = ticket().querySelector("details")!;
+      if (!editor.open) editor.querySelector("summary")!.click();
+      enterText(editor.querySelector("textarea")!, "已再次核對服務現況");
+      await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
+      editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
+      await wait(() => !!ticket().querySelector(".proposal textarea") && !!ticket().querySelector(".recordReply"));
+      const minutes = ticket().querySelector<HTMLInputElement>(".followupControls input")!;
+      enterText(minutes,"0");
+      await wait(() => !!ticket().querySelector(".recordReply:disabled"));
+      enterText(minutes,"15");
+      await wait(() => !!ticket().querySelector(".recordReply:enabled"));
+      ticket().querySelector<HTMLButtonElement>(".recordReply")!.click();
+      await mark(30, () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
+        !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件"));
+      const waiting = (await call<Board>("action",{op:"read",id:"",value:""})).cases["LAB-101"];
+      if (!waiting.contact || !waiting.contact.next || waiting.contact.next-waiting.contact.at!==900 ||
+          waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next)
+        throw Error("Incorrect local follow-up deadline");
+      await mark(31, () => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
+        !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
       await call("smoke_done");
       return;
     }

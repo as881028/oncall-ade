@@ -97,8 +97,11 @@ pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         let c = b
             .cases
             .get(&id)
-            .filter(|c| !c.closed && control::visible(c))
+            .filter(|c| !c.closed && !c.unlisted && control::visible(c))
             .ok_or("找不到可追蹤的案件")?;
+        if c.followup().is_some() {
+            return Err("已設定回覆跟進，請先確認此單".into());
+        }
         if b.model.follows.contains_key(&c.id) {
             return Err("已在追蹤，請先停止舊排程".into());
         }

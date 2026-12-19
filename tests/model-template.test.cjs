@@ -26,19 +26,20 @@ function simulate(job, ...responses) {
 }
 test("blank answer retries once", async () => {
   const valid = JSON.stringify({ 回答: "42 件", 依據: "GitLab", 下一步: "確認容量" });
-  const r = await fixture("GitLab", "  ", valid);
+  const r = await fixture("  ", valid);
   assert.match(r.answer, /^回答：42 件/);
-  await assert.rejects(fixture("GitLab", "", ""), /invalid answer template/);
+  assert.equal(r.usage.calls, 2);
+  await assert.rejects(fixture("", ""), /invalid answer template/);
 });
 
 test("synthetic samples never replace model recommendations or drafts", async () => {
   for (const [name, sample] of [["GitLab", "排隊 7 件，可用 0 台，離線 2 台。"], ["Harbor", "HTTP 403"]]) {
     const job = { kind: "ticket", required: [name], sources: { [name]: sample }, question: "要重跑嗎？" };
     const values = { 現況: "待查", 影響: "待查", 下一步: "請值班人員確認", 回覆: "尚無結論" };
-    const result = await simulate(job, name, JSON.stringify(values));
+    const result = await simulate(job, JSON.stringify(values));
     assert.equal(result.draft, values.回覆);
     assert.equal(result.answer, `現況：待查\n依據：${name} · ${sample}\n影響：待查\n下一步：請值班人員確認`);
-    const chat = await simulate({ ...job, kind: "chat" }, name, JSON.stringify({ 回答: "待查", 依據: name, 下一步: "請確認" }));
+    const chat = await simulate({ ...job, kind: "chat" }, JSON.stringify({ 回答: "待查", 依據: name, 下一步: "請確認" }));
     assert.equal(chat.answer, `回答：待查\n依據：${name}\n下一步：請確認`);
   }
 });
@@ -117,4 +118,12 @@ test("a copied format instruction is not an answer, even with whitespace removed
   await assert.rejects(simulate(job, JSON.stringify({
     回答:"直接說明查到的結果，包含系統名稱與數字或HTTP狀態碼",依據:"資料",下一步:"確認",
   })), /invalid answer template/);
+});
+
+test("coordinator can request waiting cases but cannot record a reply", async () => {
+  const job = {kind:"chat", coordinator:true, required:[], sources:{}, question:"已回覆並等更新的有哪些？"};
+  const r = await simulate(job, JSON.stringify({query:"waiting"}));
+  assert.equal(r.query,"waiting");
+  assert.equal(r.usage.calls,1);
+  await assert.rejects(simulate(job,JSON.stringify({query:"track_reply"})),/invalid answer template/);
 });

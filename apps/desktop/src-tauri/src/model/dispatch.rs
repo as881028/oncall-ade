@@ -279,6 +279,7 @@ mod tests {
                 observations: Some(vec![]),
                 tickets: Ok(vec![crate::unified::Ticket {
                     id: "LAB-804".into(),
+                    updated: String::new(),
                     title: "使用者無法存取".into(),
                     service: "service-x".into(),
                     env: "lab".into(),

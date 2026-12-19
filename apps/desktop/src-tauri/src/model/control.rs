@@ -8,6 +8,16 @@ pub(super) fn status(c: &Case) -> &str {
     if c.closed {
         return "已結束";
     }
+    if c.unlisted {
+        return "未列於最近的 Jira 清單，待確認狀態";
+    }
+    if let Some(next) = c.followup() {
+        return if next == 0 {
+            "已在外部回覆，待跟進"
+        } else {
+            "已在外部回覆，等待工單更新"
+        };
+    }
     if c.observation.since > 0 {
         return "助手觀察中，異動時提醒";
     }
@@ -82,6 +92,9 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         .filter(|c| visible(c))
         .ok_or("找不到可操作的案件")?;
     let text = match op {
+        "查狀態" if c.unlisted || c.followup().is_some() || c.review.at > 0 || c.changed => {
+            format!("{id} · {}", status(c))
+        }
         "查狀態" if crate::unified::root(c) != id && !c.sessions.contains_key("standard") => {
             let key = crate::unified::root(c);
             let state = b.cases.get(key).map(status).unwrap_or("找不到原調查");
