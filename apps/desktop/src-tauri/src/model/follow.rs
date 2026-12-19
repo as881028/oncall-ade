@@ -93,6 +93,75 @@ pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Start {
+        interval_minutes: u64,
+        duration_minutes: u64,
+    },
+    Stop {
+        serial: u64,
+    },
+}
+
+// A click targets the exact case, even when chat has a different active question.
+// Only the receipt is text. Never feed a case identifier into the chat router.
+pub fn update(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), String> {
+    let request = serde_json::from_str(input).map_err(|_| "追蹤設定格式無效")?;
+    let (question, message) = match request {
+        Request::Start {
+            interval_minutes: step,
+            duration_minutes: total,
+        } => (
+            format!("追蹤 {id} 每 {step} 分鐘 共 {total} 分鐘"),
+            start(b, id, step, total, t)?,
+        ),
+        Request::Stop { serial } => (format!("停止追蹤 {id}"), stop(b, id, Some(serial))?),
+    };
+    b.agent
+        .say(t, &question, "追蹤排程", message, vec![id.to_owned()]);
+    Ok(())
+}
+
+fn start(b: &mut Board, id: &str, step: u64, total: u64, t: u64) -> Result<String, String> {
+    if !dispatch::available(b, id) {
+        return Err("找不到可追蹤的案件".into());
+    }
+    if b.cases[id].followup().is_some() {
+        return Err("已設定回覆跟進，請先確認此單".into());
+    }
+    if b.model.follows.contains_key(id) {
+        return Err("已在追蹤，請先停止舊排程".into());
+    }
+    // The expiry time is exclusive. A check exactly at the deadline never runs.
+    if step < 1 || total <= step || total > 1440 || (total - 1) / step > 24 {
+        return Err("間隔至少 1 分鐘，期限須大於間隔且不超過 1440 分鐘，最多 24 次比對".into());
+    }
+    b.model.follows.insert(
+        id.to_owned(),
+        Follow {
+            serial: b.agent.serial + 1,
+            interval: step * 60,
+            next: t + step * 60,
+            until: t + total * 60,
+            checked: 0,
+            unchanged: 0,
+            last: Check::Waiting,
+        },
+    );
+    Ok(format!("{id} 每 {step} 分鐘比對已取得的來源，內容有變或缺少查證才重查。{total} 分鐘後停止，僅程式執行期間有效。"))
+}
+
+fn stop(b: &mut Board, id: &str, serial: Option<u64>) -> Result<String, String> {
+    let current = b.model.follows.get(id).ok_or("沒有這筆追蹤")?;
+    if serial.is_some_and(|expected| expected != current.serial) {
+        return Err("排程已更換，請重新確認要停止的追蹤".into());
+    }
+    b.model.follows.remove(id);
+    Ok(format!("{id} 已停止後續追蹤，不影響本輪調查。"))
+}
+
 pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     static TRACK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -111,47 +180,23 @@ pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
             Ok(false)
         };
     };
-    let id = cap[2].to_ascii_uppercase();
+    let id = if b.cases.contains_key(&cap[2]) {
+        cap[2].to_owned()
+    } else {
+        cap[2].to_ascii_uppercase()
+    };
     let message = if &cap[1] == "追蹤" {
-        let c = b
-            .cases
-            .get(&id)
-            .filter(|c| !c.closed && !c.unlisted && control::visible(c))
-            .ok_or("找不到可追蹤的案件")?;
-        if c.followup().is_some() {
-            return Err("已設定回覆跟進，請先確認此單".into());
-        }
-        if b.model.follows.contains_key(&c.id) {
-            return Err("已在追蹤，請先停止舊排程".into());
-        }
         let minutes = |i: usize| {
             cap.get(i)
                 .and_then(|m| m.as_str().parse::<u64>().ok())
                 .ok_or(syntax)
         };
-        let (step, total) = (minutes(3)?, minutes(4)?);
-        if step < 1 || total <= step || total > 1440 || (total - 1) / step > 24 {
-            return Err("間隔至少 1 分鐘，期限須大於間隔且不超過 1440 分鐘，最多 24 次重查".into());
-        }
-        b.model.follows.insert(
-            id.clone(),
-            Follow {
-                serial: b.agent.serial + 1,
-                interval: step * 60,
-                next: t + step * 60,
-                until: t + total * 60,
-                checked: 0,
-                unchanged: 0,
-                last: Check::Waiting,
-            },
-        );
-        format!("{id} 每 {step} 分鐘比對已取得的來源，內容有變或缺少查證才重查。{total} 分鐘後停止，僅程式執行期間有效。")
+        start(b, &id, minutes(3)?, minutes(4)?, t)?
     } else {
         if cap.get(3).is_some() {
             return Err(syntax.into());
         }
-        b.model.follows.remove(&id).ok_or("沒有這筆追蹤")?;
-        format!("{id} 已停止後續追蹤，不影響本輪調查。")
+        stop(b, &id, None)?
     };
     b.agent.say(t, q, "追蹤排程", message, vec![id]);
     Ok(true)
@@ -263,6 +308,136 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, t);
         b
+    }
+    const CREATE: &str = r#"{"action":"start","interval_minutes":7,"duration_minutes":29}"#;
+    #[test]
+    fn local_schedule_preserves_an_in_flight_question_and_exact_case() {
+        let t = now();
+        let mut b = setup(t);
+        while let Some(job) = next(&b, t) {
+            finish(&mut b, &job, platform::local(&job), t);
+        }
+        let id = "GAP-api-1";
+        let mut c = b.cases[ID].clone();
+        c.id = id.into();
+        b.cases.insert(c.id.clone(), c);
+        dispatch::select_model(&mut b, "subscription").unwrap();
+        dispatch::submit_case(&mut b, ID, "目前進度？", t).unwrap();
+        let job = next(&b, t).unwrap();
+        assert!(claim(&mut b, &job).unwrap());
+        let before = b.clone();
+        update(&mut b, id, CREATE, t).unwrap();
+        let w = &b.model.follows[id];
+        assert_eq!((w.interval, w.next, w.until), (420, t + 420, t + 1740));
+        assert_eq!(w.serial, b.agent.serial);
+        assert_eq!(b.agent.messages.last().unwrap().topics, [id]);
+        let stop = json!({"action":"stop","serial":w.serial}).to_string();
+        update(&mut b, id, &stop, t).unwrap();
+        assert!(b.model == before.model && b.cases == before.cases && b.pending == before.pending);
+        assert!(b.model.claimed && b.model.subscription && b.model.scope.as_deref() == Some(ID));
+        finish(&mut b, &job, platform::local(&job), t + 1);
+        assert!(b.model.question.is_empty());
+        assert_eq!(b.agent.messages.last().unwrap().topics, [ID]);
+    }
+    #[test]
+    fn form_and_command_share_limits_and_exclude_the_deadline() {
+        let t = now();
+        for (step, total, valid) in [
+            (0, 60, false),
+            (10, 10, false),
+            (10, 60, true),
+            (1, 25, true),
+            (1, 26, false),
+            (60, 1440, true),
+            (60, 1441, false),
+            (1439, 1440, true),
+        ] {
+            let mut b = setup(t);
+            let mut text = b.clone();
+            let cmd = format!("追蹤 {ID} 每 {step} 分鐘 共 {total} 分鐘");
+            let input = json!({"action":"start","interval_minutes":step,"duration_minutes":total});
+            assert_eq!(update(&mut b, ID, &input.to_string(), t).is_ok(), valid);
+            assert_eq!(ask(&mut text, &cmd, t).is_ok(), valid);
+            assert!(b == text);
+            if valid {
+                let mut checks = 0;
+                for minute in 1..=total {
+                    if due(&b, t + minute * 60) {
+                        tick(&mut b, t + minute * 60);
+                        checks += u64::from(b.model.follows.contains_key(ID));
+                    }
+                }
+                assert_eq!(checks, (total - 1) / step);
+                assert!(b.model.follows.is_empty());
+            }
+        }
+    }
+    #[test]
+    fn stale_or_invalid_controls_cannot_mutate_the_board() {
+        let t = now();
+        let mut b = setup(t);
+        let reject = |b: &mut Board, id: &str, input: &str| {
+            let before = b.clone();
+            assert!(update(b, id, input, t).is_err());
+            assert!(*b == before);
+        };
+        reject(&mut b, "absent", CREATE);
+        for input in [
+            r#"{"action":"start","interval_minutes":1.5,"duration_minutes":20}"#,
+            r#"{"action":"start","interval_minutes":-1,"duration_minutes":20}"#,
+            r#"{"action":"start","interval_minutes":5,"duration_minutes":20,"id":"OTHER"}"#,
+            r#"{"action":"stop"}"#,
+        ] {
+            reject(&mut b, ID, input);
+        }
+        for i in 0..4 {
+            let mut copy = b.clone();
+            let c = copy.cases.get_mut(ID).unwrap();
+            match i {
+                0 => c.closed = true,
+                1 => c.unlisted = true,
+                2 => c.assignee = "other".into(),
+                _ => {
+                    c.contact = Some(crate::review::Contact {
+                        at: t,
+                        next: Some(0),
+                        stopped_follow: false,
+                    })
+                }
+            }
+            reject(&mut copy, ID, CREATE);
+        }
+        update(&mut b, ID, CREATE, t).unwrap();
+        let stop = json!({"action":"stop","serial":b.model.follows[ID].serial}).to_string();
+        reject(&mut b, ID, CREATE);
+        ask(&mut b, "停止追蹤 ci-3142", t).unwrap();
+        ask(&mut b, "幫我追蹤 ci-3142 每 7 分鐘 持續 29 分鐘", t).unwrap();
+        reject(&mut b, ID, &stop);
+    }
+    #[test]
+    fn scheduled_monitor_recheck_cannot_reuse_new_alert_authorization() {
+        let t = now();
+        let mut b = Board::default();
+        b.kuma = Some(Default::default());
+        prepare(&mut b, t);
+        dispatch::select_model(&mut b, "subscription").unwrap();
+        let rows = crate::kuma::Rows::from([(1, ("web".into(), Some(false)))]);
+        crate::kuma::apply(&mut b, Some(rows.clone()), t);
+        let first = next(&b, t).unwrap();
+        let id = first.topics[0].clone();
+        assert!(claim(&mut b, &first).unwrap());
+        finish(&mut b, &first, platform::local(&first), t);
+        update(&mut b, &id, CREATE, t).unwrap();
+        assert!(next(&b, t).is_none());
+        b.cases.get_mut(&id).unwrap().changed = true;
+        crate::kuma::apply(&mut b, Some(rows), t + 420);
+        tick(&mut b, t + 420);
+        assert_eq!(b.model.follows[&id].last, Check::Recheck);
+        let recheck = next(&b, t + 420).unwrap();
+        assert_eq!(recheck.topics, [id]);
+        assert_eq!(recheck.input["worker"], "monitor");
+        assert!(!claim(&mut b, &recheck).unwrap());
+        assert!(b.model.cloud_chat && !b.model.subscription);
     }
     #[test]
     fn monitor_tracking_uses_only_scoped_fresh_evidence() {

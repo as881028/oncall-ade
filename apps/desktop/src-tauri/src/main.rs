@@ -120,6 +120,7 @@ fn action(
                 "list_page" => return model::workspace::navigate(b, &id, &value, now()),
                 "ack_group" => return model::changes::acknowledge_group(b, &id, &value),
                 "ack_changes" => return model::changes::acknowledge(b, &id),
+                "set_follow" => return model::follow::update(b, &id, &value, now()),
                 "track_reply" => return review::track_reply(b, &id, &value, now()),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),

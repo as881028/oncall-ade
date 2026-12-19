@@ -676,6 +676,41 @@
 .msg .draftPreview summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .draftPreview .proposal textarea { max-height: 30vh; }
 .contextActions { flex-wrap: wrap; }
+.caseSchedule {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: #14655c;
+}
+.followSetup {
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 6px 0 0;
+  padding: 12px 14px;
+  border: 1px solid #c8e1d9;
+  border-radius: 10px;
+  background: #f4faf8;
+  font-size: 13px;
+  color: #294a47;
+}
+.followSetup strong, .followSetup small { flex-basis: 100%; }
+.followSetup label { display: flex; align-items: center; gap: 5px; }
+.followSetup input {
+  flex: none;
+  width: 5.5em;
+  padding: 5px 7px;
+  border: 1px solid #a4c8bd;
+  border-radius: 6px;
+  font: inherit;
+  background: white;
+}
+.followSetup .followPreview { font-size: 13px; color: #166056; }
+.followSetup .followPreview[data-invalid] { color: #99401c; }
+.followSetup .confirmFollow { color: white; background: #126d60; border-color: #126d60; }
+.followSetup button:disabled { opacity: .5; }
 .setting .chatModel {
   padding: 4px 8px;
   color: #14655c;

@@ -64,6 +64,8 @@ try {
     }
   }
   assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "異動摘要", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "平台 · 案件查證", "異動摘要"]);
+  assert.deepEqual(b.agent.messages.filter(m => m.title === "追蹤排程").map(m => m.question),
+    ["追蹤 CI-3142 每 7 分鐘 共 29 分鐘", "停止追蹤 CI-3142"]);
   const digest = b.agent.messages[1];
   assert.deepEqual(digest.topics.slice().sort(), ["CI-3142","HARBOR-403","REL-4827"]);
   assert.ok(digest.through > 0 && digest.text.includes("待人工覆核"));
@@ -89,7 +91,7 @@ try {
   assert.equal(db.prepare("select count(*) n from outbox").get().n, 0);
   db.close();
   console.log(
-    "PASS standalone platform, desktop case links, scoped evidence, drafts and follow-up",
+    "PASS standalone platform, desktop case links, scoped evidence, drafts, inline tracking (7/29) and follow-up",
   );
 } finally {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

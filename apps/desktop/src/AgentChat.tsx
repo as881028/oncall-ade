@@ -11,6 +11,7 @@ import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
+import { FollowControl } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
@@ -715,13 +716,8 @@ export function AgentChat({
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
                         <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
                       )}
-                      {b.model.enabled && !c.unlisted && c.contact?.next == null && !b.model.follows[c.id] && (
-                        <button className="trackCase" disabled={drafts.has("")} onClick={() => {
-                          edit("", "追蹤 " + c.id + " 每 10 分鐘 共 60 分鐘");
-                          focus("");
-                        }}>定時追蹤</button>
-                      )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
+                      <FollowControl c={c} b={b} act={act}/>
                     </div>
                   )}
                 </div>

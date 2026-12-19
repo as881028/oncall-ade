@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import { ChangePanel, type Brief } from "./ChangeBrief";
+import { StopFollow } from "./FollowControl";
 import type { Action, Board } from "./main";
 
 const followStates = {
@@ -88,7 +89,7 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
                     {time(w.checked)} · {followStates[w.last]}
                     {w.unchanged > 0 && " · 累計略過 " + w.unchanged + " 次相同結果"}
                   </span>}
-                  <button aria-label={"停止追蹤 " + id} onClick={() => command("停止追蹤 " + id)}>停止追蹤</button>
+                  <StopFollow id={id} schedule={w} act={act} done={() => setPanel(null)}/>
                 </div>
               ))}
             </section>

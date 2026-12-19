@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.32 直接在案件設定定時追蹤｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.32.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.32</small><em>macOS arm64</em></div>
+<h1>直接在案件設定定時追蹤</h1><p class="lead">保留一般對話和各案追問，預覽比對次數後再確認，追蹤期間能在原案停止。</p><h2>本階段結果</h2><p>值班人員正在寫一般問題或追問另一張單時，也能在原案設定追蹤。表單列出單號、首次比對、最多比對次數和停止時間。只有人員確認後才建立排程。取消或按 Esc 可回到原處。</p><p>追蹤中可直接在案件或頂端清單停止。想改為等待使用者更新時，仍可從已核對的轉回草稿完成切換。</p>
+
+<section class="metrics" aria-label="CI-3142 追蹤設定">
+<div><strong>每 7 分鐘</strong><span>CI-3142 的比對間隔</span></div>
+<div><strong>持續 29 分鐘</strong><span>最多比對 4 次</span></div>
+<div><strong>2 份草稿</strong><span>一般對話及 REL-4827 的追問都保留</span></div>
+</section>
+<h2>值班桌面的實際操作</h2>
+<table>
+<tr><th scope="row">跨案設定</th><td>先寫一般問題，切換到 REL-4827 寫追問，再替 CI-3142 設定追蹤。確認前核對沒有新增排程、對話或派工。確認後產生一筆排程，首次比對在 420 秒後，1740 秒後到期，追問仍指向 REL-4827。停止後一般問題、已編輯的回覆與跟進分鐘數都保留。</td></tr>
+<tr><th scope="row">工單詳情</th><td>在「調查紀錄」先輸入另一個問題。開啟追蹤後焦點移到間隔欄，表單沒有水平溢出。每分鐘一次、持續 25 分鐘會顯示最多 24 次。表單送出事件沒有代替確認，按 Esc 回到原按鈕，原問題仍在。</td></tr>
+<tr><th scope="row">跨來源跟進</th><td>LAB-101 使用預設每 10 分鐘、持續 60 分鐘，最多 5 次。人員登記已在外部回覆後只剩一個 15 分鐘的跟進期限。本人留言和 Jira 暫時失聯不打斷等待，其他人的新留言讓該單回到待辦。</td></tr>
+</table>
+<section class="split">
+<article><h3>避免多一次查證</h3><p>截止時不執行比對。每分鐘一次、持續 60 分鐘會超過 24 次上限，間隔和期限都是 10 分鐘則一次也比對不到。兩者均停用確認。用可控時間逐分鐘推進，驗證文字指令和按鈕的規則相同。</p></article>
+<article><h3>避免操作錯單</h3><p>啟動與停止直接核對單號，保留大小寫。重複啟動、改派、結束、移出清單或已有回覆跟進時拒絕建立。即使同一秒停止後重建相同排程，舊的停止要求也不會移除新排程。</p></article>
+</section>
+<h2>模型與額度</h2>
+<p>測試在程式內啟用訂閱模式並攔在發送前，確認追蹤操作不會改動另一案進行中的提問。新監控告警可取得一次授權，之後的排程遇到異動而重查時無法沿用該授權。沒有向 ChatGPT 發送測試請求。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 144 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、桌面和本機多來源驗證通過。</p>
+<p>獨立桌面另驗證每日總結 23 件跨頁操作、24 件可見案件的搜尋、輸入法和快捷鍵。本機多來源使用合成資料、Uptime Kuma、Grafana、Prometheus 和 Jira 測試介面，共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復、0 次外部寫入。</p>
+<p>排程只在程式執行時比對。本次未驗證 Ubuntu、公司模型、正式 MCP 或線上訂閱。測試服務已關閉，原先的 V2.20 程式維持執行。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將讓人員在追蹤到期後知道比對結果與資料缺口。</p></main></body></html>
