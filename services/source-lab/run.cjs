@@ -37,6 +37,11 @@ const service = http.createServer((req, res) => {
     res.writeHead(405);
     return res.end();
   }
+  if (shared && u.pathname === "/observations") {
+    const items = [{origin:"Harbor",id:"REL-4827",title:"發布映像讀取失敗",env:"stage",service:"registry",symptom:"release",evidence:"發布 418 下載 release-42 時收到 HTTP 403，尚未部署。"}];
+    if (runnerReport) items.push({origin:"GitLab",id:"CI-3142",title:"Runner 工作等待中",env:"lab",service:"runner",symptom:"backlog",evidence:"lab 池有建置工作 Pending，等待可用 Runner。"});
+    return res.end(JSON.stringify(items));
+  }
   if (u.pathname === "/health") {
     checks++;
     res.writeHead(down ? 503 : 200);
@@ -73,6 +78,7 @@ const service = http.createServer((req, res) => {
                 key: "LAB-101",
                 fields: {
                   summary: "付款 API 回報服務異常",
+                  service:"ade-payment",environment:"lab",symptom:"availability",
                   assignee: { accountId: "lab-user" },
                   status: { name: "Open" },
                 },
@@ -201,7 +207,10 @@ scrape_configs:
     },
   );
 }
-const kumaOnly = process.env.ADE_KUMA_LAB === "1";
+const interactive = process.env.ADE_SHARED_LAB === "interactive";
+const shared = interactive || process.env.ADE_SHARED_LAB === "1";
+let runnerReport=false;
+const kumaOnly = !shared && process.env.ADE_KUMA_LAB === "1";
 async function run() {
   const p = await listen(service),
     k = await port(),
@@ -302,22 +311,99 @@ async function run() {
           .filter((k) => process.env[k])
           .map((k) => [k, process.env[k]]),
       ),
-      ADE_TEST_HOME: home + "/desktop",
-      ...(kumaOnly ? {
+      ...(interactive ? {} : {ADE_TEST_HOME: home + "/desktop"}),
+      ...(kumaOnly || shared ? {
+        ...(shared ? {ADE_WORKSPACE_SOURCES: JSON.stringify({service:p, grafana:g, jira_auth:cfg.jira_auth, grafana_auth:cfg.grafana_auth})} : {}),
         HOME: process.env.HOME, ADE_PREVIEW_TEST:"1", ADE_MODEL_TEST:"1",
-        ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ADE_KUMA_INTERVAL:"1",
+        ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ADE_KUMA_INTERVAL:interactive ? "30" : "1",
       } : { ADE_SOURCE_LAB: JSON.stringify(cfg) }),
       ADE_TEST_VISIBLE: process.env.ADE_TEST_VISIBLE === "1" ? "1" : "0",
     },
   );
   const start = Date.now();
   async function rendered(i, description) {
-    await wait(description, () => app.log.includes("ADE rendered " + i), kumaOnly ? 90000 : 30000);
+    await wait(description, () => app.log.includes("ADE rendered " + i), kumaOnly || shared ? 90000 : 30000);
     console.log(
       "PASS",
       ((Date.now() - start) / 1000).toFixed(1) + "s",
       description,
     );
+  }
+  if (interactive) {
+    console.log("共用工作區已啟動。每 30 秒巡檢，輸入 down、jira、queue、gitlab、up 控制本機測試來源。完全結束桌面程式後停止服務。");
+    const commands = require("node:readline").createInterface({input:process.stdin});
+    commands.on("line",line=>{
+      switch(line.trim()){
+        case "down": down=true; break;
+        case "jira": assigned=true; break;
+        case "queue": queue=42; break;
+        case "gitlab": runnerReport=true; break;
+        case "up": down=false;queue=3; break;
+        default: console.log("down / jira / queue / gitlab / up"); return;
+      }
+      console.log("來源已更新，請等待下一次巡檢。");
+    });
+    await once(app,"exit");
+    commands.close();
+    assert.equal(app.exitCode,0);
+    return;
+  }
+  if (shared) {
+    await rendered(20, "Shared workspace ready, Harbor evidence");
+    down=true;
+    await rendered(21, "Payment DOWN, monitor investigation");
+    assert.equal(beat.status,0);
+    assigned=true;
+    await rendered(22, "Late Jira report linked");
+    queue=42;
+    await rendered(23, "Independent Grafana queue alert");
+    runnerReport=true;
+    await rendered(24, "GitLab joined the queue incident");
+    limited=true;
+    await wait("Jira 429",()=>last429>0);
+    limited=false;
+    await wait("Jira resumed",()=>resumed>0);
+    assert(resumed-last429>=2000);
+    console.log("PASS Jira Retry-After respected, " + (resumed-last429) + "ms");
+    await delay(2400);
+    down=false;
+    queue=3;
+    app.finished=true;
+    await rendered(25, "Two recoveries, open tickets retained");
+    await rendered(26, "Explicit Jira follow-up via correlation worker");
+    await wait("desktop exit",()=>app.exitCode!==null);
+    assert.equal(app.exitCode,0);
+    const {DatabaseSync}=require("node:sqlite");
+    const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
+    const cases=db.prepare("SELECT body FROM cases").all().map(r=>JSON.parse(r.body));
+    const board=JSON.parse(db.prepare("SELECT data FROM workspace").get().data);
+    assert.equal(cases.length,5);
+    const bySource = name=>cases.find(c=>c.signal.origin===name);
+    for(const [first,second] of [["Uptime Kuma","Jira"],["Grafana","GitLab"]]){
+      const a=bySource(first),b=bySource(second);
+      assert.ok(a.closed && !b.closed);
+      assert.equal(b.signal.owner,a.id);
+      assert.equal(b.sessions.standard,undefined);
+      assert.equal(a.sessions.standard.turns.length,1);
+      assert.ok(a.sessions.standard.turns[0].evidence.some(s=>s.includes(first)));
+    }
+    const release=bySource("Harbor");
+    assert.equal(release.signal.owner,release.id);
+    assert.equal(release.sessions.standard.turns.length,1);
+    assert.equal(board.model.generation,3);
+    const answer=board.agent.messages.at(-1);
+    assert.deepEqual(answer.topics,["LAB-101",bySource("Uptime Kuma").id]);
+    assert.equal(answer.evidence.length,2);
+    assert.ok(answer.evidence.some(s=>s.includes("Jira LAB-101")));
+    assert.ok(answer.evidence.some(s=>s.includes("Uptime Kuma KUMA-1")));
+    console.log("Follow-up:",answer.text);
+    assert.equal(board.agent.messages.filter(m=>m.title==="跨來源關聯").length,2);
+    assert.equal(board.agent.messages.filter(m=>m.title==="關聯工單待覆核").length,2);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n,0);
+    assert.equal(wrong,0);
+    db.close();
+    console.log("PASS 5 records, 3 investigations, 2 links, 2 recoveries, 0 writes");
+    return;
   }
   if (kumaOnly) {
     await rendered(10, "Kuma inventory and initial UP in desktop");

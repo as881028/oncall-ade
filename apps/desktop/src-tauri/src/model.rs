@@ -447,25 +447,54 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
                 Target::Case(c.id.clone(), round.clone(), s.generation),
                 vec![c.id.clone()],
                 s.question.as_str(),
-                "alert",
+                if c.alert { "alert" } else { "ticket" },
             )
         };
+        let mut topics = topics;
+        if b.unified {
+            for id in topics.clone() {
+                for peer in crate::unified::members(b, &b.cases[&id]) {
+                    if topics.len() < 3 && !topics.contains(&peer.id) {
+                        topics.push(peer.id.clone());
+                    }
+                }
+            }
+        }
         let mut data = serde_json::Map::new();
         let mut context = vec![];
         for id in &topics {
             let c = &b.cases[id];
-            data.insert(format!("Uptime Kuma {id}"), json!(state.evidence(c)));
+            let (key, value) = crate::unified::evidence(b, c);
+            data.insert(key, json!(value));
             context.push(short(&card(c, t), 398));
         }
         if topics.is_empty() {
             data.insert("Uptime Kuma".into(), json!(state.summary()));
         }
         let keys = data.keys().collect::<Vec<_>>();
+        let links = topics
+            .iter()
+            .filter_map(|id| {
+                let c = &b.cases[id];
+                let sig = c.signal.as_ref()?;
+                if sig.owner == *id || !topics.contains(&sig.owner) {
+                    return None;
+                }
+                Some(format!(
+                    "{} 與 {} 共用調查，服務 {}，環境 {}，異常類型 {}。",
+                    id,
+                    sig.owner,
+                    short(&c.service, 80),
+                    short(&c.env, 40),
+                    short(&sig.symptom, 40)
+                ))
+            })
+            .collect::<Vec<_>>();
         return Some(Job {
             manual: None,
             target,
             topics,
-            input: json!({"kind":kind,"single":kind=="chat","context":context.join("\n"),"question":question,"required":keys,"sources":data}),
+            input: json!({"kind":kind,"links":links,"single":kind=="chat","context":context.join("\n"),"question":question,"required":keys,"sources":data}),
         });
     }
     let data = sources(b);
@@ -610,7 +639,8 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         } else {
             j.topics.iter().any(|id| {
                 b.cases.get(id).is_none_or(|c| {
-                    j.input["sources"][format!("Uptime Kuma {id}")] != state.evidence(c)
+                    let (key, value) = crate::unified::evidence(b, c);
+                    j.input["sources"][key] != value
                 })
             })
         };

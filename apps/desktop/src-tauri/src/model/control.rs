@@ -15,6 +15,7 @@ pub(super) fn status(c: &Case) -> &'static str {
         Some("blocked") => "受阻，可重新查證",
         _ if c.changed => "資料有更新，待重新查證",
         Some("done") => "調查完成，待人工覆核",
+        _ if crate::unified::root(c) != c.id => "已關聯共用調查",
         _ => "尚未啟動",
     }
 }
@@ -87,6 +88,11 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         .filter(|c| visible(c))
         .ok_or("找不到可操作的案件")?;
     let text = match op {
+        "查狀態" if crate::unified::root(c) != id && !c.sessions.contains_key("standard") => {
+            let key = crate::unified::root(c);
+            let state = b.cases.get(key).map(status).unwrap_or("找不到原調查");
+            format!("{id} · 共用 {key} 的調查 · {state}。本單仍需獨立覆核。")
+        }
         "查狀態" => format!("{id} · {}", status(c)),
         "取消調查" | "取消查證" => {
             if c.closed

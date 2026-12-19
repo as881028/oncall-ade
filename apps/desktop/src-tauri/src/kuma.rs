@@ -15,6 +15,7 @@ pub struct Config {
     pub port: u16,
     interval: u64,
     auth: String,
+    pub workspace: Option<crate::sources::Workspace>,
 }
 impl Config {
     pub fn read() -> Result<Option<Self>, String> {
@@ -39,10 +40,16 @@ impl Config {
         Ok(Some(Self {
             port,
             interval,
+            workspace: std::env::var("ADE_WORKSPACE_SOURCES")
+                .ok()
+                .map(|v| serde_json::from_str(&v))
+                .transpose()
+                .map_err(|_| "共用來源設定無效")?,
             auth: std::env::var("ADE_KUMA_AUTH").unwrap_or_default(),
         }))
     }
     pub fn prepare(&self, b: &mut Board) {
+        b.unified = self.workspace.is_some();
         let state = b.kuma.get_or_insert_with(Default::default);
         state.interval = self.interval;
         for m in state.monitors.values_mut() {
@@ -108,6 +115,9 @@ fn parse(text: &str) -> Option<Rows> {
 }
 
 impl State {
+    pub fn down(&self, id: u64) -> bool {
+        self.monitors.get(&id).is_some_and(|m| m.up == Some(false))
+    }
     pub fn summary(&self) -> String {
         let up = self
             .monitors
@@ -169,6 +179,9 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                         }
                         b.model.follows.remove(&key);
                         b.notice(format!("{key} 已恢復"));
+                        if b.unified {
+                            crate::unified::recover(b, &key, t);
+                        }
                     }
                 }
             }
@@ -176,29 +189,32 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                 if m.active.is_none() {
                     state.sequence += 1;
                     let key = format!("KUMA-{}", state.sequence);
-                    b.cases.insert(
-                        key.clone(),
-                        Case {
-                            id: key.clone(),
-                            kuma_id: id,
-                            title: format!("{name} · 探測異常"),
-                            alert: true,
-                            severity: 3,
-                            env: "Kuma".into(),
-                            team: "平台".into(),
-                            service: "Uptime Kuma".into(),
-                            sources: vec!["Uptime Kuma".into()],
-                            opened: t,
-                            updated: t,
-                            description: format!("監控 #{id} 回報異常，請依監控證據查證。"),
-                            ..Default::default()
-                        },
-                    );
+                    let c = Case {
+                        id: key.clone(),
+                        kuma_id: id,
+                        title: format!("{name} · 探測異常"),
+                        alert: true,
+                        severity: 3,
+                        env: "Kuma".into(),
+                        team: "平台".into(),
+                        service: "Uptime Kuma".into(),
+                        sources: vec!["Uptime Kuma".into()],
+                        opened: t,
+                        updated: t,
+                        description: format!("監控 #{id} 回報異常，請依監控證據查證。"),
+                        ..Default::default()
+                    };
+                    if b.unified {
+                        crate::unified::monitor(b, c, &name, t);
+                    } else {
+                        b.cases.insert(key.clone(), c);
+                    }
                     b.notice(format!("本輪 1 件新事件 · {key}"));
                     m.active = Some(key);
                 }
                 let key = m.active.as_ref().unwrap();
-                if b.config.auto
+                if !b.unified
+                    && b.config.auto
                     && b.cases.get(key).is_some_and(|c| {
                         c.sessions
                             .get("standard")
@@ -227,19 +243,35 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
     b.monitor_error = if gap { msg.into() } else { String::new() };
     b.kuma = Some(state);
 }
+pub(super) fn client() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into()
+}
 pub fn start(app: Arc<App>, cfg: Config) {
     std::thread::spawn(move || {
-        let http = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(5)))
-            .build()
-            .into();
+        let http = client();
+        let mut resume = std::time::Instant::now();
         loop {
             let rows = crate::sources::metrics(&http, cfg.port, &cfg.auth).and_then(|v| parse(&v));
+            let extra = cfg
+                .workspace
+                .as_ref()
+                .map(|cfg| cfg.poll(&http, &mut resume));
             if app
                 .change(|b| {
-                    apply(b, rows, now());
+                    let t = now();
+                    if rows.is_some() {
+                        b.source_times.insert("Uptime Kuma".into(), t);
+                    }
+                    apply(b, rows, t);
+                    if let Some(sample) = extra {
+                        crate::unified::update(b, sample, t);
+                    }
                     crate::model::follow::tick(b, now());
                     Ok(())
                 })
@@ -315,6 +347,7 @@ mod tests {
         let cfg = Config {
             port: 3001,
             auth: String::new(),
+            workspace: None,
             interval: 30,
         };
         cfg.prepare(&mut b);

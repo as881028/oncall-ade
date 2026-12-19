@@ -39,6 +39,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  signal?: {origin:string; symptom:string; owner:string} | null;
   closed_after_message: number;
   updated: number;
   assignee: string;
@@ -61,6 +62,7 @@ export type Item = {
 };
 import { PreviewTools } from "./PreviewTools";
 export type Board = {
+  unified:boolean;
   kuma: null | {
     interval: number;
     monitors: Record<string, {name: string; up: boolean | null; active: string | null}>;
@@ -361,6 +363,11 @@ function Details({
           <aside className="scroll">
             <section>
               <h3>關聯事件</h3>
+              {c.signal && <>
+                <p>{c.signal.origin} · {c.service} · {c.env} · {c.signal.symptom}</p>
+                {Object.values(b.cases).filter(v => v.id !== c.id && v.signal?.owner === c.signal?.owner).map(v =>
+                  <button key={v.id} onClick={()=>open(v.id)}>{v.signal?.origin} · {v.id} · {v.closed ? "已結束" : "未結束"} ↗</button>)}
+              </>}
               {b.cases[c.related] && <p>已確認關聯，各案的調查紀錄仍分開。</p>}
               {c.alert &&
                 Object.values(b.cases)
@@ -857,7 +864,7 @@ function App() {
     m = b.report?.metrics;
   const groups = [
     ["全部待辦", Inbox, [...tickets, ...alerts]],
-    ["Jira 待辦", Ticket, tickets],
+    [b.unified ? "來源待辦" : "Jira 待辦", Ticket, tickets],
     ["監控事件", Radio, alerts],
     ["查證受阻", MessagesSquare, blocked],
     ["已結束", Archive, cases.filter((c) => c.closed)],
@@ -906,7 +913,13 @@ function App() {
   );
   const kumaPanel = b.kuma && (
     <section>
-      <h2>Uptime Kuma · 主動巡檢</h2>
+      <h2>{b.unified ? "多來源主動巡檢" : "Uptime Kuma · 主動巡檢"}</h2>
+      {b.unified && <>
+        <p>Grafana · {b.source_checks.Grafana || "尚未取得樣本"}</p>
+        <p>Jira · {b.jira_error || clock(b.jira_at)}　GitLab · {clock(b.source_times.GitLab)}　Harbor · {clock(b.source_times.Harbor)}</p>
+        {b.source_checks.observations && <p role="status">{b.source_checks.observations}</p>}
+        <h3>Uptime Kuma</h3>
+      </>}
       <p>每 {b.kuma.interval} 秒讀取一次 · 上次取得資料 {clock(b.sample)}</p>
       {b.monitor_error && <p role="status">{b.monitor_error}</p>}
       {Object.entries(b.kuma.monitors).map(([key, monitor]) => (
@@ -1183,7 +1196,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>Uptime Kuma 主動巡檢 · 本機 Qwen</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 本機 Qwen</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>
@@ -1397,6 +1410,23 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       throw Error("model timeout");
     };
+    if (initial.unified) {
+      const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
+      const mark = async (step:number, ready:()=>boolean) => {
+        await done(ready);
+        await call("rendered",{step});
+      };
+      await mark(20,()=>log().includes("Harbor REL-4827"));
+      await mark(21,()=>log().includes("Uptime Kuma KUMA-1"));
+      await mark(22,()=>log().includes("LAB-101 與 KUMA-1"));
+      await mark(23,()=>log().includes("Grafana QUEUE-"));
+      await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
+      await mark(25,()=>log().split("關聯工單待覆核").length===3 && log().split("告警解除").length===3);
+      await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
+      await mark(26,()=>log().includes("OpenCode · 跨案研判") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
+      await call("smoke_done");
+      return;
+    }
     if (initial.kuma) {
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       find("主動巡檢")!.click();

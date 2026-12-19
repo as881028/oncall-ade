@@ -72,7 +72,8 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
     }
     let worker = match job.target {
         Target::Runner(_) => "monitor",
-        _ if b.kuma.is_some() => "monitor",
+        Target::Chat(_) if b.unified && job.topics.len() > 1 => "correlation",
+        _ if b.kuma.is_some() && !b.unified => "monitor",
         Target::Chat(_) if job.topics.len() > 1 => "correlation",
         _ if job.topics.first().is_some_and(|id| b.cases[id].alert) => "monitor",
         _ => "investigation",
@@ -249,5 +250,54 @@ mod tests {
         finish(&mut b, &other, None, t + 5);
         assert_eq!(b.cases["KUMA-2"].sessions["standard"].state, "blocked");
         assert!(!b.cases["KUMA-2"].closed);
+    }
+
+    #[test]
+    fn unified_followup_uses_only_linked_sources() {
+        let t = now();
+        let mut b = Board::default();
+        b.kuma = Some(Default::default());
+        b.unified = true;
+        prepare(&mut b, t);
+        crate::kuma::apply(
+            &mut b,
+            Some(crate::kuma::Rows::from([
+                (5, ("service-x".into(), Some(false))),
+                (6, ("another".into(), Some(false))),
+            ])),
+            t,
+        );
+        crate::unified::update(
+            &mut b,
+            crate::unified::Sample {
+                queue: Some(2),
+                observations: Some(vec![]),
+                tickets: Ok(vec![crate::unified::Ticket {
+                    id: "LAB-804".into(),
+                    title: "使用者無法存取".into(),
+                    service: "service-x".into(),
+                    env: "lab".into(),
+                    symptom: "availability".into(),
+                }]),
+            },
+            t,
+        );
+        assert_eq!(b.model.generation, 2);
+        submit(&mut b, "查狀態 LAB-804", t + 1).unwrap();
+        assert!(b
+            .agent
+            .messages
+            .last()
+            .unwrap()
+            .text
+            .contains("共用 KUMA-1"));
+        submit(&mut b, "LAB-804 調查現況", t + 2).unwrap();
+        let j = next(&b, t + 2).unwrap();
+        assert_eq!(j.input["worker"], "correlation");
+        assert_eq!(j.input["sources"].as_object().unwrap().len(), 2);
+        assert!(j.input["sources"].get("Uptime Kuma KUMA-1").is_some());
+        assert!(j.input["sources"].get("Jira LAB-804").is_some());
+        assert!(!j.input.to_string().contains("another"));
+        assert_eq!(b.model.generation, 2);
     }
 }

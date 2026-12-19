@@ -89,6 +89,7 @@ type Line = {
   reply?: boolean;
   current?: boolean;
   runner?: boolean;
+  linked?: boolean;
   topics?: string[];
   evidence?: string[];
 };
@@ -97,9 +98,10 @@ function lines(b: Board): Line[] {
   for (const c of Object.values(b.cases)) {
     if (!c.alert && c.assignee !== "demo") continue;
     const s = c.sessions.standard;
-    const title = c.alert
+    const shared = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
+    const title = (c.signal ? c.signal.origin + " · " : "") + (c.alert
       ? (c.severity ? "監控告警 · " : "監控資料中斷 · ") + c.title
-      : "已派給你 · " + c.title;
+      : "已派給你 · " + c.title);
     const turns = s?.turns || [];
     const draftTurn = lastInvestigation(turns);
     turns.forEach((t, i) => {
@@ -127,7 +129,10 @@ function lines(b: Board): Line[] {
     });
     if (!c.closed && (!s || s.state !== "done" || c.changed)) {
       const status = !s
-        ? "自動調查尚未啟動，可手動查證。"
+        ? shared ? (shared.closed
+            ? shared.id + " 已恢復。請確認此單的影響是否解除，尚未轉回。"
+            : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
+          : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
             ? "已排入 OpenCode 調查，完成後會在這裡回報。"
@@ -157,6 +162,7 @@ function lines(b: Board): Line[] {
         title: turns.length ? "重新查證 · " + c.title : title,
         item: c,
         text: status,
+        topics: shared ? [shared.id] : undefined,
         current: true,
       });
     }
@@ -166,7 +172,7 @@ function lines(b: Board): Line[] {
         title: "告警解除 · " + (b.kuma ? c.title.replace(/ · 探測異常$/, "") : c.title),
         time: c.updated,
         order: c.closed_after_message * 2 + 1,
-        text: b.kuma ? "Uptime Kuma 已回報正常，這次事件已結束。" : "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
+        text: b.kuma ? (c.signal?.origin || "Uptime Kuma") + " 已回報正常，這次事件已結束。" : "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
         item: c,
       });
   }
@@ -205,6 +211,8 @@ function lines(b: Board): Line[] {
       title: m.title,
       text: tw(m.text),
       evidence: m.evidence,
+      linked: b.unified && m.title.startsWith("OpenCode") && m.topics.length > 1 &&
+        m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
       topics: m.topics,
     });
   }
@@ -328,7 +336,7 @@ export function AgentChat({
       {requests.panel}
       {b.model.enabled && (
         <div className="workStrip">
-          {b.kuma && <button onClick={watch}>Uptime Kuma · {b.unknown ? "狀態未知" : "巡檢中"}</button>}
+          {b.kuma && <button onClick={watch}>{b.unified ? "多來源" : "Uptime Kuma"} · {b.unknown ? "狀態未知" : "巡檢中"}</button>}
           <button onClick={() => send("工作總覽")}>工作總覽</button>
           <button onClick={() => send("每日總結")}>每日總結</button>
           <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
@@ -371,7 +379,7 @@ export function AgentChat({
               <p>
                 {requests.count
                   ? "有待回覆的問題，請從上方清單查看。"
-                  : b.kuma ? "Uptime Kuma 主動巡檢已啟動。" : b.jira_at || b.sample
+                  : b.unified ? "多來源主動巡檢已啟動。" : b.kuma ? "Uptime Kuma 主動巡檢已啟動。" : b.jira_at || b.sample
                     ? "目前沒有新的值班訊息。"
                     : "尚未連接 Jira 與監控來源。"}
                 <br />
@@ -402,6 +410,7 @@ export function AgentChat({
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
                   </div>
                   {row.title && <h3>{row.title}</h3>}
+                  {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   <p className={row.title === "跨案件分析" ? "comparison" : ""}>
                     {row.text}
                   </p>

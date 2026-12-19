@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,
     pub id: String,
     pub title: String,
@@ -64,6 +65,7 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    pub unified: bool,
     pub kuma: Option<crate::kuma::State>,
     pub model: crate::model::State,
     pub agent: crate::agent::Agent,

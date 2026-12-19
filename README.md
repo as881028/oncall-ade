@@ -1,4 +1,8 @@
 # Oncall ADE 值班工作平台
+[V2.7 共用工作區與跨來源事件關聯](docs/specs/Oncall-ADE-Spec-v2.7.md) · [V2.7 階段報告](docs/reports/v2.7.html)
+
+本機已有 Qwen 和 release 建置時，開啟 [shared-workspace.command](scripts/shared-workspace.command) 或執行 `sh scripts/shared-workspace.command`。同一個聊天和案件中心接收 Kuma、Grafana / Prometheus、Jira、GitLab、Harbor 的測試訊號。操作終端機可切換測試端點的狀態。自動驗收執行 `ADE_SHARED_LAB=1 sh scripts/source-lab.sh`。
+
 [V2.6 Uptime Kuma 主動巡檢](docs/specs/Oncall-ADE-Spec-v2.6.md) · [V2.6 階段報告](docs/reports/v2.6.html)
 
 指定 ADE_KUMA_PORT 可啟動專用巡檢工作區。透過「主動巡檢」查看各監控項目，告警和恢復會出現在值班對話。此模式只用本機 Qwen。已完成本機模型安裝與 release 建置時，可用 `ADE_KUMA_LAB=1 sh scripts/source-lab.sh` 跑真實 Kuma 端到端測試。

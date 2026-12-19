@@ -118,21 +118,23 @@ fn fetch(http: &ureq::Agent, port: u16, path: &str, auth: &str) -> Result<String
         .read_to_string()
         .map_err(|_| Failure::Unavailable)
 }
+const QUEUE_PATH:&str="api/datasources/proxy/uid/ade/api/v1/query?query=ade_runner_queue%7Bjob%3D%22ade%22%2Cpool%3D%22lab%22%7D%5B6s%5D";
+const JQL:&str="rest/api/3/search/jql?jql=project%20%3D%20LAB%20AND%20assignee%20%3D%20currentUser%28%29%20AND%20resolution%20%3D%20Unresolved&fields=summary,status,assignee";
 impl Endpoints {
     fn read(&self, http: &ureq::Agent, resume: &mut Instant) -> Sample {
         let up = fetch(http, self.kuma, "metrics", &self.kuma_auth)
             .ok()
             .and_then(|v| health(&v, self.service));
-        let q="api/datasources/proxy/uid/ade/api/v1/query?query=ade_runner_queue%7Bjob%3D%22ade%22%2Cpool%3D%22lab%22%7D%5B6s%5D";
-        let queue = fetch(http, self.grafana, q, &self.grafana_auth)
+
+        let queue = fetch(http, self.grafana, QUEUE_PATH, &self.grafana_auth)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .and_then(|v| queue(&v, crate::now()));
-        let jql="rest/api/3/search/jql?jql=project%20%3D%20LAB%20AND%20assignee%20%3D%20currentUser%28%29%20AND%20resolution%20%3D%20Unresolved&fields=summary,status,assignee";
+
         let ticket = if Instant::now() < *resume {
             Ticket::Limited
         } else {
-            match fetch(http, self.service, jql, &self.jira_auth) {
+            match fetch(http, self.service, JQL, &self.jira_auth) {
                 Ok(s) => serde_json::from_str(&s)
                     .ok()
                     .map(|v| ticket(&v))
@@ -341,4 +343,108 @@ mod tests {
         assert!(a.messages.iter().any(|m| m.title.ends_with("已回落")));
         assert!(a.messages.iter().any(|m| m.title.ends_with("已恢復")));
     }
+}
+
+// Same loopback Grafana and Jira adapters, without the presentation-only lab feed.
+#[derive(Deserialize)]
+pub struct Workspace {
+    service: u16,
+    grafana: u16,
+    jira_auth: String,
+    grafana_auth: String,
+}
+fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
+    let page: Value = serde_json::from_str(text).ok()?;
+    if page["isLast"] != true {
+        return None;
+    }
+    let mut out = vec![];
+    for v in page["issues"].as_array()? {
+        let f = &v["fields"];
+        if f["assignee"]["accountId"] != "lab-user" || f["status"]["name"] != "Open" {
+            continue;
+        }
+        let key = v["key"].as_str()?;
+        if !key.starts_with("LAB-") || key[4..].parse::<u64>().is_err() {
+            return None;
+        }
+        let field = |name: &str| -> Option<String> {
+            let value = f[name].as_str().unwrap_or("").trim();
+            crate::privacy::check_text(value).ok()?;
+            (value.chars().count() <= 160).then(|| value.to_owned())
+        };
+        out.push(crate::unified::Ticket {
+            id: key.into(),
+            title: field("summary")?,
+            service: field("service")?,
+            env: field("environment")?,
+            symptom: field("symptom")?,
+        });
+    }
+    Some(out)
+}
+impl Workspace {
+    pub fn poll(&self, http: &ureq::Agent, resume: &mut Instant) -> crate::unified::Sample {
+        let queue = fetch(http, self.grafana, QUEUE_PATH, &self.grafana_auth)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .and_then(|v| queue(&v, crate::now()));
+        let tickets = if Instant::now() < *resume {
+            Err("Jira 查詢限流")
+        } else {
+            match fetch(
+                http,
+                self.service,
+                &format!("{JQL},service,environment,symptom"),
+                &self.jira_auth,
+            ) {
+                Ok(s) => issues(&s).ok_or("Jira 資料不完整"),
+                Err(Failure::Limited(wait)) => {
+                    *resume = Instant::now() + wait;
+                    Err("Jira 查詢限流")
+                }
+                Err(_) => Err("Jira 暫時無法查詢"),
+            }
+        };
+        let observations = fetch(http, self.service, "observations", "")
+            .ok()
+            .and_then(|s| {
+                let value: Value = serde_json::from_str(&s).ok()?;
+                crate::privacy::validate(&value).ok()?;
+                let rows: Vec<crate::unified::Observation> = serde_json::from_value(value).ok()?;
+                rows.iter()
+                    .all(|r| {
+                        let Some((prefix, n)) = r.ticket.id.split_once('-') else {
+                            return false;
+                        };
+                        matches!(
+                            (r.origin.as_str(), prefix),
+                            ("GitLab", "CI") | ("Harbor", "REL")
+                        ) && n.parse::<u64>().is_ok()
+                    })
+                    .then_some(rows)
+            });
+        crate::unified::Sample {
+            queue,
+            tickets,
+            observations,
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shared_client_preserves_retry_after() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let thread = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = stream.read(&mut buf).unwrap();
+        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 7\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    let reply = fetch(&crate::kuma::client(), port, "test", "");
+    thread.join().unwrap();
+    assert!(matches!(reply,Err(Failure::Limited(wait)) if wait.as_secs()==7));
 }

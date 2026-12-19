@@ -111,3 +111,10 @@ test("coordinator delegates each question to one isolated worker with no plannin
   assert.deepEqual(roles,["investigation","correlation","monitor"]);
   assert.equal(sessions,3);
 });
+
+test("a copied format instruction is not an answer, even with whitespace removed", async () => {
+  const job={kind:"chat",single:true,required:["service"],sources:{service:"sample"},question:"?"};
+  await assert.rejects(simulate(job, JSON.stringify({
+    回答:"直接說明查到的結果，包含系統名稱與數字或HTTP狀態碼",依據:"資料",下一步:"確認",
+  })), /invalid answer template/);
+});

@@ -218,15 +218,20 @@ async function run(job) {
   };
   const prompt = [
     ...(chat ? ["背景與歷史紀錄（僅供對照）：" + job.context] : []),
+    ...(job.links?.length ? ["系統已記錄的事件關聯（僅表示共用調查，不能據此推斷因果）", ...job.links] : []),
     "本次查到的資料：",
     evidence.join("\n") || "沒有資料",
     "問題：" + job.question,
     "只依本次資料描述現況。歷史資料僅供對照。證據不足時指出缺少什麼，不推測因果、不承諾時間或自動處理，不建議停機、刪除或更改權限。",
     "比較前後時，分別列出先前和本次的數值。保留系統、版本及工作編號原文，不翻譯或改寫。",
     "只輸出 JSON 物件，保留以下欄位名稱，每個值只用一段精簡繁體中文字串，禁止陣列、巢狀物件與 Markdown。總覽需涵蓋各案、未結工作和資料缺口。不可聲稱已執行操作。",
-    JSON.stringify(template),
+    chat && job.links?.length
+      ? "欄位為回答、依據、下一步。回答應列出相關編號、目前狀態與未完成事項。"
+      : JSON.stringify(template),
   ].join("\n");
   const fields = Object.keys(template);
+  const normalize = s => s.normalize("NFKC").replace(/\s+/g, "");
+  const instructions = new Set(Object.values(template).map(normalize));
   for (let attempt = 0; attempt < (job.single ? 1 : 2); attempt++) {
     const raw = await ask(
       attempt
@@ -241,7 +246,7 @@ async function run(job) {
     }
     if (
       fields.some(
-        (key) => typeof values?.[key] !== "string" || !values[key].trim(),
+        (key) => typeof values?.[key] !== "string" || !values[key].trim() || instructions.has(normalize(values[key])),
       )
     )
       continue;

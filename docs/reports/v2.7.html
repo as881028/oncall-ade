@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.7 共用工作區與事件關聯｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="#groups">派工結果</a><a href="#checks">驗收</a><a href="#limits">限制</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.7</small><em>macOS arm64 · 本機測試</em></div>
+<h1>五筆來源紀錄，三次自動調查</h1>
+<p class="lead">Kuma、Grafana、Prometheus、Jira、GitLab 和 Harbor 的資料進入同一個工作區。兩筆晚到的回報沿用既有調查。恢復後，兩件告警結束，相關工單仍保留給值班人員覆核。</p>
+<h2 id="groups">主 Agent 如何決定派工</h2>
+<p>本機協調器核對服務、環境、異常類型與首次觀測時間。不同來源在 15 分鐘內有唯一相符的未結事件才共用調查。同一時間發生，仍可能是不同故障。每筆來源紀錄保留原單號與狀態。</p>
+<ol>
+<li><b>付款 API</b>　Kuma 偵測到端點異常，建立 KUMA-1。Jira 待辦 LAB-101 稍後送達，兩者同屬 lab 的 ade-payment 可用性事件，沿用監控調查。</li>
+<li><b>Runner 佇列</b>　Grafana 透過 Prometheus 讀到 lab 池排隊 42 件。GitLab 的 CI-3142 隨後回報相同池的工作等待中，沿用佇列調查。</li>
+<li><b>發布失敗</b>　Harbor 的 REL-4827 屬於 stage 的映像讀取失敗，保留獨立調查。</li>
+</ol>
+<p>測試查詢 SQLite，核對五筆案件、三次標準派工、每個主案各一輪成功回覆，兩個關聯單都沒有第二個標準工作階段。付款與佇列恢復後，出現兩則工單待覆核訊息，外送佇列為空。</p>
+<h2>只提供工單號，能找回相關告警嗎？</h2>
+<p>兩件告警恢復後，從桌面提出「LAB-101 和哪一個事件有關？目前還需要做什麼？」。第一次測試已選到正確的兩筆證據，但 Qwen 照抄格式提示。修正後，介面獨立顯示系統關聯，橋接層拒絕完整照抄欄位提示的回覆。主 Agent 同時將已知關聯交給模型，無須依標題猜測。</p>
+<p>同題重跑時，Qwen 正確回答 LAB-101 關聯 KUMA-1，且 ade-payment 監控已正常。系統核對到 Jira 與 Kuma 各一筆證據，沒有引入其他案件。模型仍建議指派人員，未清楚說明單子已派給值班人員、應先覆核影響。這題是單次手動追問，沒有產生新的背景調查。</p>
+<h2 id="checks">回歸與故障處理</h2>
+<ul>
+<li>初次整合時，HTTP 用戶端先將 429 轉成通用錯誤，Jira 重查過早。以本機 429 回應重現，保留 HTTP 狀態及 Retry-After 後，原測試和整合重跑均通過。最終輪收到兩秒的等待指示，間隔 2,165 毫秒後重新查詢。</li>
+<li>Rust 64 項通過。包含來源順序反轉、重新載入 SQLite、候選不唯一、欄位缺漏、超過時間窗、不同環境、再次故障和關聯追問的資料隔離。</li>
+<li>核心 9 項、Node 13 項、UI 文案、格式、TypeScript、esbuild、release 建置與 macOS Demo 2.7.0 本機簽章通過。既有多來源實驗通過八個桌面步驟，Kuma 單一來源回歸完成 10 次 HTTP 探測、一次調查和一次恢復。</li>
+<li>打包的六項平台情境皆通過。Qwen 獨立回答品質檢查通過 OC-02、OC-05，OC-01 缺少明確重跑判斷，OC-03 對因果關係下了過強結論。沒有改動評分標準。</li>
+</ul>
+<h2 id="limits">測試邊界</h2>
+<p>Uptime Kuma、Grafana、Prometheus、OpenCode 與 Qwen 皆在本機實際執行。付款端點、Runner 數值、Jira API、GitLab 和 Harbor 使用測試資料。關聯依賴結構化識別欄位，沒有從任意文字推斷共同根因。15 分鐘為本版預設假設，公司資料尚待校準。同源不同 ID 保留分開調查。未驗證正式公司介面、Ubuntu 或雲端模型。</p>
+<p>共用工作區由 <code>sh scripts/shared-workspace.command</code> 啟動，普通 Demo.app 保留原工作區。自動驗收使用 <code>ADE_SHARED_LAB=1 sh scripts/source-lab.sh</code>，每秒巡檢，互動版每 30 秒巡檢。兩者使用相同的事件處理和模型派工程式。</p>
+<p><a href="../specs/Oncall-ADE-Spec-v2.7.md">V2.7 規格與操作</a>　<a href="v2.6.html">V2.6 主動巡檢</a></p>
+</main></body></html>

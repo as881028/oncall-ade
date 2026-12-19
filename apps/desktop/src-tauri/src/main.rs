@@ -12,6 +12,7 @@ mod requests;
 mod skills;
 mod sources;
 mod storage;
+mod unified;
 mod watch;
 use domain::Board;
 use std::{
@@ -301,7 +302,11 @@ fn main() {
             std::fs::create_dir_all(&dir)?;
             let kuma = kuma::Config::read()?;
             let path = if let Some(cfg) = &kuma {
-                dir.join(format!("kuma-{}.sqlite", cfg.port))
+                if cfg.workspace.is_some() {
+                    dir.join(format!("workspace-{}.sqlite", cfg.port))
+                } else {
+                    dir.join(format!("kuma-{}.sqlite", cfg.port))
+                }
             } else {
                 dir.join(if model::enabled() {
                     "investigations.sqlite"
