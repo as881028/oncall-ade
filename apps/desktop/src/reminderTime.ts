@@ -19,6 +19,30 @@ export function sameReminder(item: Item | undefined, shown: Prompt, now: number)
     live.until === shown.until && (!live.until || live.until > now));
 }
 
+// A Jira comment can change the source version without changing the review or deadline.
+// Capture only the fields the host needs to compare, never the reply or its draft.
+export type FollowupTime = {
+  revision: number;
+  expected: {at: number; next: number; updated: number; source_version: string};
+};
+
+export function followupTime(item: Item | undefined, now: number): FollowupTime | undefined {
+  if (!item || item.assignee !== "demo" || item.alert || item.unlisted || item.changed || item.closed) return;
+  const {contact, prompt, review, updated} = item;
+  if (!review || contact?.next == null || prompt?.kind !== "follow_up" ||
+      prompt.revision !== review.revision || prompt.updated !== updated || prompt.until !== contact.next ||
+      (contact.next !== 0 && contact.next <= now)) return;
+  return {revision: review.revision, expected: {
+    at: contact.at, next: contact.next, updated, source_version: item.source_version ?? "",
+  }};
+}
+
+export function sameFollowup(live: FollowupTime | undefined, shown: FollowupTime) {
+  return !!live && live.revision === shown.revision &&
+    live.expected.at === shown.expected.at && live.expected.next === shown.expected.next &&
+    live.expected.updated === shown.expected.updated && live.expected.source_version === shown.expected.source_version;
+}
+
 const shortTime = new Intl.DateTimeFormat("zh-TW", {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 const fullTime = new Intl.DateTimeFormat("zh-TW", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",

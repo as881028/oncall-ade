@@ -10,8 +10,12 @@ export async function testSchedule(
     el => el.dataset.case + "/" + el.dataset.kind,
   ).join(",");
   const all = "SC-101/compare,SC-102/follow_up,SC-101/reminder,SC-103/end";
+  const replyFirst = "SC-102/follow_up,SC-101/compare,SC-103/end";
+  const replyLast = "SC-101/compare,SC-103/end,SC-102/follow_up";
   const panel = ".schedulePanel", card = ".scheduleCard";
   const edit = () => button(panel + ' .scheduleEdit[data-case="SC-101"]');
+  const retime = (scope: string) => button(scope + ' .scheduleRetimer[data-case="SC-102"]');
+  const early = (scope: string) => button(scope + ' .scheduleEarly[data-case="SC-102"]');
   const dialog = "dialog.reminderDialog[open]";
   const field = () => document.querySelector<HTMLInputElement>(dialog + " .reminderMinutes");
   const save = () => button(dialog + " .saveReminder");
@@ -23,13 +27,20 @@ export async function testSchedule(
     edit().click();
     await wait(() => !!field() && document.activeElement === field());
   };
-  const checkActions = (container: string) => {
+  const checkActions = (container: string, due = false) => {
     for (const row of document.querySelectorAll(container + " .scheduleEntry")) {
       const reminder = row.querySelector('.scheduleJump[data-kind="reminder"]');
       for (const selector of [".scheduleEdit", ".scheduleResume"]) {
         const actions = row.querySelectorAll<HTMLButtonElement>(selector);
         if (actions.length !== Number(!!reminder) || (reminder && actions[0].dataset.case !== "SC-101"))
           throw Error("Only the SC-101 reminder should offer " + selector);
+      }
+      const followUp = row.querySelector('.scheduleJump[data-kind="follow_up"]');
+      for (const selector of [".scheduleRetimer", ".scheduleEarly"]) {
+        const offered = !!followUp && !(due && selector === ".scheduleEarly");
+        const actions = row.querySelectorAll<HTMLButtonElement>(selector);
+        if (actions.length !== Number(offered) || (offered && actions[0].dataset.case !== "SC-102"))
+          throw Error("Unexpected availability of " + selector);
       }
     }
   };
@@ -46,6 +57,18 @@ export async function testSchedule(
   const send = () => button('.composer button[aria-label="送出追問"]');
   const draft = "排程測試草稿";
   const restarted = initial.agent.messages.length > 0;
+  // Third launch. Rebuild the live card and panel from the saved follow-up.
+  if (restarted && initial.cases["SC-101"].prompt!.until === 0) {
+    await wait(() => keys(card) === replyLast);
+    button(".scheduleToggle").click();
+    await wait(() => keys(panel) === replyLast);
+    for (const scope of [card, panel]) {
+      checkTimes(scope, [expected[0], expected[3], expected[1]]);
+      checkActions(scope);
+    }
+    if (input.value || document.querySelector(dialog)) throw Error("A transient edit survived restart");
+    return;
+  }
   if (restarted) await wait(() => keys(".scheduleCard") === all);
   enterText(input, draft);
   await wait(() => !send().disabled);
@@ -148,5 +171,71 @@ export async function testSchedule(
     button('.toggleTasks[aria-expanded="false"]')?.click();
     const task = '.taskRow[data-task="SC-101"]';
     await wait(() => !!button(task + " .deferTask") && !document.querySelector(task + " .jumpTask time"));
+
+    // Only the deadline and its revisions may change, including when advanced to now.
+    baseline["SC-101"].prompt!.until = 0;
+    const verifyReply = async (minutes: number, start: number) => {
+      const board = await read();
+      const next = board.cases["SC-102"].contact?.next;
+      if (next == null || (minutes ? next < start + minutes * 60 ||
+          next > Math.floor(Date.now() / 1000) + minutes * 60 : next !== 0))
+        throw Error("Incorrect follow-up time for SC-102");
+      const ticket = baseline["SC-102"];
+      ticket.contact!.next = ticket.prompt!.until = next;
+      ticket.review!.revision++;
+      ticket.prompt!.revision++;
+      if (JSON.stringify(board.cases) !== JSON.stringify(baseline) ||
+          JSON.stringify(board.model.follows) !== JSON.stringify(initial.model.follows) ||
+          input.value !== draft || document.querySelector(".backToSchedule"))
+        throw Error("Changing the follow-up affected other case data, tracking, draft or navigation");
+      return next;
+    };
+    const retimeReply = async (scope: string, minutes: number) => {
+      retime(scope).click();
+      await wait(() => !!field() && document.activeElement === field());
+      const contact = baseline["SC-102"].contact!;
+      const shown = Array.from(document.querySelectorAll<HTMLTimeElement>(dialog + " span time"),
+        el => Date.parse(el.dateTime) / 1000);
+      if (!shown.includes(contact.at) || (contact.next ? !shown.includes(contact.next) : shown.length !== 1))
+        throw Error("Follow-up editor did not distinguish the recorded reply and the current deadline");
+      enterText(field()!, "1441");
+      await wait(() => save().disabled);
+      enterText(field()!, String(minutes));
+      await wait(() => !save().disabled && field()?.value === String(minutes) &&
+        !!document.querySelector(dialog + " .reminderPreview time"));
+      const start = Math.floor(Date.now() / 1000);
+      save().click();
+      await wait(() => !document.querySelector(dialog) && document.activeElement === retime(scope) &&
+        !!document.querySelector(scope + " .scheduleResult time"));
+      const next = await verifyReply(minutes, start);
+      const receipt = document.querySelector<HTMLTimeElement>(scope + " .scheduleResult time")!;
+      if (Date.parse(receipt.dateTime) / 1000 !== next) throw Error("Follow-up confirmation time differs");
+      return next;
+    };
+    const soon = await retimeReply(card, 3);
+    await wait(() => keys(card) === replyFirst);
+    checkTimes(card, [soon, expected[0], expected[3]]);
+    button(".scheduleToggle").click();
+    await wait(() => keys(panel) === replyFirst);
+    checkTimes(panel, [soon, expected[0], expected[3]]);
+    filter("human");
+    await wait(() => keys(panel) === "SC-102/follow_up");
+    early(panel).focus();
+    early(panel).click();
+    await wait(() => !early(panel) && !early(card) && !!retime(panel) &&
+      !!document.querySelector(panel + " .scheduleResult")?.textContent?.includes("SC-102"));
+    await verifyReply(0, 0);
+    for (const scope of [panel, card]) {
+      const when = button(scope + ' .scheduleJump[data-case="SC-102"]')?.querySelector(".scheduleWhen");
+      if (when?.querySelector("time") || !when?.textContent?.includes("現在"))
+        throw Error("Advancing a follow-up must leave an actionable schedule entry");
+      checkActions(scope, true);
+    }
+    const later = await retimeReply(panel, 14);
+    await wait(() => keys(panel) === "SC-102/follow_up" && keys(card) === replyLast);
+    checkTimes(panel, [later]);
+    checkTimes(card, [expected[0], expected[3], later]);
+    checkActions(panel);
+    checkActions(card);
   }
 }

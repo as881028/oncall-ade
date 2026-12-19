@@ -2655,7 +2655,17 @@ void call<boolean>("testing").then(async (enabled) => {
           !waiting.source_version || !waiting.update || waiting.reply_base!==prepared.source_version)
         throw Error("Incorrect local follow-up deadline");
       await visitFromAnswer(answer, "LAB-101", "follow_up", ticket().querySelector(".replyWait input")!);
-      await mark(31, waitingShown);
+      // An operator's own public comment advances Jira's revision but leaves the deadline intact.
+      // A timing edit opened before the comment must still require a fresh confirmation.
+      const activeDelay = () => ticket().querySelector<HTMLInputElement>(".replyWait input")!;
+      enterText(activeDelay(), "20");
+      const schedules = document.querySelector<HTMLButtonElement>(".scheduleToggle")!;
+      schedules.click();
+      const retime = () => document.querySelector<HTMLButtonElement>('.schedulePanel .scheduleRetimer[data-case="LAB-101"]');
+      const followupDialog = () => document.querySelector<HTMLDialogElement>(".schedulePanel dialog.reminderDialog[open]");
+      await wait(() => !!retime() && activeDelay().value === "20");
+      retime()!.click();
+      await mark(31, () => waitingShown() && !!followupDialog()?.querySelector(".saveReminder:enabled"));
       const ownShown = () => waitingShown() && !!ticket().querySelector(".replyWait .ownComment");
       const verifyWaiting = (board: Board) => {
         const c = board.cases["LAB-101"];
@@ -2671,6 +2681,17 @@ void call<boolean>("testing").then(async (enabled) => {
         (await readWorkspace()).cases["LAB-101"].source_version!==waiting.source_version);
       const own = await readWorkspace();
       verifyWaiting(own);
+      await wait(() => !!followupDialog()?.querySelector("[role=alert]") && !followupDialog()?.querySelector(".saveReminder"));
+      followupDialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
+      await wait(() => !followupDialog() && !!retime() && document.activeElement === retime());
+      schedules.click();
+      await wait(() => !document.querySelector(".schedulePanel"));
+      const confirmNew = () => ticket().querySelector<HTMLButtonElement>(".replyWait [role=alert] button");
+      if (!confirmNew() || !ticket().querySelector(".extendReply:disabled") || activeDelay().value !== "20")
+        throw Error("Inline follow-up edit silently adopted an unseen Jira revision");
+      confirmNew()!.click();
+      await wait(() => !confirmNew() && !!ticket().querySelector(".extendReply:enabled"));
+      verifyWaiting(await readWorkspace());
       if (answer.querySelector(".laterUpdates")) throw Error("Own comments flagged an outdated investigation");
       await mark(32, ownShown);
       // jira_at advances only after a successful, committed poll.

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.45 從排程調整外部回覆跟進｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.45.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.45</small><em>macOS arm64</em></div>
+<h1>從排程調整外部回覆跟進</h1><p class="lead">直接重新計時或提前至現在跟進。收到新留言時，舊視窗會提示重新確認。</p><h2>本階段結果</h2><p>在排程面板或最新的對話卡片切到「我來處理」，就能替已登記外部回覆的工單安排下一次跟進。視窗同時列出登記回覆和下次跟進的時間，避免把兩個時間混在一起。</p>
+<section class="metrics" aria-label="合成工單的桌面測試">
+<div><strong>3 次</strong><span>啟動同一工作區，核對操作前後的本機紀錄</span></div>
+<div><strong>2 處</strong><span>收到新留言後，排程與工單都擋下舊編輯</span></div>
+<div><strong>0 次</strong><span>調整跟進時間引發的調查或外部寫入</span></div>
+</section>
+<h2>同一張工單，三次調整</h2>
+<p>合成工單 SC-102 已在外部回覆，最初排在工作區建立後第 7 分鐘跟進。值班人員第一次開啟排程後關閉程式，第二次啟動時直接使用對話中的排程卡片。</p>
+<table>
+<tr><th>操作</th><th>畫面與本機紀錄</th></tr>
+<tr><td>在對話卡片改為 3 分鐘後</td><td>SC-102 移至清單第一位。確認訊息、卡片與面板的時間均符合儲存值。</td></tr>
+<tr><td>從面板按「提前跟進」</td><td>兩個入口都顯示「現在」。工單保留在排程內，仍可重新計時，原回覆紀錄不變。</td></tr>
+<tr><td>重新設定為 14 分鐘後</td><td>保留「我來處理」篩選，完整清單依新時間排序。第三次啟動仍顯示已儲存的期限。</td></tr>
+</table>
+<p>三次調整均保留原登記時間、已停止追蹤的標記、工單草稿、未讀序號和其他兩筆助手追蹤。操作期間未送出的對話文字也保留在輸入框，退出時不寫入資料庫。</p>
+<h2>如果編輯中有新消息</h2>
+<section class="split">
+<article><h3>本人新增公開留言</h3><p>LAB-101 已經排定 15 分鐘後跟進。測試在工單輸入 20 分鐘，接著開啟排程編輯。合成 Jira 送入一筆本人留言後，舊視窗撤下儲存鍵，工單保留輸入並要求核對。原排程和未讀狀態維持不變。</p></article>
+<article><h3>報單人和本人先後留言</h3><p>Jira 暫時中斷時保留跟進。連線恢復後辨識到其他人的更新，工單回到待處理，保留歷史登記。即使最後留言者是值班人員，也不會漏掉報單人的更新。</p></article>
+</section>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置與簽章、Rust 200 項、隔離 OpenCode 契約 1 項及前端資料測試 56 項通過。Rust 測試涵蓋跟進到期前後的操作競爭和未讀保留。桌面另實等一分鐘驗證單次提醒到期，並回歸追蹤、平台、主 Agent 忙碌期間的本機操作與每日總結分頁。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 與合成工單共同驗證五筆紀錄、三次調查、兩筆關聯及兩次恢復，沒有外部寫入。測試服務已關閉。本輪未使用線上 ChatGPT，未驗證公司 Skill、MCP 或 Ubuntu。</p>
+<h2>限制與下一步</h2>
+<p>外部回覆仍由值班人員實際送出後登記。完全退出程式會延至下次啟動才檢查逾期。<a href="../planning/ROADMAP.md">下一階段</a>預計讓返回對話的值班人員直接看到優先處理的未讀案件，查證速度留待後續評估。</p>
+</main></body></html>

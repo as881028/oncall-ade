@@ -407,7 +407,7 @@ async function run() {
     const previous=jiraPolls;
     await wait("unchanged Jira refresh",()=>jiraPolls>previous);
     updateTicket("lab-user");
-    await rendered(32, "Own public comment keeps the deadline, unread state and draft unchanged");
+    await rendered(32, "New Jira comment invalidates both timing editors, preserving the follow-up, unread state and draft");
     await rendered(33, "Repeated Jira poll keeps the same follow-up without redispatch");
     const previousLimit=last429;
     limited=true;

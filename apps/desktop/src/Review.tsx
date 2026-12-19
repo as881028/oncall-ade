@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Evidence } from "./Activity";
 import { sourceGap } from "./NextAction";
+import { followupTime, sameFollowup, type FollowupTime } from "./reminderTime";
 import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
 
 export function Reply({
@@ -68,17 +69,22 @@ function FollowupControls({c, act, follow}: {
   const minutes = Number(duration);
   const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440;
   const active = c.prompt?.kind === "follow_up";
+  const live = active ? followupTime(c, Math.floor(Date.now() / 1000)) : undefined;
+  const [editing, setEditing] = useState<FollowupTime>();
+  const stale = !!editing && !sameFollowup(live, editing);
   const stop = follow && {
     serial:follow.serial, interval:follow.interval, next:follow.next, until:follow.until,
   };
   async function change(action: "record" | "extend" | "now" | "undo") {
     if (saving) return;
-    const delay = action === "record" || action === "extend" ? minutes : undefined;
+    const shown = editing ?? live;
+    if ((action === "extend" || action === "now") && (stale || !shown)) return;
+    const request = action === "record" ? {revision: c.review?.revision, action, minutes, stop_follow: stop}
+      : action === "undo" ? {revision: c.review?.revision, action}
+      : {...shown, action, minutes: action === "extend" ? minutes : undefined};
     setSaving(true);
     try {
-      await act("track_reply", c.id, JSON.stringify({
-        revision:c.review?.revision, action, minutes:delay, stop_follow:action === "record" ? stop : undefined,
-      }));
+      await act("track_reply", c.id, JSON.stringify(request));
     } finally {
       setSaving(false);
     }
@@ -91,16 +97,23 @@ function FollowupControls({c, act, follow}: {
     </small>}
     <label>下次跟進
       <input type="number" value={duration} min={1} max={1440} disabled={saving}
-        onChange={e => setDuration(e.target.value)} aria-label={c.id + " 幾分鐘後跟進"}/>
+        onChange={e => {
+          if (!editing && live) setEditing(live);
+          setDuration(e.target.value);
+        }} aria-label={c.id + " 幾分鐘後跟進"}/>
       分鐘後</label>
-    <button key={stop ? JSON.stringify(stop) : "ordinary"}
+    <button key={JSON.stringify(stop ?? live)}
       className={active ? "extendReply" : follow ? "recordReply switchFollow" : "recordReply"}
-      disabled={!valid || saving}
+      disabled={!valid || saving || active && (!live || stale)}
       onClick={() => change(active ? "extend" : "record")}>
       {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "已在外部回覆，等待更新"}
     </button>
-    {active && !!c.contact?.next && <button disabled={saving} onClick={() => change("now")}>提前跟進</button>}
+    {!!live?.expected.next && <button key={"now" + JSON.stringify(live)}
+      disabled={saving || stale} onClick={() => change("now")}>提前跟進</button>}
     {active && <button className="undoReply" disabled={saving} onClick={() => change("undo")}>撤銷回覆紀錄</button>}
+    {stale && live && <small role="alert">工單已更新，請核對目前的跟進時間。
+      <button type="button" onClick={() => setEditing(live)}>已核對，繼續編輯</button>
+    </small>}
     {!valid && <small role="alert">請填 1 至 1440 的整數</small>}
     {follow && <small>若要保留定時查證，請略過這一步。</small>}
     {active && c.contact?.stopped_follow && <small className="switchedFollow" role="status">

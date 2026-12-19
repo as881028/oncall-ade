@@ -240,6 +240,26 @@ impl ExpectedFollow {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExpectedContact {
+    at: u64,
+    next: u64,
+    updated: u64,
+    source_version: String,
+}
+impl ExpectedContact {
+    fn matches(&self, c: &Case, t: u64) -> bool {
+        // A comment may advance the source version without changing the review.
+        // Let the clock publish the due event before accepting a fresh extension.
+        self.updated == c.updated
+            && self.source_version == c.source_version
+            && (self.next == 0 || t < self.next)
+            && c.contact
+                .as_ref()
+                .is_some_and(|record| record.at == self.at && record.next == Some(self.next))
+    }
+}
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum ReplyAction {
     Record {
@@ -250,15 +270,23 @@ enum ReplyAction {
     Extend {
         revision: u64,
         minutes: u64,
+        expected: ExpectedContact,
     },
     Now {
         revision: u64,
+        expected: ExpectedContact,
     },
     Undo {
         revision: u64,
     },
 }
 pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), String> {
+    // Serde also deserializes structs from arrays. Require named fields for the
+    // snapshot, then parse the original input so duplicate keys are rejected.
+    let shape: serde_json::Value = serde_json::from_str(input).map_err(|_| "跟進格式無效")?;
+    if shape.get("expected").is_some_and(|v| !v.is_object()) {
+        return Err("跟進格式無效".into());
+    }
     let request: ReplyAction = serde_json::from_str(input).map_err(|_| "跟進格式無效")?;
     let c = b
         .cases
@@ -298,11 +326,15 @@ pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), S
             });
             revision
         }
-        ReplyAction::Extend { revision, minutes } if c.followup().is_some() => {
+        ReplyAction::Extend {
+            revision,
+            minutes,
+            expected,
+        } if expected.matches(c, t) => {
             contact.as_mut().unwrap().next = Some(deadline(minutes)?);
             revision
         }
-        ReplyAction::Now { revision } if c.followup().is_some_and(|at| at > 0) => {
+        ReplyAction::Now { revision, expected } if expected.next > 0 && expected.matches(c, t) => {
             contact.as_mut().unwrap().next = Some(0);
             revision
         }
@@ -450,13 +482,13 @@ mod tests {
         assert_eq!(b.model.generation, 0);
         assert!(b.pending.is_empty());
     }
+    fn rejected(mut b: Board, input: &serde_json::Value, t: u64) {
+        let before = b.clone();
+        assert!(track_reply(&mut b, "TASK-1", &input.to_string(), t).is_err());
+        assert!(before == b);
+    }
     #[test]
     fn switch_rejects_stale_or_invalid_requests_without_mutation() {
-        fn rejected(mut b: Board, input: &serde_json::Value, t: u64) {
-            let before = serde_json::json!(b);
-            assert!(track_reply(&mut b, "TASK-1", &input.to_string(), t).is_err());
-            assert!(before == serde_json::json!(b));
-        }
         let mut b = tracked();
         let input = switch_input(&b);
         for key in ["revision", "minutes", "serial", "interval", "next", "until"] {
@@ -607,13 +639,126 @@ mod tests {
         assert!(!c.closed && b.pending.is_empty() && b.model.generation == 0);
         assert!(track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"undo"}"#, 101).is_err());
     }
+    fn followup_input(b: &Board, minutes: Option<u64>) -> serde_json::Value {
+        let c = &b.cases["TASK-1"];
+        let contact = c.contact.as_ref().unwrap();
+        let mut request = serde_json::json!({
+            "action":"now", "revision":c.review.revision,
+            "expected":{"at":contact.at, "next":contact.next, "updated":c.updated, "source_version":c.source_version}
+        });
+        if let Some(delay) = minutes {
+            request["action"] = "extend".into();
+            request["minutes"] = delay.into();
+        }
+        request
+    }
+    #[test]
+    fn changing_a_followup_requires_the_original_contact_and_ticket() {
+        let mut b = reviewed();
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        reconcile(&mut b, 2);
+        for minutes in [None, Some(5)] {
+            let input = followup_input(&b, minutes);
+            let mut incomplete = input.clone();
+            incomplete.as_object_mut().unwrap().remove("expected");
+            rejected(b.clone(), &incomplete, 3);
+            let mut positional = input.clone();
+            positional["expected"] = serde_json::json!([2, 62, 0, ""]);
+            rejected(b.clone(), &positional, 3);
+            for field in ["at", "next", "updated", "source_version"] {
+                let mut invalid = input.clone();
+                invalid["expected"].as_object_mut().unwrap().remove(field);
+                rejected(b.clone(), &invalid, 3);
+            }
+            for change in [
+                "revision",
+                "at",
+                "next",
+                "updated",
+                "source_version",
+                "closed",
+                "unlisted",
+                "other",
+                "changed",
+                "incident",
+            ] {
+                let mut copy = b.clone();
+                let c = copy.cases.get_mut("TASK-1").unwrap();
+                match change {
+                    "revision" => c.review.revision += 1,
+                    "at" => c.contact.as_mut().unwrap().at += 1,
+                    "next" => c.contact.as_mut().unwrap().next = Some(80),
+                    "updated" => c.updated += 1,
+                    "source_version" => c.source_version = "same-second-comment".into(),
+                    "closed" => c.closed = true,
+                    "unlisted" => c.unlisted = true,
+                    "other" => c.assignee = "other".into(),
+                    "changed" => c.changed = true,
+                    _ => copy.cases.get_mut("A").unwrap().closed = false,
+                }
+                rejected(copy, &input, 3);
+            }
+        }
+        for minutes in [0, 1441] {
+            rejected(b.clone(), &followup_input(&b, Some(minutes)), 3);
+        }
+    }
+    #[test]
+    fn stale_followup_actions_cannot_skip_expiry_or_clear_unread() {
+        let mut b = reviewed();
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        reconcile(&mut b, 2);
+        let original = [followup_input(&b, None), followup_input(&b, Some(1))];
+        for input in &original {
+            rejected(b.clone(), input, 62);
+            rejected(b.clone(), input, 63);
+        }
+        reconcile(&mut b, 63);
+        assert_eq!(b.notifications, ["提醒到期 · TASK-1"]);
+        for input in &original {
+            rejected(b.clone(), input, 64);
+        }
+        rejected(b.clone(), &followup_input(&b, None), 64);
+        let unread = b.cases["TASK-1"].update.clone();
+        assert!(unread.is_some());
+        let extend = followup_input(&b, Some(1440));
+        track_reply(&mut b, "TASK-1", &extend.to_string(), 64).unwrap();
+        reconcile(&mut b, 64);
+        assert_eq!(b.cases["TASK-1"].followup(), Some(64 + 86400));
+        assert!(b.cases["TASK-1"].update == unread);
+        assert_eq!(b.notifications, ["提醒到期 · TASK-1"]);
+        rejected(b, &extend, 65);
+    }
+    #[test]
+    fn rescheduling_during_a_gap_preserves_the_record_and_stopped_tracking() {
+        let mut b = tracked();
+        let switch = switch_input(&b).to_string();
+        track_reply(&mut b, "TASK-1", &switch, 3).unwrap();
+        reconcile(&mut b, 3);
+        let old = followup_input(&b, Some(1));
+        b.jira_error = "offline".into();
+        reconcile(&mut b, 4);
+        rejected(b.clone(), &old, 5);
+        let before = b.clone();
+        let current = followup_input(&b, Some(1));
+        track_reply(&mut b, "TASK-1", &current.to_string(), 5).unwrap();
+        reconcile(&mut b, 5);
+        let contact = b.cases["TASK-1"].contact.as_ref().unwrap();
+        assert_eq!((contact.at, contact.next), (3, Some(65)));
+        assert!(contact.stopped_follow && b.model.follows.is_empty());
+        assert!(b.model.generation == 0 && b.pending.is_empty() && b.agent == before.agent);
+        assert!(
+            b.notifications.is_empty() && b.cases["TASK-1"].update == before.cases["TASK-1"].update
+        );
+    }
     #[test]
     fn manual_followup_before_deadline_is_not_an_expiry_at_commit() {
         let mut b = reviewed();
         track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
         reconcile(&mut b, 2);
         let before = b.clone();
-        track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"now"}"#, 61).unwrap();
+        let now = followup_input(&b, None);
+        track_reply(&mut b, "TASK-1", &now.to_string(), 61).unwrap();
         let brief = crate::reconcile_board(&before, &mut b, 62, false);
         assert_eq!(b.cases["TASK-1"].followup(), Some(0));
         assert!(b.cases["TASK-1"].update.is_none());
@@ -623,16 +768,12 @@ mod tests {
     fn wait_can_be_changed_without_contacting_source() {
         let mut b = reviewed();
         track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
-        track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"now"}"#, 3).unwrap();
+        let now = followup_input(&b, None);
+        track_reply(&mut b, "TASK-1", &now.to_string(), 3).unwrap();
         reconcile(&mut b, 3);
         assert_eq!(b.cases["TASK-1"].followup(), Some(0));
-        track_reply(
-            &mut b,
-            "TASK-1",
-            r#"{"revision":3,"action":"extend","minutes":2}"#,
-            4,
-        )
-        .unwrap();
+        let extend = followup_input(&b, Some(2));
+        track_reply(&mut b, "TASK-1", &extend.to_string(), 4).unwrap();
         assert_eq!(b.cases["TASK-1"].followup(), Some(124));
         track_reply(&mut b, "TASK-1", r#"{"revision":4,"action":"undo"}"#, 5).unwrap();
         reconcile(&mut b, 5);

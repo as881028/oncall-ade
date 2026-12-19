@@ -18,7 +18,8 @@ try {
     time: now - 900, question: "首次唯讀查證", answer: "已恢復", evidence: ["GitLab · 建置完成"],
   }]}};
   cases["SC-102"].review = {at: now - 660, revision: 2, draft: "請確認建置結果"};
-  cases["SC-102"].contact = {at: now - 600, next: now + 420};
+  cases["SC-102"].contact = {at: now - 600, next: now + 420, stopped_follow: true};
+  cases["SC-102"].source_version = "schedule-revision";
   const follows = {
     "SC-101": {serial: 1, interval: 600, checked: now - 300, next: now + 300, until: now + 1800},
     // Next slot is beyond the exclusive deadline. Only the end should be shown.
@@ -35,7 +36,9 @@ try {
   } finally {
     seed.close();
   }
-  for (let run = 0; run < 2; run++) {
+  let next = cases["SC-102"].contact.next;
+  for (let run = 0; run < 3; run++) {
+    const started = Math.floor(Date.now() / 1000);
     const output = execFileSync(process.argv[2] ||
       path.resolve(__dirname, "../apps/desktop/src-tauri/target/debug/oncall-ade"), [], {
       timeout: 45000, encoding: "utf8",
@@ -55,9 +58,19 @@ try {
         assert.equal(c.sessions.standard?.turns.length ?? 0, c.id === "SC-102" ? 1 : 0);
       }
       assert.deepEqual(rows[0].prompt, run === 0 ? cases["SC-101"].prompt : {...cases["SC-101"].prompt, until: 0});
+      if (run === 1) {
+        next = rows[1].contact.next;
+        assert.ok(next >= started + 14 * 60 && next <= Math.floor(Date.now() / 1000) + 14 * 60);
+      }
+      const reply = cases["SC-102"];
       assert.equal(rows[1].prompt.kind, "follow_up");
-      assert.equal(rows[1].prompt.until, cases["SC-102"].contact.next);
-      assert.deepEqual(rows[1].contact, cases["SC-102"].contact);
+      assert.equal(rows[1].prompt.until, next);
+      assert.deepEqual(rows[1].contact, {...reply.contact, next});
+      assert.equal(rows[1].review.at, reply.review.at);
+      assert.equal(rows[1].review.draft, reply.review.draft);
+      assert.equal(rows[1].review.revision, reply.review.revision + (run === 0 ? 0 : 3));
+      assert.equal(rows[1].prompt.revision, rows[1].review.revision);
+      assert.equal(rows[1].source_version, reply.source_version);
       assert.equal(b.model.update_seq, 3);
       assert.deepEqual(Object.keys(b.model.follows).sort(), Object.keys(follows));
       for (const [id, schedule] of Object.entries(follows)) {
@@ -80,7 +93,7 @@ try {
       db.close();
     }
   }
-  console.log("PASS 4 entries, 3 cases, two roles, panel and chat return, draft, restart, invalid delay and Escape, panel reschedule and reorder, chat resume, tracking, follow-up and unread intact, no dispatch");
+  console.log("PASS 4 entries, 3 cases, two roles, panel and chat return, draft, invalid delay and Escape, panel reschedule, chat resume, follow-up 3 min → now → 14 min across restart, tracking, contact and unread intact, no dispatch");
 } finally {
   fs.rmSync(home, {recursive: true, force: true, maxRetries: 5});
 }
