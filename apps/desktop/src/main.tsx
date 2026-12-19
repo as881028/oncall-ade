@@ -1496,7 +1496,7 @@ void call<boolean>("testing").then(async (enabled) => {
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
     if (initial.config.scenario === "reminder-unread") {
       const { testReminderUnread } = await import("./testReminderUnread");
-      await testReminderUnread(initial, wait, readWorkspace);
+      await testReminderUnread(initial, wait, readWorkspace, enterText);
       await call("smoke_done");
       return;
     }
@@ -2040,16 +2040,23 @@ void call<boolean>("testing").then(async (enabled) => {
       if (initial.agent.messages.length) {
         // Optional third cold start exercises the host clock, without advancing SQLite timestamps.
         const when = await configure("RM-102", 1);
+        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        const target = () => document.querySelector<HTMLButtonElement>('.briefJump[data-target="RM-102"]');
+        await wait(() => !!target());
+        target()!.click();
+        await wait(() => !!document.querySelector('.ackViewedCase[data-case="RM-102"]:enabled'));
         await done(() => !row("RM-102")?.querySelector(".jumpTask time") &&
           !!document.querySelector(".nextSummary")?.textContent?.includes("待處理 1 件"));
+        await wait(() => !document.querySelector(".ackViewedCase") &&
+          !!document.querySelector(".viewedChange")?.textContent?.includes("已有新異動"));
         const after = await readWorkspace();
         if (!when || now() < when || after.cases["RM-102"].prompt?.until !== 0 ||
             after.cases["RM-102"].update?.reminder_due_at !== when ||
             after.notices.filter(n => n === "提醒到期 · RM-102").length !== 1)
           throw Error("Expected one on-time local notification");
-        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
         const due = () => document.querySelector('.briefJump[data-target="RM-102"] .dueReason');
-        await wait(() => !!due() && at(due()!) === when);
+        await wait(() => !!due() && at(due()!) === when && document.activeElement === target());
         if (document.querySelectorAll(".briefJump .dueReason").length !== 1)
           throw Error("Expected only the expired reminder to be highlighted");
         document.querySelector<HTMLButtonElement>(".changesButton")!.click();

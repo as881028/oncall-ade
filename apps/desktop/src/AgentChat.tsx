@@ -9,7 +9,7 @@ import {
 import type { Action, Advice, Board, FollowResult, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
-import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
+import { groupUnread, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
@@ -85,6 +85,7 @@ type Line = {
 type Jump = {
   id: string;
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
+  brief?: BriefVisit;
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -425,8 +426,10 @@ export function AgentChat({
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
-  function showPanel(next: Panel) {
+  const [restore, setRestore] = useState<BriefVisit>();
+  function showPanel(next: Panel, origin?: BriefVisit) {
     if (next === "changes" || panel === "changes") hint.dismiss();
+    setRestore(origin);
     setPanel(next);
   }
   const running = cases.filter(c => !c.closed && c.sessions.standard?.state === "running").length;
@@ -527,12 +530,14 @@ export function AgentChat({
     navigate(next);
   }
   function jump(id: string, from?: Line, update?: LaterUpdate, stayInChat = false, dailyButton?: HTMLButtonElement) {
-    if (!visibleCase(b.cases[id])) return;
     const mode = update?.kind === "proof" ? "proof" : update ? "task"
       : from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
-    const next: Jump = {id, mode, from: from?.id, update, dailyButton, previous: answerOrigin(from)};
+    visitCase({id, mode, from: from?.id, update, dailyButton, previous: answerOrigin(from)}, stayInChat);
+  }
+  function visitCase(next: Jump, stayInChat = false) {
+    if (!visibleCase(b.cases[next.id])) return;
     if (locate(events, next) < 0) {
-      if (!stayInChat) open(id);
+      if (!stayInChat) open(next.id);
       return;
     }
     stick.current = false;
@@ -668,7 +673,8 @@ export function AgentChat({
             inspect={(id, proof) => jump(id, undefined, proof, true)} ask={focus}/>
           {requests.button}
           {b.model.enabled ? (
-            <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act} jump={jump}
+            <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act}
+              restore={restore} visit={origin => visitCase({id: origin.id, mode: "task", brief: origin})}
               visible={visible} send={send} sources={sources} watch={watch} time={time}/>
           ) : (
             <button className="sourceStatus" onClick={sources}>
@@ -723,8 +729,10 @@ export function AgentChat({
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
-            const back = sourceIndex >= 0 && row === landing
-              ? <button className="backToList" onClick={returnToList}>
+            const back = row !== landing ? null : destination?.brief
+              ? <ViewedChange visit={destination.brief} brief={brief} act={act}
+                  back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
+              : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
                 </button> : null;
@@ -808,11 +816,20 @@ export function AgentChat({
                         if (!visibleCase(ticket)) return null;
                         const link = row.taskLinks ? currentTarget(ticket, sourcesReady) : undefined;
                         if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
-                        return <button key={id} data-topic={id} data-target-kind={link?.kind}
+                        const topic = <button key={id} data-topic={id} data-target-kind={link?.kind}
                           title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
                           onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
                           {link ? <><b>{id}</b>{link.label} →</> : <>{id} {b.model.enabled ? "↑" : "↗"}</>}
                         </button>;
+                        if (!row.digest) return topic;
+                        const seq = ticket.update?.seq;
+                        return <span className="digestCase" key={id}>
+                          {topic}
+                          {seq && seq <= row.digest.through ?
+                            <ReadOne className="ackDigestCase" act={act} id={id}
+                              shown={{source: "digest", number: row.digest.number, seq}}/>
+                            : <small>{seq ? "有新異動" : "已讀"}</small>}
+                        </span>;
                       })}
                     </div>
                   )}

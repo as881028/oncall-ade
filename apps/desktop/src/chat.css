@@ -91,6 +91,7 @@
 .byline {
   min-height: 24px;
   color: var(--accent);
+  flex-wrap: wrap;
 }
 .byline small {
   color: #718091;
@@ -329,6 +330,39 @@
 }
 .topicLinks {
   margin-top: 8px;
+}
+.digestCase, .viewedChange {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.digestCase {
+  border: 1px solid #d3e7e1;
+  border-radius: 8px;
+  gap: 0;
+  background: #f8fbfa;
+}
+.digestCase button { border-radius: 7px 0 0 7px; }
+.digestCase small { padding: 3px 7px; color: #5a6878; font-size: 12px; }
+.digestCase .ackDigestCase {
+  border-radius: 0 7px 7px 0;
+  border-left: 1px solid #d3e7e1;
+  gap: 3px;
+  color: #28585a;
+  background: white;
+}
+.viewedChange button {
+  gap: 3px;
+  padding: 3px 7px;
+  font-size: 12px;
+  background: #f0f5fb;
+  border: none;
+  color: #215c92;
+}
+.viewedChange .ackViewedCase, .digestCase .ackDigestCase:hover {
+  background: #eaf5f1;
+  color: var(--accent);
 }
 .topicLinks [data-target-kind] {
   font-size: 13px;
@@ -1017,12 +1051,22 @@
 }
 .briefGroup + .briefGroup { border-top: 1px solid #deebe7; }
 .briefRows { flex: 1; min-width: 0; }
-.briefGroup:has(.briefJump + .briefJump) .briefRows {
+.briefGroup[data-linked] { display: block; }
+.briefGroupHead, .briefRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.briefGroupHead { font-size: 12px; margin-bottom: 4px; color: #425e70; overflow-wrap: anywhere; }
+.briefGroupHead .ackGroup { background: #f1f8f6; }
+.briefGroup[data-linked] .briefRows {
   border-left: 3px solid #91c4ba;
   padding-left: 3px;
 }
 .briefRows .briefJump {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(42%);
   gap: 4px 12px;
@@ -1033,10 +1077,21 @@
   overflow-wrap: anywhere;
 }
 .briefTitle b { font-size: 13px; color: var(--accent); margin-right: 5px; }
+.briefTitle small { display: block; color: #536c78; font-size: 12px; }
 .briefEvents { grid-column: 1; color: #536c78; font-size: 12px; font-weight: 400; }
 .briefNext, .briefState { grid-area: 1 / 2 / 3; text-align: right; color: #5a6878; font-size: 12px; }
 .briefNext { color: var(--accent); background: #e8f5f0; border-radius: 6px; padding: 3px 6px; }
-.briefGroup > button { font-size: 12px; justify-content: center; min-width: 83px; }
+.briefGroup .ackCase, .briefGroup .ackGroup, .briefGroupHead button {
+  font-size: 12px;
+  justify-content: center;
+  white-space: nowrap;
+  min-width: 83px;
+}
+.briefRows .ackCase { border-color: transparent; color: #425e70; }
+@media (max-width: 760px) {
+  .briefRows .briefJump { grid-template-columns: minmax(0, 1fr); }
+  .briefRow .briefState, .briefRow .briefNext { grid-area: auto; text-align: left; justify-self: start; }
+}
 .changePanel .moreGroups { margin: 8px auto 14px; }
 
 .followupControls {

@@ -57,6 +57,44 @@ export function groupUnread(b: Board) {
   return {groups: sorted, newest, total: rows.length, counts, due};
 }
 export type Brief = ReturnType<typeof groupUnread>;
+export type BriefVisit = {id: string; owner: string; seq: number; dueOnly: boolean; limit: number};
+
+type ReadSource = {source: "group"; owner: string; seq: number} |
+  {source: "digest"; number: number; seq: number};
+
+// Keep the version on the rendered action. The host rechecks it before writing.
+export function ReadOne({act, id, shown, className, disabled}: {
+  act: Action; id: string; shown: ReadSource; className: string; disabled?: boolean;
+}) {
+  const [pending, setPending] = useState(false);
+  const label = "只將 " + id + " 標為已讀";
+  async function mark() {
+    if (pending || disabled) return;
+    setPending(true);
+    try {
+      await act("ack_case", id, JSON.stringify(shown));
+    } finally {
+      setPending(false);
+    }
+  }
+  return <button type="button" className={className} data-case={id} key={shown.seq}
+    aria-label={label} title={label} disabled={disabled || pending} onClick={() => void mark()}>
+    <Check size={13} aria-hidden="true"/>標為已讀
+  </button>;
+}
+
+export function ViewedChange({visit, brief, act, back}: {
+  visit: BriefVisit; brief: Brief; act: Action; back: () => void;
+}) {
+  const {id, owner, seq} = visit;
+  const group = brief.groups.find(g => g.items.some(c => c.id === id));
+  const same = group?.key === owner && group.items.some(c => c.id === id && c.update.seq === seq);
+  return <span className="viewedChange">
+    {same ? <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}/>
+      : <small role="status">{group ? "已有新異動，請重新確認" : "已讀"}</small>}
+    <button type="button" className="backToBrief" onClick={back}>回到異動摘要</button>
+  </span>;
+}
 
 // A return is a cue to summarize unread work, never a read receipt. The
 // webview may suspend its polling while hidden, so include the next board read.
@@ -130,15 +168,30 @@ const changes: Record<string, string> = {
   Reviewable: "曾開放覆核", Recovered: "告警解除", Handback: "觀察有變", Closed: "工單結束",
 };
 
-export function ChangePanel({brief, act, select, history, close}: {
-  brief: Brief; act: Action; select: (id: string) => void; history: () => void; close: () => void;
+export function ChangePanel({brief, act, select, history, close, restore}: {
+  brief: Brief; act: Action; select: (visit: BriefVisit) => void; history: () => void; close: () => void;
+  restore?: BriefVisit;
 }) {
-  const [limit, setLimit] = useState(6);
+  const panel = useRef<HTMLElement>(null);
+  const [limit, setLimit] = useState(() => {
+    if (!restore) return 6;
+    const index = brief.groups.findIndex(g => g.key === restore.owner || g.items.some(c => c.id === restore.id));
+    return Math.max(restore.limit, index + 1);
+  });
   const [pending, setPending] = useState(false);
-  const [dueOnly, setDueOnly] = useState(false);
+  const [dueOnly, setDueOnly] = useState(restore?.dueOnly ?? false);
   const filtered = dueOnly && brief.due > 0;
   // A group can only be acknowledged when every member is shown.
   const groups = filtered ? brief.groups.filter(g => g.items.some(c => c.update.reminder_due_at)) : brief.groups;
+  useLayoutEffect(() => {
+    if (!restore || !panel.current) return;
+    const rows = Array.from(panel.current.querySelectorAll<HTMLButtonElement>(".briefJump"));
+    const target = rows.find(row => row.dataset.target === restore.id)
+      ?? rows.find(row => row.dataset.owner === restore.owner) ?? rows[0]
+      ?? panel.current.querySelector<HTMLButtonElement>(".showHistory");
+    target?.focus({preventScroll: true});
+    target?.scrollIntoView({block: "center"});
+  }, [restore]);
   useEffect(() => {
     if (!brief.due) setDueOnly(false);
   }, [brief.due]);
@@ -151,7 +204,7 @@ export function ChangePanel({brief, act, select, history, close}: {
       setPending(false);
     }
   }
-  return <section className="workPanel changePanel" aria-label="依事件整理的未讀異動">
+  return <section ref={panel} className="workPanel changePanel" aria-label="依事件整理的未讀異動">
     <div className="briefHead">
       <strong role="status">{brief.total ? brief.counts : "目前沒有未讀異動"}</strong>
       <button className="showHistory" onClick={history}>逐筆摘要</button>
@@ -166,30 +219,42 @@ export function ChangePanel({brief, act, select, history, close}: {
     </div>}
     {groups.slice(0, limit).map(group => {
       const versions = JSON.stringify(group.items.map(c => [c.id, c.update.seq]));
-      return <div className="briefGroup" key={group.key}>
+      const multiple = group.items.length > 1;
+      const readGroup = group.items.length <= 10 ? (
+        <button key={versions} className="ackGroup" disabled={pending}
+          aria-label={"標示已讀 " + group.items.map(c => c.id).join("、")}
+          onClick={() => void acknowledge(group.key, versions)}>
+          <Check size={14}/>{multiple ? "整組已讀" : "標為已讀"}
+        </button>
+      ) : <button onClick={history}>逐頁確認</button>;
+      return <div className="briefGroup" key={group.key} data-linked={multiple || undefined}>
+        {multiple && <div className="briefGroupHead">
+          <strong>關聯 {group.key} · {group.items.length} 筆未讀</strong>{readGroup}
+        </div>}
         <div className="briefRows">
           {group.items.map(c => (
-            <button className="briefJump" key={c.id} data-target={c.id} onClick={() => select(c.id)}>
-              <span className="briefTitle"><b>{c.id}</b> {c.title}</span>
-              <span className="briefEvents">
-                {c.update.reminder_due_at && <span className="dueReason">
-                  稍後提醒到期 · <Deadline at={c.update.reminder_due_at}/>
-                </span>}
-                {c.update.events.length > 0 && <>{c.update.reminder_due_at ? "其他未讀" : <Deadline at={c.update.at}/>}
-                  {" · "}{c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
-                </>}
-              </span>
-              <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
-            </button>
+            <div className="briefRow" key={c.id}>
+              <button className="briefJump" data-target={c.id} data-owner={group.key}
+                onClick={() => select({id: c.id, owner: group.key, seq: c.update.seq, limit, dueOnly: filtered})}>
+                <span className="briefTitle"><b>{c.id}</b> {c.title}
+                  {!multiple && group.key !== c.id && <small>關聯 {group.key}</small>}
+                </span>
+                <span className="briefEvents">
+                  {c.update.reminder_due_at && <span className="dueReason">
+                    稍後提醒到期 · <Deadline at={c.update.reminder_due_at}/>
+                  </span>}
+                  {c.update.events.length > 0 && <>{c.update.reminder_due_at ? "其他未讀" : <Deadline at={c.update.at}/>}
+                    {" · "}{c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
+                  </>}
+                </span>
+                <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
+              </button>
+              {multiple && <ReadOne act={act} disabled={pending} id={c.id} className="ackCase"
+                shown={{source: "group", owner: group.key, seq: c.update.seq}}/>}
+            </div>
           ))}
         </div>
-        {group.items.length <= 10 ? (
-          <button key={versions} className="ackGroup" disabled={pending}
-            aria-label={"標示已讀 " + group.items.map(c => c.id).join("、")}
-            onClick={() => void acknowledge(group.key, versions)}>
-            <Check size={14}/>{group.items.length === 1 ? "標為已讀" : "整組已讀"}
-          </button>
-        ) : <button onClick={history}>逐頁確認</button>}
+        {!multiple && readGroup}
       </div>;
     })}
     {groups.length > limit &&

@@ -2,19 +2,35 @@ import type { Board } from "./main";
 
 export async function testReminderUnread(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
+  enterText: (input: HTMLInputElement, text: string) => void,
 ) {
   const id = "RM-109";
   const update = initial.cases[id].update;
+  const individual = initial.cases["RM-107"].signal?.owner === "RM-108";
+  const draft = "單筆已讀未送出草稿";
+  const composer = () => document.querySelector<HTMLInputElement>(".composer input")!;
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector);
+  const digestRead = (key: string) => button(`.ackDigestCase[data-case="${key}"]:enabled`);
   const target = () => button(`.briefJump[data-target="${id}"]`);
   const open = async () => {
     button(".changesButton")!.click();
     await wait(() => document.querySelectorAll(".briefJump").length === 6);
     if (target()) throw Error("Lower priority reminder should be outside the first six groups");
   };
+  if (individual && update && initial.agent.messages.length) {
+    enterText(composer(), draft);
+    await wait(() => !!button('.composer button[aria-label="送出追問"]:enabled'));
+  }
   await open();
   if (!update) {
     if (button(".filterDue")) throw Error("Acknowledged reminder reappeared after restart");
+    if (individual && (digestRead(id) || digestRead("RM-108") || !digestRead("RM-107") ||
+        button(".changesButton b")?.textContent !== "7"))
+      throw Error("Single read state did not survive restart");
+    if (individual) {
+      button(".moreGroups")!.click();
+      await wait(() => !!button('.briefJump[data-target="RM-107"]')?.textContent?.includes("關聯 RM-108"));
+    }
     return;
   }
   if (!initial.agent.messages.length) {
@@ -22,15 +38,17 @@ export async function testReminderUnread(
     await wait(() => !!button(".ackChanges")?.closest(".msg")?.textContent?.includes("稍後提醒到期"));
     return;
   }
-  const filter = async () => {
-    button(".filterDue")!.click();
-    await wait(() => !!target() && document.querySelectorAll(".briefJump").length === (initial.unified ? 2 : 1));
+  const checkFiltered = async () => {
+    const count = individual ? 3 : initial.unified ? 2 : 1;
+    await wait(() => !!target() && !!button('.filterDue[aria-pressed="true"]') &&
+      document.querySelectorAll(".briefJump").length === count);
     if (initial.unified && (!button('.briefJump[data-target="RM-108"]') ||
         !button(".ackGroup")?.textContent?.includes("整組已讀") ||
         !document.querySelector(".dueFilter")?.textContent?.includes("同組其他未讀")))
       throw Error("Filtered group must include everyone affected by marking it read");
   };
-  await filter();
+  button(".filterDue")!.click();
+  await checkFiltered();
   const events = target()!.querySelector(".briefEvents")!;
   if (!events.textContent?.includes("新派單") || !events.textContent.includes("稍後提醒到期") ||
       !Array.from(events.querySelectorAll<HTMLTimeElement>("time[datetime]"))
@@ -40,8 +58,43 @@ export async function testReminderUnread(
   await wait(() => !!document.activeElement?.closest(`.msg[data-current][data-case="${id}"]`));
   if ((await read()).cases[id].update?.seq !== update.seq)
     throw Error("Opening the case acknowledged or changed its unread version");
+  if (!initial.unified) {
+    button(".ackViewedCase")!.click();
+    await wait(() => !button(".ackViewedCase") && button(".changesButton b")?.textContent === "8");
+    button(".backToBrief")!.click();
+    await wait(() => !!button('.briefJump[data-target="RM-101"]') && !button(".filterDue"));
+    return;
+  }
+  if (individual) {
+    await wait(() => !!button(".backToBrief") && !!button(".ackViewedCase:enabled"));
+    button(".backToBrief")!.click();
+    await checkFiltered();
+    if (document.activeElement !== target()) throw Error("Return lost selected case");
+    button(`.ackCase[data-case="${id}"]`)!.click();
+    await wait(() => button(".changesButton b")?.textContent === "8" && !button(".filterDue") &&
+      !!button('.briefJump[data-target="RM-101"]'));
+    const after = await read();
+    if (after.cases[id].update || Object.values(after.cases).some(c =>
+        c.id !== id && c.update?.seq !== initial.cases[c.id].update?.seq))
+      throw Error("Filtered single read affected a different case");
+    button(".moreGroups")?.click();
+    await wait(() => !!button('.briefJump[data-target="RM-108"]'));
+    const rest = button('.briefJump[data-target="RM-108"]')!.closest(".briefGroup")!;
+    if (!rest.querySelector('.briefJump[data-target="RM-107"]') ||
+        !rest.querySelector(".ackGroup")?.textContent?.includes("整組已讀") || composer().value !== draft)
+      throw Error("Reading a member lost its siblings, group action or draft");
+    button(".changesButton")!.click();
+    await wait(() => !document.querySelector(".changePanel"));
+    if (digestRead(id)) throw Error("Digest still offers to read an acknowledged version");
+    digestRead("RM-108")!.click();
+    await wait(() => button(".changesButton b")?.textContent === "7" && !digestRead("RM-108") &&
+      !!digestRead("RM-107") && !!button(".ackChanges:enabled"));
+    if (composer().value !== draft) throw Error("Single digest read lost draft");
+    return;
+  }
   await open();
-  await filter();
+  button(".filterDue")!.click();
+  await checkFiltered();
   button(".ackGroup")!.click();
   await wait(() => button(".changesButton b")?.textContent === (initial.unified ? "7" : "8"));
 }

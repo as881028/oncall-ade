@@ -1,4 +1,4 @@
-// Three cold starts share the same temporary workspace. Only the second acknowledges the reminder.
+// Three cold starts per isolated workspace. Only the second acknowledges the reminder.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,12 +7,13 @@ const {DatabaseSync} = require("node:sqlite");
 
 const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ade-reminder-unread-"));
 try {
-  for (const linked of [false, true]) checkWorkspace(linked);
+  for (const mode of ["single", "group", "individual"]) checkWorkspace(mode);
 } finally {
   fs.rmSync(home, {recursive: true, force: true, maxRetries: 5});
 }
 
-function checkWorkspace(linked) {
+function checkWorkspace(mode) {
+  const linked = mode !== "single";
   const dir = fs.mkdtempSync(path.join(home, "workspace-"));
   const file = path.join(dir, "investigations.sqlite");
   const now = Math.floor(Date.now() / 1000);
@@ -27,6 +28,7 @@ function checkWorkspace(linked) {
     }];
   }));
   if (linked) cases["RM-109"].signal = {origin: "Jira", owner: "RM-108", symptom: "build"};
+  if (mode === "individual") cases["RM-107"].signal = {...cases["RM-109"].signal};
   const seed = new DatabaseSync(file);
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
@@ -55,8 +57,8 @@ function checkWorkspace(linked) {
       const saved = db.prepare("SELECT body FROM cases ORDER BY id").all().map(row => JSON.parse(row.body));
       assert.deepEqual(saved.map(c => c.id), Object.keys(cases));
       for (const c of saved.slice(0, 8)) {
-        const readWithGroup = linked && run > 0 && c.id === "RM-108";
-        assert.deepEqual(c.update, readWithGroup ? undefined : cases[c.id].update);
+        const read = linked && run > 0 && c.id === "RM-108";
+        assert.deepEqual(c.update, read ? undefined : cases[c.id].update);
       }
       const last = saved.at(-1);
       assert.equal(last.prompt.until, 0);
@@ -68,6 +70,7 @@ function checkWorkspace(linked) {
       assert.equal(b.model.update_seq, 10);
       assert.deepEqual(b.notices.filter(n => n.startsWith("提醒到期")), ["提醒到期 · RM-109"]);
       assert.equal(b.agent.messages.length, 1);
+      assert.doesNotMatch(JSON.stringify([b, saved]), /單筆已讀未送出草稿/);
       const digest = b.agent.messages[0];
       assert.equal(digest.through, 10);
       assert.equal(digest.topics[0], "RM-109");
@@ -82,6 +85,7 @@ function checkWorkspace(linked) {
       db.close();
     }
   }
-  console.log("PASS overdue reminder, 3 cold starts, unread digest, filtered jump, " +
-    (linked ? "group read, 7 unrelated" : "single read, 8 unrelated") + " updates intact, no dispatch");
+  const result = mode === "individual" ? "read one in panel and one in digest, linked third still unread"
+    : linked ? "group read, 7 other updates intact" : "single read, 8 other updates intact";
+  console.log("PASS overdue reminder, 3 cold starts, filtered jump, " + result + ", no dispatch or outbox");
 }

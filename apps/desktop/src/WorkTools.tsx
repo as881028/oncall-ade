@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { Activity, ChevronDown } from "lucide-react";
-import { ChangePanel, type Brief } from "./ChangeBrief";
+import { ChangePanel, type Brief, type BriefVisit } from "./ChangeBrief";
 import { StopFollow } from "./FollowControl";
 import type { Action, Board } from "./main";
 
@@ -14,7 +14,7 @@ const followStates = {
 
 export type Panel = "more" | "follow" | "changes" | null;
 
-export function WorkTools({ b, send, sources, watch, time, visible, brief, panel, setPanel, act, jump }: {
+export function WorkTools({ b, send, sources, watch, time, visible, brief, panel, setPanel, act, visit, restore }: {
   b: Board;
   send: (text: string) => void;
   sources: () => void;
@@ -25,7 +25,8 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
   panel: Panel;
   setPanel: (panel: Panel) => void;
   act: Action;
-  jump: (id: string) => void;
+  visit: (origin: BriefVisit) => void;
+  restore?: BriefVisit;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const follows = Object.entries(b.model.follows);
@@ -66,8 +67,8 @@ export function WorkTools({ b, send, sources, watch, time, visible, brief, panel
         onClick={() => setPanel(panel === "changes" ? null : "changes")}>
         異動摘要 <b>{brief.total}</b>
       </button>
-      {panel === "changes" && <ChangePanel brief={brief} act={act}
-        select={id => {setPanel(null); jump(id);}}
+      {panel === "changes" && <ChangePanel brief={brief} act={act} restore={restore}
+        select={origin => {setPanel(null); visit(origin);}}
         close={() => setPanel(null)} history={() => command("異動摘要")}/>}
       {follows.length > 0 && (
         <>

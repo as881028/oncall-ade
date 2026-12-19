@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.42 關聯工單可分開標為已讀｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.42.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.42</small><em>macOS arm64</em></div>
+<h1>關聯工單可分開標為已讀</h1><p class="lead">在異動面板、從面板開啟的案件或逐筆摘要中，只確認看過的那張單。其他關聯單和後來的更新繼續保留。</p><h2>本階段結果</h2><p>從異動面板打開工單，核對內容後可以直接按「標為已讀」。按「回到異動摘要」會回到先前的篩選和案件位置。若只是看一眼，未讀會保留。</p><p>同一組可分開處理。已讀後仍可從關聯主單辨認剩下那一筆的來源。整組與整頁操作繼續提供。</p>
+<section class="metrics" aria-label="分開確認關聯單的桌面驗證">
+<div><strong>9 次</strong><span>三個隔離工作區各啟動三次</span></div>
+<div><strong>3 → 1</strong><span>同組三張單分別確認兩張，留下一張未讀</span></div>
+<div><strong>0 次</strong><span>單筆已讀觸發的派工或外部寫入</span></div>
+</section>
+<h2>同一事件，分兩次確認</h2>
+<p>在九張合成工單中，RM-107、RM-108、RM-109 歸在同一組。值班人員先從到期提醒查看 RM-109，再從逐筆摘要確認 RM-108。</p>
+<table>
+<tr><th>操作</th><th>觀察結果</th></tr>
+<tr><td>查看 RM-109</td><td>開啟工單後仍有九筆未讀。按「回到異動摘要」會保留到期篩選，鍵盤焦點回到原工單。</td></tr>
+<tr><td>從面板標記 RM-109</td><td>未讀降為八筆。最後一個到期提醒已讀後，恢復顯示全部未讀。其他兩筆仍在同一組，保留「整組已讀」。</td></tr>
+<tr><td>從逐筆摘要標記 RM-108</td><td>未讀降為七筆。草稿維持原樣，整頁操作仍可用。重啟後 RM-107 仍未讀，並標示關聯 RM-108。</td></tr>
+<tr><td>另測整組及工單旁的按鈕</td><td>兩張關聯單按「整組已讀」後保留其他七筆。獨立工單可直接從查看位置標記，其他八筆不受影響。</td></tr>
+</table>
+<h2>讀單時收到新異動</h2>
+<p>為 RM-102 設定一分鐘提醒，從異動面板進入工單等候。到期後舊按鈕收起，顯示「已有新異動，請重新確認」。返回時定位到該單。重設下一次提醒不會清除這次未讀。</p>
+<p>離線測試另驗證十二筆的大群組、同秒更新、已改派或已重新關聯的案件、舊摘要、跨頁單號及重複操作。只接受當下可見且版本相同的案件。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 195 項、獨立 OpenCode 測試 1 項、前端資料測試 46 項、單筆已讀與到期更新驗證通過。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 和合成 Jira 產生五筆未讀、三組事件。整組確認後保留三筆未讀。另核對定時追蹤、主 Agent 忙碌時的本機指令、草稿及每日總結分頁。最後補上僅剩一筆時的關聯提示，再建置並重跑三個未讀情境與一分鐘到期測試。</p>
+<h2>限制與下一步</h2>
+<p>已讀狀態保存在個人工作區，沒有寫回 Jira。本輪未使用線上 ChatGPT，未驗證公司 Skill、MCP 或 Ubuntu。測試服務已關閉。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>會集中顯示接下來的提醒、跟進和定時追蹤，讓值班人員看得出哪一件要自己處理。查證加速仍往後排。</p>
+</main></body></html>

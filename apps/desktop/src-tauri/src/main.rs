@@ -119,6 +119,7 @@ fn action(
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
                 "list_page" => return model::workspace::navigate(b, &id, &value, now()),
+                "ack_case" => return model::changes::acknowledge_case(b, &id, &value),
                 "ack_group" => return model::changes::acknowledge_group(b, &id, &value),
                 "ack_changes" => return model::changes::acknowledge(b, &id),
                 "set_follow" => return model::follow::update(b, &id, &value, now()),

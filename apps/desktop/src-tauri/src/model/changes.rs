@@ -2,7 +2,7 @@
 // Keep categories and the most recent unread deadline, never the underlying evidence.
 use super::*;
 use crate::attention::Expired;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, num::NonZeroU64};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum Event {
@@ -280,6 +280,51 @@ fn group<'a>(b: &'a Board, c: &'a Case) -> &'a str {
     &c.id
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
+enum ReadCase {
+    Group { owner: String, seq: NonZeroU64 },
+    Digest { number: NonZeroU64, seq: NonZeroU64 },
+}
+
+// Check the displayed case version inside App::change. Other members can
+// receive updates independently while the operator is reading this case.
+pub fn acknowledge_case(b: &mut Board, id: &str, input: &str) -> Result<(), String> {
+    const STALE: &str = "此筆異動已更新或已讀，請重新查看異動摘要";
+    // Serde's internally tagged enums also accept positional arrays.
+    if !input.trim_start().starts_with('{') {
+        return Err("無效的異動版本".into());
+    }
+    let shown: ReadCase = serde_json::from_str(input).map_err(|_| "無效的異動版本")?;
+    let c = b
+        .cases
+        .get(id)
+        .filter(|c| !id.is_empty() && c.id == id && control::visible(c))
+        .ok_or(STALE)?;
+    let current = c.update.as_ref().ok_or(STALE)?.seq;
+    let matches = match shown {
+        ReadCase::Group { owner, seq } => seq.get() == current && group(b, c) == owner,
+        ReadCase::Digest { number, seq } => {
+            seq.get() == current
+                && number.get() > b.model.reset_at
+                && b.agent.messages.iter().any(|m| {
+                    m.number == number.get()
+                        && m.through.is_some_and(|cutoff| current <= cutoff)
+                        && m.topics.iter().any(|key| key == id)
+                        && m.topics
+                            .iter()
+                            .chain(&m.page_owners)
+                            .all(|key| b.cases.get(key).is_some_and(control::visible))
+                })
+        }
+    };
+    if !matches {
+        return Err(STALE.into());
+    }
+    b.cases.get_mut(id).unwrap().update = None;
+    Ok(())
+}
+
 pub fn acknowledge_group(b: &mut Board, key: &str, input: &str) -> Result<(), String> {
     let shown: Vec<(String, u64)> = serde_json::from_str(input).map_err(|_| "無效的異動版本")?;
     if shown.is_empty() || shown.len() > 10 || key.is_empty() {
@@ -504,6 +549,130 @@ mod tests {
             let text = b.cases[id].update.as_ref().unwrap().summary(70);
             assert!(text.contains(label) && !text.contains("提醒到期"), "{text}");
         }
+    }
+
+    #[test]
+    fn case_read_in_a_large_group_keeps_other_changes_across_restart() {
+        let mut b = alerts(12);
+        for n in 1..12 {
+            join(&mut b, &format!("ALERT-{n:02}"));
+        }
+        let shown = r#"{"source":"group","owner":"ALERT-00","seq":2}"#;
+        let before = b.clone();
+        b.cases.get_mut("ALERT-00").unwrap().severity = 3;
+        crate::reconcile_board(&before, &mut b, 10, false);
+        let mut expected = b.clone();
+        expected.cases.get_mut("ALERT-01").unwrap().update = None;
+        acknowledge_case(&mut b, "ALERT-01", shown).unwrap();
+        assert!(b == expected);
+        assert!(acknowledge_case(&mut b, "ALERT-01", shown).is_err());
+        let mut loaded = serde_json::from_value(json!(b)).unwrap();
+        let brief = crate::reconcile_board(&b, &mut loaded, 11, true);
+        assert!(crate::notify::take(&mut loaded, brief).is_empty());
+        assert!(loaded.cases == expected.cases);
+        assert_eq!(
+            loaded.cases.values().filter(|c| c.update.is_some()).count(),
+            11
+        );
+    }
+
+    #[test]
+    fn case_read_requires_the_same_visible_target_and_group() {
+        let mut b = alerts(3);
+        let id = "ALERT-01";
+        join(&mut b, id);
+        let shown = r#"{"source":"group","owner":"ALERT-00","seq":2}"#;
+        let before = b.clone();
+        for other in ["ALERT-00", "ALERT-02", "alert-01", "ALERT-01 ", ""] {
+            assert!(acknowledge_case(&mut b, other, shown).is_err());
+        }
+        assert!(b == before);
+        for key in [id, "ALERT-00"] {
+            let mut hidden = b.clone();
+            hidden.cases.get_mut(key).unwrap().alert = false;
+            assert!(acknowledge_case(&mut hidden, id, shown).is_err());
+            assert!(hidden.cases[id].update.is_some());
+        }
+        let mut relinked = b.clone();
+        relinked.cases.get_mut(id).unwrap().signal = None;
+        assert!(acknowledge_case(&mut relinked, id, shown).is_err());
+        b.cases.get_mut(id).unwrap().severity = 2;
+        record(&before, &mut b, 10);
+        assert!(acknowledge_case(&mut b, id, shown).is_err());
+        assert_eq!(b.cases[id].update.as_ref().unwrap().seq, 4);
+    }
+
+    #[test]
+    fn case_read_checks_digest_topics_cutoff_and_current_version() {
+        let mut b = alerts(11);
+        ask(&mut b, "異動摘要", 10).unwrap();
+        let page = b.agent.messages.last().unwrap();
+        assert_eq!(page.topics.len(), 10);
+        assert!(!page.topics.iter().any(|id| id == "ALERT-00"));
+        let input = |seq| json!({"source":"digest","number":page.number,"seq":seq}).to_string();
+        let (off_page, stale, newer, valid) = (input(1), input(2), input(12), input(3));
+        assert!(acknowledge_case(&mut b, "ALERT-00", &off_page).is_err());
+        let before = b.clone();
+        b.cases.get_mut("ALERT-01").unwrap().severity = 3;
+        record(&before, &mut b, 10);
+        assert!(acknowledge_case(&mut b, "ALERT-01", &stale).is_err());
+        assert!(acknowledge_case(&mut b, "ALERT-01", &newer).is_err());
+        let mut expected = b.clone();
+        expected.cases.get_mut("ALERT-02").unwrap().update = None;
+        acknowledge_case(&mut b, "ALERT-02", &valid).unwrap();
+        assert!(acknowledge_case(&mut b, "ALERT-02", &valid).is_err());
+        assert!(b == expected);
+    }
+
+    #[test]
+    fn case_read_rejects_missing_cleared_or_hidden_digest() {
+        let mut b = alerts(11);
+        join(&mut b, "ALERT-01");
+        ask(&mut b, "異動摘要", 10).unwrap();
+        let page = b.agent.messages.last().unwrap();
+        assert_eq!(page.page_owners, ["ALERT-00"]);
+        let shown = json!({"source":"digest", "number": page.number,"seq":2}).to_string();
+        let check = |mut board: Board| {
+            let before = board.clone();
+            assert!(acknowledge_case(&mut board, "ALERT-01", &shown).is_err());
+            assert!(board == before);
+        };
+        for id in ["ALERT-00", "ALERT-01", "ALERT-02"] {
+            let mut hidden = b.clone();
+            hidden.cases.get_mut(id).unwrap().alert = false;
+            check(hidden);
+        }
+        let mut cleared = b.clone();
+        cleared.model.reset_at = page.number;
+        check(cleared);
+        let mut ordinary = b.clone();
+        ordinary.agent.messages.last_mut().unwrap().through = None;
+        check(ordinary);
+        b.agent.messages.clear();
+        check(b);
+    }
+
+    #[test]
+    fn case_read_rejects_malformed_or_mixed_scopes() {
+        let mut b = alerts(1);
+        ask(&mut b, "異動摘要", 10).unwrap();
+        let before = b.clone();
+        for raw in [
+            r#"["group","ALERT-00",1]"#,
+            r#"  ["digest",1,1]"#,
+            r#"{"owner":"ALERT-00","seq":1}"#,
+            r#"{"source":0,"owner":"ALERT-00","seq":1}"#,
+            r#"{"source":"group","owner":"ALERT-00","seq":1,"seq":1}"#,
+            r#"{"source":"group","owner":"ALERT-00","seq":1,"number":1}"#,
+            r#"{"source":"group","owner":"ALERT-00","seq":1.0}"#,
+            r#"{"source":"group","owner":"ALERT-00","seq":"1"}"#,
+            r#"{"source":"group","owner":"ALERT-00","seq":0}"#,
+            r#"{"source":"digest","number":0,"seq":1}"#,
+            r#"{"source":"digest","number":1,"seq":1,"owner":"ALERT-00"}"#,
+        ] {
+            assert!(acknowledge_case(&mut b, "ALERT-00", raw).is_err(), "{raw}");
+        }
+        assert!(b == before);
     }
 
     #[test]

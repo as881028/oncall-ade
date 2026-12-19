@@ -13,13 +13,14 @@ try {
     id, title: `工單 ${id}`, service: "build", env: "stage", team: "平台",
     opened: now - 120, updated: now - 120, assignee: "demo",
   }]));
+  cases["RM-102"].update = {seq: 1, at: now - 120, events: ["Assigned"]};
   const seed = new DatabaseSync(file);
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
       config: {ai: true, logs: true, auto: false, scenario: "reminder-time", jira: "preview",
         skill: "oncall", onboarded: true, team: "平台", feedback: false},
-      cases, model: {restored: true},
+      cases, model: {restored: true, update_seq: 1},
     }));
   } finally {
     seed.close();
@@ -60,6 +61,8 @@ try {
       assert.equal(saved[1].prompt.until, 0);
       assert.equal(saved[0].update?.reminder_due_at, undefined);
       assert.equal(!!saved[1].update?.reminder_due_at, run === 2);
+      assert.equal(saved[1].update.seq, run === 2 ? 2 : 1);
+      assert.deepEqual(saved[1].update.events, ["Assigned"]);
       if (run === 2) assert.deepEqual(b.notices.filter(n => n.startsWith("提醒到期")), ["提醒到期 · RM-102"]);
       for (const c of saved) assert.deepEqual(c.sessions, {});
       assert.equal(b.model.generation, 0);
@@ -74,7 +77,7 @@ try {
     }
   }
   console.log("PASS custom reminders, stale editor, 37 minutes across restart, 10 minute shortcut, chat 25 minutes, reschedule 73, cancel, drafts and no dispatch");
-  if (clock) console.log("PASS real one minute deadline, one notice, unread time kept separate from new schedule and no dispatch");
+  if (clock) console.log("PASS real one minute deadline, stale case read withdrawn, one notice, unread time separate from new schedule and no dispatch");
 } finally {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }
