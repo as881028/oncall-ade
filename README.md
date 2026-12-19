@@ -1,8 +1,10 @@
 # Oncall ADE 值班工作平台
 
-[V2.29 規格書](docs/specs/Oncall-ADE-Spec-v2.29.md) · [階段報告](docs/reports/v2.29.html) · [開發順序](docs/planning/ROADMAP.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.30 規格書](docs/specs/Oncall-ADE-Spec-v2.30.md) · [階段報告](docs/reports/v2.30.html) · [開發順序](docs/planning/ROADMAP.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
+
+在值班對話按「找案」或 ⌘F／Ctrl+F，輸入單號、標題或服務名稱。多個詞可以用空格分開。選結果查看現況，按「查證依據」展開最近查證，按「追問」才會切換輸入對象。搜尋只使用本機已載入的案件。
 
 按「追問這件事」後，輸入框上方會顯示單號，直接輸入問題即可。換單時各自保留草稿，可點「草稿」旁的單號接著寫。跨案比對請按「回一般對話」並輸入要比較的單號。未送出的追問只留在目前視窗，結束程式後不保留。
 

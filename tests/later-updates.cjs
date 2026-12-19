@@ -1,7 +1,8 @@
 // Synthetic timeline checks using the same scoped rows as the desktop.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { checkedTopics, laterUpdates } = require("../apps/desktop/src/laterUpdates.ts");
+const { checkedTopics, caseTimeline } = require("../apps/desktop/src/laterUpdates.ts");
+const laterUpdates = (b, rows) => caseTimeline(b, rows).updates;
 
 const id = "LAB-1", peer = "LAB-10", alert = "KUMA-1";
 const jira = { id, updated: 90, assignee: "demo", signal: {origin: "Jira"} };
@@ -47,6 +48,7 @@ test("later checks navigate to the exact newest evidence, ignoring SOPs and empt
     turn("manual", 120, 7, jira, {sop:true}), turn("empty", 130, 7, jira, {evidence:[" "]})];
   const changes = laterUpdates(b, rows);
   assert.deepEqual([...changes.keys()], ["agent-3", "check-1"]);
+  assert.equal(caseTimeline(b, rows).latest.get(id).line, "check-2");
   for (const list of changes.values()) {
     assert.deepEqual(list, [{id, at:110, kind:"proof", line:"check-2"}]);
   }

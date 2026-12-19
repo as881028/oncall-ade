@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.30 直接在值班對話找案｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.30.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.30</small><em>macOS arm64</em></div>
+<h1>直接在值班對話找案</h1><p class="lead">輸入單號、標題或服務，留在對話內查看待辦、核對查證依據或接著追問。</p><h2>本階段結果</h2><p>在值班對話按「找案」、⌘F 或 Ctrl+F，輸入單號、標題或服務名稱，就能找到工作區已載入的案件。以前搜尋快捷鍵會切換到值班首頁，這次保留了原對話、追問對象和各張單的草稿。</p><p>點結果可以查看現況。需要確認前一次查了什麼時，直接按「查證依據」。只有按下「追問」才會換掉輸入框上方的單號，草稿仍要由人員另行送出。</p>
+
+<section class="metrics" aria-label="找案實測">
+<div><strong>24 / 25</strong><span>列出可查看的案件，排除 1 件他人的工單</span></div>
+<div><strong>73 / 73</strong><span>資料測試中符合條件的案件全數保留</span></div>
+<div><strong>0 次</strong><span>搜尋或定位新增的派工</span></div>
+</section>
+<h2>三個值班操作</h2>
+<table>
+<tr><th scope="row">寫到一半要查另一張單</th><td>保留 DAILY-122 草稿，輸入「工單 １２３」。中文組字時按 Enter 沒有跳走，確認後能直接前往 DAILY-123 的查證位置。案號和原草稿仍是 DAILY-122，明確點選追問才還原 DAILY-123 的問題。</td></tr>
+<tr><th scope="row">確認上次的狀態碼</th><td>從搜尋結果打開 REL-4827 的查證依據。定位到較新的 HTTP 200，早先的 HTTP 403 仍留在原回覆。檢查輸入內容、對話紀錄、調查次數與待送資料，沒有改動。</td></tr>
+<tr><th scope="row">查看付款異常後續</th><td>已解除的 KUMA-1 可以回看恢復訊息，沒有繼續追問的按鈕。搜尋工單 LAB-101 開啟兩個來源的查證紀錄，看到 Jira 工單與 Uptime Kuma 正常讀值 1，並未落在較早的異常讀值 0。</td></tr>
+</table>
+<section class="split">
+<article><h3>降低選錯工單的機會</h3><p>完整單號優先。多筆部分符合時，按 Enter 先把焦點移到第一筆，可再用上下鍵選取。已結束且沒有對話紀錄的工單會說明原因，無法誤啟查證。</p></article>
+<article><h3>搜尋範圍</h3><p>關鍵字只比對目前已載入的單號、標題與服務名稱。沒有同步到工作區的案件需要先確認來源狀態。歷史依據不能保證當前服務正常。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、19 項前端資料測試、24 筆可見案件的鍵盤操作、獨立桌面和本機多來源驗證通過。</p>
+<p>以合成工單搭配本機 Uptime Kuma、Grafana、Prometheus 和 Jira 測試介面。共用流程有 5 筆紀錄、3 次調查、2 次關聯、2 次恢復和 0 次外部寫入。鍵盤與組字測試由桌面程式注入事件，尚未用實體輸入法操作。</p>
+<p>這次修改桌面介面，未重跑完整 Rust 測試或 Ubuntu，也沒有使用 ChatGPT 訂閱、公司模型或正式 MCP。測試服務已關閉，原有 V2.20 桌面保持執行。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將改善從定時查證切換到等待回覆的流程。</p></main></body></html>

@@ -64,7 +64,7 @@ try {
   assert.doesNotMatch(JSON.stringify(board), /尚未送出的追問|還需要哪些證據|目前影響範圍/);
   assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
   db.close();
-  console.log("PASS daily summary 23 cases, pages 1→2→3→2, case link, separate general and two case drafts, no dispatch or outbox");
+  console.log("PASS daily summary 23 cases, pages 1→2→3→2, finder 24 visible cases, shortcuts, IME, scoped drafts, no dispatch or outbox");
 } finally {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
 }

@@ -62,9 +62,9 @@ function later(c: Item, row: RecordLine, newest: RecordLine): LaterUpdate | unde
 
 // Input is the chronological conversation before the display limit. Track
 // the last proven check per case independently of read/unread notifications.
-export function laterUpdates(b: Board, rows: RecordLine[]) {
+export function caseTimeline(b: Board, rows: RecordLine[]) {
   const updates = new Map<string, LaterUpdate[]>();
-  if (!b.model.enabled) return updates;
+  const latest = new Map<string, Extract<LaterUpdate, {kind:"proof"}>>();
   const checks = new Map<string, RecordLine[]>();
   for (const row of rows) {
     const ids = row.turn && row.item && row.time && !row.turn.sop && row.turn.evidence.some(s => s.trim())
@@ -77,13 +77,16 @@ export function laterUpdates(b: Board, rows: RecordLine[]) {
     }
   }
   for (const [id, history] of checks) {
+    const newest = history[history.length - 1];
+    latest.set(id, {id, at:newest.time, kind:"proof", line:newest.id});
+    if (!b.model.enabled) continue;
     for (const row of history) {
-      const change = later(b.cases[id], row, history[history.length - 1]);
+      const change = later(b.cases[id], row, newest);
       if (!change) continue;
       const list = updates.get(row.id) ?? [];
       list.push(change);
       updates.set(row.id, list);
     }
   }
-  return updates;
+  return {updates, latest};
 }

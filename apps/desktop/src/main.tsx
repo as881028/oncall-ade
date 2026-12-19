@@ -818,6 +818,7 @@ function Overview({
 
 function App() {
   const requests = useRequests();
+  const chatSearch = React.useRef<HTMLButtonElement>(null);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
@@ -856,14 +857,18 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !(e.metaKey || e.ctrlKey)) return;
       if (!isMac && e.ctrlKey && e.key === "q") {
         e.preventDefault();
         void call("quit_desktop");
         return;
       }
-      if (e.key === "f") {
+      if (e.key.toLowerCase() === "f") {
         e.preventDefault();
+        if (page === "值班對話" && chatSearch.current) {
+          chatSearch.current.click();
+          return;
+        }
         go("值班首頁");
         requestAnimationFrame(() => searchBox.current?.focus());
       }
@@ -874,7 +879,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [page]);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
   const cfg = b.config,
     cases = Object.values(b.cases),
@@ -1190,6 +1195,7 @@ function App() {
               style={{ display: page === "值班對話" ? "flex" : "none" }}
             >
               <AgentChat
+                searchButton={chatSearch}
                 sources={() => go("通知與來源")}
                 requests={requests}
                 visible={page === "值班對話"}
@@ -1462,6 +1468,39 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    const keydown = (el: Element, key: string, options: KeyboardEventInit = {}) =>
+      el.dispatchEvent(new KeyboardEvent("keydown", {key, bubbles: true, cancelable: true, ...options}));
+    const finder = () => document.querySelector<HTMLDialogElement>(".caseFinder[open]");
+    const hit = (id: string) => finder()?.querySelector<HTMLElement>(`.caseHit[data-hit="${id}"]`);
+    const openFinder = async (via: "ctrl" | "meta" | "button") => {
+      if (via === "button") document.querySelector<HTMLButtonElement>(".findCase")!.click();
+      else keydown(document.activeElement ?? document.body, "f", {ctrlKey: via === "ctrl", metaKey: via === "meta"});
+      await wait(() => document.activeElement === finder()?.querySelector(".caseQuery"));
+      if (!document.querySelector(".composer input")?.getClientRects().length)
+        throw Error("Finding a case left the conversation");
+      return finder()!.querySelector<HTMLInputElement>(".caseQuery")!;
+    };
+    const searchOne = async (input: HTMLInputElement, text: string, id: string) => {
+      enterText(input, text);
+      await wait(() => finder()?.querySelectorAll(".caseHit").length === 1 && !!hit(id));
+    };
+    const findEvidence = async (id: string, proof: HTMLDetailsElement, recovered?: string) => {
+      const before = await readWorkspace();
+      const query = await openFinder("button");
+      if (recovered) {
+        await searchOne(query, recovered, recovered);
+        if (hit(recovered)?.querySelector(".findAsk") || !hit(recovered)?.querySelector(".goCase:enabled"))
+          throw Error("Recovered alert should offer navigation without follow-up");
+      }
+      await searchOne(query, id, id);
+      hit(id)!.querySelector<HTMLButtonElement>(".findProof")!.click();
+      await wait(() => !finder() && proof.open && document.activeElement === proof.querySelector("summary"));
+      const after = await readWorkspace();
+      if (after.model.generation !== before.model.generation || after.model.question ||
+          after.model.queued.length || after.pending.length ||
+          JSON.stringify(after.agent) !== JSON.stringify(before.agent))
+        throw Error("Opening evidence from search changed the conversation for " + id);
+    };
     const scopeOf = (id: string) =>
       document.querySelector(`.composer .routing[data-scope="${id}"]`)?.textContent?.includes(id);
     const sendButton = () => document.querySelector<HTMLButtonElement>(".composer button.primary")!;
@@ -1593,6 +1632,53 @@ void call<boolean>("testing").then(async (enabled) => {
       if (composer.value !== conflict || !scopeOf("DAILY-122"))
         throw Error("Rejected cross-case submission lost its draft");
       await leaveCase(draft);
+      await selectCase("DAILY-122", conflict, true);
+      const keepDraft = () => {
+        if (!scopeOf("DAILY-122") || composer.value !== conflict)
+          throw Error("Finding a case changed the active question or erased its draft");
+      };
+      const input = await openFinder("ctrl");
+      const count = () => finder()?.querySelectorAll(".caseHit").length;
+      await wait(() => input.value === "" && count() === 24);
+      if (hit("OTHER-1") || !hit("CLOSED-1")?.querySelector(".goCase:disabled") ||
+          hit("CLOSED-1")?.querySelector(".findAsk, .findProof"))
+        throw Error("Case finder exposed a reassigned case or an unavailable action");
+      enterText(input, "OTHER-1");
+      await wait(() => count() === 0);
+      enterText(input, "daily");
+      await wait(() => count() === 24 && !!hit("CLOSED-1"));
+      const options = finder()!.querySelectorAll<HTMLButtonElement>(".goCase:enabled");
+      keydown(input, "Enter");
+      await wait(() => !!finder() && document.activeElement === options[0]);
+      keydown(options[0], "ArrowDown");
+      await wait(() => document.activeElement === options[1]);
+      keydown(options[1], "ArrowUp");
+      await wait(() => document.activeElement === options[0]);
+      keydown(options[0], "ArrowUp");
+      await wait(() => document.activeElement === input);
+      keepDraft();
+      await searchOne(input, "工單 １２３", "DAILY-123");
+      keydown(input, "Enter", {isComposing: true});
+      await new Promise(r => setTimeout(r, 50));
+      if (!finder() || document.activeElement !== input) throw Error("IME confirmation opened a case");
+      keydown(input, "Escape");
+      await wait(() => !finder());
+      keepDraft();
+      for (const [via, text] of [["meta", "工單 １２３"], ["button", "daily-123"]] as const) {
+        const query = await openFinder(via);
+        await searchOne(query, text, "DAILY-123");
+        keydown(query, "Enter");
+        await wait(() => !finder() && document.activeElement?.matches(
+          '.msg[data-current][data-case="DAILY-123"] .recheckCase') === true);
+        keepDraft();
+      }
+      await searchOne(await openFinder("button"), "DAILY-123", "DAILY-123");
+      keepDraft();
+      hit("DAILY-123")!.querySelector<HTMLButtonElement>(".findAsk")!.click();
+      await wait(() => !finder() && !!scopeOf("DAILY-123") && document.activeElement === composer);
+      if (document.querySelector<HTMLInputElement>(".composer input")?.value !== first)
+        throw Error("Finder did not restore the selected case's draft");
+      await leaveCase(draft);
       await call("smoke_done");
       return;
     }
@@ -1718,6 +1804,12 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!linkedProof.rows.includes("Jira LAB-101") || !linkedProof.rows.includes("Uptime Kuma KUMA-1") ||
           !linkedProof.rows.includes("正常 (1)") || linkedProof.rows.includes("異常 (0)"))
         throw Error("Latest linked evidence did not replace the earlier alert investigation");
+      const sharedProof = answer.querySelector<HTMLDetailsElement>(":scope > .proofList")!;
+      await findEvidence("LAB-101", sharedProof, "KUMA-1");
+      if (!sharedProof.textContent?.includes("Jira LAB-101") ||
+          !sharedProof.textContent.includes("Uptime Kuma KUMA-1") ||
+          !sharedProof.textContent.includes("正常 (1)") || sharedProof.textContent.includes("異常 (0)"))
+        throw Error("Finder missed the latest shared investigation");
       enterText(editor.querySelector("textarea")!, "已再次核對服務現況");
       await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
       editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
@@ -2075,6 +2167,13 @@ void call<boolean>("testing").then(async (enabled) => {
       throw Error("Rechecking rewrote the earlier 403 answer");
     if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問")
       throw Error("Lost unsent question during review navigation");
+    fresh.proof.querySelector("summary")!.click();
+    await wait(() => !fresh.proof.open);
+    await findEvidence(release.id, fresh.proof);
+    if (!fresh.proof.textContent?.includes("HTTP 200") || fresh.proof.textContent.includes("HTTP 403") ||
+        document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問" ||
+        document.querySelector(".composer .leaveCase"))
+      throw Error("Opening evidence from search used a stale answer or changed the conversation");
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
     await wait(() => !!document.querySelector(".showHistory"));
     document.querySelector<HTMLButtonElement>(".showHistory")!.click();

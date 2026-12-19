@@ -15,7 +15,8 @@ import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFa
 import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
-import { checkedTopics, laterUpdates, visibleCase, type LaterUpdate } from "./laterUpdates";
+import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
+import { CaseFinder } from "./CaseFinder";
 
 function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
   const bySource = (turn: Turn) => new Map(turn.evidence.map(line => {
@@ -323,6 +324,7 @@ function time(t: number) {
   });
 }
 export function AgentChat({
+  searchButton,
   sources,
   requests,
   visible,
@@ -331,6 +333,7 @@ export function AgentChat({
   open,
   watch,
 }: {
+  searchButton: React.Ref<HTMLButtonElement>;
   sources: () => void;
   requests: ReturnType<typeof useRequests>;
   visible: boolean;
@@ -342,7 +345,7 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const events = lines(b);
-  const updates = laterUpdates(b, events);
+  const {updates, latest} = caseTimeline(b, events);
   const sourcesReady = b.model.enabled && !sourceGap(b);
   const cases = Object.values(b.cases);
   const brief = React.useMemo(() => groupUnread(b), [b]);
@@ -410,12 +413,15 @@ export function AgentChat({
     anchor?.focus({ preventScroll: true });
     anchor?.scrollIntoView({ block: "center" });
   }
-  function jump(id: string, from?: Line, update?: LaterUpdate) {
+  function jump(id: string, from?: Line, update?: LaterUpdate, stayInChat = false) {
     if (!visibleCase(b.cases[id])) return;
     const mode = update?.kind === "proof" ? "proof" : update ? "task"
       : from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
     const next: Jump = {id, mode, from: from?.id, update};
-    if (locate(events, next) < 0) return open(id);
+    if (locate(events, next) < 0) {
+      if (!stayInChat) open(id);
+      return;
+    }
     stick.current = false;
     expand(n => Math.max(n, events.length - start));
     navigate(next);
@@ -520,6 +526,9 @@ export function AgentChat({
           </small>
         </div>
         <div className="chatActions">
+          <CaseFinder b={b} visible={visible} button={searchButton} latest={latest}
+            status={c => currentTarget(c, sourcesReady).label}
+            inspect={(id, proof) => jump(id, undefined, proof, true)} ask={focus}/>
           {requests.button}
           {b.model.enabled ? (
             <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act} jump={jump}

@@ -1,0 +1,85 @@
+.chat .findCase {
+  border: 1px solid #c6dfd9;
+  background: white;
+  color: var(--accent);
+  gap: 5px;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+.caseFinder {
+  width: min(640px, 94vw);
+  max-width: 94vw;
+  margin: auto;
+  padding: 0;
+  color: #213749;
+  border: 1px solid #c9dcd8;
+  border-radius: 16px;
+  box-shadow: 0 16px 60px #12334035;
+}
+.caseFinder::backdrop { background: #102c4059; }
+.finderContent {
+  display: flex;
+  flex-direction: column;
+  max-height: min(620px, 82vh);
+}
+.finderBar, .finderStatus, .caseHit {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.finderBar {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 16px;
+  color: var(--accent);
+}
+.finderBar input {
+  flex: 1;
+  font-size: 16px;
+  padding: 6px 4px;
+  outline: 0;
+  color: #193646;
+  border: none;
+}
+.finderBar:focus-within {border-color: var(--accent)}
+.finderBar button { border: none; color: #5c7380; padding: 6px; }
+.finderStatus {
+  padding: 9px 19px;
+  background: #f4f8f7;
+  color: #506774;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.finderStatus strong { color: var(--accent); }
+.caseHits { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.caseHit { padding: 8px 16px 8px 10px; }
+.caseHit + .caseHit, .finderHelp {border-top: 1px solid #e3ece9}
+.caseHit:focus-within { background: #f0f8f6; }
+.chat .goCase {
+  display: grid;
+  text-align: left;
+  gap: 3px;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+.goCase span:first-child { color: #536674; font-size: 12px; }
+.goCase span:last-of-type { font-size: 14px; }
+.goCase b { color: var(--accent); font-size: 13px; }
+.goCase:enabled:hover { background: #eaf5f1; }
+.goCase:disabled { opacity: 1; color: #576c78; }
+.caseHit .findProof, .caseHit .findAsk {
+  flex-shrink: 0;
+  padding: 6px 9px;
+  border-color: #c3ddd8;
+  color: var(--accent);
+}
+.caseHit .findAsk { background: var(--soft); }
+.noCase { text-align: center; padding: 36px 16px; color: #536674; }
+.caseFinder .finderHelp { padding: 10px 18px; }
+@media (max-width: 520px) {
+  .caseHit { flex-wrap: wrap; padding-inline: 10px; gap: 5px; }
+  .chat .goCase { flex-basis: 100%; }
+  .caseHit .goCase + button { margin-left: 8px; }
+}
