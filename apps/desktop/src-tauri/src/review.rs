@@ -171,7 +171,8 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
     c.review.note = note.into();
     c.review.draft=format!("您好，關於工單 {id}，經值班人員確認：{note}。麻煩您再確認目前使用情況，若仍有異常，請提供發生時間及影響範圍，謝謝。");
     c.review.revision += 1;
-    b.agent.say(t,"","建議轉回",format!("{id} 已由值班人員確認影響解除，可以轉回給報單人。請核對草稿後自行送出。尚未轉單或結案。"),vec![id.into()]);
+    // The conversation reads the live review. A separate message would survive
+    // a recurrence or a source outage, incorrectly keeping the advice actionable.
     Ok(())
 }
 #[cfg(test)]

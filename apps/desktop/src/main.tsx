@@ -1429,6 +1429,10 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       throw Error("platform timeout");
     };
+    const enterText = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    };
     if (initial.unified) {
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -1444,9 +1448,41 @@ void call<boolean>("testing").then(async (enabled) => {
         !!payment()?.textContent?.includes("關聯案件已變更") && !payment()?.querySelector(".takeBack"));
       await mark(23,()=>log().includes("Grafana QUEUE-"));
       await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
-      await mark(25,()=>log().split("關聯工單待覆核").length===3 && log().split("告警解除").length===3);
+      const tickets = () => Array.from(document.querySelectorAll<HTMLElement>(".recoveryTicket"));
+      const linked = (id: string) => tickets().find(el => el.dataset.ticket === id);
+      const blocked = () => tickets().length === 2 && tickets().every(el =>
+        el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea"));
+      const ready = () => tickets().length === 2 && tickets().every(el =>
+        el.querySelector("summary")?.textContent?.includes("待人工覆核"));
+      await mark(25, () => log().split("告警解除").length === 3 && blocked() &&
+        !log().includes("關聯工單待覆核") && !log().includes("請確認此單的影響是否解除"));
+      await done(ready);
+      const jira = linked("LAB-101")!;
+      if (jira.closest<HTMLElement>(".msg")?.dataset.case !== "KUMA-1" ||
+          !linked("CI-3142")?.closest<HTMLElement>(".msg")?.dataset.case?.startsWith("QUEUE-"))
+        throw Error("Recovery associated with wrong ticket");
+      const task = () => document.querySelector<HTMLButtonElement>('[data-task="LAB-101"] .jumpTask');
+      if (!task()) {
+        document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
+        await wait(() => !!task());
+      }
+      task()!.click();
+      const note = jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")!;
+      await wait(() => document.activeElement === note && !!note.getClientRects().length);
+      if (!jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.disabled)
+        throw Error("Empty impact confirmation allowed");
+      enterText(note, "已核對使用者端與服務現況");
+      await wait(() => !!jira.querySelector(".reviewPanel button:enabled"));
+      jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
+      await mark(26, () => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
+        document.activeElement === jira.querySelector(".proposal textarea") &&
+        jira.innerText.includes("可轉回給報單人") &&
+        !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核"));
+      await mark(27, () => blocked() && !log().includes("可轉回給報單人") &&
+        !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal"));
+      await mark(28, () => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "");
       await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
-      await mark(26,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
+      await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       await call("smoke_done");
       return;
     }
@@ -1526,10 +1562,6 @@ void call<boolean>("testing").then(async (enabled) => {
     find("值班對話")!.click();
     await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("來源摘要"));
     const composer = document.querySelector<HTMLInputElement>(".composer input")!;
-    const enterText = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
-      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
-      el.dispatchEvent(new Event("input", {bubbles: true}));
-    };
     enterText(composer, "工作總覽");
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("未結工作共 3 件 · 第 1/1 頁"));

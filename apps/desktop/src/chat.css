@@ -675,3 +675,34 @@
 .observedCase {display:flex;align-items:center;gap:10px;color:#276158;margin-top:8px}
 .observedCase button {font-size:12px}
 .observationReason {flex-basis:100%;padding:0 4px 5px;color:#8b491e}
+
+.recoveryList {
+  margin-top: 12px;
+  border-left: 3px solid #58a095;
+  border-radius: 4px 10px 10px 4px;
+  padding: 10px 14px;
+  background: #f4f9f8;
+  font-size: 13px;
+}
+.recoveryList > strong { color: var(--accent); }
+.recoveryTicket { padding: 9px 0 2px; }
+.recoveryTicket + .recoveryTicket { margin-top: 8px; border-top: 1px solid #dae8e6; }
+.recoveryTitle, .recoveryHold { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.recoveryTitle span { color: #354458; font-size: 14px; }
+.recoveryTicket button[data-topic], .recoveryHold button, .msg .goToReview {
+  color: var(--accent);
+  background: white;
+  border: 1px solid #c6dfd9;
+  font-size: 13px;
+  padding: 3px 8px;
+}
+.recoveryTicket details { margin: 6px 0 0; }
+.recoveryTicket summary { cursor: pointer; color: var(--accent); font-weight: 600; padding: 3px 0; }
+.recoveryTicket .reviewPanel { margin: 4px 0 0; border: 0; background: white; }
+.recoveryTicket .reviewPanel:has(.proposal) {background: transparent; padding: 4px 0;}
+.recoveryTicket .proposal {margin: 0; background: white; border: 1px solid #d9e6e2;}
+.recoveryTicket .proposal button {background: var(--soft);}
+.recoveryTicket .proposal textarea {max-height: 30vh;}
+.recoveryTicket .proposal textarea:focus {outline: 1px solid #82b8af; outline-offset: 2px;}
+.recoveryHold { margin-top: 5px; color: #865415; line-height: 1.7; }
+.msg .goToReview { margin: 10px 0; }

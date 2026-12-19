@@ -183,9 +183,6 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                         }
                         b.model.follows.remove(&key);
                         b.notice(format!("{key} 已恢復"));
-                        if b.unified {
-                            crate::unified::recover(b, &key, t);
-                        }
                     }
                 }
             }

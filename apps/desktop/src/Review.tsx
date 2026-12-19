@@ -1,0 +1,156 @@
+import React, { useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import type { Action, Item } from "./main";
+
+export function Reply({
+  c,
+  draft,
+  edit,
+}: {
+  c: Item;
+  draft: string;
+  edit: (s: string) => void;
+}) {
+  const [copied, set] = useState(false),
+    [manual, fallback] = useState(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(draft);
+      set(true);
+      fallback(false);
+    } catch {
+      ref.current?.focus();
+      ref.current?.select();
+      set(false);
+      fallback(true);
+      if (ref.current) ref.current.title = "已選取，請手動複製";
+    }
+  }
+  return (
+    <div className="proposal">
+      <div>
+        <b>建議回覆</b>
+        <small>可編輯 · 未送出</small>
+        <button disabled={!draft.trim()} onClick={copy}>
+          {copied ? <Check size={14} /> : <Copy size={14} />}
+          {copied ? "已複製" : "複製"}
+        </button>
+      </div>
+      <textarea
+        ref={ref}
+        aria-label={"建議回覆 " + c.id}
+        rows={3}
+        value={draft}
+        onChange={(e) => {
+          edit(e.target.value);
+          set(false);
+        }}
+      />
+      {manual && <small>已選取文字，請使用系統複製快捷鍵。</small>}
+    </div>
+  );
+}
+export function ReviewPanel({c, act}: {c: Item; act: Action}) {
+  const [note, setNote] = useState("");
+  const [draft, edit] = useState(c.review?.draft || "");
+  const review = c.review;
+  if (!review) return null;
+  if (review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
+  if (!canReview(c)) return null;
+  if (review.at) return <div className="reviewPanel">
+    <strong>可轉回給報單人</strong>
+    <small>已確認影響解除 · 尚未轉單</small>
+    <Reply c={c} draft={draft} edit={edit}/>
+  </div>;
+  return <div className="reviewPanel">
+    <strong>影響已解除嗎？</strong>
+    <label>請先核對使用者端與服務現況
+      <textarea rows={2} maxLength={240} value={note}
+        onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
+    </label>
+    <button disabled={!note.trim()} onClick={()=>void act("confirm_review",c.id,
+        JSON.stringify({revision:review.revision,note}))}>確認影響解除並準備草稿</button>
+    <small>只記錄在本機，不會自動轉單</small>
+  </div>;
+}
+
+// Only the platform's current prompt and revision authorize an editor. A
+// recovered monitor alone says nothing about the impact on the reporter.
+export function canReview(c: Item) {
+  return !!c.review && !c.review.reason &&
+    c.prompt?.kind === (c.review.at ? "draft" : "review");
+}
+
+// Use only explicit incident membership, never a title or service-name match.
+// One editor per ticket, even when several alerts in the group have recovered.
+export function recoveryGroups(visible: Item[]) {
+  const latest = new Map<string, Item>();
+  for (const alert of visible) {
+    if (!alert.alert || !alert.closed || !alert.signal?.owner) continue;
+    const old = latest.get(alert.signal.owner);
+    if (!old || old.updated < alert.updated || (old.updated === alert.updated && old.id < alert.id))
+      latest.set(alert.signal.owner, alert);
+  }
+  const byAlert = new Map<string, Item[]>();
+  const hosted = new Set<string>();
+  for (const c of visible) {
+    if (c.alert || c.closed || !c.signal?.owner) continue;
+    const anchor = latest.get(c.signal.owner);
+    if (!anchor) continue;
+    const list = byAlert.get(anchor.id) ?? [];
+    list.push(c);
+    byAlert.set(anchor.id, list);
+    if (canReview(c)) hosted.add(c.id);
+  }
+  return { byAlert, hosted };
+}
+
+export function RecoveryTicket({ c, act, inspect }: {
+  c: Item;
+  act: Action;
+  inspect: () => void;
+}) {
+  const previousApproval = useRef(c.review?.at);
+  const editor = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    if (c.review?.at && !previousApproval.current && editor.current?.open) {
+      const draft = editor.current.querySelector("textarea");
+      draft?.focus({ preventScroll: true });
+      draft?.scrollIntoView({ block: "nearest" });
+    }
+    previousApproval.current = c.review?.at;
+  }, [c.review?.at]);
+  const until = c.prompt?.until;
+  const later = until ? new Date(until * 1000).toLocaleTimeString("zh-TW", {
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }) : "";
+  return (
+    <div className="recoveryTicket" data-ticket={c.id}>
+      <div className="recoveryTitle">
+        <button data-topic={c.id} onClick={inspect} title="查看工單對話">{c.id} ↑</button>
+        <span>{c.title}</span>
+      </div>
+      {canReview(c) ? (
+        <details ref={editor} open={c.review?.at ? true : undefined} onToggle={e => {
+          if (e.currentTarget.open && !c.review?.at)
+            e.currentTarget.scrollIntoView({ block: "nearest" });
+        }}>
+          <summary>
+            {c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
+            {later && " · " + later + " 提醒"}
+          </summary>
+          <ReviewPanel key={c.review?.revision} c={c} act={act}/>
+        </details>
+      ) : (
+        <div className="recoveryHold">
+          {c.sessions.standard?.state === "running"
+            ? "正在查證，完成後再確認影響。"
+            : c.review?.reason || "請先核對工單現況。"}
+          {(c.prompt?.kind === "retry" || c.prompt?.kind === "start") &&
+            <button onClick={inspect}>查看查證內容</button>}
+        </div>
+      )}
+    </div>
+  );
+}

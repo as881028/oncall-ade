@@ -490,6 +490,11 @@ aside input:not([type="checkbox"]) {
   }
 }
 @media (max-width: 980px) {
+  .sidebar button {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+  .sidebar button small { white-space: nowrap; }
   .queue header {
     font-size: 13px;
     padding-inline: 7px;

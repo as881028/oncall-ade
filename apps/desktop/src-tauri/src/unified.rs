@@ -85,27 +85,6 @@ fn register(b: &mut Board, mut c: Case, origin: &str, symptom: &str, t: u64) {
     b.cases.insert(c.id.clone(), c);
 }
 
-pub fn recover(b: &mut Board, key: &str, t: u64) {
-    let Some(c) = b.cases.get(key) else { return };
-    let tickets: Vec<_> = members(b, c)
-        .into_iter()
-        .filter(|m| !m.alert && !m.closed)
-        .map(|m| m.id.clone())
-        .collect();
-    if !tickets.is_empty() {
-        b.agent.say(
-            t,
-            "",
-            "關聯工單待覆核",
-            format!(
-                "{key} 已恢復，請核對 {} 的影響是否解除。尚未結案或轉回。",
-                tickets.join("、")
-            ),
-            tickets,
-        );
-    }
-}
-
 pub fn monitor(b: &mut Board, c: Case, name: &str, t: u64) {
     register(
         b,
@@ -179,7 +158,6 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
                         s.state = "cancelled".into();
                     }
                     b.notice(format!("{key} 已恢復"));
-                    recover(b, &key, t);
                 }
             }
         }
@@ -402,5 +380,101 @@ mod tests {
         assert_eq!(b.cases.values().filter(|c| c.alert && c.closed).count(), 1);
         assert!(!b.cases["SUP-5"].closed);
         assert_eq!(b.model.generation, 3);
+    }
+    #[test]
+    fn recovery_during_source_gap_never_invites_review() {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.unified = true;
+        b.kuma = Some(Default::default());
+        b.config.auto = false;
+        let sample = |up| Some(crate::kuma::Rows::from([(7, ("orders".into(), Some(up)))]));
+        crate::kuma::apply(&mut b, sample(false), 10);
+        let mut ticket = item("SUP-7", 11);
+        ticket.env = "lab".into();
+        ticket.service = "orders".into();
+        register(&mut b, ticket, "Jira", "availability", 11);
+        crate::review::reconcile(&mut b, 11);
+        assert_eq!(root(&b.cases["SUP-7"]), "KUMA-1");
+        let prior = b.clone();
+        // A successful monitor and a failed Jira poll commit together.
+        crate::kuma::apply(&mut b, sample(true), 12);
+        b.jira_error = "暫時無法查詢".into();
+        let summary = crate::reconcile_board(&prior, &mut b, 12, false).text();
+        assert!(summary.contains("恢復") && !summary.contains("待覆核"));
+        assert!(b.cases["SUP-7"].prompt.is_none());
+        assert!(b.cases["SUP-7"].review.reason.contains("不完整"));
+        assert_eq!(
+            b.agent.messages.len(),
+            prior.agent.messages.len(),
+            "A blocked recovery must not post a separate review invitation"
+        );
+        let prior = b.clone();
+        b.jira_error.clear();
+        let ready = crate::reconcile_board(&prior, &mut b, 13, false).text();
+        assert_eq!(ready, "待覆核 1 件");
+        let prior = b.clone();
+        assert!(crate::reconcile_board(&prior, &mut b, 14, false)
+            .text()
+            .is_empty());
+        assert_eq!(b.model.generation, 0);
+        assert!(b.pending.is_empty());
+    }
+    #[test]
+    fn recurring_alert_withdraws_all_live_return_advice() {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.unknown = false;
+        let mut alert = item("A-9", 1);
+        alert.alert = true;
+        register(&mut b, alert, "monitor", "availability", 1);
+        register(&mut b, item("SUP-9", 2), "tickets", "availability", 2);
+        b.cases.get_mut("A-9").unwrap().closed = true;
+        crate::review::reconcile(&mut b, 3);
+        let revision = b.cases["SUP-9"].review.revision;
+        let input = serde_json::json!({"revision":revision, "note":"實際操作成功"}).to_string();
+        crate::review::confirm(&mut b, "SUP-9", &input, 4).unwrap();
+        crate::review::reconcile(&mut b, 4);
+        assert!(!b.cases["SUP-9"].review.draft.is_empty());
+        let mut recurrence = item("A-10", 5);
+        recurrence.alert = true;
+        register(&mut b, recurrence, "monitor", "availability", 5);
+        crate::review::reconcile(&mut b, 5);
+        assert!(b.cases["SUP-9"].review.draft.is_empty());
+        assert!(b.cases["SUP-9"].prompt.is_none());
+        assert!(crate::review::confirm(&mut b, "SUP-9", &input, 6).is_err());
+        assert!(!b.agent.messages.iter().any(|m| m.text.contains("可以轉回")));
+        assert!(b.pending.is_empty() && !b.cases["SUP-9"].closed);
+    }
+    #[test]
+    fn only_last_recovery_opens_review_for_visible_members() {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.unified = true;
+        b.unknown = false;
+        for (id, source) in [("ALERT-10", "monitor"), ("ALERT-11", "metrics")] {
+            let mut alert = item(id, 1);
+            alert.alert = true;
+            register(&mut b, alert, source, "latency", 1);
+        }
+        for id in ["SUP-10", "SUP-11", "SUP-12"] {
+            register(&mut b, item(id, 2), id, "latency", 2);
+            assert_eq!(root(&b.cases[id]), "ALERT-10");
+        }
+        b.cases.get_mut("SUP-11").unwrap().assignee = "other".into();
+        b.cases.get_mut("SUP-12").unwrap().closed = true;
+        crate::review::reconcile(&mut b, 2);
+        let before = b.clone();
+        b.cases.get_mut("ALERT-10").unwrap().closed = true;
+        let summary = crate::reconcile_board(&before, &mut b, 3, false).text();
+        assert!(!summary.contains("待覆核"));
+        assert!(b.cases["SUP-10"].review.reason.contains("未解除"));
+        let before = b.clone();
+        b.cases.get_mut("ALERT-11").unwrap().closed = true;
+        let summary = crate::reconcile_board(&before, &mut b, 4, false).text();
+        assert!(summary.contains("待覆核 1 件"));
+        assert!(b.cases["SUP-10"].prompt.is_some());
+        assert!(b.cases["SUP-11"].prompt.is_none() && b.cases["SUP-12"].prompt.is_none());
+        assert!(b.model.generation == 0 && b.pending.is_empty());
     }
 }

@@ -367,11 +367,20 @@ async function run() {
     assert(resumed-last429>=2000);
     console.log("PASS Jira Retry-After respected, " + (resumed-last429) + "ms");
     await delay(2400);
+    limited=true;
+    const firstLimit=last429;
+    await wait("Jira gap before recovery",()=>last429>firstLimit);
     down=false;
     queue=3;
     app.finished=true;
-    await rendered(25, "Two recoveries, open tickets retained");
-    await rendered(26, "Explicit Jira follow-up via correlation worker");
+    await rendered(25, "Two recoveries with incomplete sources, no review invitation");
+    limited=false;
+    await rendered(26, "Two correlated tickets, operator confirmation and draft in recovery");
+    limited=true;
+    await rendered(27, "New source gap withdraws draft and live return advice");
+    limited=false;
+    await rendered(28, "Sources restored, fresh confirmation required");
+    await rendered(29, "Explicit Jira follow-up via correlation worker");
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     const {DatabaseSync}=require("node:sqlite");
@@ -403,7 +412,15 @@ async function run() {
     assert.ok(answer.evidence.some(s=>s.includes("Uptime Kuma KUMA-1")));
     console.log("Follow-up:",answer.text);
     assert.equal(board.agent.messages.filter(m=>m.title==="跨來源關聯").length,2);
-    assert.equal(board.agent.messages.filter(m=>m.title==="關聯工單待覆核").length,2);
+    assert.ok(!board.agent.messages.some(m=>["關聯工單待覆核","建議轉回"].includes(m.title)));
+    for(const origin of ["Jira","GitLab"]){
+      const ticket=bySource(origin);
+      assert.equal(ticket.prompt.kind,"review");
+      assert.equal(ticket.review.at,0);
+      assert.equal(ticket.review.draft,"");
+    }
+    assert.ok(bySource("Jira").update.events.includes("Invalidated"));
+    assert.ok(!bySource("GitLab").update.events.includes("Invalidated"));
     assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n,0);
     assert.equal(wrong,0);
     db.close();

@@ -4,14 +4,13 @@ import {
   ArrowUp,
   ArrowDown,
   X,
-  Check,
-  Copy,
   Activity,
 } from "lucide-react";
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
 import { WorkTools } from "./WorkTools";
+import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
 import { NextAction } from "./NextAction";
 import { tw, Evidence } from "./Activity";
 
@@ -49,77 +48,6 @@ function suggested(c: Item) {
         : "收到付款後訂單仍在處理中的回報。目前還無法確認扣款結果，請先避免重複付款，並提供發生時間與遮蔽後的訂單編號，方便我們核對。";
   return action;
 }
-function Reply({
-  c,
-  draft,
-  edit,
-}: {
-  c: Item;
-  draft: string;
-  edit: (s: string) => void;
-}) {
-  const [copied, set] = useState(false),
-    [manual, fallback] = useState(false);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(draft);
-      set(true);
-      fallback(false);
-    } catch {
-      ref.current?.focus();
-      ref.current?.select();
-      set(false);
-      fallback(true);
-      if (ref.current) ref.current.title = "已選取，請手動複製";
-    }
-  }
-  return (
-    <div className="proposal">
-      <div>
-        <b>建議回覆</b>
-        <small>可編輯 · 未送出</small>
-        <button disabled={!draft.trim()} onClick={copy}>
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-          {copied ? "已複製" : "複製"}
-        </button>
-      </div>
-      <textarea
-        ref={ref}
-        aria-label={"建議回覆 " + c.id}
-        rows={3}
-        value={draft}
-        onChange={(e) => {
-          edit(e.target.value);
-          set(false);
-        }}
-      />
-      {manual && <small>已選取文字，請使用系統複製快捷鍵。</small>}
-    </div>
-  );
-}
-function ReviewPanel({c,act}:{c:Item;act:Action}){
-  const [note,setNote]=useState("");
-  const [draft,edit]=useState(c.review?.draft || "");
-  const review=c.review;
-  if(!review) return null;
-  if(review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
-  if(review.at) return <div className="reviewPanel">
-    <strong>可轉回給報單人</strong>
-    <small>已確認影響解除 · 尚未轉單</small>
-    <Reply c={c} draft={draft} edit={edit}/>
-  </div>;
-  return <div className="reviewPanel">
-    <strong>影響已解除嗎？</strong>
-    <label>請先核對使用者端與服務現況
-      <textarea rows={2} maxLength={240} value={note}
-        onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
-    </label>
-    <button disabled={!note.trim()} onClick={()=>void act("confirm_review",c.id,
-        JSON.stringify({revision:review.revision,note}))}>確認影響解除並準備草稿</button>
-    <small>只記錄在本機，不會自動轉單</small>
-  </div>;
-}
 type Line = {
   order?: number;
   id: string;
@@ -131,6 +59,8 @@ type Line = {
   turn?: Turn;
   reply?: boolean;
   current?: boolean;
+  recovered?: Item[];
+  reviewMoved?: boolean;
   runner?: boolean;
   linked?: boolean;
   previous?: Turn;
@@ -140,8 +70,9 @@ type Line = {
 };
 function lines(b: Board): Line[] {
   const rows: Line[] = [];
-  for (const c of Object.values(b.cases)) {
-    if (!c.alert && c.assignee !== "demo") continue;
+  const cases = Object.values(b.cases).filter(c => c.alert || c.assignee === "demo");
+  const groups = recoveryGroups(b.unified && b.model.enabled ? cases : []);
+  for (const c of cases) {
     const s = c.sessions.standard;
     const shared = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
     const title = (c.signal ? c.signal.origin + " · " : "") + (c.alert
@@ -178,7 +109,7 @@ function lines(b: Board): Line[] {
     if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
       const status = !s
         ? shared ? (shared.closed
-            ? shared.id + (c.review?.at ? " 已恢復，影響已由值班人員確認。" : " 已恢復。請確認此單的影響是否解除，尚未轉回。")
+            ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
@@ -220,9 +151,13 @@ function lines(b: Board): Line[] {
         title: "告警解除 · " + (b.kuma ? c.title.replace(/ · 探測異常$/, "") : c.title),
         time: c.updated,
         order: c.closed_after_message * 2 + 1,
-        text: b.kuma ? (c.signal?.origin || "Uptime Kuma") + " 已回報正常，這次事件已結束。" : "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
+        text: b.kuma ? (c.signal?.origin || "Uptime Kuma") + " 已回報正常。" : "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
+        recovered: groups.byAlert.get(c.id),
         item: c,
       });
+  }
+  for (const row of rows) {
+    if (row.current && row.item && groups.hosted.has(row.item.id)) row.reviewMoved = true;
   }
   const w = b.watch;
   for (const index of [w.triggered, w.recovered]) {
@@ -242,6 +177,9 @@ function lines(b: Board): Line[] {
     });
   }
   for (const m of b.agent.messages) {
+    // Old workspaces stored these two invitations permanently. The live panels
+    // replace them, including after a new outage invalidates a prior approval.
+    if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
     if (m.through !== undefined && m.topics.some(id => {
       const c = b.cases[id];
       return !c || (!c.alert && c.assignee !== "demo");
@@ -347,7 +285,8 @@ export function AgentChat({
   const [destination, navigate] = useState<{id: string; change: boolean; review: boolean}>();
   const [origin, remember] = useState<{line: string; topic: string}>();
   const canReturn = origin && events.slice(-limit).some(row =>
-    row.id === origin.line && row.topics?.includes(origin.topic));
+    row.id === origin.line && (row.topics?.includes(origin.topic) ||
+      row.recovered?.some(ticket => ticket.id === origin.topic)));
   function returnToList() {
     if (!origin || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
@@ -359,8 +298,9 @@ export function AgentChat({
     button?.scrollIntoView({ block: "center" });
   }
   function jump(id: string, from?: Line) {
-    const index = events.findIndex(row => row.item?.id === id &&
-      (row.current || row.id === id + "-closed"));
+    const index = events.findIndex(row =>
+      (!from && row.recovered?.some(ticket => ticket.id === id && canReview(ticket))) ||
+      (row.item?.id === id && (row.current || row.id === id + "-closed") && (from || !row.reviewMoved)));
     if (index < 0) return open(id);
     stick.current = false;
     expand(n => Math.max(n, events.length - index + 5));
@@ -369,7 +309,10 @@ export function AgentChat({
   }
   useLayoutEffect(() => {
     if (!destination || !feed.current) return;
-    const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current], .msg[data-recovery]"))
+    const inline = destination.review && Array.from(feed.current.querySelectorAll<HTMLDetailsElement>(".recoveryTicket details"))
+      .find(el => el.closest<HTMLElement>("[data-ticket]")?.dataset.ticket === destination.id);
+    if (inline) inline.open = true;
+    const row = inline || Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current], .msg[data-recovery]"))
       .find(el => el.dataset.case === destination.id);
     if (row) {
       const delta = row.querySelector<HTMLDetailsElement>(".evidenceDelta");
@@ -499,6 +442,15 @@ export function AgentChat({
                   <p className={row.title === "跨案件分析" ? "comparison" : ""}>
                     {row.text}
                   </p>
+                  {row.recovered && (
+                    <section className="recoveryList" aria-label="關聯工單現況">
+                      <strong>關聯工單 · {row.recovered.length} 件未結</strong>
+                      {row.recovered.map(ticket => (
+                        <RecoveryTicket key={ticket.id} c={ticket} act={act}
+                          inspect={() => jump(ticket.id, row)} />
+                      ))}
+                    </section>
+                  )}
                   {row.topics && row.title !== "確認對象" && (
                     <div className="topicLinks">
                       {row.topics.map((id) =>
@@ -551,7 +503,11 @@ export function AgentChat({
                   {row.evidence && <Evidence rows={row.evidence} />}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
                   {c && row.current && b.model.enabled && !c.alert && (
-                    <ReviewPanel key={c.id+"-"+c.review?.revision} c={c} act={act}/>
+                    row.reviewMoved ? (
+                      <button className="goToReview" onClick={() => jump(c.id)}>
+                        {c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
+                      </button>
+                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} c={c} act={act}/>
                   )}
                   {c && row.current && (
                     <div className="contextActions">
