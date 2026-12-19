@@ -149,11 +149,6 @@ async function run(job) {
   // Only names are available when the model selects additional read-only sources.
   // Restrict each investigation to its own service group unless the user asks across groups.
   const scope = new Set(job.required);
-  if (scope.has("Harbor") || scope.has("PromoteWorkflow")) {
-    scope.add("Azure DevOps");
-    scope.add("Harbor");
-    scope.add("PromoteWorkflow");
-  }
   const keys = Object.keys(job.sources).filter(
     (k) => scope.size === 0 || scope.has(k),
   );
@@ -173,44 +168,33 @@ async function run(job) {
   const names = [...new Set([...job.required, ...selected])];
   const evidence = names.map((k) => k + " · " + job.sources[k]);
   const chat = job.kind === "chat";
-  const compare = chat && job.required.includes("GitLab") &&
-    job.required.includes("Harbor") && /因果|有關|關聯|造成|害的|引起|導致/.test(job.question);
   const template = {
     [chat ? "回答" : "現況"]: "直接說明查到的結果，包含系統名稱與數字或 HTTP 狀態碼",
-    ...(compare ? {
-      回答: "明確回答證據是否足以證明兩個系統有因果關係，缺乏直接證據請寫無法確認因果關係",
-      依據: "分別列出 GitLab Runner 可用數和 Harbor HTTP 狀態碼",
-    } : chat
-      ? { 依據: "引用與問題相關的來源及數值，區分歷史與最新資料" }
-      : { 影響: "哪個流程卡在哪一步或已恢復？發布編號不是步驟，證據不足寫無法確認" }),
+    ...(chat
+      ? { 依據: "引用相關來源及觀察，區分歷史與最新資料" }
+      : { 影響: "說明影響範圍，證據不足寫無法確認" }),
     下一步: "建議一項具體的唯讀查證，說明要確認什麼，不虛構檔名或路徑",
     ...(job.kind === "ticket"
       ? { 回覆: "寫給開單者的一段話，說明現況、影響和下一步" }
       : {}),
   };
-  const denied = job.sources.Harbor?.includes("HTTP 403") && names.includes("Harbor");
   const prompt = [
-    ...(chat && !compare ? ["背景與歷史紀錄（僅供對照）：" + job.context] : []),
+    ...(chat ? ["背景與歷史紀錄（僅供對照）：" + job.context] : []),
     "本次查到的資料：",
     evidence.join("\n") || "沒有資料",
     "問題：" + job.question,
     "只依本次資料描述現況。歷史資料僅供對照。證據不足時指出缺少什麼，不推測因果、不承諾時間或自動處理，不建議停機、刪除或更改權限。",
-    ...(denied ? ["HTTP 403 只能確認本次讀取遭拒，請核對讀取權限，不能斷定設定錯誤。"] : []),
     "比較前後時，分別列出先前和本次的數值。保留系統、版本及工作編號原文，不翻譯或改寫。",
     "只輸出 JSON 物件，保留以下欄位名稱，把每個值換成一句精簡的繁體中文答案，不使用 Markdown。",
     JSON.stringify(template),
   ].join("\n");
   const fields = Object.keys(template);
-  let failure = "invalid answer template";
   for (let attempt = 0; attempt < 2; attempt++) {
     const raw = await ask(
       attempt
-        ? failure === "unsupported cause"
-          ? "上次斷定了未經證實的原因。請重新填寫，只說明讀取遭拒，根因待查。\n" + prompt
-          : "上次格式不完整，請重新填寫所有欄位，每個值必須是非空字串。\n" + prompt
+        ? "上次格式不完整，請重新填寫所有欄位，每個值必須是非空字串。\n" + prompt
         : prompt,
     );
-    failure = "invalid answer template";
     let values;
     try {
       values = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
@@ -224,38 +208,15 @@ async function run(job) {
     )
       continue;
 
-    if (denied && fields.some(key =>
-      /(?:Harbor|讀取權限|读取权限|權限|权限)\s*(?:設定|设置|配置)(?:失敗|失败|錯誤|错误)/i.test(values[key])
-      && !/(?:無法確認|尚未確認|待確認|是否|可能)/.test(values[key])
-    )) {
-      failure = "unsupported cause";
-      continue;
-    }
-    // Base capacity advice on the current GitLab sample, never on case history.
-    const queue = names.length === 1 && names[0] === "GitLab" &&
-      /排隊 [1-9]\d* 件.*可用 0 台，離線 (\d+) 台/.exec(job.sources.GitLab);
-    const retry = /重跑|重試|重新執行/.test(job.question);
-    if (queue && (!chat || retry || /排隊|容量|離線/.test(job.question))) {
-      const check = "先檢查 GitLab Runner 容量" +
-        (Number(queue[1]) ? "及離線原因。" : "及執行中的工作。");
-      values.下一步 = check;
-      if (chat) {
-        values.依據 = evidence.join(" ");
-        if (retry) values.回答 = "目前沒有可用的 Runner，暫不建議重跑。";
-      } else if (job.kind === "ticket") {
-        values.回覆 = job.sources.GitLab + "目前沒有可用的 Runner，建置仍在排隊。請" + check;
-      }
-    }
     // Preserve observed counts and status codes even when the summary omits them.
     const lines = fields
       .filter((key) => key !== "回覆")
       .map((key) => key + "：" + values[key].trim().replace(/\s+/g, " "));
-    if (compare) lines[1] = "依據：" + evidence.join(" ");
     if (!chat) lines.splice(1, 0, "依據：" + (evidence.join(" ") || "沒有資料"));
     const draft = job.kind === "ticket" ? values.回覆.trim() : "";
     return { answer: lines.join("\n"), draft, evidence, selected };
   }
-  throw Error(failure);
+  throw Error("invalid answer template");
 }
 (async () => {
   const input = require("node:readline").createInterface({

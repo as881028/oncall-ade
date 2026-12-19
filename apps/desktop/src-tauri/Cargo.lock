@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "oncall-ade"
-version = "2.0.0"
+version = "2.1.0"
 dependencies = [
  "cc",
  "ed25519-dalek",

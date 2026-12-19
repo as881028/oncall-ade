@@ -31,22 +31,14 @@ test("blank answer retries once", async () => {
   await assert.rejects(fixture("GitLab", "", ""), /invalid answer template/);
 });
 
-test("403 does not prove a configuration failure", async () => {
-  const job = { kind: "ticket", required: ["Harbor"], sources: { Harbor: "讀取遭拒，HTTP 403" }, question: "哪裡失敗？" };
-  const good = { 現況: "Harbor 讀取遭拒", 影響: "尚未部署", 下一步: "核對讀取權限", 回覆: "Harbor 讀取回傳 HTTP 403，請核對權限。" };
-  const bad = JSON.stringify({ ...good, 回覆: "Harbor 設定失敗，HTTP 403" });
-  const result = await simulate(job, "Harbor", bad, JSON.stringify(good));
-  assert.equal(result.draft, good.回覆);
-  await assert.rejects(simulate(job, "Harbor", bad, bad), /unsupported cause/);
-});
-
-test("queue with no free runners prioritizes capacity and offline checks", async () => {
-  const job = { kind: "chat", required: ["GitLab"], sources: { GitLab: "排隊 7 件，可用 0 台，離線 2 台。" }, question: "要重跑嗎？" };
-  const generic = JSON.stringify({ 回答: "建置仍在排隊。", 依據: "GitLab", 下一步: "確認 GitLab 設定及 Runner 狀態。" });
-  const r = await simulate(job, "GitLab", generic);
-  assert.match(r.answer, /下一步：.*容量.*離線原因/);
-  assert.match(r.answer, /暫不建議重跑/);
-  job.sources.GitLab = "排隊 7 件，可用 1 台，離線 2 台。";
-  const available = await simulate(job, "GitLab", generic);
-  assert.match(available.answer, /下一步：確認 GitLab 設定及 Runner 狀態。/);
+test("synthetic samples never replace model recommendations or drafts", async () => {
+  for (const [name, sample] of [["GitLab", "排隊 7 件，可用 0 台，離線 2 台。"], ["Harbor", "HTTP 403"]]) {
+    const job = { kind: "ticket", required: [name], sources: { [name]: sample }, question: "要重跑嗎？" };
+    const values = { 現況: "待查", 影響: "待查", 下一步: "請值班人員確認", 回覆: "尚無結論" };
+    const result = await simulate(job, name, JSON.stringify(values));
+    assert.equal(result.draft, values.回覆);
+    assert.equal(result.answer, `現況：待查\n依據：${name} · ${sample}\n影響：待查\n下一步：請值班人員確認`);
+    const chat = await simulate({ ...job, kind: "chat" }, name, JSON.stringify({ 回答: "待查", 依據: name, 下一步: "請確認" }));
+    assert.equal(chat.answer, `回答：待查\n依據：${name}\n下一步：請確認`);
+  }
 });

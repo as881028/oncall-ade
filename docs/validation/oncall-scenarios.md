@@ -1,4 +1,6 @@
 # 每版值班情境回歸清單
+自 v2.1 起，sh scripts/oncall-scenarios.sh 的 OC 標記驗證平台流程（證據路由、草稿隔離、重查歷史、告警）。QUALITY 另列前四案原有語意關鍵詞檢查，請依下表人工覆核。使用 ADE_STRICT_QUALITY=1 sh scripts/oncall-scenarios.sh 可要求兩者皆通過。模型品質失敗應記錄，不得用平台程式補答案。
+
 
 第一版以 [V2.0 本機範例](../specs/Oncall-ADE-Spec-v2.0.md) 為基準。全程使用合成資料。每版使用獨立、全新的測試工作區，等初始調查完成，依序跑 OC-01、OC-02、OC-03、OC-05，全程沿用同一份資料。若已經操作過恢復，重跑時另開乾淨環境，保留舊紀錄。
 
