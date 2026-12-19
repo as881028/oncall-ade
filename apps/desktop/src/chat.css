@@ -22,13 +22,19 @@
   gap: 8px;
 }
 .chatTop {
-  padding: 14px 24px;
+  padding: 11px 20px;
   border-bottom: 1px solid #e4e9ee;
   gap: 12px;
 }
-.chatTop b {
+.chatIdentity b {
   font-size: 16px;
 }
+.chatIdentity > span {
+  color: var(--accent);
+  font-size: 12px;
+  margin-left: 10px;
+}
+.chatIdentity small span { white-space: nowrap; }
 .chatTop small {
   display: block;
 }
@@ -514,34 +520,67 @@
 
 .workStrip {
   display: flex;
+  position: relative;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 6px 14px;
-  padding: 8px 24px;
-  background: #f5faf9;
-  border-bottom: 1px solid #dfece9;
-  color: #335d58;
+  gap: 6px;
+}
+.workStrip button {
+  gap: 4px;
+  padding: 5px 8px;
+  color: var(--accent);
+  border: 1px solid #c6dfd9;
+  background: white;
   font-size: 13px;
 }
-.workStrip small { margin-left: auto; }
-.workStrip button { color: var(--accent); border: 1px solid #c6dfd9; background: white; }
-.workStrip button:hover { background: var(--soft); }
-.followList {
-  max-height: 112px;
+.workStrip button:hover, .workStrip button[aria-expanded=true] { background: var(--soft); }
+.workStrip button.waiting { background: #fff4db; color: #864509; }
+.workStrip .moreTools { color: #455f70; border-color: #dce4e7; }
+.workPanel {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 8px);
+  right: 0;
+  max-height: min(55vh, 460px);
   overflow: auto;
-  flex-shrink: 0;
-  padding: 0 24px;
-  border-bottom: 1px solid #dfece9;
+  background: white;
+  border: 1px solid #d9e6e2;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #193a4f20;
 }
+.workCommands {
+  width: 182px;
+  display: grid;
+  padding: 6px;
+}
+.workCommands button {
+  padding: 7px 10px;
+  border: none;
+  color: #30465c;
+  justify-content: flex-start;
+}
+.workCommands .sourceStatus {
+  border-top: 1px solid #edf1f4;
+  border-radius: 0;
+  gap: 6px;
+}
+.followList { width: min(535px, 70vw); padding: 2px 14px; }
 .followList > div {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  padding: 6px 0;
+  gap: 4px 10px;
+  padding: 10px 0;
   font-size: 13px;
   color: #425765;
+  overflow-wrap: anywhere;
 }
-.followList button { margin-left: auto; color: #814130; background: #fff5f1; }
+.followList > div + div { border-top: 1px solid #e0ebe7; }
+.followList span { grid-column: 1; }
+.followList button { grid-area: 1 / 2 / 3; color: #814130; background: #fff5f1; border-color: #f1dbd3; }
+.msg .draftPreview summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.draftPreview .proposal textarea { max-height: 30vh; }
 .contextActions { flex-wrap: wrap; }
 .setting .chatModel {
   padding: 4px 8px;
@@ -583,7 +622,16 @@
   padding: 4px 6px;
 }
 .nextAction button:hover {background: #e6f3ee}
-.nextAction .toggleTasks {margin-left: auto; color: var(--accent)}
+.nextAction .toggleTasks {color: var(--accent); gap: 4px; padding-inline: 0 4px}
+.nextAction.compact { display: flex; align-items: center; gap: 10px; }
+.nextAction.compact .nextSummary { flex-shrink: 0; border-right: 1px solid #c6dfd9; padding-right: 8px; }
+.nextAction.compact .taskRows { flex: 1; min-width: 0; }
+@media (max-width: 1000px) {
+  .chatTop, .nextAction {padding-inline: 14px}
+  .chatTop {gap: 8px}
+  .workStrip button {padding-inline: 6px}
+  .nextAction.compact {gap: 5px}
+}
 .nextAction .gap {color: #905315; background: #fff3d9}
 .taskRows {max-height: min(23vh, 184px); overflow: auto;}
 .taskRow + .taskRow {border-top: 1px solid #e0ebe7}
@@ -600,8 +648,8 @@
 .jumpTask b {max-width: 25%; overflow:hidden; text-overflow:ellipsis}
 .jumpTask span {flex: 1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#3f505f}
 .nextAction .deferTask {color: #4b636e; border: 1px solid #d6e4df; background: white}
-.msg[data-current]:focus-within {outline: 2px solid #68b6a9; outline-offset: 5px; border-radius: 6px}
-.msg[data-current] {scroll-margin-top: 12px}
+.msg[data-current]:focus-within, .msg[data-recovery]:focus-within {outline: 2px solid #68b6a9; outline-offset: 5px; border-radius: 6px}
+.msg[data-current], .msg[data-recovery] {scroll-margin-top: 12px}
 
 .changesButton b {
   min-width: 20px;
@@ -612,7 +660,6 @@
 }
 .readChanges {display:flex; gap:10px; align-items:center; margin-top:10px}
 .readChanges .ackChanges {color:var(--accent);border-color:#a4cdc4}
-.followList > div {flex-wrap:wrap;gap:5px 12px}
 .followResult {font-size:12px;color:#526b65}
 .evidenceDelta {background:#f4f8fc;border-radius:8px;padding:9px 12px;font-size:13px}
 .evidenceDelta div {display:grid;gap:4px;margin-top:10px;line-height:1.6}

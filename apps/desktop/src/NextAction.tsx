@@ -42,15 +42,19 @@ export function NextAction({b, act, jump, sources}: {
   const gap = b.unknown || b.monitor_error || b.jira_error ||
     (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
   if (!tasks.length && !gap) return null;
-  return <section className="nextAction" aria-label="值班待辦">
+  const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
+    (watching ? ` · 觀察中 ${watching} 件` : "");
+  const compact = !gap && !waiting && !watching && !(expanded && tasks.length > 1);
+  return <section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
     <div className="nextSummary">
-      <span role="status">待處理 {active} 件{waiting > 0 && " · 稍後 " + waiting + " 件"}{watching > 0 && " · 觀察中 " + watching + " 件"}</span>
-      {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
-      {tasks.length > 1 && (
-        <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {expanded ? <>收合 <ChevronUp size={14}/></> : <>全部待辦 <ChevronDown size={14}/></>}
+      {tasks.length > 1 ? (
+        <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+          title={expanded ? "收合待辦" : "顯示全部待辦"}>
+          <span role="status">{counts}</span>
+          {expanded ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
         </button>
-      )}
+      ) : <span role="status">{counts}</span>}
+      {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
     </div>
     <div className="taskRows">
       {tasks.slice(0, expanded ? tasks.length : 1).map(c => {

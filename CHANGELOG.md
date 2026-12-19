@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.17 | [對話工作區簡化](docs/reports/v2.17.html) | macOS arm64 建置與簽章、型別檢查、桌面操作、兩種視窗尺寸與多來源整合通過。Rust 88 項通過，略過 1 項需獨立 OpenCode 服務的測試。 |
 | v2.16 | [告警觀察與介入提醒](docs/reports/v2.16.html) | macOS arm64 建置與簽章、桌面操作及實際監控服務整合通過。Rust 88 項通過，略過 1 項需獨立 OpenCode 服務的測試。 |
 | v2.15 | [異動摘要與定時比對](docs/reports/v2.15.html) | macOS arm64 建置、簽章、型別檢查與離線桌面流程通過。Rust 85 項通過，略過 1 項需獨立 OpenCode 服務的測試。 |
 | v2.14 | [主動待辦與稍後提醒](docs/reports/v2.14.html) | macOS arm64 建置、簽章、型別檢查與離線桌面流程通過。Rust 80 項通過，略過 1 項需獨立 OpenCode 服務的測試。 |

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.17 對話工作區簡化｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.17.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.17</small><em>macOS arm64</em></div>
+<h1>對話工作區簡化</h1><p class="lead">從工作總覽直接看查證結果，追蹤明細和待覆核草稿按需展開。</p><h2>對話區多了多少空間</h2>
+<table>
+<thead><tr><th scope="col">視窗與定時追蹤</th><th scope="col">V2.16</th><th scope="col">V2.17</th><th scope="col">增加高度</th></tr></thead>
+<tbody><tr><th scope="row">900 × 600，三筆</th><td>179 px</td><td>372 px</td><td>193 px（108%）</td></tr>
+<tr><th scope="row">1180 × 810，零筆</th><td>483 px</td><td>570 px</td><td>87 px（18%）</td></tr></tbody>
+</table>
+<p>兩版都用同一份三案合成資料，在本機 Chrome 量測初始對話捲動區高度。未出現水平溢出。畫面中的 ChatGPT 提示為模擬狀態，調查內容由本機平台產生。此數據只反映畫面可用空間，無法推算整班節省的時間。</p>
+<figure style="margin:16px 0">
+<figcaption>V2.17　小視窗可直接看到發佈失敗的查證結果和暫不轉回的原因。</figcaption>
+<img src="assets/v2.17-after.png" style="display:block;width:100%;max-width:900px;aspect-ratio:3/2;object-fit:cover;object-position:top" alt="工作總覽、異動摘要及追蹤收在頂部，對話顯示 Harbor 拒絕讀取及建置結果。">
+</figure>
+<details><summary style="cursor:pointer;color:var(--accent)">展開 V2.16 的相同案例</summary>
+<img src="assets/v2.17-before.png" style="display:block;width:100%;max-width:900px;aspect-ratio:3/2;object-fit:cover;object-position:top" alt="三筆追蹤展開，對話只能看到部分草稿及轉回提示。">
+</details>
+<h2>本階段結果</h2><p>點工作總覽中的單號，可以直接閱讀查證結果，再從「回到原訊息」回到剛才的單號。這段操作原本需進入詳情頁再切回對話，現在全程留在對話。想看完整案件時仍可選「查看詳情」。</p><p>工作總覽和異動摘要保持一按可用。每日總結、分類清單與來源狀態放到「更多」。停止定時追蹤前要先按「追蹤」，展開後可看到下次檢查、上次結果和截止時間。這些操作各多一次點擊，換取看查證結果時的空間。資料不全時仍會在頂端提醒。</p><p>桌面操作確認點擊快捷指令會保留輸入中相同的文字。已編輯的草稿在收合、展開及查詢 SOP 後保留原內容。尚未覆核的草稿預設收合，已完成覆核的轉回草稿維持展開，不會送出或轉單。</p><p>本機 Uptime Kuma、Grafana 和 Prometheus 搭配合成工單，驗證付款異常轉入觀察、收到關聯工單後交回值班人員、另一組佇列告警與 GitLab 關聯，以及兩組告警恢復。共 5 筆紀錄、3 次調查、2 組關聯、2 次恢復，沒有外部寫入。恢復後未結工單仍保留。</p><p>本輪未使用 ChatGPT 訂閱或公司模型。尚未在 Ubuntu 或實際輪班環境量測處理時間和漏接率。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、型別檢查、桌面操作、兩種視窗尺寸與多來源整合通過。Rust 88 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

@@ -1,10 +1,10 @@
 # Oncall ADE 值班工作平台
 
-[V2.16 規格書](docs/specs/Oncall-ADE-Spec-v2.16.md) · [階段報告](docs/reports/v2.16.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.17 規格書](docs/specs/Oncall-ADE-Spec-v2.17.md) · [階段報告](docs/reports/v2.17.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
 
-工作總覽可分頁查看所有已載入的未結案件。完成調查並人工覆核後可複製轉回草稿，系統不會自動送出。公司環境請使用[獨立設定與本機代理](docs/specs/Oncall-ADE-Spec-v2.13.md)，啟用後無法切換到個人訂閱。
+工作總覽可分頁查看所有已載入的未結案件。點單號即可在對話內查看查證結果，再按「回到原訊息」返回清單。頂端「追蹤」可管理排程，「更多」可查看每日總結、各類工作及來源狀態。完成調查並人工覆核後可複製轉回草稿，系統不會自動送出。公司環境請使用[獨立設定與本機代理](docs/specs/Oncall-ADE-Spec-v2.13.md)，啟用後無法切換到個人訂閱。
 
 ## 快速建置
 

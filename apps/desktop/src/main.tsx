@@ -1525,20 +1525,49 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => document.body.innerText.includes("平台 · 來源摘要"));
     find("值班對話")!.click();
     await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("來源摘要"));
+    const composer = document.querySelector<HTMLInputElement>(".composer input")!;
+    const enterText = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", {bubbles: true}));
+    };
+    enterText(composer, "工作總覽");
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("未結工作共 3 件 · 第 1/1 頁"));
+    if (composer.value !== "工作總覽") throw Error("Shortcut erased unsent text");
+    enterText(composer, "");
+    const topic = document.querySelector<HTMLButtonElement>('.topicLinks [data-topic="REL-4827"]')!;
+    topic.click();
+    await wait(() => document.activeElement?.matches('.msg[data-case="REL-4827"][data-current]') === true);
+    const focused = document.activeElement!;
+    const feed = document.querySelector(".messages")!.getBoundingClientRect();
+    const top = focused.getBoundingClientRect().top;
+    if (!focused.getClientRects().length || top < feed.top - 1 || top >= feed.bottom)
+      throw Error("Topic outside conversation");
+    focused.querySelector<HTMLButtonElement>(".backToList")!.click();
+    await wait(() => document.activeElement === topic);
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
     await wait(() => !!document.querySelector(".ackChanges") && !!document.querySelector(".messages")?.textContent?.includes("未讀異動共 3 件"));
     document.querySelector<HTMLButtonElement>(".ackChanges")!.click();
     await wait(() => !document.querySelector(".ackChanges") && !!document.querySelector(".changesButton")?.textContent?.includes("0"));
+    const tools = document.querySelector<HTMLButtonElement>(".moreTools")!;
+    tools.click();
+    await wait(() => !!find("每日總結"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(() => !find("每日總結") && document.activeElement === tools);
+    tools.click();
+    await wait(() => !!find("每日總結"));
     find("每日總結")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("完成調查 3 輪"));
     document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();
     await wait(() => !!document.querySelector<HTMLInputElement>(".composer input")?.value.includes("追蹤 CI-3142"));
     document.querySelector<HTMLFormElement>(".composer form")!.requestSubmit();
+    await wait(() => !!document.querySelector(".followToggle"));
+    if (document.querySelector(".followList")) throw Error("Schedule expanded by default");
+    document.querySelector<HTMLButtonElement>(".followToggle")!.click();
     await wait(() => !!document.querySelector(".followList button"));
     document.querySelector<HTMLButtonElement>(".followList button")!.click();
-    await wait(() => !document.querySelector(".followList") && !!document.querySelector(".messages")?.textContent?.includes("已停止後續追蹤"));
+    await wait(() => !document.querySelector(".followToggle") && !document.querySelector(".followList") &&
+      !!document.querySelector(".messages")?.textContent?.includes("已停止後續追蹤"));
     find("通知與來源")!.click();
     await wait(() => !!document.querySelector(".activityItem"));
     document.querySelector<HTMLButtonElement>(".activityItem")!.click();
@@ -1550,6 +1579,16 @@ void call<boolean>("testing").then(async (enabled) => {
     );
     const draftBox = () =>
       document.querySelector<HTMLTextAreaElement>('[data-case="REL-4827"] .proposal textarea');
+    const preview = draftBox()!.closest("details")!;
+    if (preview.open) throw Error("Draft expanded by default");
+    const toggleDraft = () => preview.querySelector("summary")!.click();
+    toggleDraft();
+    await wait(() => !!draftBox()?.getClientRects().length);
+    enterText(draftBox()!, draftBox()!.value + "（待核對）");
+    toggleDraft();
+    await wait(() => !preview.open && preview.querySelector("summary")!.textContent!.includes("已編輯"));
+    toggleDraft();
+    await wait(() => !!draftBox()?.getClientRects().length && draftBox()!.value.endsWith("（待核對）"));
     const originalDraft = draftBox()?.value;
     await call("action", { op: "standard", id: "REL-4827", value: "Harbor SOP" });
     await done(() => !!document.querySelector(".messages")?.textContent?.includes("專用手冊"));

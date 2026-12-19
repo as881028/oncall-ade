@@ -11,6 +11,7 @@ import {
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
+import { WorkTools } from "./WorkTools";
 import { NextAction } from "./NextAction";
 import { tw, Evidence } from "./Activity";
 
@@ -318,7 +319,9 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const events = lines(b);
-  const unread = Object.values(b.cases).filter(c=>c.update && (c.alert || c.assignee==="demo")).length;
+  const cases = Object.values(b.cases);
+  const unread = cases.filter(c => c.update && (c.alert || c.assignee === "demo")).length;
+  const running = cases.filter(c => !c.closed && c.sessions.standard?.state === "running").length;
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
   const cloud = b.model.cloud_chat;
@@ -341,14 +344,28 @@ export function AgentChat({
     if (stick.current) end();
     else more(true);
   }, [visible, tail?.id, tail?.text, events.length]);
-  const [destination, navigate] = useState<{id:string;change:boolean}>();
-  function jump(id: string, change = false) {
+  const [destination, navigate] = useState<{id: string; change: boolean; review: boolean}>();
+  const [origin, remember] = useState<{line: string; topic: string}>();
+  const canReturn = origin && events.slice(-limit).some(row =>
+    row.id === origin.line && row.topics?.includes(origin.topic));
+  function returnToList() {
+    if (!origin || !feed.current) return;
+    const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
+      .find(el => el.dataset.line === origin.line);
+    const button = Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-topic]") ?? [])
+      .find(el => el.dataset.topic === origin.topic);
+    remember(undefined);
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "center" });
+  }
+  function jump(id: string, from?: Line) {
     const index = events.findIndex(row => row.item?.id === id &&
-      (row.current || (change && row.id === id + "-closed")));
+      (row.current || row.id === id + "-closed"));
     if (index < 0) return open(id);
     stick.current = false;
     expand(n => Math.max(n, events.length - index + 5));
-    navigate({id, change});
+    remember(from ? {line: from.id, topic: id} : undefined);
+    navigate({id, change: !!from?.digest, review: !from});
   }
   useLayoutEffect(() => {
     if (!destination || !feed.current) return;
@@ -359,7 +376,7 @@ export function AgentChat({
       if (delta && destination.change) delta.open=true;
       const target = destination.change
         ? (delta?.querySelector<HTMLElement>("summary") ?? row)
-        : (row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row);
+        : destination.review ? (row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row) : row;
       target.focus({preventScroll:true});
       target.scrollIntoView({block:target === row ? "start" : "center"});
       more(true);
@@ -370,7 +387,7 @@ export function AgentChat({
     save((old) => id + " " + old);
     prompt.current?.focus();
   }
-  async function send(text: string, choice = "") {
+  async function send(text: string, choice = "", submitted = false) {
     if (!text.trim() || sending) return;
     lock(true);
     try {
@@ -379,7 +396,7 @@ export function AgentChat({
         ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
         : await act("agent", choice, text.trim());
       if (ok) {
-        if (!choice) save((old) => (old === text ? "" : old));
+        if (submitted) save((old) => (old === text ? "" : old));
         end();
       }
     } finally {
@@ -388,7 +405,7 @@ export function AgentChat({
   }
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void send(q);
+    void send(q, "", true);
   }
   return (
     <div className="chat">
@@ -396,58 +413,31 @@ export function AgentChat({
         <div className="avatar">
           <Sparkles size={19} />
         </div>
-        <div>
+        <div className="chatIdentity">
           <b>值班 Agent</b>
+          {b.model.enabled && running > 0 && <span role="status">調查中 {running} 件</span>}
+          {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
           <small>
-            {b.model.enabled ? (cloud ? (b.model.company ? "公司主 Agent · 僅使用公司介面　" : "ChatGPT 主 Agent · 提問與異常查證會使用額度　") : "平台 · 來源摘要（無模型）　") : ""}
-            {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
+            {b.model.enabled && (cloud
+              ? (b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
+              : "平台 · 來源摘要（無模型）")}
+            {b.model.enabled && "　"}
+            <span>{b.config.auto ? "自動調查開啟" : "自動調查關閉"}</span>
           </small>
         </div>
         <div className="chatActions">
           {requests.button}
-          <button className="sourceStatus" onClick={sources}>
-            <Activity size={15} />{" "}
-            {b.sample || b.jira_at ? "來源狀態" : "來源未連線"}
-          </button>
+          {b.model.enabled ? (
+            <WorkTools b={b} unread={unread} visible={visible} send={send} sources={sources} watch={watch} time={time}/>
+          ) : (
+            <button className="sourceStatus" onClick={sources}>
+              <Activity size={15}/>{b.sample || b.jira_at ? "來源狀態" : "來源未連線"}
+            </button>
+          )}
         </div>
       </div>
       {requests.panel}
-      {b.model.enabled && (
-        <div className="workStrip">
-          {b.kuma && <button onClick={watch}>{b.unified ? "多來源" : "Uptime Kuma"} · {b.unknown ? "狀態未知" : "巡檢中"}</button>}
-          <button onClick={() => send("工作總覽")}>工作總覽</button>
-          <button onClick={() => send("優先處理")}>優先處理</button>
-          <button onClick={() => send("待覆核")}>待覆核</button>
-          <button className="changesButton" onClick={() => send("異動摘要")}>
-            異動摘要 <b>{unread}</b>
-          </button>
-          <button onClick={() => send("每日總結")}>每日總結</button>
-          <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
-          {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
-
-        </div>
-      )}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}/>}
-      {b.model.enabled && Object.keys(b.model.follows).length > 0 && (
-        <div className="followList">
-          {Object.entries(b.model.follows).map(([id, w]) => (
-            <div key={id}>
-              <strong>{id}</strong>
-              <span>每 {w.interval / 60} 分鐘
-                {w.next < w.until ? " · 下次 " + time(w.next) : " · 等待到期"}
-                {" · 截止 " + time(w.until)}
-              </span>
-              {w.checked > 0 && <span className="followResult">
-                {time(w.checked)} · {({
-                  waiting:"尚未比對", busy:"調查中，略過本輪", unavailable:"資料不完整，無法比對",
-                  same:"來源未變", recheck:"已排入重查",
-                })[w.last]}{w.unchanged > 0 && " · 累計略過 " + w.unchanged + " 次相同結果"}
-              </span>}
-              <button onClick={() => send("停止追蹤 " + id)}>停止追蹤</button>
-            </div>
-          ))}
-        </div>
-      )}
       <div
         ref={feed}
         className="scroll messages"
@@ -493,13 +483,16 @@ export function AgentChat({
                     <Sparkles size={16} />
                   </div>
                 )}
-                <div className="msg" data-case={c?.id} data-current={row.current || undefined}
+                <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-recovery={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.current || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
+                    {canReturn && c && origin.topic === c.id && (row.current || row.id === c.id + "-closed") && (
+                      <button className="backToList" onClick={returnToList}>回到原訊息</button>
+                    )}
                   </div>
                   {row.title && <h3>{row.title}</h3>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
@@ -515,8 +508,9 @@ export function AgentChat({
                           </button>
                         ) : (
                           b.cases[id] && (
-                            <button key={id} onClick={() => row.digest ? jump(id,true) : open(id)}>
-                              {id} {row.digest ? "↑" : "↗"}
+                            <button key={id} data-topic={id} title={"查看案件 " + id}
+                              onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
+                              {id} {b.model.enabled ? "↑" : "↗"}
                             </button>
                           )
                         ),
@@ -541,18 +535,18 @@ export function AgentChat({
                     助手已停止觀察 · {c.observation.reason}
                   </small>}
                   {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
-                  {row.reply && c && (
-                    <Reply
-                      c={c}
-                      draft={
-                        edits[row.id] ??
-                        (b.model.enabled
-                          ? tw(c.sessions.standard.draft)
-                          : suggested(c))
-                      }
-                      edit={(v) => keep((old) => ({ ...old, [row.id]: v }))}
-                    />
-                  )}
+                  {row.reply && c && (b.model.enabled ? (
+                    <details className="draftPreview" onToggle={e => {
+                      if (e.currentTarget.open) e.currentTarget.scrollIntoView({block: "nearest"});
+                    }}>
+                      <summary>回覆草稿 · 待覆核{edits[row.id] !== undefined && " · 已編輯"}</summary>
+                      <Reply c={c} draft={edits[row.id] ?? tw(c.sessions.standard.draft)}
+                        edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
+                    </details>
+                  ) : (
+                    <Reply c={c} draft={edits[row.id] ?? suggested(c)}
+                      edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
+                  ))}
                   {row.turn && <Evidence rows={row.turn.evidence} />}
                   {row.evidence && <Evidence rows={row.evidence} />}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
