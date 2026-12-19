@@ -62,6 +62,13 @@ export function ReminderDialog({id, shown, item, act, finish}: {
     if (!locked.current) finish(false);
   }
   return <dialog className="reminderDialog" aria-labelledby="reminderHeading" ref={dialog}
+    onKeyDown={e => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      if (e.nativeEvent.isComposing) return;
+      e.preventDefault();
+      cancel();
+    }}
     onCancel={e => {e.preventDefault(); cancel();}}>
     <form onSubmit={e => {e.preventDefault(); void save();}}>
       <h2 id="reminderHeading">{editing ? "調整提醒時間" : "稍後提醒我"}</h2>

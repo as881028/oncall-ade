@@ -890,6 +890,7 @@ function App() {
         void call("quit_desktop");
         return;
       }
+      if (document.querySelector("dialog.reminderDialog[open]")) return;
       if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         if (page === "值班對話" && chatSearch.current) {
@@ -2058,8 +2059,19 @@ void call<boolean>("testing").then(async (enabled) => {
         await wait(() => !!target());
         target()!.click();
         await wait(() => !!document.querySelector('.ackViewedCase[data-case="RM-102"]:enabled'));
+        // Let the host expire the timer while the operator is changing its time.
+        schedules().click();
+        const edit = () => document.querySelector<HTMLButtonElement>('.schedulePanel .scheduleEdit[data-case="RM-102"]');
+        await wait(() => !!edit());
+        edit()!.click();
+        await wait(() => !!dialog()?.querySelector(".saveReminder:enabled"));
         await done(() => !row("RM-102")?.querySelector(".jumpTask time") &&
           !!document.querySelector(".nextSummary")?.textContent?.includes("待處理 1 件"));
+        await wait(() => !planned() && !!dialog()?.querySelector("[role=alert]") && !dialog()?.querySelector(".saveReminder"));
+        dialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
+        await wait(() => !dialog() && !!document.activeElement?.matches('.schedulePanel .scheduleFilter[aria-pressed="true"]'));
+        schedules().click();
+        await wait(() => !document.querySelector(".schedulePanel"));
         await wait(() => !document.querySelector(".ackViewedCase") &&
           !!document.querySelector(".viewedChange")?.textContent?.includes("已有新異動"));
         const after = await readWorkspace();
@@ -2110,7 +2122,23 @@ void call<boolean>("testing").then(async (enabled) => {
           value: JSON.stringify((await readWorkspace()).cases["RM-101"].prompt)});
         await wait(() => !!dialog()?.querySelector("[role=alert]") && !dialog()?.querySelector(".saveReminder"));
         dialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
-        await call("action", {op: "resume_prompt", id: "RM-101", value: JSON.stringify(changed.cases["RM-101"].prompt)});
+        await wait(() => !dialog());
+        const schedules = document.querySelector<HTMLButtonElement>(".scheduleToggle")!;
+        schedules.click();
+        const edit = () => document.querySelector<HTMLButtonElement>('.schedulePanel .scheduleEdit[data-case="RM-101"]');
+        await wait(() => !!edit());
+        edit()!.click();
+        await wait(() => !!dialog()?.querySelector(".saveReminder:enabled"));
+        const newer = await call<Board>("action", {op: "remind_prompt", id: "RM-101",
+          value: JSON.stringify({prompt: changed.cases["RM-101"].prompt, minutes: 16})});
+        await wait(() => !!dialog()?.querySelector("[role=alert]") && !dialog()?.querySelector(".saveReminder"));
+        dialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
+        await wait(() => !dialog() && !!edit() && document.activeElement === edit());
+        if (at(edit()!.closest(".scheduleEntry")!) !== newer.cases["RM-101"].prompt!.until)
+          throw Error("Stale schedule editor did not preserve a newer reminder");
+        schedules.click();
+        await wait(() => !document.querySelector(".schedulePanel"));
+        await call("action", {op: "resume_prompt", id: "RM-101", value: JSON.stringify(newer.cases["RM-101"].prompt)});
         await wait(() => !dialog() && !row("RM-101")?.querySelector(".jumpTask time"));
         await configure("RM-101", 37);
       } else {

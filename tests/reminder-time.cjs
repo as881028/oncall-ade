@@ -77,7 +77,7 @@ try {
     }
   }
   console.log("PASS custom reminders, stale editor, 37 minutes across restart, 10 minute shortcut, chat 25 minutes, reschedule 73, cancel, drafts and no dispatch");
-  if (clock) console.log("PASS real one minute deadline, stale case read withdrawn, one notice, unread time separate from new schedule and no dispatch");
+  if (clock) console.log("PASS real one minute deadline during schedule edit, stale save and case read withdrawn, one notice, unread time separate from new schedule and no dispatch");
 } finally {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }

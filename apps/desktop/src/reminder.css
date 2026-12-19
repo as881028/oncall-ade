@@ -52,7 +52,7 @@
 .reminderPreview { background: var(--soft); padding: 10px; color: var(--accent); border-radius: 8px; }
 .reminderPreview[data-invalid], .reminderDialog [role=alert] { color: #853c12; background: #fff4de; padding: 10px; }
 .reminderActions { justify-content: end; }
-.reminderDialog .saveReminder { background: var(--accent); color: white; border-color: transparent; }
+.reminderDialog .saveReminder, .reminderDialog .saveReminder:hover { background: var(--accent); color: white; border-color: transparent; }
 .reminderDialog button:disabled { opacity: 0.55; }
 @media (max-width: 900px) {
   .nextAction.compact { display: block; }

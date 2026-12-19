@@ -1,10 +1,11 @@
-import React, {useLayoutEffect, useRef, useState} from "react";
+import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {ArrowDown, CalendarClock, X} from "lucide-react";
 import type {Action, Board} from "./main";
 import type {ScheduleRow} from "./schedule";
-import {Deadline} from "./ReminderDialog";
+import {Deadline, ReminderDialog} from "./ReminderDialog";
+import {sameReminder} from "./reminderTime";
 import {StopFollow} from "./FollowControl";
-import {sourceGap} from "./NextAction";
+import {sourceGap, type Prompt} from "./NextAction";
 import "./schedule.css";
 
 const filters = {all: "全部", human: "我來處理", assistant: "助手執行"};
@@ -34,16 +35,28 @@ function actionName(row: ScheduleRow, now: number) {
   }
 }
 
-export function ScheduleList({b, rows, now, visit, panel}: {
+type Reminder = {id: string; prompt: Prompt};
+type Outcome = {id: string; action: "rescheduled" | "resumed" | "failed"};
+
+export function ScheduleList({b, rows, now, visit, act, panel, pinCard}: {
   b: Board;
   rows: ScheduleRow[];
   now: number;
   visit: (origin: ScheduleVisit) => void;
-  panel?: {act: Action; close: () => void; restore?: ScheduleVisit};
+  act: Action;
+  panel?: {close: () => void; restore?: ScheduleVisit};
+  pinCard?: (pin: boolean) => void;
 }) {
   const restore = panel?.restore;
   const region = useRef<HTMLElement>(null);
   const [filter, setFilter] = useState<ScheduleVisit["filter"]>(restore?.filter ?? "all");
+  // A poll may reorder the list or remove this row while the dialog is open.
+  const [editing, setEditing] = useState<Reminder>();
+  const [resuming, setResuming] = useState("");
+  const [result, setResult] = useState<Outcome>();
+  const refocus = useRef("");
+  const current = result && b.cases[result.id];
+  const live = current?.prompt && sameReminder(current, current.prompt, now) ? current.prompt : undefined;
   const human = rows.filter(row => row.role === "human").length;
   const counts = {all: rows.length, human, assistant: rows.length - human};
   const visible = filter === "all" ? rows : rows.filter(row => row.role === filter);
@@ -54,6 +67,38 @@ export function ScheduleList({b, rows, now, visit, panel}: {
     button?.focus({preventScroll: true});
     button?.scrollIntoView({block: "nearest"});
   }, [restore]);
+  useLayoutEffect(() => {
+    if (!editing || !pinCard) return;
+    pinCard(true);
+    return () => pinCard(false);
+  }, [editing, pinCard]);
+  useLayoutEffect(() => {
+    if (!refocus.current || !region.current) return;
+    const root = region.current;
+    const target = Array.from(root.querySelectorAll<HTMLButtonElement>(".scheduleEdit"))
+      .find(el => el.dataset.case === refocus.current)
+      ?? root.querySelector<HTMLButtonElement>('.scheduleFilter[aria-pressed="true"]');
+    refocus.current = "";
+    target?.focus({preventScroll: true});
+    target?.scrollIntoView({block: "nearest"});
+  }, [editing, resuming]);
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(undefined), 7000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
+  async function resume(id: string, prompt: Prompt) {
+    if (resuming || editing) return;
+    setResuming(id);
+    setResult(undefined);
+    const ok = await act("resume_prompt", id, JSON.stringify(prompt));
+    // Keep the operator's place if they moved on while the host was writing.
+    if (document.activeElement === document.body || region.current?.contains(document.activeElement) &&
+        document.activeElement?.classList.contains("scheduleResume")) refocus.current = id;
+    setResuming("");
+    setResult({id, action: ok ? "resumed" : "failed"});
+  }
 
   return <section ref={region} className={panel ? "scheduleView workPanel schedulePanel" : "scheduleView scheduleCard"}
     aria-label="目前值班排程">
@@ -69,6 +114,13 @@ export function ScheduleList({b, rows, now, visit, panel}: {
           <button type="button" key={key} className="scheduleFilter" data-role={key}
             aria-pressed={key === filter} onClick={() => setFilter(key)}>{filters[key]} {counts[key]}</button>)}
       </div>
+      {result && <div className="scheduleResult" role="status">
+        {result.action === "failed" ? "提醒未變更，請先確認最新待辦。"
+          : result.action === "rescheduled" && live?.until
+          ? <>{result.id} 已改期 · <Deadline at={live.until}/></>
+          : result.action === "resumed" && live?.until === 0
+          ? <>{result.id} 已回到待處理</> : null}
+      </div>}
     </div>
     {sourceGap(b) && <div className="scheduleGap">來源不完整，僅列出本機排程。助手可能無法完成比對。</div>}
     <div className="scheduleEntries">
@@ -78,6 +130,9 @@ export function ScheduleList({b, rows, now, visit, panel}: {
       {visible.map(row => {
         const {id, kind, at, role} = row;
         const tracking = role === "assistant" ? b.model.follows[id] : undefined;
+        const item = b.cases[id];
+        const reminder = kind === "reminder" && item.prompt && sameReminder(item, item.prompt, now)
+          ? item.prompt : undefined;
         return <div className="scheduleEntry" key={kind + ":" + id}>
           <button type="button" className="scheduleJump" data-case={id} data-kind={kind} data-role={role}
             onClick={() => visit({id, kind, filter})} title={"前往 " + id + " · " + b.cases[id].title}>
@@ -99,10 +154,27 @@ export function ScheduleList({b, rows, now, visit, panel}: {
             </span>
             <ArrowDown size={14} aria-hidden="true"/>
           </button>
+          {reminder && <div className="scheduleActions" key={JSON.stringify(reminder)}>
+            <button type="button" className="scheduleEdit" data-case={id} aria-label={"改期 " + id}
+              disabled={!!resuming} onClick={e => {
+                e.currentTarget.focus({preventScroll: true});
+                setResult(undefined);
+                setEditing({id, prompt: reminder});
+              }}>改期</button>
+            <button type="button" className="scheduleResume" data-case={id} aria-label={"現在處理 " + id}
+              title="取消這次提醒並回到待辦，不會啟動查證" disabled={!!resuming}
+              onClick={() => void resume(id, reminder)}>{resuming === id ? "處理中…" : "現在處理"}</button>
+          </div>}
           {tracking && panel && <StopFollow key={tracking.serial} id={id} schedule={tracking}
-            act={panel.act} done={panel.close}/>}
+            act={act} done={panel.close}/>}
         </div>;
       })}
     </div>
+    {editing && <ReminderDialog id={editing.id} shown={editing.prompt}
+      item={b.model.enabled ? b.cases[editing.id] : undefined} act={act} finish={ok => {
+        refocus.current = editing.id;
+        if (ok) setResult({id: editing.id, action: "rescheduled"});
+        setEditing(undefined);
+      }}/>}
   </section>;
 }

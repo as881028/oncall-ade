@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.44 從排程直接調整稍後提醒｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.44.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.44</small><em>macOS arm64</em></div>
+<h1>從排程直接調整稍後提醒</h1><p class="lead">看到提醒就能改期或讓工單回到待處理，省去再次展開待辦找單號的步驟。</p><h2>本階段結果</h2><p>在「我來處理」找到工單，按「改期」預覽時間再確認。面板和最新的對話卡片會一起重排。按「現在處理」可讓這張單回到待辦，保留畫面上的其他工作和未送出的草稿。</p>
+<section class="metrics" aria-label="隔離桌面排程測試">
+<div><strong>3 案</strong><span>共四項排程，含同單人工提醒與助手比對</span></div>
+<div><strong>1 次</strong><span>在編輯途中到期的提醒只通知一次</span></div>
+<div><strong>0 次</strong><span>調整提醒造成的派工與外部寫入</span></div>
+</section>
+<h2>調整其中一項，其他排程照常</h2>
+<p>用同一份合成工作區啟動桌面程式兩次。重啟後從面板改期，再從對話卡片把 SC-101 移回待辦。</p>
+<table>
+<tr><th>階段</th><th>SC-101 的單次提醒</th><th>其他排程</th></tr>
+<tr><td>初始</td><td>第 9 分鐘提醒，排在第三位。</td><td>第 5 分鐘比對 SC-101，第 7 分鐘跟進 SC-102 的外部回覆，第 11 分鐘結束 SC-103 追蹤。</td></tr>
+<tr><td>改期</td><td>改成確認後 2 分鐘，移至第一位。原篩選和鍵盤焦點保留。</td><td>另外三項的時間不變。確認訊息、面板、卡片與本機紀錄的時間一致。</td></tr>
+<tr><td>現在處理</td><td>提醒移出排程，工單回到待處理。</td><td>三項照常列出。兩筆追蹤、外部回覆紀錄及原未讀狀態都保留。</td></tr>
+</table>
+<h2>編輯途中發生變化</h2>
+<section class="split">
+<article><h3>另一處先改了時間</h3><p>開啟 RM-101 的改期視窗後，從平台將原本 10 分鐘的提醒改成 16 分鐘。舊視窗撤下儲存鍵，關閉後焦點回到顯示新期限的工單。</p></article>
+<article><h3>提醒已到期</h3><p>保持 RM-102 的改期視窗開啟，實際等待一分鐘。工單回到待處理，舊視窗無法儲存。關閉後焦點回到排程篩選。原到期時間仍可在未讀異動中查看。</p></article>
+</section>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置、簽章、Rust 197 項、隔離 OpenCode 契約 1 項及前端資料測試 53 項通過。桌面驗證包含無效分鐘數、Esc、取消、重啟、追蹤到期、主 Agent 忙碌期間的本機操作和每日總結分頁。</p>
+<p>另以本機 Uptime Kuma、Grafana、Prometheus 和合成工單驗證關聯、跟進及斷線恢復。共五筆紀錄、三次調查、兩筆關聯、兩次恢復，沒有外部寫入。測試服務已關閉。本輪未使用線上 ChatGPT，未驗證公司 Skill、MCP 或 Ubuntu。</p>
+<h2>限制與下一步</h2>
+<p>目前可直接調整單次提醒。已登記的外部回覆仍要進入工單才能重新計時或提前跟進。<a href="../planning/ROADMAP.md">下一階段</a>優先縮短這段操作流程，查證速度留待後續評估。</p>
+</main></body></html>

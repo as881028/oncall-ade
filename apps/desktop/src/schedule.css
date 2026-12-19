@@ -49,6 +49,19 @@
 }
 .scheduleEmpty, .scheduleGap { padding: 11px 14px; color: #536c78; }
 .scheduleGap { color: #80440c; background: #fff4de; }
+.scheduleResult:not(:empty) { margin-top: 6px; color: #245e53; overflow-wrap: anywhere; }
+.scheduleActions { display: flex; gap: 4px; }
+.scheduleActions button {
+  font-size: 12px;
+  padding: 5px 8px;
+  border: 1px solid #c6dfd9;
+  background: #fff;
+  color: var(--accent);
+  white-space: nowrap;
+  scroll-margin-top: 130px;
+}
+.scheduleActions button:hover { background: var(--soft); }
+.scheduleActions button:disabled { opacity: 0.6; }
 .scheduleEntry { padding: 4px 10px; gap: 6px; }
 .scheduleEntry + .scheduleEntry { border-top: 1px solid #e2eeeb; }
 .scheduleEntry .scheduleJump {
@@ -86,5 +99,5 @@
 @media (max-width: 780px) {
   .scheduleEntry { flex-wrap: wrap; }
   .scheduleEntry .scheduleJump { flex-basis: 100%; grid-template-columns: 62px minmax(0, 1fr) auto; }
-  .scheduleEntry .stopFollow { margin: 0 6px 5px auto; }
+  .scheduleEntry .stopFollow, .scheduleActions { margin: 0 6px 5px auto; }
 }

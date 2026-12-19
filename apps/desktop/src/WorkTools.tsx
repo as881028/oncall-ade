@@ -35,10 +35,10 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       return;
     }
     const outside = (e: Event) => {
-      if (!strip.current?.contains(e.target as Node)) setPanel(null);
+      if (!strip.current?.contains(e.target as Node) && !strip.current?.querySelector("dialog[open]")) setPanel(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented || strip.current?.querySelector("dialog[open]")) return;
       strip.current?.querySelector<HTMLButtonElement>("[aria-expanded=true]")?.focus();
       setPanel(null);
     };
@@ -72,9 +72,9 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
         aria-expanded={panel === "schedule"} onClick={() => setPanel(panel === "schedule" ? null : "schedule")}>
         排程 {rows.length}{unavailable > 0 && " · " + unavailable + " 件不全"} <ChevronDown size={14}/>
       </button>
-      {panel === "schedule" && <ScheduleList b={b} rows={rows} now={now}
+      {panel === "schedule" && <ScheduleList b={b} rows={rows} now={now} act={act}
         visit={origin => {setPanel(null); openSchedule(origin);}}
-        panel={{act, close: () => setPanel(null), restore: restore && "filter" in restore ? restore : undefined}}/>}
+        panel={{close: () => setPanel(null), restore: restore && "filter" in restore ? restore : undefined}}/>}
       <button className="moreTools" aria-expanded={panel === "more"}
         onClick={() => setPanel(panel === "more" ? null : "more")}>
         更多 <ChevronDown size={14}/>

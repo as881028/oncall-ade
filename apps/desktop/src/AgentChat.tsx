@@ -504,12 +504,15 @@ export function AgentChat({
     } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<Jump>();
+  const [pinSchedule, pinCard] = useState(false);
+  const scheduleIndex = pinSchedule ? events.findIndex(row => row.scheduleView === "live") : -1;
   const targetIndex = destination ? locate(events, destination) : -1;
   const landing = events[targetIndex];
   const sourceIndex = destination?.from ? events.findIndex(row => row.id === destination.from) : -1;
   // Keep both ends mounted when a poll adds more messages during an edit.
   const first = Math.max(0, Math.min(events.length - limit,
-    targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex));
+    targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex,
+    scheduleIndex < 0 ? Infinity : scheduleIndex));
   const start = first > 0 && events[first]?.original?.id === events[first - 1].id ? first - 1 : first;
   function returnToList() {
     if (!destination || !feed.current) return;
@@ -793,7 +796,7 @@ export function AgentChat({
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.scheduleView === "live"
-                    ? <ScheduleList b={b} rows={schedule} now={now}
+                    ? <ScheduleList b={b} rows={schedule} now={now} act={act} pinCard={pinCard}
                         visit={origin => visitCase({id: origin.id, mode: "task", from: row.id, schedule: origin})}/>
                     : row.scheduleView === "earlier"
                     ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>

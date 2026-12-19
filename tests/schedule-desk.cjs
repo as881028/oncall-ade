@@ -56,12 +56,16 @@ try {
       }
       assert.deepEqual(rows[0].prompt, run === 0 ? cases["SC-101"].prompt : {...cases["SC-101"].prompt, until: 0});
       assert.equal(rows[1].prompt.kind, "follow_up");
-      assert.equal(rows[1].contact.next, cases["SC-102"].contact.next);
+      assert.equal(rows[1].prompt.until, cases["SC-102"].contact.next);
+      assert.deepEqual(rows[1].contact, cases["SC-102"].contact);
+      assert.equal(b.model.update_seq, 3);
       assert.deepEqual(Object.keys(b.model.follows).sort(), Object.keys(follows));
       for (const [id, schedule] of Object.entries(follows)) {
         for (const [key, value] of Object.entries(schedule)) assert.equal(b.model.follows[id][key], value);
       }
       assert.equal(b.agent.messages.length, 1);
+      assert.equal(b.agent.serial, 3);
+      assert.equal(b.agent.messages[0].number, 3);
       assert.equal(b.agent.messages[0].schedule_view, true);
       assert.equal(b.agent.messages[0].question, "值班排程");
       assert.deepEqual(b.agent.messages[0].topics, []);
@@ -76,7 +80,7 @@ try {
       db.close();
     }
   }
-  console.log("PASS 4 schedule entries, 3 cases, two roles, panel and chat return, draft, restart, live cancellation with tracking intact, no dispatch");
+  console.log("PASS 4 entries, 3 cases, two roles, panel and chat return, draft, restart, invalid delay and Escape, panel reschedule and reorder, chat resume, tracking, follow-up and unread intact, no dispatch");
 } finally {
   fs.rmSync(home, {recursive: true, force: true, maxRetries: 5});
 }
