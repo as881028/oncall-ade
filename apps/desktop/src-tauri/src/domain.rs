@@ -32,6 +32,8 @@ pub struct Case {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    pub draft: String,
+    pub generation: u64,
     pub partial: String,
     pub events: Vec<String>,
     pub budget: u64,
@@ -59,6 +61,7 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    pub model: crate::model::State,
     pub agent: crate::agent::Agent,
     pub watch: crate::watch::Watch,
     pub demo_outage: bool,
@@ -80,6 +83,7 @@ pub struct Board {
     #[serde(skip)]
     pub notifications: Vec<String>,
     pub notices: Vec<String>,
+    pub notice_times: Vec<u64>,
     pub sequence: u64,
     pub report: serde_json::Value,
     pub pending: Vec<serde_json::Value>,
@@ -128,6 +132,8 @@ impl Default for Config {
 impl Board {
     pub fn notice(&mut self, msg: String) {
         self.notifications.push(msg.clone());
+        self.notice_times.insert(0, crate::now());
+        self.notice_times.truncate(12);
         self.notices.insert(0, msg);
         self.notices.truncate(12)
     }
@@ -136,6 +142,11 @@ impl Board {
         self.pending.push(serde_json::json!({"key":format!("{}-{}",time,self.sequence),"id":id,"kind":kind,"time":time,"data":data}));
     }
     pub fn sync(&mut self, source: &impl Jira, now: u64) {
+        if self.model.enabled {
+            self.jira_at = now;
+            self.next_jira = now + 60;
+            return;
+        }
         let mut all = vec![];
         for page in 0..100 {
             match source.page(&self.config.jira, page, now) {
@@ -193,7 +204,15 @@ impl Board {
         for name in ["Grafana", "Prometheus"] {
             let rows = match source.snapshot(name, &self.config.scenario, now) {
                 Ok(mut rows) => {
-                    if self.demo_outage {
+                    if self.model.enabled {
+                        rows = if self.demo_outage {
+                            vec![("HARBOR-DOWN".into(), 3)]
+                        } else if self.model.restored {
+                            vec![]
+                        } else {
+                            vec![("HARBOR-403".into(), 2)]
+                        };
+                    } else if self.demo_outage {
                         rows.push(("API-DOWN".into(), 3));
                     }
                     self.source_checks.insert(
@@ -239,7 +258,7 @@ impl Board {
             for case in self
                 .cases
                 .values_mut()
-                .filter(|c| c.alert && c.service == "api" && !c.closed)
+                .filter(|c| c.alert && matches!(c.service.as_str(), "api" | "Harbor") && !c.closed)
             {
                 if !rows.iter().any(|(id, _, _)| *id == case.id) {
                     case.sources.retain(|v| v != name)
@@ -253,7 +272,11 @@ impl Board {
                     Case {
                         id: rule.clone(),
                         previous,
-                        title: if rule == "API-DOWN" || rule.starts_with("API-DOWN-") {
+                        title: if rule.starts_with("HARBOR-DOWN") {
+                            "Harbor 健康檢查失敗"
+                        } else if rule.starts_with("HARBOR-403") {
+                            "Harbor 拒絕讀取 release-42"
+                        } else if rule == "API-DOWN" || rule.starts_with("API-DOWN-") {
                             "付款 API 健康檢查失敗"
                         } else if preview {
                             "付款 API 延遲超過門檻"
@@ -261,9 +284,9 @@ impl Board {
                             "API 延遲超過正式告警門檻"
                         }
                         .into(),
-                        description: "正式規則已觸發。請比對同時段日誌與最新樣本。".into(),
+                        description: "請查看這次告警的監控結果。".into(),
                         alert: true,
-                        service: "api".into(),
+                        service: if self.model.enabled { "Harbor" } else { "api" }.into(),
                         env: "stage".into(),
                         team: "平台".into(),
                         opened: now.saturating_sub(30),
@@ -380,6 +403,10 @@ impl Board {
         if session.state == "running" {
             return Err("查證中".into());
         }
+        if self.model.enabled {
+            self.model.generation += 1;
+            crate::model::configure(session, self.model.generation)
+        }
         session.partial.clear();
         session.events.clear();
         session.stream = None;
@@ -445,6 +472,8 @@ impl Board {
                 let _ = self.schedule(&id, "standard", "首次唯讀查證", now);
             }
         }
-        self.run_jobs(&Demo, now);
+        if !self.model.enabled {
+            self.run_jobs(&Demo, now);
+        }
     }
 }

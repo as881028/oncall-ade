@@ -3,6 +3,7 @@ mod agent;
 mod commands;
 mod domain;
 mod feedback;
+mod model;
 mod notify;
 mod preview;
 mod privacy;
@@ -71,6 +72,15 @@ fn action(
             .map_err(|_| "狀態鎖定".into());
     }
     state.change(|b| {
+        if b.model.enabled {
+            match op.as_str() {
+                "agent" => return model::ask(b, &value, now()),
+                "agent_reset" => {
+                    b.model.reset_at = b.agent.serial;
+                }
+                _ => {}
+            }
+        }
         if fixtures()
             || (preview::enabled()
                 && matches!(
@@ -121,6 +131,14 @@ fn send_preview(state: tauri::State<Arc<App>>, event: String) -> Result<(), Stri
         return Err("此工作區無法發送預覽事件".into());
     }
     state.change(|b| match event.as_str() {
+        "recheck" if b.model.enabled => {
+            b.model.restored = !b.model.restored;
+            b.demo_outage = false;
+            b.next_monitor = 0;
+            b.schedule("REL-4827", "standard", "重新查證", now())?;
+            b.tick(now());
+            Ok(())
+        }
         "assignment" => b.apply("demo_assign", "", "", now()),
         "outage" => b.apply("demo_outage", "", "", now()),
         "queue" => b.start_watch("30", "10", now()),
@@ -183,15 +201,18 @@ fn schedule(state: Arc<App>) {
                     || (b.watch.next != 0 && t >= b.watch.next)
                     || t >= b.next_monitor
                     || b.cases.values().any(|c| {
-                        Board::ready_to_compare(c)
-                            || c.sessions
-                                .values()
-                                .any(|s| s.state == "running" && s.due <= t)
+                        !b.model.enabled
+                            && (Board::ready_to_compare(c)
+                                || c.sessions
+                                    .values()
+                                    .any(|s| s.state == "running" && s.due <= t))
                     }))
         });
         if due {
             if let Err(e) = state.change(|b| {
-                b.compare_saved(t);
+                if !b.model.enabled {
+                    b.compare_saved(t);
+                }
                 b.tick(t);
                 Ok(())
             }) {
@@ -273,7 +294,9 @@ fn main() {
                 app.path().app_data_dir()?
             };
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join(if preview::enabled() {
+            let path = dir.join(if model::enabled() {
+                "investigations.sqlite"
+            } else if preview::enabled() {
                 "preview.sqlite"
             } else if fixtures() {
                 "demo.sqlite"
@@ -285,7 +308,9 @@ fn main() {
                 notify::authorize(false)
             }
             board.config.onboarded = true;
-            if preview::enabled() {
+            if model::enabled() {
+                model::prepare(&mut board, now())
+            } else if preview::enabled() {
                 preview::prepare(&mut board, now())?
             } else if fixtures() {
                 board.tick(now());
@@ -301,6 +326,9 @@ fn main() {
             if sources::source_lab() {
                 sources::start(state.clone())
             } else if preview::enabled() {
+                if model::enabled() {
+                    model::start(state.clone())
+                }
                 schedule(state.clone());
             } else if fixtures() {
                 schedule(state.clone());

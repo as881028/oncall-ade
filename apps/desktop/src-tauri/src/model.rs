@@ -1,0 +1,577 @@
+use crate::{
+    domain::{Board, Case, Turn},
+    now,
+    privacy::{check_text, validate},
+    App,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::Arc,
+    time::Duration,
+};
+const MODEL: &str = "Qwen 2.5 7B";
+pub fn enabled() -> bool {
+    crate::preview::enabled() && (!crate::testing() || std::env::var_os("ADE_MODEL_TEST").is_some())
+}
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct State {
+    pub enabled: bool,
+    pub question: String,
+    pub since: u64,
+    pub runner: bool,
+    pub restored: bool,
+    pub status: String,
+    pub generation: u64,
+    pub reset_at: u64,
+}
+pub fn tickets(t: u64) -> Vec<Case> {
+    const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
+    const RELEASE: &str = "Azure DevOps 已完成建置。發布到 stage 時，PromoteWorkflow 讀取 Harbor 的 release-42 失敗。";
+    const TITLE: &str = "PromoteWorkflow 發布失敗，無法從 Harbor 拉取映像檔";
+    let items = [
+        (
+            "CI-3142",
+            "GitLab Runner 排隊超過 15 分鐘",
+            "GitLab",
+            CI,
+            780,
+        ),
+        ("REL-4827", TITLE, "PromoteWorkflow", RELEASE, 150),
+    ];
+    items
+        .into_iter()
+        .map(|(id, title, service, description, age)| Case {
+            id: id.into(),
+            title: title.into(),
+            service: service.into(),
+            description: description.into(),
+            assignee: "demo".into(),
+            team: "平台".into(),
+            env: "stage".into(),
+            opened: t - age,
+            updated: t - age,
+            ..Default::default()
+        })
+        .collect()
+}
+pub fn prepare(b: &mut Board, t: u64) {
+    b.model.enabled = true;
+    b.model.status = "等待調查".into();
+    b.config.jira = "preview".into();
+    b.config.feedback = false;
+    b.config.skill = "oncall".into();
+    if b.cases.is_empty() {
+        for c in tickets(t) {
+            b.cases.insert(c.id.clone(), c);
+        }
+    }
+    if !b.model.question.is_empty() {
+        b.model.question.clear();
+        b.notice("上次追問未完成，請重新提問".into())
+    }
+    b.tick(t);
+}
+pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
+    check_text(q)?;
+    if q.trim().is_empty() || q.chars().count() > 900 {
+        return Err("請輸入 1 到 900 個字".into());
+    }
+    if !b.model.question.is_empty() {
+        return Err("請等上一個問題回答完再送出".into());
+    }
+    b.model.question = q.trim().into();
+    b.model.since = t;
+    Ok(())
+}
+fn short(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+fn sources(b: &Board) -> Value {
+    let queue = b
+        .watch
+        .samples
+        .last()
+        .filter(|s| s.valid)
+        .map(|s| {
+            format!(
+                "目前排隊 {} 件，可用 {} 台，離線 {} 台。",
+                s.queue, s.free, s.offline
+            )
+        })
+        .unwrap_or_else(|| "排隊 42 件，最久等待 18 分鐘。可用 0 台，離線 5 台。".into());
+    let harbor = if b.demo_outage {
+        "健康檢查 HTTP 503，目前無法連線。"
+    } else if b.model.restored {
+        "release-42 最新讀取結果 HTTP 200，映像檔已下載成功。"
+    } else {
+        "release-42 讀取失敗，HTTP 403。服務可連線，但拒絕本次讀取。"
+    };
+    let release = if b.model.restored && !b.demo_outage {
+        "重新執行後已成功部署 release-42 到 stage。"
+    } else {
+        "發布 418 停在下載 release-42，尚未部署。"
+    };
+    json!({
+      "GitLab":queue,
+      "Azure DevOps":"建置 842 成功，產物 release-42。",
+      "Harbor":harbor,
+      "PromoteWorkflow":release,
+      "Nexus":"套件查詢回傳 HTTP 200。",
+      "DevVM":"開發機 12 的磁碟使用率 91%，剩餘 9 GB。",
+      "OSS":"最近一次巡檢沒有資料，無法確認狀態。"
+    })
+}
+fn required(c: &Case) -> Vec<&'static str> {
+    if c.service == "GitLab" {
+        vec!["GitLab"]
+    } else if c.alert {
+        vec!["Harbor"]
+    } else {
+        vec!["PromoteWorkflow", "Harbor"]
+    }
+}
+// Search case records, not the finite chat buffer. Rank exact IDs above service matches.
+fn recall(b: &Board, q: &str) -> Vec<String> {
+    let lower = q.to_lowercase();
+    let history = ["上次", "以前", "之前", "歷史", "過去"]
+        .iter()
+        .any(|w| q.contains(w));
+    let mut matches = Vec::new();
+    for c in b.cases.values() {
+        let direct = lower.contains(&c.id.to_lowercase());
+        let name = [
+            "GitLab",
+            "Harbor",
+            "PromoteWorkflow",
+            "Azure DevOps",
+            "Nexus",
+            "DevVM",
+            "OSS",
+            "Runner",
+        ]
+        .iter()
+        .any(|w| {
+            lower.contains(&w.to_lowercase())
+                && (c.title.contains(w) || c.service == *w || c.description.contains(w))
+        });
+        let prior = b.agent.recent.contains(&c.id);
+        let score = if direct {
+            5
+        } else if name {
+            4
+        } else if prior {
+            2
+        } else {
+            1
+        };
+        matches.push((score, history && c.closed, c.opened, c.id.clone()))
+    }
+    matches.sort_unstable_by(|a, b| b.cmp(a));
+    let min = match matches.first().map(|x| x.0) {
+        Some(5)
+            if !q.contains("上次")
+                && !q.contains("兩件")
+                && !q.contains("比較")
+                && !q.contains("和") =>
+        {
+            5
+        }
+        Some(4 | 5) => 4,
+        Some(2) if !q.contains("兩件") => 2,
+        _ => 1,
+    };
+    matches
+        .into_iter()
+        .filter(|x| x.0 >= min)
+        .take(3)
+        .map(|x| x.3)
+        .collect()
+}
+fn card(c: &Case, t: u64) -> String {
+    let evidence = c
+        .sessions
+        .get("standard")
+        .map(|s| {
+            s.turns
+                .iter()
+                .rev()
+                .take(2)
+                .map(|v| {
+                    format!(
+                        "{} 分鐘前 {}",
+                        t.saturating_sub(v.time) / 60,
+                        short(&v.evidence.join("；"), 115)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("；")
+        })
+        .unwrap_or_default();
+    format!(
+        "{} {}，{} 分鐘前建立，{}。當時資料：{}",
+        c.id,
+        c.title,
+        t.saturating_sub(c.opened) / 60,
+        if c.closed {
+            "已結束"
+        } else {
+            "尚未結束"
+        },
+        evidence
+    )
+}
+#[derive(Clone, PartialEq)]
+enum Target {
+    Chat(u64),
+    Case(String, String, u64),
+    Runner(u64),
+}
+struct Job {
+    target: Target,
+    topics: Vec<String>,
+    input: Value,
+}
+fn next(b: &Board, t: u64) -> Option<Job> {
+    let q = &b.model.question;
+    if b.model.question.is_empty()
+        && !b.model.runner
+        && !b
+            .cases
+            .values()
+            .any(|c| c.sessions.values().any(|s| s.state == "running"))
+    {
+        return None;
+    }
+    let data = sources(b);
+    if !q.is_empty() {
+        let mut topics = recall(b, q);
+        let named: Vec<_> = data
+            .as_object()?
+            .keys()
+            .filter(|key| q.to_lowercase().contains(&key.to_lowercase()))
+            .map(String::as_str)
+            .collect();
+        if !named.is_empty() && !topics.iter().any(|id| q.to_uppercase().contains(id)) {
+            topics.retain(|id| {
+                let c = &b.cases[id];
+                named
+                    .iter()
+                    .any(|k| c.title.contains(k) || c.description.contains(k))
+            });
+        }
+        let mut context = topics
+            .iter()
+            .map(|id| card(&b.cases[id], t))
+            .collect::<Vec<_>>();
+        for m in b
+            .agent
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| m.number > b.model.reset_at && m.topics.iter().any(|k| topics.contains(k)))
+            .take(2)
+        {
+            context.push(format!(
+                "先前問：{} 答：{}",
+                short(&m.question, 80),
+                short(&m.text, 120)
+            ))
+        }
+        let mut keys = named;
+        for id in &topics {
+            keys.extend(required(&b.cases[id]))
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        return Some(Job {
+            target: Target::Chat(b.model.since),
+            topics,
+            input: json!({"kind":"chat","context":short(&context.join("\n"),1200),"question":q,"sources":data,"required":keys}),
+        });
+    }
+    if b.model.runner {
+        return Some(Job {
+            target: Target::Runner(b.watch.samples.first()?.at),
+            topics: vec![],
+            input: json!({"kind":"runner","context":"GitLab Runner 排隊超標","question":"依目前的排隊、可用和離線數量，說明狀態及下一步。","sources":data,"required":["GitLab"]}),
+        });
+    }
+    let (c, round, s) = b
+        .cases
+        .values()
+        .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
+        .filter(|(_, _, s)| s.state == "running")
+        .min_by_key(|(c, _, s)| (s.started, c.opened))?;
+    let previous = s
+        .turns
+        .last()
+        .map(|v| short(&v.answer, 160))
+        .unwrap_or_default();
+    Some(Job {
+        target: Target::Case(c.id.clone(), round.clone(), s.generation),
+        topics: vec![c.id.clone()],
+        input: json!({"kind":if c.alert{"alert"}else{"ticket"},"context":format!("{} {} {}。前次回答（可能已過期）：{}",c.id,c.title,c.description,previous),"question":s.question,"required":required(c),"sources":data}),
+    })
+}
+#[derive(Deserialize)]
+struct Reply {
+    answer: String,
+    draft: String,
+    evidence: Vec<String>,
+}
+struct Runtime {
+    child: Child,
+    reader: BufReader<ChildStdout>,
+}
+impl Runtime {
+    fn start() -> Option<Self> {
+        let root = std::path::PathBuf::from(std::env::var_os("HOME")?)
+            .join(".local/share/oncall-ade/runtime");
+        let mut child = Command::new(root.join("node"))
+            .current_dir(root)
+            .env_clear()
+            .args(["-e", include_str!("model.cjs")])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let reader = BufReader::new(child.stdout.take()?);
+        Some(Self { child, reader })
+    }
+    fn run(&mut self, input: &Value) -> Option<Reply> {
+        validate(input).ok()?;
+        writeln!(self.child.stdin.as_mut()?, "{input}").ok()?;
+        let mut line = String::new();
+        self.reader.read_line(&mut line).ok()?;
+        let v: Value = serde_json::from_str(&line).ok()?;
+        validate(&v).ok()?;
+        let r: Reply = serde_json::from_value(v).ok()?;
+        (!r.answer.is_empty() && (input["kind"] != "ticket" || !r.draft.is_empty())).then_some(r)
+    }
+}
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
+}
+const ERROR: &str = "無法取得模型回覆。請檢查本機 OpenCode 與 Ollama，再試一次。";
+fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
+    // A changed Harbor response invalidates a still-running release investigation.
+    if let Target::Case(id, round, generation) = &j.target {
+        if let Some(c) = b.cases.get(id) {
+            if !c.closed
+                && c.service != "GitLab"
+                && c.sessions
+                    .get(round)
+                    .is_some_and(|s| s.generation == *generation && s.state == "running")
+                && j.input["sources"]["Harbor"] != sources(b)["Harbor"]
+            {
+                return;
+            }
+        }
+    }
+    let ok = result.is_some();
+    b.model.status = if ok {
+        "上次調查成功"
+    } else {
+        "無法取得回覆"
+    }
+    .into();
+    let r = result.unwrap_or_else(|| Reply {
+        answer: ERROR.into(),
+        draft: String::new(),
+        evidence: vec![],
+    });
+    match &j.target {
+        Target::Chat(at) if b.model.since == *at => {
+            let q = std::mem::take(&mut b.model.question);
+            if !j.topics.is_empty() {
+                b.agent.recent = j.topics.clone();
+            } else {
+                b.agent.recent.clear();
+            }
+            b.agent.comparing = j.topics.len() > 1;
+            b.agent.say(t, &q, "OpenCode", r.answer, j.topics.clone());
+            if let Some(m) = b.agent.messages.last_mut() {
+                m.evidence = r.evidence
+            }
+        }
+        Target::Case(id, round, generation) => {
+            let Some(c) = b.cases.get_mut(id) else { return };
+            let Some(s) = c.sessions.get_mut(round) else {
+                return;
+            };
+            if s.state != "running" || s.generation != *generation {
+                return;
+            }
+            if c.closed {
+                s.state = "cancelled".into();
+                return;
+            }
+            if ok {
+                s.state = "done".into();
+                s.draft = r.draft;
+                s.turns.push(Turn {
+                    time: t,
+                    question: s.question.clone(),
+                    answer: r.answer,
+                    evidence: r.evidence,
+                });
+                b.notice(format!("查證完成 1 件 · {id}"))
+            } else {
+                s.state = "blocked".into();
+                b.notice(format!("{id} 調查受阻，請重試"))
+            }
+        }
+        Target::Runner(start) if b.watch.samples.first().is_some_and(|s| s.at == *start) => {
+            b.model.runner = false;
+            if b.watch.recovered.is_none() {
+                b.watch.blocked = !ok;
+                if ok {
+                    b.watch.finding = r.answer
+                }
+            }
+        }
+        _ => {}
+    }
+}
+pub fn start(app: Arc<App>) {
+    std::thread::spawn(move || {
+        let mut runtime = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let Some(job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
+                continue;
+            };
+            let _ = app.change(|b| {
+                b.model.status = "正在查詢".into();
+                Ok(())
+            });
+            if runtime.is_none() {
+                runtime = Runtime::start()
+            }
+            let reply = runtime.as_mut().and_then(|r| r.run(&job.input));
+            if reply.is_none() {
+                runtime = None
+            }
+            let _ = app.change(|b| {
+                finish(b, &job, reply, now());
+                Ok(())
+            });
+        }
+    });
+}
+pub fn configure(s: &mut crate::domain::Session, generation: u64) {
+    s.generation = generation;
+    s.actor = "值班 Agent".into();
+    s.model = MODEL.into();
+    s.runtime = "OpenCode 1.3.0".into();
+    s.draft.clear()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> Board {
+        let mut b = Board::default();
+        b.config.onboarded = true;
+        prepare(&mut b, now());
+        b
+    }
+    #[test]
+    fn bounded_memory_and_stale_jobs() {
+        let mut b = setup();
+        let t = now();
+        let job = next(&b, t).unwrap();
+        for i in 0..120 {
+            let mut item = b.cases["CI-3142"].clone();
+            item.id = format!("CI-{}", 6000 + i);
+            item.opened = t;
+            b.cases.insert(item.id.clone(), item);
+            b.agent.say(t, "old", "old", "unrelated".into(), vec![]);
+        }
+        ask(&mut b, "CI-3142 上次怎麼了？", t).unwrap();
+        let history = next(&b, t).unwrap();
+        assert_eq!(history.topics, ["CI-3142"]);
+        assert!(!history.input.to_string().contains("unrelated"));
+        assert!(history.input["context"].as_str().unwrap().chars().count() <= 1200);
+        finish(&mut b, &history, None, t);
+        assert!(b.model.question.is_empty());
+        assert!(b.agent.messages.last().unwrap().text.contains("無法"));
+        let Target::Case(id, round, _) = &job.target else {
+            panic!()
+        };
+        b.apply("cancel", id, round, t).unwrap();
+        b.schedule(id, round, "重新查證", t).unwrap();
+        finish(&mut b, &job, None, t);
+        assert_eq!(b.cases[id].sessions[round].state, "running");
+    }
+    #[test]
+    #[ignore = "requires local OpenCode and Qwen"]
+    fn real_model() {
+        let mut b = setup();
+        let t = now();
+        let mut rt = Runtime::start().unwrap();
+        let mut outputs = vec![];
+        for restored in [false, true] {
+            b.model.restored = restored;
+            let mut j = next(&b, t).unwrap();
+            while j.topics != ["REL-4827"] {
+                finish(&mut b, &j, None, t);
+                j = next(&b, t).unwrap()
+            }
+            let r = rt.run(&j.input).expect("OpenCode investigation");
+            println!("{} / {} / {:?}", r.answer, r.draft, r.evidence);
+            assert!(!r.draft.is_empty());
+            assert!(r
+                .evidence
+                .join(" ")
+                .contains(if restored { "200" } else { "403" }));
+            outputs.push((r.answer.clone(), r.draft.clone()));
+            finish(&mut b, &j, Some(r), t);
+            b.schedule("REL-4827", "standard", "重新查證", t).unwrap();
+        }
+        assert!(format!("{} {}", outputs[0].0, outputs[0].1).contains("403"));
+        assert!(format!("{} {}", outputs[1].0, outputs[1].1).contains("成功"));
+        assert_ne!(outputs[0].0, outputs[1].0);
+        assert_ne!(outputs[0].1, outputs[1].1);
+        ask(&mut b, "REL-4827 現在的 HTTP 狀態碼是多少？", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let r = rt.run(&j.input).unwrap();
+        println!("follow-up {}", r.answer);
+        assert!(r.answer.contains("200"));
+        finish(&mut b, &j, Some(r), t);
+        for _ in 0..45 {
+            b.agent.say(
+                t,
+                "其他案件",
+                "GitLab",
+                "值班操作".into(),
+                vec!["CI-3142".into()],
+            );
+        }
+        b.agent.reset();
+        let dir = std::env::temp_dir().join(format!("ade-memory-{}-{}", std::process::id(), now()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("case.sqlite");
+        crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let mut b = crate::storage::load(&path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        ask(
+            &mut b,
+            "REL-4827 第一次和最近一次讀取映像檔的 HTTP 狀態碼分別是多少？請依時間列出兩個數字。",
+            t + 900,
+        )
+        .unwrap();
+        let j = next(&b, t + 900).unwrap();
+        let r = rt.run(&j.input).unwrap();
+        println!("recall {}", r.answer);
+        assert!(r.answer.contains("403") && r.answer.contains("200"));
+    }
+}

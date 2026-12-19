@@ -2,6 +2,8 @@
 
 使用者指定 Ubuntu，試跑基線暫採 Ubuntu Desktop 24.04 LTS。尚待確認公司實際版本、CPU 架構及 Wayland / X11。此版是本機合成演練，請勿輸入公司原文、帳號或憑證。
 
+打包不含 OpenCode、Ollama 或模型。一般啟動前先依 [V2.0 本機推理設定](../specs/Oncall-ADE-Spec-v2.0.md) 連結 Linux 原生執行檔與模型目錄。安裝後執行 `node tests/model-smoke.cjs /usr/bin/oncall-ade` 檢查模型能否回覆。
+
 ## 建置
 
 在目標架構的 Ubuntu 桌面，以一般使用者在 repo 根目錄執行。需要 Git、Node.js 24（含 npm 和 node:sqlite）、Rust stable（含 Cargo 與 rustfmt）。系統套件參照 [Tauri Linux 建置需求](https://v2.tauri.app/start/prerequisites/)。

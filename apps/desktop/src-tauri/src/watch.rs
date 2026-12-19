@@ -51,6 +51,7 @@ impl Board {
             .ok()
             .filter(|n| matches!(n, 5 | 10 | 15))
             .ok_or("觀察時間無效")?;
+        self.model.runner = false;
         self.watch = Watch {
             threshold,
             minutes,
@@ -69,6 +70,11 @@ impl Board {
             || !w.samples.last().is_some_and(|s| s.valid)
         {
             return Err("目前無法查證".into());
+        }
+        if self.model.enabled {
+            self.model.runner = true;
+            w.blocked = false;
+            return Ok(());
         }
         if !self.config.ai {
             if !w.blocked {

@@ -17,7 +17,9 @@ impl Board {
             }
             "demo_assign" if self.config.onboarded && self.jira_error.is_empty() => {
                 self.demo_assignment += 1;
-                let key = if self.config.jira == "preview" {
+                let key = if self.model.enabled {
+                    format!("REL-{}", 4827 + self.demo_assignment)
+                } else if self.config.jira == "preview" {
                     format!("PAY-{}", 4827 + self.demo_assignment)
                 } else {
                     format!("DEMO-{}", 102 + self.demo_assignment)
@@ -27,10 +29,24 @@ impl Board {
                     crate::domain::Case {
                         id: key,
                         assignee: "demo".into(),
-                        title: "付款後訂單仍顯示處理中".into(),
-                        description: "使用者回報付款後未看見訂單狀態更新，尚待核對交易紀錄。"
-                            .into(),
-                        service: "api".into(),
+                        title: if self.model.enabled {
+                            "PromoteWorkflow 發布狀態待確認"
+                        } else {
+                            "付款後訂單仍顯示處理中"
+                        }
+                        .into(),
+                        description: if self.model.enabled {
+                            "請核對 release-42 是否已部署到 stage。"
+                        } else {
+                            "使用者回報付款後未看見訂單狀態更新，尚待核對交易紀錄。"
+                        }
+                        .into(),
+                        service: if self.model.enabled {
+                            "PromoteWorkflow"
+                        } else {
+                            "api"
+                        }
+                        .into(),
                         team: "平台".into(),
                         env: "stage".into(),
                         opened: now,

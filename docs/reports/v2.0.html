@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>V2.0 值班調查｜Oncall ADE</title>
+    <link rel="stylesheet" href="report.css" />
+    <style>
+      figure {
+        margin: 18px 0 26px;
+      }
+      img {
+        width: 100%;
+        border-radius: 14px;
+        border: 1px solid #d5e0df;
+      }
+      figcaption,
+      summary {
+        font-size: 15px;
+        color: #436170;
+      }
+      summary {
+        cursor: pointer;
+        padding: 10px 0;
+        font-weight: 650;
+      }
+      .result {
+        padding: 18px 22px;
+        border-left: 4px solid #117969;
+        background: #eef8f5;
+        margin: 16px 0;
+      }
+      .result h3 {
+        color: #086157;
+      }
+      article strong {
+        color: #095b57;
+      }
+      @media print {
+        details > * {
+          display: block !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a
+        ><a href="../../CHANGELOG.md">版本紀錄</a>
+      </div>
+    </header>
+    <main>
+      <div class="heading">
+        <small>2026.12.19　 /　 V2.0　 /　 macOS arm64</small
+        ><em>本機模型 · 範例資料</em>
+      </div>
+      <h1>發布卡住了，值班 Agent 查到了什麼？</h1>
+      <p class="lead">
+        REL-4827 回報 PromoteWorkflow 無法發布。OpenCode 請本機 Qwen 2.5 7B
+        選擇查詢來源。ADE 讀取允許的資料後，模型在同一個 Session
+        產生調查結果和回覆草稿。
+      </p>
+      <figure>
+        <img
+          src="case-v2.0.png"
+          alt="REL-4827 調查、建議回覆、發布流程及 Harbor 查證資料"
+        />
+        <figcaption>
+          點開案件就能對照模型推論與來源資料。HTTP 403
+          代表這次讀取遭拒，仍需查明是哪一項權限或規則造成。
+        </figcaption>
+      </figure>
+      <h2>同一張單，改變資料再查一次</h2>
+      <section class="split">
+        <article>
+          <h3>第一次　讀取失敗</h3>
+          <p>
+            <strong>Harbor 回傳 403</strong>，發布 418 停在下載
+            release-42。模型指出讀取遭拒，回覆草稿請開單者確認讀取權限。
+          </p>
+        </article>
+        <article>
+          <h3>第二次　重新執行成功</h3>
+          <p>
+            <strong>Harbor 回傳 200</strong>，PromoteWorkflow 顯示已部署到
+            stage。模型改為回報部署成功。追問目前的狀態碼，回答為 200。
+          </p>
+        </article>
+      </section>
+      <p>
+        自己試一次。前往「設定 → 事件工具 → 恢復 Harbor 讀取並重查」。等
+        REL-4827
+        出現新結果後，問「第一次和最近一次讀取映像檔的狀態碼分別是多少？」。草稿只供編輯和複製，不會送到
+        Jira。
+      </p>
+      <h2>如何記得先前的事件</h2>
+      <p>
+        每次調查或追問建立新的 Session。ADE
+        從本機案件中挑選最多三件，每件保留最近兩次觀察的摘要，搭配最多兩輪相關問答。歷史內容限
+        1,200 個字元，本次問題、指令與最新查詢資料另計。
+      </p>
+      <div class="result">
+        <h3>隔了 45 輪對話，還能找到舊紀錄嗎？</h3>
+        <p>
+          在上述兩次調查後插入其他案件的對話，清除目前對象，再重開 SQLite。用
+          REL-4827 指定案件後，模型答出第一次 403、最近一次 200。另以 120
+          件額外案件驗證編號檢索與長度上限。若只說「上次那件」，仍可能選錯，請核對回答下方的案件連結。
+        </p>
+      </div>
+      <details open>
+        <summary>查看第一次調查後的追問與來源</summary>
+        <figure>
+          <img
+            src="chat-v2.0.png"
+            alt="模型回答 HTTP 403，附案件連結、Harbor 和 PromoteWorkflow 的查詢結果"
+          />
+        </figure>
+      </details>
+      <h2>通知、設定與查證紀錄</h2>
+      <p>
+        最近通知先列結果、單號與時間。點案件通知就能進入調查紀錄。「查了哪些資料？」把系統名稱和觀察結果分開列出。設定頁會說明桌面通知及自動調查開關的效果，產生測試事件的工具預設收合。
+      </p>
+      <details>
+        <summary>查看最近通知</summary>
+        <figure>
+          <img
+            src="notices-v2.0.png"
+            alt="最近通知依時間排列，下方獨立顯示資料來源"
+          />
+        </figure>
+      </details>
+      <details>
+        <summary>查看工作區設定</summary>
+        <figure>
+          <img
+            src="settings-v2.0.png"
+            alt="值班團隊、桌面通知、自動調查、收合的事件工具與連線狀態"
+          />
+        </figure>
+      </details>
+      <p>
+        以上截圖以打包版隱藏視窗測試產生的 SQLite
+        快照搭配本版前端呈現。每次模型生成的用詞可能不同。
+      </p>
+      <h2>驗證範圍</h2>
+      <section class="split">
+        <article>
+          <h3>已在 Mac 測試</h3>
+          <p>
+            真實 OpenCode 1.3.0、Ollama 和 Qwen 2.5
+            7B。檢查自動調查、通知跳轉、草稿、追問、舊案件檢索和取消後的遲到結果。GitLab
+            Runner 案件不再收到 DevVM 或 Harbor 的觀察。另行測試 OpenCode
+            多層提問與授權、監控來源、Jira API 替身、回饋與重新啟動。
+          </p>
+        </article>
+        <article>
+          <h3>還需公司內驗</h3>
+          <p>
+            工單、監控和服務相依關係均為本機範例。主要案例涵蓋
+            GitLab、Harbor、PromoteWorkflow 和 Azure DevOps。Nexus、DevVM
+            只提供單筆狀態，OSS 目前沒有觀察值。尚未接上公司模型與正式
+            API，也未在 Ubuntu 桌面實測。請勿貼入真實資料或憑證。
+          </p>
+        </article>
+      </section>
+      <div class="links">
+        <a href="../specs/Oncall-ADE-Spec-v2.0.md">模型設定與驗收指令</a
+        ><a href="index.html">全部開發報告</a>
+      </div>
+    </main>
+  </body>
+</html>

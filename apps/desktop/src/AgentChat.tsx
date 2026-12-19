@@ -11,6 +11,7 @@ import {
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
+import { tw, Evidence } from "./Activity";
 
 function suggested(c: Item) {
   const action =
@@ -83,6 +84,7 @@ type Line = {
   current?: boolean;
   runner?: boolean;
   topics?: string[];
+  evidence?: string[];
 };
 function lines(b: Board): Line[] {
   const rows: Line[] = [];
@@ -109,7 +111,7 @@ function lines(b: Board): Line[] {
         item: c,
         turn: t,
         title: i ? "追問結果 · " + c.title : title,
-        text: t.answer,
+        text: tw(t.answer),
         reply: current && !c.alert && !c.changed,
         current,
       });
@@ -118,13 +120,15 @@ function lines(b: Board): Line[] {
       const status = !s
         ? "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
-          ? s.partial ||
-            "正在核對 " +
-              (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
-              "…"
+          ? b.model.enabled
+            ? "OpenCode 正在調查，完成後會在這裡回報。"
+            : s.partial ||
+              "正在核對 " +
+                (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
+                "…"
           : c.changed
             ? "案件內容有更新，請重新查證。"
-            : "本次調查未完成。請確認 AI 連線與權限，或手動重試。";
+            : "這次調查沒有完成。請在設定裡查看連線狀態，再按「重新查證」。";
       if (
         s?.state === "running" &&
         !["首次唯讀查證", "重新查證"].includes(s.question)
@@ -168,7 +172,8 @@ function lines(b: Board): Line[] {
         ? "連續兩筆已回到門檻內，最後一筆排隊 " +
           w.samples[index].queue +
           " 件。"
-        : w.finding || "排隊已持續超過 " + w.threshold + " 件，尚無查證結果。",
+        : tw(w.finding) ||
+          "排隊已持續超過 " + w.threshold + " 件，尚無查證結果。",
     });
   }
   for (const m of b.agent.messages) {
@@ -187,9 +192,27 @@ function lines(b: Board): Line[] {
       order: m.number * 2,
       time: m.time,
       title: m.title,
-      text: m.text,
+      text: tw(m.text),
+      evidence: m.evidence,
       topics: m.topics,
     });
+  }
+  if (b.model.question) {
+    rows.push(
+      {
+        id: "asking",
+        mine: true,
+        title: "",
+        time: b.model.since,
+        text: b.model.question,
+      },
+      {
+        id: "waiting",
+        time: b.model.since,
+        title: "OpenCode",
+        text: "正在比對案件和最新資料…",
+      },
+    );
   }
   return rows.sort(
     (a, b) => a.time - b.time || (a.order ?? 0) - (b.order ?? 0),
@@ -250,7 +273,7 @@ export function AgentChat({
     prompt.current?.focus();
   }
   async function send(text: string, choice = "") {
-    if (!text.trim() || sending) return;
+    if (!text.trim() || sending || b.model.question) return;
     lock(true);
     try {
       if (await act("agent", choice, text.trim())) {
@@ -273,7 +296,10 @@ export function AgentChat({
         </div>
         <div>
           <b>值班 Agent</b>
-          <small>{b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}</small>
+          <small>
+            {b.model.enabled ? "OpenCode · 本機 Qwen 2.5 7B　" : ""}
+            {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
+          </small>
         </div>
         <div className="chatActions">
           {requests.button}
@@ -359,20 +385,17 @@ export function AgentChat({
                   {row.reply && c && (
                     <Reply
                       c={c}
-                      draft={edits[c.id] ?? suggested(c)}
-                      edit={(v) => keep((old) => ({ ...old, [c.id]: v }))}
+                      draft={
+                        edits[row.id] ??
+                        (b.model.enabled
+                          ? tw(c.sessions.standard.draft)
+                          : suggested(c))
+                      }
+                      edit={(v) => keep((old) => ({ ...old, [row.id]: v }))}
                     />
                   )}
-                  {row.turn && (
-                    <details>
-                      <summary>查證依據 · {row.turn.evidence.length}</summary>
-                      {row.turn.evidence.map((e) => (
-                        <div key={e} className="evidence">
-                          {e}
-                        </div>
-                      ))}
-                    </details>
-                  )}
+                  {row.turn && <Evidence rows={row.turn.evidence} />}
+                  {row.evidence && <Evidence rows={row.evidence} />}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
                   {c && row.current && (
                     <div className="contextActions">
@@ -464,7 +487,7 @@ export function AgentChat({
             <button
               className="primary"
               aria-label="送出追問"
-              disabled={!q.trim() || sending}
+              disabled={!q.trim() || sending || !!b.model.question}
             >
               <ArrowUp size={18} />
             </button>

@@ -25,6 +25,8 @@ pub struct Agent {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default)]
+    pub evidence: Vec<String>,
     pub number: u64,
     pub time: u64,
     pub question: String,
@@ -70,6 +72,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            evidence: vec![],
             number: self.serial,
             time: now,
             question: q.into(),

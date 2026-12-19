@@ -1,10 +1,12 @@
 # Oncall ADE 值班工作平台
 
-## V1.9 值班對話與事件工具
+## V2.0 本機值班 Agent
 
-一般啟動進入本機預覽。首次開啟會看到訂單查詢逾時、付款 API 延遲與結帳派單，可直接追問。要再送出派單、服務中斷與恢復、代理提問或啟動排隊巡檢，請展開「設定 → 事件工具」。未接公司模型，請勿輸入公司資料、個資或憑證。已有 OpenCode 1.3.0 服務時可使用[待回覆介面](docs/contracts/opencode-v1.6.md)。這只提供問題及權限處理。
+第一次開啟會自動調查 GitLab Runner 排隊、PromoteWorkflow 發布與 Harbor 讀取失敗。資料是本機範例，調查、回覆建議與追問由 OpenCode 1.3.0 搭配 Ollama 的 Qwen 2.5 7B 產生。請勿輸入公司資料、個資或憑證。
 
-[畫面及驗證報告](docs/reports/v1.9.html) · [版本紀錄](CHANGELOG.md) · [開發總覽](docs/reports/index.html) · [Ubuntu 驗收](docs/validation/ubuntu.md)
+新機請先完成[模型環境設定](docs/specs/Oncall-ADE-Spec-v2.0.md)。可在「設定 → 事件工具」恢復 Harbor 讀取並重查同一張單，再追問「REL-4827 前後的 HTTP 狀態碼有什麼不同？」。通知可以直接開啟相關案件。外部 [OpenCode 待回覆介面](docs/contracts/opencode-v1.6.md) 獨立運作。
+
+[畫面及驗證報告](docs/reports/v2.0.html) · [版本紀錄](CHANGELOG.md) · [開發總覽](docs/reports/index.html) · [Ubuntu 驗收](docs/validation/ubuntu.md)
 
 ### macOS 啟動
 
@@ -14,7 +16,7 @@
 open "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app"
 ```
 
-預覽使用 `preview.sqlite`，重開會保留案件。若要不載入範例，完全結束後執行 `ADE_EMPTY_WORKSPACE=1 "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app/Contents/MacOS/oncall-ade"`。這個模式和設定 ADE_OC_ROOTS 的模式使用 `workspace.sqlite`，都會停用事件工具。舊版 `demo.sqlite` 保留原檔，不會載入既有測試案件、回傳佇列或通知偏好。請在設定重新選擇團隊及通知偏好。關閉視窗後仍在背景，⌘Q 完全結束。
+本機調查使用 `investigations.sqlite`，重開會保留案件。若要不載入範例，完全結束後執行 `ADE_EMPTY_WORKSPACE=1 "apps/desktop/src-tauri/target/release/Oncall ADE Demo.app/Contents/MacOS/oncall-ade"`。這個模式和設定 ADE_OC_ROOTS 的模式使用 `workspace.sqlite`，都會停用事件工具。舊版 `preview.sqlite`、`demo.sqlite` 保留原檔，不會載入既有測試案件、回傳佇列或通知偏好。請在設定重新選擇團隊及通知偏好。關閉視窗後仍在背景，⌘Q 完全結束。
 
 ### 從外部提供測試資料
 

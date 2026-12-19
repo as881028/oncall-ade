@@ -14,6 +14,7 @@ import {
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { tw, ActivityFeed, Evidence } from "./Activity";
 import { useRequests } from "./Requests";
 import { AgentChat } from "./AgentChat";
 
@@ -24,6 +25,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
+  draft: string;
   started: number;
   partial: string;
   events: string[];
@@ -59,12 +61,22 @@ export type Item = {
 import { PreviewTools } from "./PreviewTools";
 export type Board = {
   demo_outage: boolean;
+  notice_times: number[];
+  model: {
+    enabled: boolean;
+    question: string;
+    since: number;
+    status: string;
+    restored: boolean;
+    runner: boolean;
+  };
   agent: {
     recent: string[];
     comparing: boolean;
     choices: string[];
     messages: {
       number: number;
+      evidence: string[];
       time: number;
       question: string;
       title: string;
@@ -221,14 +233,22 @@ function Details({
                         ask("");
                       }}
                     >
-                      {i ? "個人獨立查證" : "標準分析"}
+                      {b.model.enabled
+                        ? i
+                          ? "另外查一次"
+                          : "調查紀錄"
+                        : i
+                          ? "個人獨立查證"
+                          : "標準分析"}
                     </button>
                   ))}
                 </div>
                 <p>
                   <small>
                     {s
-                      ? s.id + " · " + s.skill + " · " + states[s.state]
+                      ? b.model.enabled
+                        ? "OpenCode · " + states[s.state]
+                        : s.id + " · " + s.skill + " · " + states[s.state]
                       : "尚未建立對話"}
                     　
                     {active && s.tries > 0 && !s.events.length
@@ -242,24 +262,32 @@ function Details({
                     id={i === s.turns.length - 1 ? "evidence" : undefined}
                   >
                     <small>
-                      {clock(t.time)}　{t.question}
+                      {clock(t.time)}　
+                      {t.question === "首次唯讀查證" ? "首次調查" : t.question}
                     </small>
-                    <p>{t.answer}</p>
-                    <details open={i === s.turns.length - 1}>
-                      <summary>查證紀錄 · {t.evidence.length}</summary>
-                      {t.evidence.map((e) => (
-                        <p className="evidence" key={e}>
-                          {e}
-                        </p>
-                      ))}
-                    </details>
+                    <p>{tw(t.answer)}</p>
+                    {b.model.enabled &&
+                      s.draft &&
+                      i === s.turns.length - 1 &&
+                      s.state === "done" && (
+                        <div className="proposal">
+                          <b>建議回覆</b>
+                          <p>{tw(s.draft)}</p>
+                        </div>
+                      )}
+                    <Evidence
+                      expanded={i === s.turns.length - 1}
+                      rows={t.evidence}
+                    />
                   </article>
                 ))}
                 {s && (active || s.events.length > 0 || s.partial) && (
                   <article aria-live="polite">
                     <small>
                       {active
-                        ? "串流回覆 · " + s.budget + " 秒預算"
+                        ? b.model.enabled
+                          ? "OpenCode 正在查詢資料…"
+                          : "串流回覆 · " + s.budget + " 秒預算"
                         : "未完成 · 以下為部分結果"}
                       　{s.question}
                     </small>
@@ -370,7 +398,7 @@ function Details({
             </section>
             {!c.alert && (
               <section>
-                <h3>回覆與採用判定</h3>
+                <h3>記錄你實際送出的回覆</h3>
                 <input
                   value={reply}
                   onChange={(e) => setReply(e.target.value)}
@@ -449,14 +477,14 @@ function Notifications({ act, enabled }: { act: Action; enabled: boolean }) {
             ? [
                 "檢查中",
                 "等待系統授權",
-                "已授權，僅傳類型和數量",
-                "未授權，請檢查系統設定中的通知",
+                "桌面會顯示通知類別和件數，案件內容只在程式內顯示。",
+                "請到系統設定的「通知」允許 Oncall ADE 傳送通知。",
                 "系統無法送出通知",
                 "請從支援桌面通知的應用程式啟動",
                 "已啟用，請在桌面通知設定確認是否允許顯示。",
                 "找不到 notify-send，請安裝 libnotify-bin。",
               ][status]
-            : "預設關閉，程式內通知不受影響。"}
+            : "目前只在程式裡通知你。開啟後，切到其他視窗也能看到提醒。"}
         </small>
       </p>
     </div>
@@ -672,7 +700,7 @@ function Overview({
             <p className="finding">
               <b>查證結果</b>
               <br />
-              {w.finding}
+              {tw(w.finding)}
             </p>
           ) : (
             <p>
@@ -868,23 +896,37 @@ function App() {
   );
   const status = (
     <section>
-      <h2>資料來源</h2>
-      {cfg.jira === "preview" && <small>預覽工作區 · 僅使用本機範例資料</small>}
-      <p className="evidence">
-        Jira ·{" "}
-        {b.jira_error ||
-          (b.jira_at ? "最後同步 " + clock(b.jira_at) : "未連線")}
-      </p>
-      <p className="evidence">
-        監控 ·{" "}
-        {b.monitor_error ||
-          (b.sample ? "最後取樣 " + clock(b.sample) : "未連線")}
-      </p>
+      <h2>連線狀態</h2>
+      {b.model.enabled && (
+        <div className="sourceRow">
+          <b>OpenCode · Qwen 2.5 7B</b>
+          <small>{b.model.status}</small>
+        </div>
+      )}
+      {cfg.jira === "preview" && (
+        <p>工單和監控使用本機範例，不會寫入公司系統。</p>
+      )}
+      <div className="sourceRow">
+        <span>Jira · {b.jira_error || (b.jira_at ? "已更新" : "未連線")}</span>
+        <small>{b.jira_at ? clock(b.jira_at) : "還沒有工單資料"}</small>
+      </div>
+      <div className="sourceRow">
+        <span>
+          監控 · {b.monitor_error || (b.sample ? "已更新" : "未連線")}
+        </span>
+        <small>{b.sample ? clock(b.sample) : "還沒有監控資料"}</small>
+      </div>
+      {Object.entries(b.source_times).map(([name, t]) => (
+        <div className="sourceRow" key={name}>
+          <span>{name}</span>
+          <small>上次收到資料　{clock(t)}</small>
+        </div>
+      ))}
     </section>
   );
   const teams = (
     <label>
-      團隊　
+      值班團隊
       <select
         value={cfg.team}
         onChange={(e) => act("team", "", e.target.value)}
@@ -935,7 +977,7 @@ function App() {
                   : ""}
             </small>
           </button>
-          <small>全局 · 所有團隊</small>
+          <small>所有團隊</small>
           {groups.map(([k, Icon, items]) => (
             <button
               disabled={!cfg.onboarded}
@@ -974,7 +1016,6 @@ function App() {
             >
               <Icon size={17} />
               {k}
-              {k === "通知與來源" && <small>{b.notices.length}</small>}
             </button>
           ))}
           <footer>
@@ -1093,7 +1134,7 @@ function App() {
             {page === "主動巡檢" ? (
               <Overview board={b} act={act} open={open} />
             ) : page === "設定" ? (
-              <div className="columns">
+              <div className="preferences">
                 <section>
                   <h2>工作區設定</h2>
                   {!isMac && (
@@ -1104,8 +1145,10 @@ function App() {
                     </p>
                   )}
                   {teams}
-                  <Notifications enabled={cfg.native} act={act} />
-                  <p>
+                  <div className="setting">
+                    <Notifications enabled={cfg.native} act={act} />
+                  </div>
+                  <div className="setting">
                     <label>
                       <input
                         type="checkbox"
@@ -1114,7 +1157,12 @@ function App() {
                       />{" "}
                       自動調查
                     </label>
-                  </p>
+                    <small>
+                      {cfg.auto
+                        ? "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
+                        : "你可以在案件內按「開始調查」，再請 Agent 協助。"}
+                    </small>
+                  </div>
                   {cfg.jira === "preview" && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
@@ -1243,36 +1291,10 @@ function App() {
                     </div>
                   </>
                 ) : (
-                  <section>
+                  <div className="preferences">
+                    <ActivityFeed b={b} go={go} open={open} />
                     {status}
-                    {Object.entries(b.source_checks).map(
-                      ([name, description]) => (
-                        <p key={name} className="evidence">
-                          {name} · {description}
-                        </p>
-                      ),
-                    )}
-                    <h3>值班通知</h3>
-                    {!b.notices.length && <p>尚無通知。</p>}
-                    {b.notices.slice(0, 5).map((n, i) => (
-                      <button
-                        key={i}
-                        className="evidence"
-                        onClick={() => {
-                          select("");
-                          go(
-                            n.includes("Skill")
-                              ? "設定"
-                              : n.includes("Runner")
-                                ? "主動巡檢"
-                                : "值班對話",
-                          );
-                        }}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </section>
+                  </div>
                 )}
               </>
             )}
@@ -1328,6 +1350,37 @@ void call<boolean>("testing").then(async (enabled) => {
     id: "",
     value: "",
   });
+  if (initial.model.enabled) {
+    const done = async (predicate: () => boolean) => {
+      for (let i = 0; i < 360; i++) {
+        if (predicate()) return;
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw Error("model timeout");
+    };
+    await done(
+      () =>
+        !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
+        document.querySelectorAll(".messages .proofList").length >= 3,
+    );
+    find("通知與來源")!.click();
+    await wait(() => !!document.querySelector(".activityItem"));
+    document.querySelector<HTMLButtonElement>(".activityItem")!.click();
+    await wait(() => !!document.querySelector("#evidence .proofRow"));
+    find("值班對話")!.click();
+    await wait(
+      () =>
+        !!document.querySelector(".composer input")?.getClientRects().length,
+    );
+    await call("action", {
+      op: "agent",
+      id: "",
+      value: "REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？",
+    });
+    await done(() => !!document.querySelector(".messages .topicLinks"));
+    await call("smoke_done");
+    return;
+  }
   if (initial.config.jira === "preview") {
     const chat = () => document.querySelector(".messages")?.textContent || "";
     await wait(() => chat().includes("PAY-4827") && chat().includes("3.8"));

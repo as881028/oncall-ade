@@ -33,6 +33,18 @@ export function PreviewTools({
       <summary>事件工具</summary>
       <p>只在本機預覽工作區新增事件，不會寫入外部系統。</p>
       <fieldset disabled={busy}>
+        {board.model.enabled && (
+          <button
+            disabled={
+              board.cases["REL-4827"]?.sessions.standard?.state === "running"
+            }
+            onClick={() => void send("recheck")}
+          >
+            {board.model.restored
+              ? "讓 Harbor 拒絕讀取並重查"
+              : "恢復 Harbor 讀取並重查"}
+          </button>
+        )}
         <button onClick={() => void send("assignment")}>送出新派單</button>
         <button onClick={() => void send("outage")}>
           {board.demo_outage ? "送出服務恢復" : "送出服務中斷"}

@@ -309,10 +309,12 @@ impl Bridge {
         if !self.view.live && d.action == "demo" && self.view.cards.is_empty() {
             self.round += 1;
             let q = json!({"question":"要比對哪些環境？","multiple":true,"custom":false,"options":[{"label":"Stage","description":"測試環境"},{"label":"Production","description":"正式環境"}]});
-            let root = vec!["付款調查".into()];
-            let child = vec!["付款調查".into(), "紀錄比對".into()];
-            let leaf = vec!["付款調查".into(), "紀錄比對".into(), "追蹤分析".into()];
-            let ticket = if crate::preview::enabled() {
+            let root = vec!["發布調查".into()];
+            let child = vec!["發布調查".into(), "紀錄比對".into()];
+            let leaf = vec!["發布調查".into(), "紀錄比對".into(), "追蹤分析".into()];
+            let ticket = if crate::model::enabled() {
+                "REL-4827"
+            } else if crate::preview::enabled() {
                 "PAY-4827"
             } else {
                 "DEMO-101"
@@ -328,7 +330,7 @@ impl Bridge {
                     "permission",
                     ticket.into(),
                     child,
-                    json!({"id":format!("p{}",self.round),"permission":"read","patterns":["/var/log/payments/gateway.log"]}),
+                    json!({"id":format!("p{}",self.round),"permission":"read","patterns":["/var/log/release/gateway.log"]}),
                 )?,
                 Card::new(
                     "question",
