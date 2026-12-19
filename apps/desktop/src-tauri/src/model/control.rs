@@ -169,10 +169,27 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
 
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
+    let request = request_body(cmd)
+        .trim_end_matches(['。', '！', '？', '?', '!', '.'])
+        .trim_end();
+    static RETURN_QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:目前|現在)?有?哪些工?單可以?轉回(?:給報單人)?$").unwrap()
+    });
+    if matches!(request, "轉回清單" | "查看轉回清單" | "可轉回工單")
+        || RETURN_QUERY.is_match(request)
+    {
+        b.agent.say(
+            t,
+            cmd,
+            "轉回清單",
+            "依目前工作區顯示已覆核的工單，請先確認是否已回覆。".into(),
+            vec![],
+        );
+        b.agent.messages.last_mut().unwrap().return_view = true;
+        return Ok(true);
+    }
     if matches!(
-        request_body(cmd)
-            .trim_end_matches(['。', '！', '？', '?', '!', '.'])
-            .trim_end(),
+        request,
         "值班排程" | "排程總覽" | "查看排程" | "接下來有哪些排程" | "接下來有什麼排程"
     ) {
         b.agent.say(
@@ -342,6 +359,82 @@ mod tests {
     }
 
     #[test]
+    fn return_view_persists_only_the_request_and_preserves_the_numbered_list() {
+        let mut b = reminder_board();
+        changes::record(&Board::default(), &mut b, 100);
+        dispatch::submit(&mut b, "工作總覽", 101).unwrap();
+        dispatch::submit(&mut b, "值班排程", 102).unwrap();
+        let first = workspace::resolve(&b, "第一張").unwrap();
+        let before = b.clone();
+        for cmd in [
+            "轉回清單",
+            "查看轉回清單",
+            "請幫我查看轉回清單。",
+            "可轉回工單",
+            "哪些單可以轉回？",
+            "哪些工單可以轉回?",
+            "有哪些單可以轉回",
+            "有哪些工單可以轉回？",
+            "哪些單可轉回",
+            "哪些工單可轉回",
+            "目前有哪些工單可以轉回給報單人？",
+            "現在哪些單可轉回？",
+        ] {
+            dispatch::submit(&mut b, cmd, 103).unwrap();
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(m.title, "轉回清單");
+            assert_eq!(m.text, "依目前工作區顯示已覆核的工單，請先確認是否已回覆。");
+            assert!(m.topics.is_empty() && m.page.is_none() && m.sent.is_none());
+            assert!(m.evidence.is_empty() && m.advice.is_none());
+            assert!(m.return_view);
+            assert!(!m.schedule_view);
+        }
+        assert!(b.model == before.model && b.cases == before.cases && b.pending.is_empty());
+        assert_eq!(b.agent.recent, before.agent.recent);
+        assert_eq!(workspace::resolve(&b, "第一張").unwrap(), first);
+        let saved = json!(b.agent);
+        assert!(saved["messages"][0].get("return_view").is_none());
+        assert!(saved["messages"][1].get("return_view").is_none());
+        let restored: crate::agent::Agent = serde_json::from_value(saved).unwrap();
+        assert!(restored == b.agent);
+        b.model.reset_at = b.agent.serial;
+        local_command(&mut b, "轉回清單", 104).unwrap();
+        assert!(workspace::resolve(&b, "第一張").is_err());
+        assert!(b.agent.messages.last().unwrap().number > b.model.reset_at);
+    }
+
+    #[test]
+    fn return_view_is_local_even_when_busy_and_never_matches_a_transfer_or_case_question() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            dispatch::submit(&mut b, "哪些工單可以轉回？", 100).unwrap();
+            assert!(next(&b, 100).is_none());
+            dispatch::submit_case(&mut b, "JOB-1", "轉回清單", 101).unwrap();
+            assert_eq!(b.model.question, "JOB-1 轉回清單");
+            assert_eq!(b.model.subscription, cloud);
+            let busy = b.model.clone();
+            dispatch::submit(&mut b, "哪些單可以轉回？", 102).unwrap();
+            local_command(&mut b, "轉回清單", 103).unwrap();
+            assert!(b.model == busy && b.pending.is_empty());
+            assert_eq!(b.agent.messages.len(), 3);
+            assert!(b.agent.messages.iter().all(|m| m.title == "轉回清單"));
+            let original = b.clone();
+            for q in [
+                "幫我轉回工單",
+                "請轉回 JOB-1",
+                "哪些單可以轉回？直接送出",
+                "JOB-1 可以轉回嗎？",
+                "查證 JOB-1 的轉回清單",
+            ] {
+                assert!(!dispatch(&mut b, q, 104).unwrap());
+                assert!(local_command(&mut b, q, 104).is_err());
+            }
+            assert!(b == original);
+        }
+    }
+
+    #[test]
     fn reminder_commands_set_replace_and_cancel_without_touching_tracking() {
         for cloud in [false, true] {
             let mut b = reminder_board();
@@ -426,6 +519,7 @@ mod tests {
         for cmd in [
             "值班有什麼？",
             "值班排程",
+            "轉回清單",
             "查狀態 REL-4827",
             "追蹤 REL-4827 每 2 分鐘 共 12 分鐘",
             "停止追蹤 REL-4827",

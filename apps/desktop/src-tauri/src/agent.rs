@@ -49,6 +49,9 @@ pub struct Message {
     // Only a request to show the live schedule, never a snapshot of its cases.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) schedule_view: bool,
+    // Display the live review state. Do not persist a list of eligible cases.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) return_view: bool,
     // Deadline from the local command receipt, never a scheduler input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reminder_at: Option<u64>,
@@ -137,6 +140,7 @@ impl Agent {
         self.serial += 1;
         self.messages.push(Message {
             schedule_view: false,
+            return_view: false,
             reminder_at: None,
             retry: None,
             sent: None,

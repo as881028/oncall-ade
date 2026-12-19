@@ -2,7 +2,8 @@ import React, { useEffect, useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
-import { taskOrder } from "./workPriority";
+import { sourceGap, taskOrder } from "./workPriority";
+export { sourceGap } from "./workPriority";
 
 export const labels = {
   alert: "查看未解除告警",
@@ -21,11 +22,6 @@ export type Prompt = {
   updated: number;
 };
 export type Task = Item & { prompt: Prompt };
-
-export function sourceGap(b: Board) {
-  return b.unknown || b.monitor_error || b.jira_error ||
-    (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
-}
 
 const checkStates = [
   ["retry", "待補查"],
@@ -72,11 +68,14 @@ function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}
   </>;
 }
 
-export function NextAction({b, act, jump, sources}: {
+export function NextAction({b, act, jump, sources, summary, returnPanel, toggleReturns}: {
   b: Board;
   act: Action;
   jump: (id: string) => void;
   sources: () => void;
+  summary: string;
+  returnPanel?: React.ReactNode;
+  toggleReturns: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState<{id: string; prompt: Prompt}>();
@@ -96,20 +95,38 @@ export function NextAction({b, act, jump, sources}: {
   const checks = !gap && items.some(c => checkStates.some(([state]) => c.source_check === state));
   const reminder = tasks.find(c => c.id === saved && !c.observation.since &&
     c.prompt.kind !== "follow_up" && c.prompt.until > 0);
-  if (!tasks.length && !gap && !checks && !editing) return null;
+  if (!tasks.length && !gap && !checks && !editing && !returnPanel) return null;
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
-  const compact = !gap && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
-  return <><section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
+  const compact = !gap && !summary && !returnPanel && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
+  // An unrelated urgent task must stay visible while reviewing drafts.
+  const visibleTasks = returnPanel
+    ? tasks.filter(c => c.prompt.kind !== "draft" && !c.prompt.until && !c.observation.since).slice(0, 1)
+    : expanded ? tasks : tasks.slice(0, 1);
+  return <><section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦"
+    onKeyDown={e => {
+      if (returnPanel && e.key === "Escape") {
+        e.preventDefault();
+        e.currentTarget.querySelector<HTMLButtonElement>(".returnToggle")?.focus();
+        toggleReturns();
+      }
+    }}>
     <div className="nextSummary">
       {tasks.length > 1 ? (
-        <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          title={expanded ? "收合待辦" : "顯示全部待辦"}>
+        <button className="toggleTasks" aria-expanded={expanded && !returnPanel} onClick={() => {
+          if (returnPanel) toggleReturns();
+          setExpanded(!!returnPanel || !expanded);
+        }} title={expanded && !returnPanel ? "收合待辦" : "顯示全部待辦"}>
           <span role="status">{counts}</span>
-          {expanded ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+          {expanded && !returnPanel ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
         </button>
       ) : <span role="status">{counts}</span>}
+      {(summary || returnPanel) && <button type="button" className="returnToggle" aria-expanded={!!returnPanel}
+        onClick={() => {setExpanded(false); toggleReturns();}}>
+        <span role="status">{summary || "轉回清單"}</span>
+        {returnPanel ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+      </button>}
       {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
       {reminder && <span className="reminderNotice" role="status">
         {reminder.id} · 已設定 <Deadline at={reminder.prompt.until}/> 提醒
@@ -117,7 +134,7 @@ export function NextAction({b, act, jump, sources}: {
       {checks && <SourceChecks items={items} jump={jump}/>}
     </div>
     <div className="taskRows">
-      {tasks.slice(0, expanded ? tasks.length : 1).map(c => {
+      {visibleTasks.map(c => {
         const {kind, until} = c.prompt;
         const later = until > 0;
         const obs = c.observation;
@@ -126,7 +143,7 @@ export function NextAction({b, act, jump, sources}: {
           : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + c.title}
-            onClick={() => {setExpanded(false); jump(c.id);}}>
+            onClick={() => {if (returnPanel) toggleReturns(); setExpanded(false); jump(c.id);}}>
             <strong>{label}</strong><b>{c.id}</b><span>{c.title}</span><ArrowDown size={14}/>
           </button>
           {kind === "follow_up" ? null : obs.since > 0 ?
@@ -152,6 +169,7 @@ export function NextAction({b, act, jump, sources}: {
         </div>;
       })}
     </div>
+    {returnPanel}
   </section>
     {editing && <ReminderDialog id={editing.id} shown={editing.prompt} item={b.cases[editing.id]}
       act={act} finish={ok => {if (ok) setSaved(editing.id); setEditing(undefined);}}/>}

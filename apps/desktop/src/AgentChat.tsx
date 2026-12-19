@@ -13,6 +13,8 @@ import { groupUnread, ReadOne, ReturnHint, useReturnHint, ViewedChange, type Bri
 import { WorkTools, type Panel } from "./WorkTools";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
+import { returnCases, returnSummary } from "./returnCases";
+import { ReturnList, returnAnchor } from "./ReturnList";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
@@ -75,6 +77,7 @@ type Line = {
   followResult?: FollowResult;
   reminderAt?: number;
   scheduleView?: "live" | "earlier";
+  returnView?: "live" | "earlier";
   page?: {number:number; index:number; pages:number};
   day?: Day;
   previous?: Turn;
@@ -90,6 +93,7 @@ type Jump = {
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
   schedule?: ScheduleVisit;
+  returns?: boolean;
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -292,6 +296,8 @@ function lines(b: Board): Line[] {
     .find(m => m.number > b.model.reset_at && m.page);
   const latestSchedule = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.schedule_view);
+  const latestReturns = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.return_view);
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
   for (const m of b.agent.messages) {
     // Old workspaces stored these two invitations permanently. The live panels
@@ -332,6 +338,8 @@ function lines(b: Board): Line[] {
       reminderAt: m.reminder_at,
       scheduleView: latestSchedule && m.schedule_view && m.number > b.model.reset_at
         ? (m === latestSchedule ? "live" : "earlier") : undefined,
+      returnView: latestReturns && m.return_view && m.number > b.model.reset_at
+        ? (m === latestReturns ? "live" : "earlier") : undefined,
       order: m.number * 2,
       time: m.time,
       title: m.title,
@@ -447,8 +455,10 @@ export function AgentChat({
   const [panel, setPanel] = useState<Panel>(null);
   const now = Math.floor(Date.now() / 1000);
   const schedule = scheduleRows(b, now);
-  const [restore, setRestore] = useState<BriefVisit | ScheduleVisit>();
-  function showPanel(next: Panel, origin?: BriefVisit | ScheduleVisit) {
+  const returns = returnCases(b, now);
+  type Origin = BriefVisit | ScheduleVisit | {returnId: string};
+  const [restore, setRestore] = useState<Origin>();
+  function showPanel(next: Panel, origin?: Origin) {
     if (next === "changes" || panel === "changes") hint.dismiss();
     setRestore(origin);
     setPanel(next);
@@ -511,10 +521,23 @@ export function AgentChat({
     if (stick.current) {
       end();
       // A full page can be taller than the conversation window.
-      if (tail?.page) list.current?.scrollIntoView({block: "start"});
+      if (tail?.page || tail?.returnView === "live") list.current?.scrollIntoView({block: "start"});
     } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<Jump>();
+  // Keep the editor mounted when a list visit ends or another message arrives.
+  // Only the ticket and review revision leave the editor, never the text.
+  const [reviewEdits, setReviewEdits] = useState(new Map<string, number>());
+  function keepReview(c: Item) {
+    const revision = c.review?.revision;
+    if (revision === undefined || reviewEdits.get(c.id) === revision) return;
+    setReviewEdits(old => new Map(old).set(c.id, revision));
+  }
+  function edited(c: Item) {
+    return !!c.review && reviewEdits.get(c.id) === c.review.revision && canReview(c);
+  }
+  const editIndex = reviewEdits.size ? events.findIndex(row =>
+    (row.current && !row.reviewMoved && row.item && edited(row.item)) || row.recovered?.some(edited)) : -1;
   const [pinSchedule, pinCard] = useState(false);
   const scheduleIndex = pinSchedule ? events.findIndex(row => row.scheduleView === "live") : -1;
   const targetIndex = destination ? locate(events, destination) : -1;
@@ -523,13 +546,14 @@ export function AgentChat({
   // Keep both ends mounted when a poll adds more messages during an edit.
   const first = Math.max(0, Math.min(events.length - limit,
     targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex,
-    scheduleIndex < 0 ? Infinity : scheduleIndex));
+    scheduleIndex < 0 ? Infinity : scheduleIndex, editIndex < 0 ? Infinity : editIndex));
   const start = first > 0 && events[first]?.original?.id === events[first - 1].id ? first - 1 : first;
   function returnToList() {
     if (!destination || !feed.current) return;
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
+      : destination.returns && source ? returnAnchor(source, destination.id)
       : destination.mode === "question" ? source?.querySelector<HTMLButtonElement>(".originalQuestion")
       : Array.from(source?.querySelectorAll<HTMLButtonElement>(
       destination.update ? "[data-later]" : "[data-topic]") ?? [])
@@ -572,6 +596,10 @@ export function AgentChat({
   function visitChange(origin: BriefVisit) {
     visitCase({id: origin.id, mode: "task", brief: origin});
   }
+  function visitReturn(id: string, from?: Line) {
+    showPanel(null);
+    visitCase({id, mode: "task", returns: true, from: from?.id}, true);
+  }
   useLayoutEffect(() => {
     if (!destination || destination.restoring || !landing || !feed.current) return;
     const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
@@ -603,8 +631,9 @@ export function AgentChat({
         const editor = ticket?.querySelector("details");
         if (editor) editor.open = true;
         const scope = ticket ?? (row.dataset.case === id ? row : undefined);
-        target = scope?.querySelector<HTMLElement>(kind === "follow_up"
-          ? ".replyWait input" : ".reviewPanel textarea") ?? row;
+        const checkReply = destination.returns && kind === "draft" && b.cases[id].reply_base;
+        target = scope?.querySelector<HTMLElement>(kind === "follow_up" ? ".replyWait input"
+          : checkReply ? ".followupControls input" : ".reviewPanel textarea") ?? row;
       } else if (kind === "retry" || kind === "start") {
         target = row.querySelector(".recheckCase") ?? row;
       }
@@ -717,7 +746,11 @@ export function AgentChat({
       {requests.panel}
       {b.model.enabled && hint.show && !panel &&
         <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}/>}
-      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}/>}
+      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}
+        summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
+        toggleReturns={() => showPanel(panel === "returns" ? null : "returns")}
+        returnPanel={panel === "returns" && <ReturnList list={returns} visit={visitReturn}
+          panel={{restore: restore && "returnId" in restore ? restore.returnId : undefined}}/>}/>}
       <div
         ref={feed}
         className="scroll messages"
@@ -767,6 +800,10 @@ export function AgentChat({
                   if (sourceIndex >= 0) returnToList();
                   else {showPanel("schedule", destination.schedule); navigate(undefined);}
                 }}>回到值班排程</button>
+              : destination?.returns ? <button className="backToReturns backToList" onClick={() => {
+                  if (sourceIndex >= 0) returnToList();
+                  else {showPanel("returns", {returnId: destination.id}); navigate(undefined);}
+                }}>回到轉回清單</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
@@ -780,7 +817,7 @@ export function AgentChat({
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={page ? list : undefined}
+                  ref={row === tail && (page || row.returnView === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -811,7 +848,11 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.scheduleView === "live"
+                  {row.returnView === "live"
+                    ? <ReturnList list={returns} visit={id => visitReturn(id, row)}/>
+                    : row.returnView === "earlier"
+                    ? <button className="openReturns openSchedule" onClick={() => showPanel("returns")}>查看目前轉回清單</button>
+                    : row.scheduleView === "live"
                     ? <ScheduleList b={b} rows={schedule} now={now} act={act} pinCard={pinCard}
                         visit={origin => visitCase({id: origin.id, mode: "task", from: row.id, schedule: origin})}/>
                     : row.scheduleView === "earlier"
@@ -839,7 +880,7 @@ export function AgentChat({
                     <section className="recoveryList" aria-label="關聯工單現況">
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>
                       {row.recovered.map(ticket => (
-                        <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act}
+                        <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act} onEdit={keepReview}
                           back={destination?.id === ticket.id ? back : null}
                           inspect={() => jump(ticket.id, row)} />
                       ))}
@@ -920,7 +961,7 @@ export function AgentChat({
                       <button className="goToReview" onClick={() => jump(c.id)}>
                         {c.prompt?.kind === "follow_up" ? "查看跟進" : c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
                       </button>
-                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} b={b} c={c} act={act} facts={facts}/>
+                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} b={b} c={c} act={act} facts={facts} onEdit={keepReview}/>
                   )}
                   {c && row.current && (
                     <div className="contextActions">

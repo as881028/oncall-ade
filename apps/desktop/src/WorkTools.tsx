@@ -5,7 +5,7 @@ import { ScheduleList, type ScheduleVisit } from "./ScheduleList";
 import type { ScheduleRow } from "./schedule";
 import type { Action, Board } from "./main";
 
-export type Panel = "more" | "schedule" | "changes" | null;
+export type Panel = "more" | "schedule" | "changes" | "returns" | null;
 
 export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore,
   rows, now, openSchedule }: {
@@ -22,7 +22,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
   setPanel: (panel: Panel) => void;
   act: Action;
   visit: (origin: BriefVisit) => void;
-  restore?: BriefVisit | ScheduleVisit;
+  restore?: BriefVisit | ScheduleVisit | {returnId: string};
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const tracking = rows.filter(row => row.role === "assistant");
@@ -34,6 +34,8 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       setPanel(null);
       return;
     }
+    // The return list expands inside the task bar, outside this toolbar.
+    if (panel === "returns") return;
     const outside = (e: Event) => {
       if (!strip.current?.contains(e.target as Node) && !strip.current?.querySelector("dialog[open]")) setPanel(null);
     };
@@ -81,7 +83,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       </button>
       {panel === "more" && (
         <section className="workPanel workCommands" aria-label="更多值班操作">
-          {["優先處理", "待覆核", "等待更新", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
+          {["優先處理", "待覆核", "轉回清單", "等待更新", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
             <button key={text} onClick={() => command(text)}>{text}</button>
           )}
           <button className="sourceStatus" onClick={() => { setPanel(null); sources(); }}>

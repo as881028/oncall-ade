@@ -397,13 +397,13 @@ async function run() {
     limited=false;
     await rendered(26, "Two correlated tickets, operator confirmation and draft in recovery");
     limited=true;
-    await rendered(27, "New source gap withdraws draft, operator views invalidation without clearing unread");
+    await rendered(27, "New source gap withdraws draft and return list entry, operator views invalidation without clearing unread");
     limited=false;
     await rendered(28, "Sources restored, second inline update returns to linked review, fresh confirmation required");
     await rendered(29, "Explicit Jira follow-up via correlation worker");
     await rendered(30, "Editable draft with scheduled checks, operator has not recorded a reply");
     updateTicket("lab-user");
-    await rendered(31, "Own comment preserved draft edits, operator replaced scheduled checks with one 15 minute follow-up");
+    await rendered(31, "Own comment moved linked draft to reply confirmation, preserved edits, explicit 15 minute follow-up removed entry");
     const previous=jiraPolls;
     await wait("unchanged Jira refresh",()=>jiraPolls>previous);
     updateTicket("lab-user");

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.49 哪些工單可以轉回｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.49.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.49</small><em>macOS arm64</em></div>
+<h1>哪些工單可以轉回</h1><p class="lead">集中列出覆核通過且仍有有效草稿的工單。已看到本人公開留言的案件另列，提醒先確認是否已回覆。</p><h2>本階段結果</h2><p>待辦列主動提示「可轉回」及「確認是否已回覆」的件數。點單號就能到草稿或跟進欄位。也能在一般對話問「哪些單可以轉回？」。這兩個入口依相同的覆核狀態判斷，無需模型推論。</p>
+<section class="metrics" aria-label="五張合成工單的初始分類">
+<div><strong>1 張</strong><span>可轉回，開啟後直接核對草稿</span></div>
+<div><strong>1 張</strong><span>本人已留言，需確認是否已回覆</span></div>
+<div><strong>1 張</strong><span>延後提醒，到期前不計入催辦件數</span></div>
+</section>
+<h2>五張工單的桌面實測</h2>
+<table>
+<tr><th>工單</th><th>狀態</th><th>處理結果</th></tr>
+<tr><td>RTN-101</td><td>已覆核，有有效草稿</td><td>從待辦清單直接開啟草稿，按返回後定位原列。未送出的草稿和跟進分鐘數仍在。</td></tr>
+<tr><td>RTN-102</td><td>本人已新增公開留言</td><td>從對話清單到跟進欄位。由人員登記已回覆後改為 15 分鐘後跟進，重啟後仍在跟進，沒有再次提示轉回。</td></tr>
+<tr><td>RTN-103</td><td>已延後的草稿</td><td>列在稍後提醒，保留原期限。</td></tr>
+<tr><td>RTN-104</td><td>等待外部回覆</td><td>保留在跟進，未列入轉回清單。</td></tr>
+<tr><td>RTN-105</td><td>尚待人工確認影響</td><td>仍列在待辦。展開轉回清單時也能看到這張單。</td></tr>
+</table>
+<h2>避免沿用過期建議</h2>
+<p>在本機 Uptime Kuma、Grafana、Prometheus 與合成來源整合中，LAB-101 已由人員覆核。模擬 Jira 中斷後，清單撤下該單並顯示來源不完整。恢復時需重新確認影響，舊草稿未沿用。</p>
+<p>再次覆核後，只有本人新增公開留言，該單從「可轉回」改列「確認是否已回覆」，原先的編輯和定時查證都保留。人員確認已回覆、停止定時查證並設定跟進後，此單移出轉回清單。五筆來源紀錄共三次調查、兩筆關聯、兩次恢復，外部寫入零次。</p>
+<h2>長對話的編輯保留</h2>
+<p>原先從最近 40 則以外的訊息返回面板，可能重設編輯中的草稿。修正後，桌面實測 49 則訊息，最早一張單的修改在返回及新增查詢後仍保留。只在目前視窗及有效覆核版本內保留修改。重啟時不還原未提交的文字。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置、簽章、Rust 202 項、隔離 OpenCode 契約 1 項及前端資料測試 70 項通過。另驗證重複查詢、清除追問脈絡、未讀、排程、每日總結及忙碌時的操作。測試程序均已關閉。</p>
+<p>本輪未使用線上 ChatGPT，未驗證 Ubuntu 或公司 Skill、MCP、正式 Jira。外部回覆與轉單仍由人員操作，實際節省的值班時間尚未量測。</p>
+<h2>下一階段</h2>
+<p>目前清單集中列出已覆核的工單。<a href="../planning/ROADMAP.md">下一階段</a>預計讓值班人員查詢單一工單還缺哪一步，從狀態說明直接前往相應的處理位置。查證速度留待後續評估。</p>
+</main></body></html>

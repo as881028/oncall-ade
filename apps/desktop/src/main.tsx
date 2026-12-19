@@ -129,6 +129,7 @@ export type Board = {
       number: number;
       reminder_at?: number;
       schedule_view?: boolean;
+      return_view?: boolean;
       sent?: QuestionPosition;
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
@@ -1496,6 +1497,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "return-list") {
+      const {testReturnList} = await import("./testReturnList");
+      await testReturnList(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "schedule") {
       const { testSchedule } = await import("./testSchedule");
       await testSchedule(initial, wait, readWorkspace, enterText);
@@ -2575,14 +2582,23 @@ void call<boolean>("testing").then(async (enabled) => {
       row("LAB-101")!.click();
       const { watchUnreadReview } = await import("./testReturnHint");
       const reviewUpdate = await watchUnreadReview(wait, readWorkspace);
+      const returns = () => document.querySelector<HTMLButtonElement>(".nextSummary .returnToggle");
+      const returnRow = (kind: "ready" | "check") =>
+        document.querySelector<HTMLButtonElement>('.returnPanel .returnJump[data-case="LAB-101"][data-kind="' + kind + '"]');
+      returns()!.click();
+      await wait(() => !!returnRow("ready") && document.querySelectorAll(".returnPanel .returnJump").length === 1);
       await call("rendered", {step: 26});
       await done(() => blocked() && !log().includes("可轉回給報單人") &&
         !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal") && !sourceToggle());
+      if (document.querySelector(".returnJump") || !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
+        throw Error("A stale suggestion survived the Jira outage");
+      returns()!.click();
       await reviewUpdate(false);
       await call("rendered", {step: 27});
       await done(() => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
         !sourceToggle());
       await reviewUpdate(true);
+      if (returns()) throw Error("Unconfirmed tickets were offered for return");
       document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
       await mark(28, () => !!row("CI-3142") && !!row("LAB-101") && document.activeElement === row("LAB-101"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
@@ -2642,8 +2658,13 @@ void call<boolean>("testing").then(async (enabled) => {
       const edited = draft.value + "（已核對）";
       enterText(draft, edited);
       await visitFromAnswer(answer, "LAB-101", "draft", draft);
-      await mark(30, () => draft.value===edited && minutes.value==="15");
+      returns()!.click();
+      await mark(30, () => draft.value===edited && minutes.value==="15" && !!returnRow("ready"));
       await done(() => !!ticket().querySelector(".ownComment"));
+      if (returnRow("ready") || !returnRow("check") || ticket().textContent?.includes("可轉回給報單人"))
+        throw Error("A public comment still prompts another reply");
+      returnRow("check")!.click();
+      await wait(() => !document.querySelector(".returnPanel") && document.activeElement === minutes);
       const beforeSwitch = await readWorkspace();
       const seen = beforeSwitch.cases["LAB-101"];
       if (!prepared.source_version || seen.reply_base!==prepared.source_version ||
@@ -2657,6 +2678,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
+      if (returns()) throw Error("Recorded reply stayed on the return list");
       const baseline = await readWorkspace();
       const waiting = baseline.cases["LAB-101"];
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||

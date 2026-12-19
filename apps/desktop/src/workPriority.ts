@@ -2,6 +2,12 @@ import type {Board, Item} from "./main";
 import type {Task} from "./NextAction";
 import {visibleCase} from "./laterUpdates.ts";
 
+// Match the host's heartbeat window. The clock also advances between polls.
+export function sourceGap(b: Board, now = Math.floor(Date.now() / 1000)) {
+  return !!(b.unknown || b.monitor_error || b.jira_error ||
+    (b.kuma && (!b.sample || now > b.sample + 2 * b.kuma.interval + 5)));
+}
+
 // For tasks due together, explain the comparison that actually determines their order.
 function rank(a: Task, b: Task) {
   const severity = b.severity - a.severity;

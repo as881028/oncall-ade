@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Evidence } from "./Activity";
 import { sourceGap } from "./NextAction";
+import { hasReturnDraft } from "./returnCases";
 import { followupTime, sameFollowup, type FollowupTime } from "./reminderTime";
 import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
 
@@ -34,7 +35,7 @@ export function Reply({
   return (
     <div className="proposal">
       <div>
-        <b>建議回覆</b>
+        <b>{c.reply_base ? "原轉回草稿" : "建議回覆"}</b>
         <small>可編輯 · 未送出</small>
         <button disabled={!draft.trim()} onClick={copy}>
           {copied ? <Check size={14} /> : <Copy size={14} />}
@@ -172,12 +173,15 @@ function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
   );
 }
 
-export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action; facts?: Facts}) {
+export function ReviewPanel({b, c, act, facts, onEdit}: {
+  b: Board; c: Item; act: Action; facts?: Facts; onEdit?: (item: Item) => void;
+}) {
   const [note, setNote] = useState("");
   const [draft, edit] = useState(c.review?.draft || "");
   const review = c.review;
   if (!review) return null;
-  if (c.prompt?.kind === "follow_up" && c.contact) return <div className="reviewPanel replyWait">
+  const edited = () => onEdit?.(c);
+  if (c.prompt?.kind === "follow_up" && c.contact) return <div className="reviewPanel replyWait" onChangeCapture={edited}>
     <strong>{c.contact.next ? "等待更新 · " + when(c.contact.next) + " 跟進" : "跟進時間已到，請查看工單現況"}</strong>
     <small>{when(c.contact.at)} 記錄已在外部回覆</small>
     {c.reply_base && <small className="ownComment">Jira 最近一次更新只有你的公開留言，已保留原跟進時間。</small>}
@@ -186,8 +190,9 @@ export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action;
   </div>;
   if (review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
   if (!canReview(c)) return null;
-  if (review.at) return <div className="reviewPanel">
-    <strong>可轉回給報單人</strong>
+  if (sourceGap(b)) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
+  if (review.at) return <div className="reviewPanel" onChangeCapture={edited}>
+    <strong>{c.reply_base ? "確認是否已回覆" : "可轉回給報單人"}</strong>
     {c.reply_base
       ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
       : <small>已確認影響解除 · 尚未轉單</small>}
@@ -195,7 +200,7 @@ export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action;
     <FollowupControls c={c} act={act} follow={b.model.follows[c.id]}/>
   </div>;
   if (!facts) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
-  return <div className="reviewPanel">
+  return <div className="reviewPanel" onChangeCapture={edited}>
     <strong>影響已解除嗎？</strong>
     <ReviewFacts b={b} facts={facts}/>
     <label>請先核對使用者端與服務現況
@@ -212,8 +217,8 @@ export function ReviewPanel({b, c, act, facts}: {b: Board; c: Item; act: Action;
 // recovered monitor alone says nothing about the impact on the reporter.
 export function canReview(c: Item) {
   if (c.prompt?.kind === "follow_up") return !!c.review && c.contact?.next != null;
-  return !!c.review && !c.review.reason &&
-    c.prompt?.kind === (c.review.at ? "draft" : "review");
+  if (c.review?.at) return hasReturnDraft(c);
+  return !!c.review && !c.review.reason && c.prompt?.kind === "review";
 }
 
 // Use only explicit incident membership, never a title or service-name match.
@@ -240,8 +245,9 @@ export function recoveryGroups(visible: Item[]) {
   return { byAlert, hosted };
 }
 
-export function RecoveryTicket({ b, c, act, inspect, back }: {
+export function RecoveryTicket({ b, c, act, inspect, back, onEdit }: {
   b: Board;
+  onEdit: (item: Item) => void;
   back: React.ReactNode;
   c: Item;
   act: Action;
@@ -280,7 +286,7 @@ export function RecoveryTicket({ b, c, act, inspect, back }: {
               c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
             {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
           </summary>
-          <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)}/>
+          <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)} onEdit={onEdit}/>
         </details>
       ) : (
         <div className="recoveryHold">
