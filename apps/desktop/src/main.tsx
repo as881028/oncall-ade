@@ -831,6 +831,10 @@ function Overview({
 
 function App() {
   const requests = useRequests();
+  const [lab, setLab] = useState(false);
+  useEffect(() => {
+    void call<boolean>("source_lab").then(setLab);
+  }, []);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [b, set] = useState<Board>(),
@@ -889,6 +893,22 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
+  if (lab)
+    return (
+      <div
+        style={{ height: "100vh", display: "flex", flexDirection: "column" }}
+      >
+        <AgentChat
+          lab
+          visible
+          b={b}
+          requests={requests}
+          act={act}
+          open={() => {}}
+          watch={() => {}}
+        />
+      </div>
+    );
   const cfg = b.config,
     cases = Object.values(b.cases),
     matches = (c: Item) =>
@@ -1459,6 +1479,30 @@ void call<boolean>("testing").then(async (enabled) => {
     }
     throw Error("Smoke timeout");
   };
+  if (await call<boolean>("source_lab")) {
+    const log = () =>
+      document.querySelector<HTMLElement>(".messages")?.innerText ?? "";
+    const steps = [
+      ["付款 API · 正常", "有 2 件排隊"],
+      ["Runner Queue · 超標", "有 42 件排隊"],
+      ["付款 API · 服務中斷"],
+      ["LAB-101 已派給你", "付款 API 探測失敗，正在確認"],
+      ["查詢限流", "HTTP 429"],
+      ["查詢恢復"],
+      ["Runner Queue · 資料未知"],
+      ["付款 API · 已恢復", "Runner Queue · 已回落", "有 3 件排隊"],
+    ];
+    for (const [i, labels] of steps.entries()) {
+      await wait(() => labels.every((v) => log().includes(v)));
+      if (i === 1 && log().includes("已派給你")) throw Error("unexpected Jira");
+      if (i === 6 && log().includes("已回落")) throw Error("false recovery");
+      if (i === 7 && log().split("已派給你").length !== 2)
+        throw Error("duplicate assignment");
+      await call("rendered", { step: i });
+    }
+    await call("smoke_done");
+    return;
+  }
   const find = (label: string) =>
     Array.from(document.querySelectorAll("button")).find(
       (b) => b.getClientRects().length > 0 && b.innerText.includes(label),

@@ -1,5 +1,11 @@
 # Oncall ADE 值班工作平台
 
+## V1.7 多來源實測
+
+已建置 release 版後，從 repo 根目錄執行 `sh scripts/source-lab.sh`。預設隱藏視窗，想看對話可用 `ADE_TEST_VISIBLE=1 sh scripts/source-lab.sh`。首次執行會下載工具。測試結束自動停止服務。一般開啟 App 仍為原有合成演練。
+
+[實測報告](docs/reports/v1.7.html) · [重跑與驗收範圍](docs/specs/Oncall-ADE-Spec-v1.7.md) · [版本紀錄](CHANGELOG.md)
+
 ## V1.6 子代理待回覆清單
 
 在「值班對話」點「模擬提問」，可分別處理主調查、子代理及下一層代理的問題。預設純演練。選用 OpenCode 1.3.0 時，卡片會真的回覆本機服務，請先閱讀連線限制。

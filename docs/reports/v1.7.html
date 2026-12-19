@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-Hant"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V1.7 沒有工單也能發現異常嗎？｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+<style>
+#playback{background:#103748;color:#fff;border-radius:18px;padding:24px}
+#playback small{color:#a8e6d9}
+#playback h2{color:#fff;margin:10px 0}
+#playback input{width:100%;accent-color:#57daba}
+#playback p{color:#edf8f9;min-height:3.5em}
+#playback div{display:flex;align-items:center;gap:16px;justify-content:space-between;flex-wrap:wrap}
+#playback button{border:1px solid #9fd3ca;border-radius:8px;background:none;color:white;padding:6px 14px;cursor:pointer}
+#playback button:disabled{opacity:.4}
+th:first-child{white-space:nowrap}
+@media print{#playback{display:none}}
+</style></head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a><a href="../../CHANGELOG.md">版本紀錄</a></div></header>
+<main>
+<div class="heading"><small>2026.12.19　/　V1.7　/　多來源實測</small><em>macOS arm64 · 隔離測試</em></div>
+<h1>沒有工單也能發現異常嗎？</h1>
+<p class="lead">可以。第 3.5 秒，聊天視窗已經顯示 42 件排隊。當時 Jira 查詢結果仍是空的。我們等 ADE 顯示服務中斷後，才在測試 API 建立派單情境。</p>
+<div class="metrics"><div><strong>8 / 8</strong><span>畫面驗收通過</span></div><div><strong>16 次</strong><span>Uptime Kuma 實際 HTTP 探測</span></div><div><strong>0 次</strong><span>寫入 Jira</span></div></div>
+<section id="playback" hidden>
+<small>本次測試回放　／　拖動時間軸查看結果</small>
+<div aria-live="polite"><h2 id="event"></h2><b id="clock"></b></div>
+<p id="detail"></p>
+<input id="slider" type="range" min="0" max="7" value="1" aria-label="測試步驟">
+<div><button id="prev">上一筆</button><span id="counter"></span><button id="next">下一筆</button></div>
+</section>
+<section><h2>從 ADE 啟動起算</h2>
+<p>每一步都等到桌面對話顯示預期文字才進入下一步。時間包含等待取樣和刻意安排的故障順序，不能用來推算正式環境的告警延遲。</p>
+<table><thead><tr><th>經過</th><th>事件</th><th>觀察結果</th></tr></thead>
+<tbody>
+<tr><th>1.1 秒</th><td>取得基準</td><td>Uptime Kuma 探測成功。Grafana 經 Prometheus 讀到 2 件排隊。</td></tr>
+<tr><th>3.5 秒</th><td>沒有單也能提醒</td><td>合成 Runner Queue 升至 42 件，超過測試門檻 20 件，ADE 先提醒值班人員。</td></tr>
+<tr><th>8.4 秒</th><td>付款 API 中斷</td><td>測試端點回傳 503。Kuma 回報失敗，ADE 顯示服務中斷。兩個異常是否相關仍待查證。</td></tr>
+<tr><th>10.6 秒</th><td>模擬派單 LAB-101</td><td>建議回覆引用付款 API 探測失敗的事實，請回報者提供遮蔽後的請求編號。沒有送出訊息。</td></tr>
+<tr><th>11.6 秒</th><td>Jira API 限流</td><td>模擬 API 回傳 429，要求等候 2 秒。ADE 暫停 Jira 查詢，保留既有案件。</td></tr>
+<tr><th>14.4 秒</th><td>查詢恢復</td><td>同一張單仍在清單中，沒有重複派單通知。</td></tr>
+<tr><th>21.5 秒</th><td>監控斷樣</td><td>指標端點停止提供有效樣本。ADE 標示資料未知，未宣告排隊回落。</td></tr>
+<tr><th>26.4 秒</th><td>兩個來源確認恢復</td><td>Kuma 收到 200，Grafana 取得 3 件排隊的新樣本。兩條恢復訊息都已出現在對話。</td></tr>
+</tbody></table></section>
+<section class="split"><article><h2>實際運行的部分</h2><p>Uptime Kuma 2.5.13、Grafana OSS 12.3.1、Prometheus 3.5.0 以及 ADE 1.7.0 release 執行檔。桌面端透過 HTTP 查詢，在隱藏視窗檢查訊息。</p></article>
+<article><h2>模擬與限制</h2><p>Jira Cloud 搜尋 API、付款端點及排隊數為測試資料。回覆由規則產生。未連真實模型或公司 Jira，尚待 Ubuntu 實機驗證。一般啟動不會自動開始這場測試。</p></article></section>
+<section><h2>如何重跑</h2><p>從已建置的專案根目錄執行 <code>sh scripts/source-lab.sh</code>。若想看到過程，使用 <code>ADE_TEST_VISIBLE=1 sh scripts/source-lab.sh</code>。服務在測試結束後自動停止。</p></section>
+<div class="links"><a href="../specs/Oncall-ADE-Spec-v1.7.md">環境、指令與驗收範圍</a><a href="v1.6.html">上一版</a></div>
+</main>
+<script>
+const el=id=>document.getElementById(id), rows=[...document.querySelectorAll('tbody tr')];
+function show(i){
+ const cells=rows[i].cells;
+ ['clock','event','detail'].forEach((id,n)=>el(id).textContent=cells[n].textContent);
+ el('slider').value=i;el('prev').disabled=i===0;el('next').disabled=i===7;
+ el('counter').textContent=(i+1)+' / 8';
+}
+el('slider').oninput=e=>show(+e.target.value);
+el('prev').onclick=()=>show(+el('slider').value-1);
+el('next').onclick=()=>show(+el('slider').value+1);
+show(1);el('playback').hidden=false;
+</script>
+</body></html>

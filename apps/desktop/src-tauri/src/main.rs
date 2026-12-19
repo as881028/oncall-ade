@@ -7,6 +7,7 @@ mod notify;
 mod privacy;
 mod requests;
 mod skills;
+mod sources;
 mod storage;
 mod watch;
 use domain::Board;
@@ -222,14 +223,21 @@ fn main() {
                 board: Mutex::new(board),
                 path,
             });
-            schedule(state.clone());
-            upload(state.clone());
+            if sources::source_lab() {
+                state.board.lock().unwrap().config.onboarded = true;
+                sources::start(state.clone())
+            } else {
+                schedule(state.clone());
+                upload(state.clone());
+            }
             app.manage(requests::start(state.clone()));
             app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            sources::source_lab,
+            sources::rendered,
             requests::inbox,
             history_page,
             testing,

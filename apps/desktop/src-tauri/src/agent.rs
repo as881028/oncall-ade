@@ -60,7 +60,14 @@ impl Agent {
         }
         self.recent.truncate(2);
     }
-    fn say(&mut self, now: u64, q: &str, title: &str, text: String, topics: Vec<String>) {
+    pub(crate) fn say(
+        &mut self,
+        now: u64,
+        q: &str,
+        title: &str,
+        text: String,
+        topics: Vec<String>,
+    ) {
         self.serial += 1;
         self.messages.push(Message {
             number: self.serial,

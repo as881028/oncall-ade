@@ -1,5 +1,7 @@
 # 技術決策與試點待確認事項
 
+2026-12-19 · [V1.7 多來源實測](../reports/v1.7.html) 在獨立環境驗證無單超標、服務中斷、模擬派單、限流與恢復。正式 Jira、CI、模型與 Ubuntu 仍待內驗。[執行手冊](../specs/Oncall-ADE-Spec-v1.7.md)
+
 2026-12-19 · [V1.6 待回覆清單](../reports/v1.6.html) 已完成多層來源核對、問答及一次性讀取權限。OpenCode 1.3.0 已以本機合成模型驗證。待內驗正式版本、子代理委派、根 Session 自動綁定及 Ubuntu。[介面與限制](../contracts/opencode-v1.6.md)
 
 2026-12-19 · [V1.5 主 Agent](../specs/Oncall-ADE-Spec-v1.5.md) 已完成本機追問對象辨識、歧義澄清與跨案比較。仍待內網 OpenCode、真實權限及跨服務依賴驗證。
