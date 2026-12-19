@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {returnStatus, statusQueries} = require("../apps/desktop/src/returnStatus.ts");
 const {returnCases} = require("../apps/desktop/src/returnCases.ts");
-const {currentReviewNotes, editReviewNote} = require("../apps/desktop/src/reviewNotes.ts");
+const {currentReviewEdits, editReviewText, resumeKind} = require("../apps/desktop/src/reviewEdits.ts");
 
 function ticket() {
   return {
@@ -27,18 +27,18 @@ test("unfinished reviews belong to each ticket even when they move to a shared a
   const a = pending("A"), other = pending("B"), b = board(a);
   b.cases.B = other;
   const before = structuredClone(b);
-  let notes = editReviewNote(new Map(), a, "A pending");
-  notes = editReviewNote(notes, other, "B pending");
+  let notes = editReviewText(new Map(), a, "A pending");
+  notes = editReviewText(notes, other, "B pending");
   assert.deepEqual(b, before);
   b.unified = true;
   a.signal = other.signal = {owner:"C"};
   b.cases.C = {id:"C", closed:true, alert:true};
   a.prompt.until = 120;
-  assert.equal(currentReviewNotes(b, notes, 100), notes);
-  const edited = editReviewNote(notes, a, "A edited");
+  assert.equal(currentReviewEdits(b, notes, 100), notes);
+  const edited = editReviewText(notes, a, "A edited");
   assert.equal(edited.get("A").text, "A edited");
   assert.equal(notes.get("A").text, "A pending");
-  const cleared = editReviewNote(edited, other, "");
+  const cleared = editReviewText(edited, other, "");
   assert.deepEqual([...cleared.keys()], ["A"]);
   assert.equal(cleared.get("A").text, "A edited");
 });
@@ -46,7 +46,7 @@ test("unfinished reviews belong to each ticket even when they move to a shared a
 test("a stale or invisible review is discarded without affecting its sibling or reappearing", () => {
   const c = pending("A"), other = pending("B"), b = board(c);
   b.cases.B = other;
-  const notes = editReviewNote(editReviewNote(new Map(), c, "private"), other, "keep");
+  const notes = editReviewText(editReviewText(new Map(), c, "private"), other, "keep");
   for (const change of [
     {closed:true}, {alert:true}, {assignee:"other"}, {unlisted:true}, {changed:true}, {opened:2},
     {id:"X"}, {review:undefined}, {review:{...c.review,at:20}}, {review:{...c.review,reason:"blocked"}},
@@ -56,13 +56,67 @@ test("a stale or invisible review is discarded without affecting its sibling or 
     {source_check:"retry"}, {source_check:"tracked"}, {source_check:"running"},
   ]) {
     const changed = {...b,cases:{A:{...c,...change},B:other}};
-    const kept = currentReviewNotes(changed, notes, 100);
+    const kept = currentReviewEdits(changed, notes, 100);
     assert.deepEqual([...kept.keys()], ["B"], JSON.stringify(change));
-    assert.equal(currentReviewNotes(b, kept, 101).has("A"), false);
+    assert.equal(currentReviewEdits(b, kept, 101).has("A"), false);
   }
-  assert.deepEqual([...currentReviewNotes({...b,cases:{B:other}}, notes, 100).keys()], ["B"]);
+  assert.deepEqual([...currentReviewEdits({...b,cases:{B:other}}, notes, 100).keys()], ["B"]);
   for (const change of [{unknown:true},{jira_error:"offline"},{model:{enabled:false}},{kuma:{interval:10},sample:65}])
-    assert.equal(currentReviewNotes({...b,...change}, notes, 100).size, 0);
+    assert.equal(currentReviewEdits({...b,...change}, notes, 100).size, 0);
+});
+
+test("reply edits keep empty input while rewriting and resume only meaningful changes", () => {
+  const c = ticket(), b = board(c);
+  const before = structuredClone(b);
+  const pending = editReviewText(new Map(), c, "new reply");
+  assert.equal(resumeKind(c, pending.get(c.id)), "draft");
+  for (const text of ["", "  ", " " + c.review.draft + " "]) {
+    const cleared = currentReviewEdits(b, editReviewText(pending, c, text), 100);
+    assert.equal(cleared.get(c.id).text, text);
+    assert.equal(resumeKind(c, cleared.get(c.id)), undefined);
+  }
+  assert.equal(editReviewText(pending, c, c.review.draft).size, 0);
+  assert.deepEqual(b, before);
+});
+
+test("verified own comments preserve edits but always lead to confirmation, including deferred replies", () => {
+  const c = {...ticket(), opened:3, source_version:"v1"};
+  const b = board(c);
+  let edits = editReviewText(new Map(), c, "my change");
+  c.reply_base = c.source_version;
+  for (const version of ["v2", "v3"]) {
+    c.source_version = version;
+    for (const until of [0,130]) {
+      c.prompt.until = until;
+      assert.equal(currentReviewEdits(b, edits, 100), edits);
+      assert.equal(resumeKind(c, edits.get(c.id)), "check");
+      edits = editReviewText(edits, c, "after " + version);
+      assert.equal(edits.get(c.id).version, "v1");
+    }
+  }
+  delete c.reply_base;
+  assert.equal(currentReviewEdits(b, edits, 100).size, 0);
+});
+
+test("reply shortcuts are bound to the original approval and never cross tickets or revive after invalidation", () => {
+  const c = {...ticket(), opened:3, source_version:"v1"};
+  const b = board(c);
+  const other = b.cases.B = {...ticket(), id:"B"};
+  const edits = editReviewText(editReviewText(new Map(), c, "first edit"), other, "second edit");
+  for (const change of [
+    {closed:true}, {assignee:"other"}, {opened:5}, {changed:true}, {source_version:"v2"}, {unlisted:true},
+    {prompt:undefined}, {review:{...c.review, draft:"replacement"}}, {review:{...c.review,at:30}},
+    {review:{...c.review,revision:10},prompt:{...c.prompt,revision:10}},
+    {contact:{at:55,next:120},prompt:{...c.prompt,kind:"follow_up"}}, {source_check:"running"},
+    {sessions:{standard:{state:"running"}}}, {updated:18}, {observation:{since:90}},
+  ]) {
+    const changed = {...b, cases:{...b.cases,[c.id]:{...c,...change}}};
+    const kept = currentReviewEdits(changed, edits, 100);
+    assert.deepEqual([...kept.keys()], ["B"], JSON.stringify(change));
+    assert.equal(currentReviewEdits(b, kept, 101).has(c.id), false);
+    assert.equal(kept.get("B").text, "second edit");
+  }
+  assert.equal(currentReviewEdits({...b,jira_error:"offline"}, edits, 100).size, 0);
 });
 
 test("single-ticket status matches the list, including own comments and deferred approval", () => {

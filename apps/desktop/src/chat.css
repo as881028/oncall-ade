@@ -330,7 +330,16 @@
 .resumeDrafts button {
   flex-shrink: 0;
 }
-.composer .resumeReview:focus-visible {
+.resumeReviews span { flex-shrink: 0; }
+.resumeReviews span:not(:first-child) {
+  border-left: 1px solid #cedadf;
+  padding-left: 9px;
+}
+.resumeReviews .resumeReply[data-kind="check"] {
+  background: #fff2d8;
+  color: #824310;
+}
+.composer .resumeReviews button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

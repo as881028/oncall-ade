@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.60 接續改寫中的轉回草稿｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.60.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.60</small><em>macOS arm64</em></div>
+<h1>接續改寫中的轉回草稿</h1><p class="lead">從同一則告警下的另一張工單回到原稿，操作從兩次點擊減為一次。遇到本人留言時，先提示核對是否已回覆。</p><h2>本階段結果</h2><p>兩張工單 RPL-102 和 RPL-101 共用一則已解除的告警。各自改寫後，收合 RPL-102。從正在編輯 RPL-101、待辦列已收合開始，到 RPL-102 重新展開且文字欄位取得焦點為止，比較兩條操作路徑。</p>
+<table>
+<tr><th>操作方式</th><th>步驟</th><th>點擊次數</th></tr>
+<tr><td>待辦列</td><td>展開待辦列，再按 RPL-102</td><td>2 次</td></tr>
+<tr><td>已改寫的轉回草稿</td><td>直接按 RPL-102</td><td>1 次</td></tr>
+</table>
+<p>這是同一版 macOS 桌面在兩個隔離工作區的測量。若原單已顯示於待辦列，兩條路徑都只需一次點擊。這次沒有量測寫回覆的時間。</p>
+<h2>改稿、登記及重啟</h2>
+<p>兩張工單的改寫與跟進分鐘數各自保留。只修改時間、還原原文、輸入空白或清空文字時，沒有多出草稿入口。清空時編輯欄保持空白，方便重新撰寫。</p>
+<p>在 RPL-102 登記已於外部回覆並設定 25 分鐘後跟進，只有這張單的草稿入口消失。RPL-101 的改寫、RPL-100 的覆核筆記和一般提問仍可繼續。重啟後，資料庫保留原始建議及一筆跟進紀錄，沒有寫入改寫、未確認筆記或問題。未讀序號和原查證保持不變，未新增派工或外部寫入。</p>
+<h2>如何避免重複回覆</h2>
+<p>本機啟動 Uptime Kuma、Grafana 和 Prometheus，另以模擬 Jira、GitLab、Harbor 驗證來源變化。Jira 中斷時撤下 LAB-101 的改寫與 CI-3142 的未確認筆記。恢復並重新覆核後，原有改寫沒有重新出現。</p>
+<p>再次改寫 LAB-101 後，Jira 回報本人新增公開留言。入口改成「確認是否已回覆」，按下聚焦下次跟進欄位，改寫及原訂 15 分鐘都保留。直到人員登記才轉為等待更新。其他人也留言後重新列入待補查。整體演練有五筆來源紀錄、三次調查、兩組關聯、兩次告警恢復及零次外部寫入。</p>
+<h2>測量修正與驗證範圍</h2>
+<p>第一次桌面比較在計數前逾時。補上測試失敗回報後，發現收合的編輯欄仍可回報一個版面區域。改為核對工單區塊的展開狀態及高度，重新展開後還需確認原欄位可見且取得焦點，再重跑兩條路徑。可執行 <code>node tests/resume-reply.cjs &lt;桌面執行檔&gt;</code> 重現。</p>
+<p>macOS arm64 建置與簽章、TypeScript、介面文字、123 項 Node 測試、226 項 Rust 測試及另行執行的 OpenCode 本機合約測試通過。桌面回歸包含覆核、優先建議、總覽連續處理、未讀、轉回清單、回覆後待辦、案件狀態與無模型平台。測試服務均已關閉。</p>
+<p>本次未呼叫線上 ChatGPT，尚未驗證 Ubuntu、正式 Jira、公司 Skill 或 MCP。平台不會替人員送出回覆或轉單。編輯內容只留在當前視窗，來源失效或重啟後須重新撰寫。</p>
+<p><a href="../planning/ROADMAP.md">下一步</a>將讓值班人員從對話詢問哪些工單還寫到一半。</p>
+</main></body></html>

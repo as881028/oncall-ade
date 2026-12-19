@@ -6,35 +6,44 @@ import { sourceGap } from "./NextAction";
 import { hasReturnDraft } from "./returnCases";
 import { followupTime, sameFollowup, type FollowupTime } from "./reminderTime";
 import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
-import { currentReviewNotes, editReviewNote, type ReviewNotes } from "./reviewNotes";
+import { currentReviewEdits, editReviewText, resumeKind, type ReviewEdits } from "./reviewEdits";
 
-const Notes = React.createContext<{
-  notes: ReviewNotes;
+const Editors = React.createContext<{
+  edits: ReviewEdits;
   edit: (c: Item, text: string) => void;
 } | null>(null);
 
 // Keep unfinished text in this window, separate from the board, chat drafts
 // and model requests. Drop invalid versions before any editor can reuse them.
 export function ReviewEditors({b, now, children}: {b: Board; now: number; children: React.ReactNode}) {
-  const [saved, setSaved] = useState<ReviewNotes>(() => new Map());
-  const notes = currentReviewNotes(b, saved, now);
-  if (notes !== saved) setSaved(notes);
+  const [saved, setSaved] = useState<ReviewEdits>(() => new Map());
+  const edits = currentReviewEdits(b, saved, now);
+  if (edits !== saved) setSaved(edits);
   function edit(c: Item, text: string) {
-    setSaved(previous => editReviewNote(previous, c, text));
+    setSaved(previous => editReviewText(previous, c, text));
   }
-  return <Notes.Provider value={{notes, edit}}>{children}</Notes.Provider>;
+  return <Editors.Provider value={{edits, edit}}>{children}</Editors.Provider>;
 }
 
-export function ResumeReviews({visit}: {visit: (id: string) => void}) {
-  const {notes} = React.useContext(Notes)!;
-  const entries = Array.from(notes).filter(([, note]) => note.text.trim());
-  if (!entries.length) return null;
-  return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核">
-    繼續覆核
-    {entries.map(([id, note]) =>
-      <button type="button" key={JSON.stringify([id, note.opened, note.revision])}
-        className="resumeReview" data-review-id={id} aria-label={"繼續覆核 " + id}
-        onClick={() => visit(id)}>{id}</button>)}
+const resumeLabels = {review:"繼續覆核", draft:"已改寫的轉回草稿", check:"確認是否已回覆"};
+
+export function ResumeReviews({b, visit}: {b: Board; visit: (id: string) => void}) {
+  const {edits} = React.useContext(Editors)!;
+  const groups = new Map<keyof typeof resumeLabels, React.ReactNode[]>();
+  for (const [id, entry] of edits) {
+    const kind = resumeKind(b.cases[id], entry);
+    if (!kind) continue;
+    const buttons = groups.get(kind) ?? [];
+    buttons.push(<button type="button" key={JSON.stringify([id, entry.opened, entry.revision])}
+      className={kind === "review" ? "resumeReview" : "resumeReply"} data-kind={kind}
+      data-review-id={kind === "review" ? id : undefined} data-reply-id={kind !== "review" ? id : undefined}
+      aria-label={resumeLabels[kind] + " " + id} onClick={() => visit(id)}>{id}</button>);
+    groups.set(kind, buttons);
+  }
+  if (!groups.size) return null;
+  return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核與轉回草稿">
+    {Array.from(groups, ([kind, buttons]) =>
+      <React.Fragment key={kind}><span>{resumeLabels[kind]}</span>{buttons}</React.Fragment>)}
   </div>;
 }
 
@@ -42,10 +51,12 @@ export function Reply({
   c,
   draft,
   edit,
+  modified = false,
 }: {
   c: Item;
   draft: string;
   edit: (s: string) => void;
+  modified?: boolean;
 }) {
   const [copied, set] = useState(false),
     [manual, fallback] = useState(false);
@@ -66,8 +77,8 @@ export function Reply({
   return (
     <div className="proposal">
       <div>
-        <b>{c.reply_base ? "原轉回草稿" : "建議回覆"}</b>
-        <small>可編輯 · 未送出</small>
+        <b>{modified ? "已改寫的轉回草稿" : c.reply_base ? "原轉回草稿" : "建議回覆"}</b>
+        <small>{c.reply_base != null ? "請先核對外部留言" : "可編輯 · 未送出"}</small>
         <button disabled={!draft.trim()} onClick={copy}>
           {copied ? <Check size={14} /> : <Copy size={14} />}
           {copied ? "已複製" : "複製"}
@@ -207,9 +218,9 @@ function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
 export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
   b: Board; c: Item; act: Action; facts?: Facts; onEdit?: (item: Item) => void; onConfirm?: () => void;
 }) {
-  const {notes, edit: editNote} = React.useContext(Notes)!;
-  const note = notes.get(c.id)?.text ?? "";
-  const [draft, edit] = useState(c.review?.draft || "");
+  const {edits, edit} = React.useContext(Editors)!;
+  const entry = edits.get(c.id);
+  const note = entry?.kind === "review" ? entry.text : "";
   const review = c.review;
   if (!review) return null;
   const edited = () => onEdit?.(c);
@@ -228,7 +239,8 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     {c.reply_base
       ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
       : <small>已確認影響解除 · 尚未轉單</small>}
-    <Reply c={c} draft={draft} edit={edit}/>
+    <Reply c={c} draft={entry?.kind === "draft" ? entry.text : review.draft}
+      modified={entry?.kind === "draft" && !!resumeKind(c, entry)} edit={text => edit(c, text)}/>
     <FollowupControls c={c} act={act} follow={b.model.follows[c.id]}/>
   </div>;
   if (!facts) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
@@ -237,7 +249,7 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     <ReviewFacts b={b} facts={facts}/>
     <label>請先核對使用者端與服務現況
       <textarea rows={2} maxLength={240} value={note}
-        onChange={e=>editNote(c, e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
+        onChange={e=>edit(c, e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
     </label>
     <button disabled={!note.trim()} onClick={() => {
       onConfirm?.();

@@ -213,8 +213,13 @@ fn quit_desktop(app: tauri::AppHandle) {
     }
 }
 #[tauri::command]
-fn smoke_done(app: tauri::AppHandle) {
+fn smoke_done(app: tauri::AppHandle, failure: Option<String>) {
     if std::env::var_os("ADE_TEST_HOME").is_some() {
+        if let Some(reason) = failure {
+            eprintln!("ADE smoke failed: {}", reason.lines().next().unwrap_or(""));
+            app.exit(1);
+            return;
+        }
         let hidden = app
             .webview_windows()
             .values()

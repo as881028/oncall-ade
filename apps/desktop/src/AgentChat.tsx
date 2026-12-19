@@ -105,7 +105,7 @@ type Jump = {
   id: string;
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
-  focusUnread?: boolean;
+  focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
   returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first";
@@ -660,7 +660,7 @@ export function AgentChat({
     navigate(next);
   }
   function visitChange(origin: BriefVisit) {
-    visitCase({id: origin.id, mode: "task", brief: origin, focusUnread:origin.refreshed});
+    visitCase({id: origin.id, mode: "task", brief: origin, focusTarget:origin.refreshed ? "unread" : undefined});
   }
   function visitReturn(id: string, from?: Line) {
     showPanel(null);
@@ -670,9 +670,9 @@ export function AgentChat({
     showPanel(null);
     // Preserve the original navigation when refocusing that same editor.
     if (destination?.id === id && destination.mode === "task") {
-      visitCase({...destination, restoring:false, focusUnread:false}, true);
+      visitCase({...destination, restoring:false, focusTarget:"editor"}, true);
     } else {
-      visitCase({id, mode:"task"}, true);
+      visitCase({id, mode:"task", focusTarget:"editor"}, true);
     }
   }
   useLayoutEffect(() => {
@@ -682,7 +682,7 @@ export function AgentChat({
     if (!row) return;
     const {id, mode} = destination;
     let target = row;
-    if (destination.focusUnread) {
+    if (destination.focusTarget === "unread") {
       target = row.querySelector(".latestUnread") ?? row;
     } else if (mode === "proof") {
       // A current turn can display its one copy of the evidence in the review panel.
@@ -706,7 +706,7 @@ export function AgentChat({
         const editor = ticket?.querySelector("details");
         if (editor) editor.open = true;
         const scope = ticket ?? (row.dataset.case === id ? row : undefined);
-        const checkReply = (destination.returnFrom || events[sourceIndex]?.overview) &&
+        const checkReply = (destination.focusTarget === "editor" || destination.returnFrom || events[sourceIndex]?.overview) &&
           kind === "draft" && b.cases[id].reply_base != null;
         target = scope?.querySelector<HTMLElement>(kind === "follow_up" ? ".replyWait input"
           : checkReply ? ".followupControls input" : ".reviewPanel textarea") ?? row;
@@ -715,7 +715,7 @@ export function AgentChat({
       }
     }
     target.focus({preventScroll:true});
-    target.scrollIntoView({block:destination.focusUnread ? "nearest" : target === row ? "start" : "center"});
+    target.scrollIntoView({block:destination.focusTarget === "unread" ? "nearest" : target === row ? "start" : "center"});
     more(true);
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
@@ -1120,7 +1120,7 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
-          <ResumeReviews visit={resumeReview}/>
+          <ResumeReviews b={b} visit={resumeReview}/>
           {resumes.length > 0 && (
             <div className="resumeDrafts" role="group" aria-label="未送出的追問">
               草稿
