@@ -40,6 +40,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  observation: {since:number;available:boolean;version:number;reason:string};
   update?: {seq:number;at:number};
   prompt?: import("./NextAction").Prompt;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
@@ -139,6 +140,7 @@ export type Board = {
   } | null;
   config: {
     native: boolean;
+    notify_completed: boolean;
     ai: boolean;
     auto: boolean;
     logs: boolean;
@@ -1208,6 +1210,14 @@ function App() {
                   {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? (b.model.company ? "新異常可派工給公司模型" : "新異常可派工給 ChatGPT") : "來源摘要（無模型）"}</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
+                    {b.model.enabled && <>
+                      <label>
+                        <input className="notifyCompleted" type="checkbox" checked={cfg.notify_completed}
+                          onChange={e => void act("notify_completed","",String(e.target.checked))}/>
+                        桌面也通知一般查證完成
+                      </label>
+                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
+                    </>}
                   </div>
                   <div className="setting">
                     <label>
@@ -1426,8 +1436,12 @@ void call<boolean>("testing").then(async (enabled) => {
         await call("rendered",{step});
       };
       await mark(20,()=>log().includes("Harbor REL-4827"));
-      await mark(21,()=>log().includes("Uptime Kuma KUMA-1"));
-      await mark(22,()=>log().includes("LAB-101 與 KUMA-1"));
+      const payment = () => document.querySelector<HTMLElement>('[data-task="KUMA-1"]');
+      await done(() => log().includes("Uptime Kuma KUMA-1") && !!payment()?.querySelector(".observeTask"));
+      payment()!.querySelector<HTMLButtonElement>(".observeTask")!.click();
+      await mark(21,()=>!!document.querySelector(".nextSummary")?.textContent?.includes("觀察中 1 件"));
+      await mark(22,()=>log().includes("LAB-101 與 KUMA-1") &&
+        !!payment()?.textContent?.includes("關聯案件已變更") && !payment()?.querySelector(".takeBack"));
       await mark(23,()=>log().includes("Grafana QUEUE-"));
       await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
       await mark(25,()=>log().split("關聯工單待覆核").length===3 && log().split("告警解除").length===3);
@@ -1477,9 +1491,21 @@ void call<boolean>("testing").then(async (enabled) => {
     delayed.querySelector<HTMLButtonElement>(".deferTask")!.click();
     await wait(() => firstTask()?.dataset.task === alertId);
     document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
+    firstTask()!.querySelector<HTMLButtonElement>(".observeTask")!.click();
+    await wait(() => firstTask()?.dataset.kind === "review" &&
+      !!document.querySelector(".nextSummary")?.textContent?.includes("觀察中 1 件"));
+    document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
+    await wait(() => !!document.querySelector(".takeBack"));
+    document.querySelector<HTMLButtonElement>(".takeBack")!.click();
+    await wait(() => firstTask()?.dataset.task === alertId && !!firstTask()?.querySelector(".observeTask"));
+    document.querySelector<HTMLButtonElement>(".toggleTasks")!.click();
     if (document.querySelector(".composer select")) throw Error("Unexpected per-message picker");
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));
+    const policy = document.querySelector<HTMLInputElement>(".notifyCompleted")!;
+    if (policy.checked) throw Error("Unexpected completion opt-in");
+    policy.click();
+    await wait(() => policy.checked);
     const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
     if (selector.value !== "platform") throw Error("Unexpected cloud default");
     selector.value = "subscription";
@@ -1489,6 +1515,9 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));
+    if (!document.querySelector<HTMLInputElement>(".notifyCompleted")?.checked) throw Error("Lost notification policy");
+    document.querySelector<HTMLInputElement>(".notifyCompleted")!.click();
+    await wait(() => !document.querySelector<HTMLInputElement>(".notifyCompleted")?.checked);
     const saved = document.querySelector<HTMLSelectElement>(".chatModel")!;
     if (saved.value !== "subscription") throw Error("Lost workspace selection");
     saved.value = "platform";

@@ -352,10 +352,10 @@ async function run() {
   if (shared) {
     await rendered(20, "Shared workspace ready, Harbor evidence");
     down=true;
-    await rendered(21, "Payment DOWN, monitor investigation");
+    await rendered(21, "Payment DOWN, investigation and observation enabled");
     assert.equal(beat.status,0);
     assigned=true;
-    await rendered(22, "Late Jira report linked");
+    await rendered(22, "Late Jira report linked, alert returned to operator");
     queue=42;
     await rendered(23, "Independent Grafana queue alert");
     runnerReport=true;
@@ -388,6 +388,10 @@ async function run() {
       assert.equal(a.sessions.standard.turns.length,1);
       assert.ok(a.sessions.standard.turns[0].evidence.some(s=>s.includes(first)));
     }
+    const observed=bySource("Uptime Kuma");
+    assert.equal(observed.observation.since,0);
+    assert.ok(observed.update.events.includes("Handback"));
+    assert.equal(board.notices.filter(s=>s.startsWith("觀察有變 · ")).length,1);
     const release=bySource("Harbor");
     assert.equal(release.signal.owner,release.id);
     assert.equal(release.sessions.standard.turns.length,1);

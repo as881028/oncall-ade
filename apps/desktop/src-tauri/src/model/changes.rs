@@ -14,6 +14,7 @@ enum Event {
     Invalidated,
     Reviewable,
     Recovered,
+    Handback,
     Closed,
 }
 
@@ -28,6 +29,7 @@ impl Event {
             Self::Blocked => "查證受阻",
             Self::Invalidated => "轉回建議失效",
             Self::Reviewable => "曾開放覆核",
+            Self::Handback => "觀察有變",
             Self::Recovered => "告警解除",
             Self::Closed => "工單結束",
         }
@@ -89,6 +91,9 @@ fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
         };
     }
     let mut events = vec![];
+    if old.observation.since > 0 && c.observation.since == 0 && !c.observation.reason.is_empty() {
+        events.push(Event::Handback)
+    }
     if c.severity > old.severity {
         events.push(Event::Escalated)
     }
@@ -123,10 +128,21 @@ fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
 }
 
 // Reconcile once in the same transaction as the state transition, not on UI reads.
-pub fn record(before: &Board, after: &mut Board, t: u64) {
+pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief {
+    let mut brief = crate::notify::Brief::default();
     if !after.model.enabled {
-        return;
+        return brief;
     }
+    if before.watch.triggered.is_none() && after.watch.triggered.is_some() {
+        brief.add("新告警")
+    }
+    if before.watch.recovered.is_none() && after.watch.recovered.is_some() {
+        brief.add("恢復")
+    }
+    if !before.watch.blocked && after.watch.blocked {
+        brief.add("受阻")
+    }
+    let completed = after.config.notify_completed;
     for c in after.cases.values_mut() {
         if !control::visible(c) {
             c.update = None;
@@ -137,6 +153,42 @@ pub fn record(before: &Board, after: &mut Board, t: u64) {
             continue;
         }
         let events = collect(previous, c);
+        // Pick one reason per case and commit, even if escalation also ends observation.
+        let reason = if events.contains(&Event::Recovered) {
+            Some("恢復")
+        } else if events.contains(&Event::Escalated) {
+            Some("升級")
+        } else if events.contains(&Event::Alert) {
+            Some("新告警")
+        } else if events.contains(&Event::Assigned) {
+            Some("新派單")
+        } else if events.contains(&Event::Blocked) {
+            Some("受阻")
+        } else if events.contains(&Event::Handback) {
+            Some("觀察有變")
+        } else if events.contains(&Event::Invalidated) {
+            Some("請重新確認")
+        } else if events.contains(&Event::Reviewable) {
+            Some("待覆核")
+        } else if events.contains(&Event::Edited) && c.changed {
+            Some("內容更新")
+        } else if completed
+            && previous.is_some_and(|p| {
+                p.sessions
+                    .get("standard")
+                    .is_some_and(|s| s.state == "running")
+            })
+            && c.sessions
+                .get("standard")
+                .is_some_and(|s| s.state == "done")
+        {
+            Some("查證完成")
+        } else {
+            None
+        };
+        if let Some(label) = reason {
+            brief.add(label)
+        }
         if events.is_empty() {
             continue;
         }
@@ -154,6 +206,7 @@ pub fn record(before: &Board, after: &mut Board, t: u64) {
             u.events.remove(&Event::Reviewable);
         }
     }
+    brief
 }
 
 // Only a user action referencing a previously rendered, bounded page may acknowledge it.

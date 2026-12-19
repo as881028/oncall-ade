@@ -79,8 +79,37 @@ fn summary(items: &[String]) -> String {
 }
 #[cfg(target_os = "linux")]
 static LINUX_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// The app feed keeps all notices. Only anonymous category counts cross the desktop boundary.
+#[derive(Default)]
+pub(crate) struct Brief(std::collections::BTreeMap<&'static str, usize>);
+impl Brief {
+    pub fn add(&mut self, category: &'static str) {
+        *self.0.entry(category).or_default() += 1;
+    }
+    pub fn text(&self) -> String {
+        self.0
+            .iter()
+            .map(|(name, n)| format!("{name} {n} 件"))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+pub fn take(b: &mut crate::domain::Board, mut brief: Brief) -> String {
+    let items = std::mem::take(&mut b.notifications);
+    if !b.model.enabled {
+        return summary(&items);
+    }
+    for item in items {
+        if item.starts_with("提醒到期 · ") {
+            brief.add("待辦提醒")
+        }
+    }
+    brief.text()
+}
 pub fn deliver(items: &[String]) {
-    let text = summary(items);
+    send(summary(items))
+}
+pub fn send(text: String) {
     if text.is_empty() || crate::testing() {
         return;
     }

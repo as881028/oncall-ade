@@ -12,10 +12,12 @@ pub(crate) enum Query {
     Attention,
     Review,
     Changes,
+    Observing,
 }
 impl Query {
     fn label(self) -> &'static str {
         match self {
+            Self::Observing => "助手觀察中",
             Self::Open => "未結工作",
             Self::Alerts => "未結告警",
             Self::Tickets => "未結工單",
@@ -42,7 +44,8 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             Query::Changes => c.update.is_some(),
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
-            Query::Attention => c.prompt.is_some(),
+            Query::Observing => c.observation.since > 0,
+            Query::Attention => c.prompt.is_some() && c.observation.since == 0,
             Query::Review => c
                 .prompt
                 .as_ref()
@@ -78,6 +81,11 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     let mut ids = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
         let state = control::status(c);
+        let reason = if !c.observation.reason.is_empty() && !c.closed {
+            format!(" · 上次停止觀察原因為{}", c.observation.reason)
+        } else {
+            String::new()
+        };
         let delta = if query == Query::Changes {
             format!("{} · 目前", c.update.as_ref().unwrap().summary(t))
         } else {
@@ -95,7 +103,7 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             String::new()
         };
         lines.push(format!(
-            "{}. {} · {delta}{}{later} · {}{}",
+            "{}. {} · {delta}{}{later} · {}{}{reason}",
             i + 1,
             c.id,
             state,
@@ -136,6 +144,7 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
         | "有什麼事要處理"
         | "值班有什麼"
         | "現在值班有什麼" => Query::Open,
+        "觀察中" | "助手觀察中" => Query::Observing,
         "異動摘要" | "未讀異動" => Query::Changes,
         "待覆核" => Query::Review,
         "優先處理" => Query::Attention,

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    pub observation: crate::observation::Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<crate::model::changes::Update>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +115,8 @@ pub struct Config {
     #[serde(default)]
     pub native: bool,
     #[serde(default)]
+    pub notify_completed: bool,
+    #[serde(default)]
     pub short_budget: bool,
     pub ai: bool,
     pub logs: bool,
@@ -129,6 +132,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             native: false,
+            notify_completed: false,
             short_budget: false,
             ai: true,
             logs: true,

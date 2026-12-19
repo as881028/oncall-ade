@@ -7,6 +7,7 @@ mod feedback;
 mod kuma;
 mod model;
 mod notify;
+mod observation;
 mod preview;
 mod privacy;
 mod profile;
@@ -34,16 +35,30 @@ fn now() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+// Apply the same order at startup and after every committed workspace transition.
+fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> notify::Brief {
+    review::reconcile(after, t);
+    observation::reconcile(before, after, t, restart);
+    let mut brief = model::changes::record(before, after, t);
+    // One feed can fail even when another advances the sample timestamp.
+    if !restart
+        && after.model.enabled
+        && ((!before.unknown && after.unknown)
+            || (before.monitor_error.is_empty() && !after.monitor_error.is_empty())
+            || (before.jira_error.is_empty() && !after.jira_error.is_empty()))
+    {
+        brief.add("來源異常");
+    }
+    brief
+}
 impl App {
     fn change(&self, f: impl FnOnce(&mut Board) -> Result<(), String>) -> Result<Board, String> {
         let mut current = self.board.lock().map_err(|_| "狀態鎖定")?;
         let mut next = current.clone();
         f(&mut next)?;
-        let t = now();
-        review::reconcile(&mut next, t);
-        model::changes::record(&current, &mut next, t);
+        let brief = reconcile_board(&current, &mut next, now(), false);
         storage::save(&self.path, &mut next, Some(&current))?;
-        let messages = std::mem::take(&mut next.notifications);
+        let messages = notify::take(&mut next, brief);
         let enabled = next.config.native;
         let opt_in = enabled && !current.config.native;
         *current = next.clone();
@@ -52,7 +67,7 @@ impl App {
             notify::authorize(true)
         }
         if enabled {
-            notify::deliver(&messages)
+            notify::send(messages)
         }
         Ok(next)
     }
@@ -82,6 +97,13 @@ fn action(
     state.change(|b| {
         if b.model.enabled {
             match op.as_str() {
+                "notify_completed" => {
+                    b.config.notify_completed = value.parse().map_err(|_| "通知設定無效")?;
+                    return Ok(());
+                }
+                "observe" | "take_back" => {
+                    return observation::select(b, &id, &value, op == "observe", now())
+                }
                 "snooze" | "resume_prompt" => {
                     return attention::defer(b, &id, &value, op == "snooze", now())
                 }
@@ -369,13 +391,12 @@ fn main() {
             } else if fixtures() {
                 board.tick(now());
             }
-            let t = now();
-            review::reconcile(&mut board, t);
-            model::changes::record(&previous, &mut board, t);
+            let brief = reconcile_board(&previous, &mut board, now(), true);
             drop(previous);
             storage::save(&path, &mut board, None)?;
+            let messages = notify::take(&mut board, brief);
             if board.config.native {
-                notify::deliver(&std::mem::take(&mut board.notifications));
+                notify::send(messages);
             }
             let state = Arc::new(App {
                 board: Mutex::new(board),

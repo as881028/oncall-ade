@@ -533,6 +533,13 @@ export function AgentChat({
                       {unread > 0 && <button onClick={() => send("異動摘要")}>查看最新未讀</button>}
                     </div>
                   )}
+                  {row.current && c && c.observation.since > 0 && <small className="observedCase">
+                    {time(c.observation.since)} 起由助手觀察，沿用現有巡檢。升級、資料異動、失聯或恢復會提醒。
+                    <button onClick={() => void act("take_back",c.id,String(c.observation.version))}>現在接回</button>
+                  </small>}
+                  {row.current && c && c.observation.reason && <small className="reviewBlock">
+                    助手已停止觀察 · {c.observation.reason}
+                  </small>}
                   {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
                   {row.reply && c && (
                     <Reply

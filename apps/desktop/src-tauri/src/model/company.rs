@@ -181,7 +181,7 @@ impl platform::Worker for Gateway<'_> {
         let q = input["question"].as_str()?;
         let mut data = input["sources"].as_object()?.clone();
         if input["kind"] == "chat" {
-            let response=self.complete("你是值班主 Agent。只輸出 JSON。一般對話用 {\"answer\":\"回答\"}，工作區清單用 {\"query\":\"open\"}，可選 open、tickets、alerts、attention、review、changes（未讀異動）。案件查證請用 {\"delegate\":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。",json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}))?;
+            let response=self.complete("你是值班主 Agent。只輸出 JSON。一般對話用 {\"answer\":\"回答\"}，工作區清單用 {\"query\":\"open\"}，可選 open、tickets、alerts、attention、review、changes（未讀異動）、observing（助手觀察中的告警）。案件查證請用 {\"delegate\":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。",json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}))?;
             let plan: Value = serde_json::from_str(&response).ok()?;
             if let Some(v) = plan.get("query") {
                 return Some(Reply {

@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.16 告警觀察與介入提醒｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.16.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.16</small><em>macOS arm64</em></div>
+<h1>告警觀察與介入提醒</h1><p class="lead">已查證的告警可交給助手持續觀察，有變化再提醒值班人員。</p><h2>本階段結果</h2><p>在對話中可將有查證證據的告警交給助手觀察。觀察期間保留事件與原始巡檢，優先處理清單讓出位置。可隨時手動接回，來源異動或中斷也會回到待處理。</p><p>隔離桌面流程已驗證開始觀察、接回、通知偏好切換、稍後提醒、覆核定位與異動摘要。20 次相同心跳沒有新增調查或桌面通知摘要，告警升級只產生一次升級摘要。一般查證完成預設只保留在應用內。</p><p>重現部分來源失聯仍有新樣本時可能漏報。修正後獨立檢查監控狀態及來源錯誤，第一次中斷會提示，相同失聯狀態不重複提示。另驗證過期、重啟和恢復時均能結束觀察。</p><p>用本機 Uptime Kuma、Grafana、Prometheus 和合成資料驗證。付款監控異常後將告警交給助手。模擬 Jira 派單到達時，助手辨識關聯並將告警交回值班人員一次。另一組 Grafana 與 GitLab 事件維持獨立。共 5 筆紀錄、3 次調查、2 組關聯、2 次恢復，未結工單仍保留。追問只包含該組兩項來源，沒有對外寫入。Jira 限流後等待 2186 毫秒再試。</p><p>本輪未啟用訂閱或公司模型。驗證匿名通知摘要及偏好，未實際彈出作業系統通知。未在 Ubuntu 或正式值班環境測量整班工作量。應用程式關閉或裝置休眠時不保證即時巡檢。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、桌面操作及實際監控服務整合通過。Rust 88 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

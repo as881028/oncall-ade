@@ -81,9 +81,11 @@ pub fn start(app: std::sync::Arc<crate::App>) {
 fn due(b: &Board, t: u64) -> bool {
     let stale = b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t));
     b.cases.values().any(|c| {
-        c.prompt.as_ref().is_some_and(|p| {
-            (p.until > 0 && p.until <= t) || (stale && matches!(p.kind, Kind::Draft | Kind::Review))
-        })
+        (c.observation.available && crate::observation::stale(b, t))
+            || c.prompt.as_ref().is_some_and(|p| {
+                (p.until > 0 && p.until <= t)
+                    || (stale && matches!(p.kind, Kind::Draft | Kind::Review))
+            })
     })
 }
 pub fn defer(b: &mut Board, id: &str, value: &str, snooze: bool, t: u64) -> Result<(), String> {
@@ -92,6 +94,7 @@ pub fn defer(b: &mut Board, id: &str, value: &str, snooze: bool, t: u64) -> Resu
     let p = b
         .cases
         .get_mut(id)
+        .filter(|c| c.observation.since == 0)
         .and_then(|c| c.prompt.as_mut())
         .filter(|p| **p == shown && (p.until == 0) == snooze)
         .ok_or("待辦已更新，請查看最新狀態")?;

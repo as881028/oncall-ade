@@ -618,3 +618,13 @@
 .evidenceDelta div {display:grid;gap:4px;margin-top:10px;line-height:1.6}
 .evidenceDelta div span:first-of-type {color:#596877}
 .evidenceDelta div span:last-child {color:var(--accent)}
+.taskRow {flex-wrap:wrap;row-gap:0}
+.taskRow .observeTask, .taskRow .takeBack, .observedCase button {
+  color:#12665b;
+  background:#e4f3ee;
+  border:1px solid #bddbd4;
+  white-space:nowrap;
+}
+.observedCase {display:flex;align-items:center;gap:10px;color:#276158;margin-top:8px}
+.observedCase button {font-size:12px}
+.observationReason {flex-basis:100%;padding:0 4px 5px;color:#8b491e}

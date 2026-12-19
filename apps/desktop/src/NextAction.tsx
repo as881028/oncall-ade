@@ -19,7 +19,8 @@ export type Prompt = {
 type Task = Item & { prompt: Prompt };
 
 function order(a: Task, b: Task) {
-  return a.prompt.until - b.prompt.until ||
+  return Number(!!a.observation.since) - Number(!!b.observation.since) ||
+    a.prompt.until - b.prompt.until ||
     b.severity - a.severity ||
     Number(b.prompt.kind === "retry") - Number(a.prompt.kind === "retry") ||
     a.opened - b.opened || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -36,13 +37,14 @@ export function NextAction({b, act, jump, sources}: {
     .filter((c): c is Task => !!c.prompt && !c.closed && (c.alert || c.assignee === "demo"))
     .sort(order);
   const waiting = tasks.filter(c => c.prompt.until > 0).length;
-  const active = tasks.length - waiting;
+  const watching = tasks.filter(c => c.observation.since > 0).length;
+  const active = tasks.length - waiting - watching;
   const gap = b.unknown || b.monitor_error || b.jira_error ||
     (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
   if (!tasks.length && !gap) return null;
   return <section className="nextAction" aria-label="值班待辦">
     <div className="nextSummary">
-      <span role="status">待處理 {active} 件{waiting > 0 && " · 稍後 " + waiting + " 件"}</span>
+      <span role="status">待處理 {active} 件{waiting > 0 && " · 稍後 " + waiting + " 件"}{watching > 0 && " · 觀察中 " + watching + " 件"}</span>
       {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
       {tasks.length > 1 && (
         <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -54,7 +56,8 @@ export function NextAction({b, act, jump, sources}: {
       {tasks.slice(0, expanded ? tasks.length : 1).map(c => {
         const {kind, until} = c.prompt;
         const later = until > 0;
-        const label = later
+        const obs = c.observation;
+        const label = obs.since ? "助手觀察中" : later
           ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + " 提醒"
           : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
@@ -62,10 +65,19 @@ export function NextAction({b, act, jump, sources}: {
             onClick={() => {setExpanded(false); jump(c.id);}}>
             <strong>{label}</strong><b>{c.id}</b><span>{c.title}</span><ArrowDown size={14}/>
           </button>
+          {obs.since > 0 ?
+            <button className="takeBack" onClick={() => void act("take_back", c.id, String(obs.version))}>
+              現在接回
+            </button> : <>
+          {obs.available && <button className="observeTask"
+            title="沿用現有巡檢，升級、資料變更、失聯或恢復時回報。可隨時接回。"
+            onClick={() => void act("observe", c.id, String(obs.version))}>有變化再提醒</button>}
           <button className="deferTask" aria-label={c.id + (later ? " 取消稍後提醒" : " 10 分鐘後提醒")}
             onClick={() => void act(later ? "resume_prompt" : "snooze", c.id, JSON.stringify(c.prompt))}>
             <AlarmClock size={14}/>{later ? "現在處理" : "10 分鐘後"}
           </button>
+          </>}
+          {obs.reason && !obs.since && <small className="observationReason">上次停止觀察 · {obs.reason}</small>}
         </div>;
       })}
     </div>

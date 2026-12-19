@@ -60,7 +60,7 @@ export function ActivityFeed({
       error = msg.includes("受阻"),
       done = msg.includes("完成"),
       recovered = msg.includes("已恢復");
-    const title = runner
+    const title = msg.startsWith("觀察有變 · ") || msg.startsWith("提醒到期 · ") ? msg : runner
       ? recovered
         ? "GitLab 排隊量已回落"
         : error

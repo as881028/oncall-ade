@@ -8,6 +8,9 @@ pub(super) fn status(c: &Case) -> &str {
     if c.closed {
         return "已結束";
     }
+    if c.observation.since > 0 {
+        return "助手觀察中，異動時提醒";
+    }
     if c.review.at > 0 {
         return "建議轉回，尚未送出";
     }
@@ -38,7 +41,7 @@ pub(crate) fn visible(c: &Case) -> bool {
 
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
-    if follow::command(b, cmd, t)? {
+    if crate::observation::command(b, cmd, t)? || follow::command(b, cmd, t)? {
         return Ok(true);
     }
     if workspace::command(b, cmd, t)? {
