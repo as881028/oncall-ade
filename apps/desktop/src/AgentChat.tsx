@@ -12,7 +12,7 @@ import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
-import { NextAction, labels } from "./NextAction";
+import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 
 export function lastInvestigation(turns: Turn[]) {
@@ -80,10 +80,14 @@ function visibleCase(c?: Item) {
 
 // A response is historical. The only source of actionable state is the current
 // case and its host-issued prompt. None of these links execute the suggestion.
-function currentTarget(c: Item) {
+function currentTarget(c: Item, sourcesReady: boolean) {
   if (c.closed) return c.alert
     ? {kind: "recovery", label: "查看恢復"}
     : {kind: "closed", label: "已結束"};
+  if (sourcesReady && c.source_check === "running") return {kind: "case", label: "查證中"};
+  if (sourcesReady && c.source_check === "tracked") return {kind: "case", label: "定時追蹤"};
+  if (sourcesReady && c.source_check === "retry" && !c.unlisted && c.contact?.next == null &&
+      c.sessions.standard?.state !== "running") return {kind: "retry", label: "待補查"};
   if (c.alert) return {kind: "case", label: c.observation.since ? "觀察中" : "查看告警"};
   const kind = c.prompt?.kind;
   if (c.unlisted || kind === "check") return {kind: "check", label: "核對工單狀態"};
@@ -332,6 +336,7 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const events = lines(b);
+  const sourcesReady = b.model.enabled && !sourceGap(b);
   const cases = Object.values(b.cases);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
@@ -409,7 +414,7 @@ export function AgentChat({
         target = delta.querySelector("summary") ?? row;
       }
     } else if (mode === "task") {
-      const kind = currentTarget(b.cases[id]).kind;
+      const kind = currentTarget(b.cases[id], sourcesReady).kind;
       if (kind === "review" || kind === "draft" || kind === "follow_up") {
         // An alert can host multiple tickets. Never focus the first sibling.
         const ticket = Array.from(row.querySelectorAll<HTMLElement>(".recoveryTicket"))
@@ -569,7 +574,7 @@ export function AgentChat({
                         if (id === "Runner Queue") return <button key={id} onClick={watch}>Runner Queue ↗</button>;
                         const ticket = b.cases[id];
                         if (!visibleCase(ticket)) return null;
-                        const link = row.taskLinks ? currentTarget(ticket) : undefined;
+                        const link = row.taskLinks ? currentTarget(ticket, sourcesReady) : undefined;
                         if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
                         return <button key={id} data-topic={id} data-target-kind={link?.kind}
                           title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
@@ -633,7 +638,8 @@ export function AgentChat({
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button onClick={() => focus(c.id)}>追問這件事</button>
                       )}
-                      {!c.unlisted && c.contact?.next == null && (!row.turn || c.changed || c.prompt?.kind === "retry") &&
+                      {!c.unlisted && c.contact?.next == null &&
+                        (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&
                         c.sessions.standard?.state !== "running" && (
                           <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}

@@ -98,6 +98,9 @@ pub fn start(app: std::sync::Arc<crate::App>) {
 }
 fn due(b: &Board, t: u64) -> bool {
     let stale = b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t));
+    if stale && b.model.enabled && !b.model.in_gap && !b.model.awaiting_poll {
+        return true;
+    }
     b.cases.values().any(|c| {
         (c.observation.available && crate::observation::stale(b, t))
             || c.prompt.as_ref().is_some_and(|p| {

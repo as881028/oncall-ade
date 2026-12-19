@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.26 來源恢復後的補查提醒｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.26.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.26</small><em>macOS arm64</em></div>
+<h1>來源恢復後的補查提醒</h1><p class="lead">來源恢復後，直接看哪些事件需要補查，哪些已有調查或追蹤排程。</p><h2>本階段結果</h2><p>Jira 限流期間，助手保留原有跟進時間。恢復連線後只列出需要補查的 LAB-101。點選後回到這張工單的重新查證按鈕，保留尚未送出的追問。CI-3142 沒有變動，原本已讀的覆核提醒維持已讀。</p><p>來源仍不完整時不顯示恢復提示。已有調查或定時追蹤會另列，讓人員知道哪些工作可以先等。只有需要人員處理時，才顯示待補查入口。</p>
+
+<div class="metrics">
+  <div><strong>1 件</strong><span>限流結束後需要補查的工單</span></div>
+  <div><strong>3 → 2 次</strong><span>三筆排程同時到期時的派工</span></div>
+  <div><strong>0 次</strong><span>展開與定位額外觸發的查證</span></div>
+</div>
+<section><h2>桌面實測經過</h2>
+<table>
+<tr><th scope="row">兩個告警解除</th><td>Jira 仍在限流。Kuma 與 Grafana 已恢復，兩張關聯工單仍等完整資料。重新取得完整清單後才開放覆核。</td></tr>
+<tr><th scope="row">再度失聯</th><td>既有轉回草稿失效，必須重新確認。未被修改的待覆核單沒有多出一次未讀或桌面提醒。</td></tr>
+<tr><th scope="row">已在外部回覆</th><td>登記 15 分鐘後跟進。只有本人新增公開留言時保留期限。Jira 再次回傳 429 時，工作區仍顯示等待更新。</td></tr>
+<tr><th scope="row">失聯期間出現新留言</th><td>報單人和本人先後留言，工單標題未變。恢復後只有 LAB-101 回到待補查。整段操作共 5 筆來源紀錄、3 次調查、2 次關聯、2 次恢復，外部寫入 0 次。</td></tr>
+</table></section>
+<section class="split">
+<article><h3>驗證定時追蹤</h3><p>另以三筆排程模擬同時到期，其中兩筆同屬一個事件。舊版只核對各自的調查狀態，會派三次。修正後主案與另一件獨立工作各派一次。下輪證據未變時不再派工。第四件超出查證範圍時仍獨立處理。</p></article>
+<article><h3>驗證覆核保護</h3><p>開發中發現延後提醒會讓證據不完整的調查重新取得覆核資格。現在比對結果過期時，調查維持受阻。即使收起補查提示，仍須取得新證據才開放覆核。</p></article>
+</section>
+<section><h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 129 項、獨立 OpenCode 模擬測試 1 項、平台操作、每日總結和本機多來源驗證通過。</p>
+<p>使用本機 Uptime Kuma、Grafana、Prometheus、合成的 Jira 和其他測試來源。另以 23 件未結案重跑每日總結分頁。測試程序均已關閉，沒有使用 ChatGPT 訂閱、公司模型或正式 Jira，尚未在 Ubuntu 驗證。</p>
+<p>補查清單依本機已知的來源缺口與工作紀錄產生。若中斷期間的異動未出現在後續資料中，助手無法推斷。<a href="../planning/ROADMAP.md">下一階段</a>將減少覆核時來回尋找證據的操作。</p></section></main></body></html>

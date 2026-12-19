@@ -118,7 +118,7 @@ fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
             .as_ref()
             .is_some_and(|p| p.kind == crate::attention::Kind::Review)
     };
-    if !ready(old) && ready(c) {
+    if !ready(old) && !old.review.paused && ready(c) {
         events.push(Event::Reviewable)
     }
     let blocked = |v: &Case| {

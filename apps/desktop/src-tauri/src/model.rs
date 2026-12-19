@@ -19,6 +19,7 @@ pub(crate) mod control;
 pub mod dispatch;
 mod platform;
 pub(crate) mod progress;
+pub(crate) mod recovery;
 pub(crate) mod workspace;
 use dispatch::next;
 pub mod follow;
@@ -32,6 +33,10 @@ pub fn enabled() -> bool {
 pub struct State {
     #[serde(skip_deserializing, skip_serializing_if = "progress::hidden")]
     pub(crate) progress: Option<progress::Progress>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_gap: bool,
+    #[serde(skip)]
+    pub awaiting_poll: bool,
     pub update_seq: u64,
     pub enabled: bool,
     pub question: String,

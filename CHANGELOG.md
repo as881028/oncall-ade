@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.26 | [來源恢復後的補查提醒](docs/reports/v2.26.html) | macOS arm64 建置與簽章、Rust 129 項、獨立 OpenCode 模擬測試 1 項、平台操作、每日總結和本機多來源驗證通過。 |
 | v2.25 | [待辦排序與每日總結](docs/reports/v2.25.html) | macOS arm64 建置及簽章通過。Rust 120 項、獨立 OpenCode 模擬測試 1 項、23 件桌面分頁、平台流程與多來源整合通過。 |
 | v2.24 | [從查證回覆直接定位工單](docs/reports/v2.24.html) | macOS arm64 建置、簽章、獨立桌面、多來源整合與長對話定位通過。未使用 ChatGPT 訂閱。 |
 | v2.23 | [先看查證結論與下一步](docs/reports/v2.23.html) | macOS arm64 建置、簽章、桌面、ChatGPT 跨案查證及多來源整合通過。Rust 115 項、獨立 OpenCode 測試 1 項、橋接替身 10 項通過。 |

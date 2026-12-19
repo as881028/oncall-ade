@@ -28,15 +28,12 @@ pub enum Check {
 
 // Compare only the visible, scoped evidence recorded by the last successful investigation.
 // A gap, a new ticket revision or an interrupted run never qualifies as "unchanged".
-fn compare(b: &Board, c: &Case, t: u64) -> Check {
+pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
     let session = c.sessions.get("standard");
     if session.is_some_and(|s| s.state == "running") {
         return Check::Busy;
     }
-    if b.unknown
-        || !b.monitor_error.is_empty()
-        || !b.jira_error.is_empty()
-        || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))
+    if crate::review::source_gap(b, t)
         || (b.kuma.is_none()
             && (b.model.company
                 || (required(c).contains(&"GitLab")
@@ -44,12 +41,15 @@ fn compare(b: &Board, c: &Case, t: u64) -> Check {
     {
         return Check::Unavailable;
     }
-    let Some(previous) = session
+    // Only reuse a peer when this case has no investigation of its own.
+    // Never copy another ticket's response or mark the ticket reviewed.
+    let shared = b.unified && b.kuma.is_some() && session.is_none() && !c.changed;
+    let previous = session
         .filter(|s| s.state == "done" && !c.changed)
-        .and_then(|s| s.turns.iter().rev().find(|v| !v.sop))
-    else {
+        .and_then(|s| s.turns.iter().rev().find(|v| !v.sop));
+    if previous.is_none() && !shared {
         return Check::Recheck;
-    };
+    }
     let (data, keys) = if b.kuma.is_some() {
         let (_, map) = incident_sources(b, vec![c.id.clone()]);
         let keys = map.keys().cloned().collect::<Vec<_>>();
@@ -67,7 +67,23 @@ fn compare(b: &Board, c: &Case, t: u64) -> Check {
         };
         current.push(format!("{} · {}", key, short(value, 320)));
     }
-    if !current.is_empty() && current == previous.evidence {
+    let shared_match = shared
+        && crate::unified::members(b, c).iter().any(|peer| {
+            peer.id != c.id
+                && control::visible(peer)
+                && !peer.closed
+                && !peer.unlisted
+                && !peer.changed
+                && peer
+                    .sessions
+                    .get("standard")
+                    .filter(|s| s.state == "done")
+                    .and_then(|s| s.turns.iter().rev().find(|v| !v.sop))
+                    .is_some_and(|turn| current == turn.evidence)
+        });
+    if !current.is_empty()
+        && (shared_match || previous.is_some_and(|turn| current == turn.evidence))
+    {
         Check::Same
     } else {
         Check::Recheck
@@ -145,8 +161,33 @@ pub fn due(b: &Board, t: u64) -> bool {
             .any(|w| w.next <= t || w.until <= t)
 }
 
+// A worker can cover at most three members. A shared incident id alone
+// does not prove the pending job covers this particular ticket.
+fn covering_worker(b: &Board, c: &Case) -> bool {
+    b.unified
+        && b.kuma.is_some()
+        && crate::unified::members(b, c).iter().any(|peer| {
+            peer.id != c.id
+                && control::visible(peer)
+                && !peer.closed
+                && !peer.unlisted
+                && peer
+                    .sessions
+                    .get("standard")
+                    .is_some_and(|s| s.state == "running")
+                && incident_sources(b, vec![peer.id.clone()]).0.contains(&c.id)
+        })
+}
+
 pub fn tick(b: &mut Board, t: u64) {
-    let ids: Vec<_> = b.model.follows.keys().cloned().collect();
+    let mut ids: Vec<_> = b.model.follows.keys().cloned().collect();
+    if b.unified {
+        ids.sort_by_key(|id| {
+            b.cases
+                .get(id)
+                .is_some_and(|c| crate::unified::root(c) != id)
+        });
+    }
     for id in ids {
         let w = &b.model.follows[&id];
         if t >= w.until
@@ -162,7 +203,12 @@ pub fn tick(b: &mut Board, t: u64) {
         if t < w.next {
             continue;
         }
-        let check = compare(b, &b.cases[&id], t);
+        let case = &b.cases[&id];
+        let check = if covering_worker(b, case) {
+            Check::Busy
+        } else {
+            compare(b, case, t)
+        };
         // Advance past missed slots without replaying a burst after sleep.
         let w = b.model.follows.get_mut(&id).unwrap();
         w.next += ((t - w.next) / w.interval + 1) * w.interval;

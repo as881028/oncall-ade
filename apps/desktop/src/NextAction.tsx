@@ -33,6 +33,51 @@ export function sourceGap(b: Board) {
     (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
 }
 
+const checkStates = [
+  ["retry", "待補查"],
+  ["running", "查證中"],
+  ["tracked", "定時追蹤"],
+] as const;
+
+// The host selects a single representative per incident. Related IDs are
+// context only and never become separate requests or inflate the counts.
+function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}) {
+  const [open, setOpen] = useState(false);
+  const groups = checkStates.map(([state, label]) => ({
+    state, label, rows: items.filter(c => c.source_check === state)
+      .sort((a, b) => b.severity - a.severity || a.opened - b.opened),
+  })).filter(group => group.rows.length);
+  const counts = groups.map(g => g.label + " " + g.rows.length + " 件").join(" · ");
+  const related = new Map<string, string[]>();
+  if (open) {
+    for (const c of items) {
+      const key = c.signal?.owner || c.id;
+      const ids = related.get(key) ?? [];
+      ids.push(c.id);
+      related.set(key, ids);
+    }
+  }
+  return <>
+    <button className="sourceChecksToggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span role="status">來源已恢復 · {counts}</span>
+      {open ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
+    </button>
+    {open && <div className="sourceChecks" role="group" aria-label="來源恢復後的查證">
+      {groups.map(({state, label, rows}) => rows.map(c => {
+        const others = related.get(c.signal?.owner || c.id)!.filter(id => id !== c.id);
+        return <button key={c.id} data-source-check={c.id} data-state={state}
+          onClick={() => {setOpen(false); jump(c.id);}}>
+          <strong>{label}</strong>
+          <span><b>{c.id}</b> {c.title}
+            {others.length > 0 && <small>關聯 {others.join("、")}</small>}
+          </span>
+          <ArrowDown size={14}/>
+        </button>;
+      }))}
+    </div>}
+  </>;
+}
+
 export function NextAction({b, act, jump, sources}: {
   b: Board;
   act: Action;
@@ -40,19 +85,19 @@ export function NextAction({b, act, jump, sources}: {
   sources: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const tasks = Object.values(b.cases)
-    .filter((c): c is Task => !!c.prompt && !c.closed && (c.alert || c.assignee === "demo"))
-    .sort(taskOrder);
+  const items = Object.values(b.cases).filter(c => !c.closed && (c.alert || c.assignee === "demo"));
+  const tasks = items.filter((c): c is Task => !!c.prompt).sort(taskOrder);
   const following = tasks.filter(c => c.prompt.kind === "follow_up" && c.prompt.until > 0).length;
   const waiting = tasks.filter(c => c.prompt.until > 0).length - following;
   const watching = tasks.filter(c => c.observation.since > 0).length;
   const active = tasks.length - waiting - watching - following;
   const gap = sourceGap(b);
-  if (!tasks.length && !gap) return null;
+  const checks = !gap && items.some(c => checkStates.some(([state]) => c.source_check === state));
+  if (!tasks.length && !gap && !checks) return null;
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
-  const compact = !gap && !waiting && !watching && !following && !(expanded && tasks.length > 1);
+  const compact = !gap && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
   return <section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
     <div className="nextSummary">
       {tasks.length > 1 ? (
@@ -63,6 +108,7 @@ export function NextAction({b, act, jump, sources}: {
         </button>
       ) : <span role="status">{counts}</span>}
       {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
+      {checks && <SourceChecks items={items} jump={jump}/>}
     </div>
     <div className="taskRows">
       {tasks.slice(0, expanded ? tasks.length : 1).map(c => {

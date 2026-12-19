@@ -38,8 +38,10 @@ fn now() -> u64 {
 // Apply the same order at startup and after every committed workspace transition.
 fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> notify::Brief {
     model::progress::refresh(after, t);
+    model::recovery::capture(before, after, t);
     review::reconcile(after, t);
     observation::reconcile(before, after, t, restart);
+    model::recovery::group(after, t);
     let mut brief = model::changes::record(before, after, t);
     // One feed can fail even when another advances the sample timestamp.
     if !restart

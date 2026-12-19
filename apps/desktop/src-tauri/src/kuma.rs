@@ -50,6 +50,7 @@ impl Config {
         }))
     }
     pub fn prepare(&self, b: &mut Board) {
+        b.model.awaiting_poll = true;
         b.unified = self.workspace.is_some();
         let state = b.kuma.get_or_insert_with(Default::default);
         state.interval = self.interval;
@@ -155,6 +156,7 @@ impl State {
     }
 }
 pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
+    b.model.awaiting_poll = false;
     let mut state = b.kuma.take().unwrap();
     let mut rows = rows.unwrap_or_default();
     let mut gap = rows.is_empty();

@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_check: Option<crate::model::recovery::Check>,
     pub observation: crate::observation::Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<crate::model::changes::Update>,

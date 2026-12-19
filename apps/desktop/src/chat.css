@@ -666,7 +666,7 @@
   align-items: center;
   gap: 8px;
 }
-.nextSummary { min-height: 25px; font-size: 12px; color: #526d6a; }
+.nextSummary { min-height: 25px; font-size: 12px; color: #526d6a; flex-wrap: wrap; row-gap: 4px; }
 .nextAction button {
   border: 0;
   background: transparent;
@@ -685,6 +685,15 @@
   .nextAction.compact {gap: 5px}
 }
 .nextAction .gap {color: #905315; background: #fff3d9}
+.nextAction .sourceChecksToggle {color: var(--accent); background: #e5f3ef; text-align: left;}
+.sourceChecks {flex: 0 0 100%; max-height: min(23vh, 184px); overflow: auto; background: white; border-radius: 6px;}
+.sourceChecks button {width: 100%; text-align: left; color: #3f505f;}
+.sourceChecks button + button {border-top: 1px solid #e0ebe7;}
+.sourceChecks strong {min-width: 4em;}
+.sourceChecks [data-state="retry"] strong {color: #905315;}
+.sourceChecks span {flex: 1; overflow-wrap: anywhere;}
+.sourceChecks b {color: var(--accent);}
+.sourceChecks small {display: block; font-size: 12px; color: #526d6a;}
 .taskRows {max-height: min(23vh, 184px); overflow: auto;}
 .taskRow + .taskRow {border-top: 1px solid #e0ebe7}
 .nextAction .jumpTask {

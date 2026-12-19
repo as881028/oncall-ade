@@ -48,6 +48,7 @@ export type Item = {
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null};
   source_version?: string;
+  source_check?: "pending" | "retry" | "running" | "tracked";
   reply_base?: string;
   unlisted: boolean;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
@@ -1518,6 +1519,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
       const tickets = () => Array.from(document.querySelectorAll<HTMLElement>(".recoveryTicket"));
       const linked = (id: string) => tickets().find(el => el.dataset.ticket === id);
+      const sourceToggle = () => document.querySelector<HTMLButtonElement>(".nextSummary .sourceChecksToggle");
       const blocked = () => tickets().length === 2 && tickets().every(el =>
         el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea"));
       const ready = () => tickets().length === 2 && tickets().every(el =>
@@ -1529,9 +1531,10 @@ void call<boolean>("testing").then(async (enabled) => {
       changes().click();
       await mark(25, () => document.querySelectorAll(".briefGroup").length === 3 &&
         document.querySelectorAll(".briefJump").length === 5 &&
-        !!row("LAB-101")?.innerText.includes("資料不完整") && !document.querySelector(".briefNext"));
+        !!row("LAB-101")?.innerText.includes("資料不完整") && !document.querySelector(".briefNext") && !sourceToggle());
       await done(() => ready() && !!row("LAB-101")?.querySelector(".briefNext") &&
         !!document.querySelector(".briefHead")?.textContent?.includes("2 件告警解除"));
+      if (sourceToggle()) throw Error("Recovered tickets awaiting review suggested an additional investigation");
       if (row("LAB-101")?.closest(".briefGroup") !== row("KUMA-1")?.closest(".briefGroup"))
         throw Error("Payment incident was split");
       row("LAB-101")!.click();
@@ -1557,16 +1560,17 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(26, () => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
         document.activeElement === jira.querySelector(".proposal textarea") &&
         jira.innerText.includes("可轉回給報單人") &&
-        !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核"));
+        !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核") && !sourceToggle());
       await mark(27, () => blocked() && !log().includes("可轉回給報單人") &&
-        !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal"));
-      await mark(28, () => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "");
+        !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal") && !sourceToggle());
+      await mark(28, () => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
+        !sourceToggle());
       changes().click();
       await wait(() => !!row("CI-3142"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
       for (const id of ["LAB-101","CI-3142"]) {
         const c=beforeRead.cases[id];
-        if (c.prompt?.kind!=="review" || c.review?.at!==0 || c.review?.draft!=="")
+        if (c.prompt?.kind!=="review" || c.review?.at!==0 || c.review?.draft!=="" || c.source_check)
           throw Error("Approval survived a gap");
       }
       if (beforeRead.cases["CI-3142"].update?.events.includes("Invalidated"))
@@ -1650,13 +1654,37 @@ void call<boolean>("testing").then(async (enabled) => {
           throw Error("Expected an unchanged Jira revision");
         return true;
       });
-      await mark(33, ownShown);
+      const question = () => document.querySelector<HTMLInputElement>(".composer input")!;
+      const unsent = "付款服務還需要核對哪些紀錄？";
+      enterText(question(), unsent);
+      await mark(33, () => ownShown() && question().value === unsent);
+      await done(() => !!document.querySelector(".nextSummary .gap") && waitingShown());
+      const interrupted = await readWorkspace();
+      const held = interrupted.cases["LAB-101"];
+      if (!interrupted.jira_error || sourceToggle() || held.source_version !== own.cases["LAB-101"].source_version ||
+          held.contact?.next !== waiting.contact.next || held.prompt?.kind !== "follow_up")
+        throw Error("Jira gap lost the follow-up or exposed a premature check");
+      await call("rendered", {step:35});
       await done(() => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
         !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
-      await visitFromAnswer(answer, "LAB-101", "retry",
-        document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!);
+      const retry = document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!;
+      await visitFromAnswer(answer, "LAB-101", "retry", retry);
+      const prompt = sourceToggle();
+      if (prompt?.textContent?.trim() !== "來源已恢復 · 待補查 1 件" ||
+          prompt.getAttribute("aria-expanded") !== "false" || document.querySelector(".nextSummary .gap"))
+        throw Error("Expected a single collapsed recovery check");
+      prompt.click();
+      const check = () => document.querySelector<HTMLButtonElement>('.sourceChecks button[data-source-check="LAB-101"][data-state="retry"]');
+      await wait(() => prompt.getAttribute("aria-expanded") === "true" && !!check());
+      if (document.querySelectorAll(".sourceChecks button").length !== 1 || !check()?.textContent?.includes("LAB-101"))
+        throw Error("Recovery checks mixed unrelated issues");
+      check()!.click();
+      await wait(() => !document.querySelector(".sourceChecks") && document.activeElement === retry);
+      if (question().value !== unsent) throw Error("Recovery navigation discarded an unsent question");
       const afterJump = await readWorkspace();
       const mixed = afterJump.cases["LAB-101"];
+      if (mixed.source_check !== "retry" || Object.values(afterJump.cases).filter(c => c.source_check).length !== 1)
+        throw Error("Only the updated Jira ticket should need investigation");
       if (mixed.sessions.standard || afterJump.model.generation !== baseline.model.generation || afterJump.pending.length)
         throw Error("Navigation dispatched an investigation or queued a write");
       if (!mixed.source_version || mixed.source_version===own.cases["LAB-101"].source_version || mixed.reply_base ||

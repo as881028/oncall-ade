@@ -515,6 +515,36 @@ mod tests {
         assert_eq!(b.model.generation, 3);
     }
     #[test]
+    fn acknowledged_review_does_not_reopen_on_an_unchanged_source_gap() {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.unified = true;
+        let mut alert = item("ALERT-42", 1);
+        alert.alert = true;
+        register(&mut b, alert, "Grafana", "backlog", 1);
+        register(&mut b, item("CI-42", 2), "GitLab", "backlog", 2);
+        let previous = b.clone();
+        b.cases.get_mut("ALERT-42").unwrap().closed = true;
+        crate::reconcile_board(&previous, &mut b, 3, false);
+        assert!(b.cases["CI-42"]
+            .prompt
+            .as_ref()
+            .is_some_and(|p| p.kind == crate::attention::Kind::Review));
+        crate::model::ask(&mut b, "異動摘要", 3).unwrap();
+        let n = b.agent.messages.last().unwrap().number.to_string();
+        crate::model::changes::acknowledge(&mut b, &n).unwrap();
+        let baseline = b.model.update_seq;
+        for (t, limited) in [(4, true), (5, true), (6, false)] {
+            let previous = b.clone();
+            b.jira_error = if limited { "429".into() } else { String::new() };
+            let brief = crate::reconcile_board(&previous, &mut b, t, false).text();
+            assert_eq!(b.cases["CI-42"].prompt.is_none(), limited);
+            assert!(!brief.contains("待覆核"), "{brief}");
+            assert!(b.cases["CI-42"].update.is_none());
+            assert_eq!(b.model.update_seq, baseline);
+        }
+    }
+    #[test]
     fn recovery_during_source_gap_never_invites_review() {
         let mut b = Board::default();
         b.model.enabled = true;

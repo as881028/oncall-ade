@@ -409,9 +409,21 @@ async function run() {
     updateTicket("lab-user");
     await rendered(32, "Own public comment keeps the deadline, unread state and draft unchanged");
     await rendered(33, "Repeated Jira poll keeps the same follow-up without redispatch");
+    const previousLimit=last429;
+    limited=true;
+    await wait("Jira 429 during the follow-up",()=>last429>previousLimit);
+    await rendered(35, "Desktop shows the Jira gap and retains the previous follow-up");
+    const pollsBeforeRecovery=jiraPolls;
     // A check based only on the last actor would miss the reporter's comment.
     updateTicket("lab-reporter", "lab-user");
+    // Deny another request with the new revision already present. The client
+    // must not see these comments until the first successful recovery poll.
+    const limitBeforeRetry=last429;
+    await wait("Jira rejecting the mixed revision",()=>last429>limitBeforeRetry);
+    assert.equal(jiraPolls,pollsBeforeRecovery);
+    limited=false;
     await rendered(34, "Mixed comments with same title and operator last return Jira to attention");
+    assert.ok(jiraPolls>pollsBeforeRecovery);
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     const {DatabaseSync}=require("node:sqlite");
@@ -451,6 +463,7 @@ async function run() {
       assert.equal(ticket.review.draft,"");
     }
     const edited=bySource("Jira");
+    assert.deepEqual(cases.filter(c=>c.source_check).map(c=>[c.id,c.source_check]),[["LAB-101","retry"]]);
     assert.equal(edited.source_version,revision);
     assert.ok(!edited.reply_base);
     assert.ok(edited.contact.at>0 && edited.contact.next===null && edited.changed);
@@ -463,6 +476,7 @@ async function run() {
     assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n,0);
     assert.equal(wrong,0);
     db.close();
+    console.log("PASS Jira outage, one recovery check, preserved unsent question, no repeat dispatch");
     console.log("PASS 5 records, 3 investigations, 2 links, 2 recoveries, 0 writes");
     return;
   }

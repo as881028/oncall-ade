@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Review {
+    // Eligibility suspended solely by a source outage, never an approval.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     pub note: String,
     pub at: u64,
     pub reason: String,
@@ -72,6 +75,9 @@ fn gate(b: &Board, c: &Case, t: u64) -> Gate {
     if source_gap(b, t) {
         return Gate::Source;
     }
+    eligibility(b, c)
+}
+fn eligibility(b: &Board, c: &Case) -> Gate {
     if c.sessions
         .get("standard")
         .is_some_and(|s| s.state != "done")
@@ -139,11 +145,17 @@ pub fn reconcile(b: &mut Board, t: u64) {
             } else {
                 gate(b, c, t)
             };
-            (c.id.clone(), state)
+            let paused = state == Gate::Source
+                && (c.review.paused
+                    || c.prompt
+                        .as_ref()
+                        .is_some_and(|p| p.kind == crate::attention::Kind::Review))
+                && eligibility(b, c) == Gate::Ready;
+            (c.id.clone(), state, paused)
         })
         .collect();
     let mut due = Vec::new();
-    for (id, state) in states {
+    for (id, state, paused) in states {
         let c = b.cases.get_mut(&id).unwrap();
         let why = state.reason();
         if !c.alert && (why != c.review.reason || (!why.is_empty() && c.review.at != 0)) {
@@ -153,6 +165,7 @@ pub fn reconcile(b: &mut Board, t: u64) {
                 ..Default::default()
             };
         }
+        c.review.paused = paused;
         // A temporary source failure invalidates the draft but not the operator's deadline.
         if !matches!(state, Gate::Ready | Gate::Source) {
             if let Some(contact) = &mut c.contact {
