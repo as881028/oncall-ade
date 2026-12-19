@@ -476,7 +476,7 @@ export function AgentChat({
               <select aria-label="本次提問模型" value={cloud ? "subscription" : "qwen"}
                 onChange={e => selectCloud(e.target.value === "subscription")}>
                 <option value="qwen">本機 Qwen 2.5 7B</option>
-                <option value="subscription" disabled={!!b.model.question}>ChatGPT 訂閱 · GPT-5.4（一次）</option>
+                <option value="subscription" disabled={!!b.model.question}>ChatGPT 訂閱 · GPT-6.1 Sol（一次）</option>
               </select>
             </label>
             <span role="status">{cloud

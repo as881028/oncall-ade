@@ -12,7 +12,7 @@ fs.mkdirSync(work);
 const env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: home },
   children = [];
 const pass = randomBytes(24).toString("hex"),
-  model = subscription ? "gpt-5.4" : "qwen2.5:7b";
+  model = subscription ? "gpt-6.1-sol" : "qwen2.5:7b";
 const provider = subscription ? "openai" : "local";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function port() {
@@ -132,14 +132,15 @@ async function init() {
     },
   };
   fs.writeFileSync(path.join(work, "opencode.json"), JSON.stringify(config));
-  start("opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
+  start(subscription ? "opencode-1.19.6" : "opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
     ...(subscription ? { XDG_DATA_HOME: data } : {}),
     OPENCODE_SERVER_PASSWORD: pass,
     OPENCODE_DISABLE_AUTOUPDATE: "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
-    OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
+    // Subscription auth is provided by the OpenCode plugin. Local jobs stay isolated.
+    ...(subscription ? {} : { OPENCODE_DISABLE_DEFAULT_PLUGINS: "1" }),
   });
-  await ready(async () => (await oc("global/health")).version === "1.3.0");
+  await ready(async () => (await oc("global/health")).version === (subscription ? "1.19.6" : "1.3.0"));
 }
 async function run(job) {
   if (subscription && (job.kind !== "chat" || !job.single)) throw Error("manual chat only");

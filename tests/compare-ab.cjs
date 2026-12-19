@@ -17,7 +17,7 @@ function load(file, model) {
   return map;
 }
 const a = load(process.argv[2], "qwen2.5:7b");
-const b = load(process.argv[3], "gpt-5.4");
+const b = load(process.argv[3], "gpt-6.1-sol");
 for (const [id, row] of a) assert.equal(row.sha, b.get(id)?.sha, id + " input differs");
 for (const [name, map] of [["Qwen", a], ["ChatGPT", b]]) {
   const all = [...map.values()];

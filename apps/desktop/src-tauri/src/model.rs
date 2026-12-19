@@ -645,7 +645,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             let title = if j.manual.is_some() {
                 "本機 SOP"
             } else if cloud {
-                "OpenCode · ChatGPT 訂閱 · GPT-5.4"
+                "OpenCode · ChatGPT 訂閱 · GPT-6.1 Sol"
             } else {
                 "OpenCode"
             };

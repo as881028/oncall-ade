@@ -58,7 +58,7 @@ async function run(id, question, sources = after, extra = "") {
       process.exitCode = 1;
       return;
     }
-    if (!out.answer || out.usage?.calls !== 1 || out.model !== (arm === "qwen" ? "qwen2.5:7b" : "gpt-5.4"))
+    if (!out.answer || out.usage?.calls !== 1 || out.model !== (arm === "qwen" ? "qwen2.5:7b" : "gpt-6.1-sol"))
       throw Error(id + " failed (" + (out.error || "unexpected output") + "). No retry. Check login, model access and response format.");
     console.log(JSON.stringify({ id, sha, ms: Date.now()-start, model:out.model, usage:out.usage, answer:out.answer }));
   } finally {

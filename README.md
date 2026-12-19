@@ -1,5 +1,5 @@
 # Oncall ADE 值班工作平台
-[新版 V2.4 單次 ChatGPT 訂閱提問與 Qwen 切換](docs/specs/Oncall-ADE-Spec-v2.4.md) · [V2.4 測試報告](docs/reports/v2.4.md)
+[新版 V2.4.1 單次 ChatGPT 訂閱提問與 Qwen 切換](docs/specs/Oncall-ADE-Spec-v2.4.md) · [V2.4.1 測試報告](docs/reports/v2.4.md)
 [值班助手規格與開發順序](docs/specs/Oncall-ADE-Spec-v2.1.md) · [階段報告](docs/reports/assistant.md)
 
 ## V2.3 本機值班助手
