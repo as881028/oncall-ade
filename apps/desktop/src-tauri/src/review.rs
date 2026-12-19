@@ -177,7 +177,8 @@ pub fn reconcile(b: &mut Board, t: u64) {
         if c.review.at == 0 && c.followup().is_none() {
             c.reply_base = None;
         }
-        if crate::attention::refresh(c, state, t) {
+        if let Some(expired) = crate::attention::refresh(c, state, t) {
+            crate::model::changes::deadline(c, &mut b.model.update_seq, expired, t);
             due.push(id)
         }
     }
@@ -605,6 +606,18 @@ mod tests {
             .contains("FollowupDue"));
         assert!(!c.closed && b.pending.is_empty() && b.model.generation == 0);
         assert!(track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"undo"}"#, 101).is_err());
+    }
+    #[test]
+    fn manual_followup_before_deadline_is_not_an_expiry_at_commit() {
+        let mut b = reviewed();
+        track_reply(&mut b, "TASK-1", RECORD, 2).unwrap();
+        reconcile(&mut b, 2);
+        let before = b.clone();
+        track_reply(&mut b, "TASK-1", r#"{"revision":2,"action":"now"}"#, 61).unwrap();
+        let brief = crate::reconcile_board(&before, &mut b, 62, false);
+        assert_eq!(b.cases["TASK-1"].followup(), Some(0));
+        assert!(b.cases["TASK-1"].update.is_none());
+        assert!(crate::notify::take(&mut b, brief).is_empty());
     }
     #[test]
     fn wait_can_be_changed_without_contacting_source() {

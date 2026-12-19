@@ -987,6 +987,30 @@
 }
 .briefHead strong { line-height: 1.6; flex: 1; }
 .briefHead button { white-space: nowrap; font-size: 12px; }
+.dueFilter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid #deebe7;
+  font-size: 12px;
+  color: #536c78;
+}
+.dueFilter .filterDue {
+  background: #fff4de;
+  border-color: #e8d4b0;
+  color: #80440c;
+  font-size: 12px;
+}
+.dueFilter .filterDue:hover { background: #ffebc4; }
+.dueFilter .filterDue[aria-pressed=true] { background: #e8f5f0; border-color: #bbd7d1; color: var(--accent); }
+.briefEvents .dueReason {
+  display: block;
+  color: #80440c;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .briefGroup {
   gap: 10px;
   padding: 7px 12px;

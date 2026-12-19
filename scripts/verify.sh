@@ -26,6 +26,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/daily-questions.cjs
  node tests/recent-check.cjs
  node tests/reminder-time.cjs
+ node tests/reminder-unread.cjs
  node tests/clean-workspace.cjs
  node tests/desktop-smoke.cjs
  node tests/feedback-smoke.mjs

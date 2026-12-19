@@ -2,6 +2,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Check, ChevronRight, X} from "lucide-react";
 import type {Action, Board, Item} from "./main";
 import {labels, sourceGap, taskOrder, type Task} from "./NextAction";
+import {Deadline} from "./ReminderDialog";
 
 type Unread = Item & {update: NonNullable<Item["update"]>};
 type Group = {key: string; items: Unread[]; newest: number};
@@ -44,6 +45,7 @@ export function groupUnread(b: Board) {
   const needs = rows.filter(active);
   const review = needs.filter(c => c.prompt?.kind === "review").length;
   const recovered = rows.filter(c => c.alert && c.closed).length;
+  const due = rows.filter(c => c.update.reminder_due_at).length;
   const counts = [
     "未讀 " + rows.length + " 筆",
     groups.size < rows.length && groups.size + " 組",
@@ -52,7 +54,7 @@ export function groupUnread(b: Board) {
     recovered > 0 && recovered + " 件告警解除",
     sourceGap(b) && "來源不完整",
   ].filter(Boolean).join(" · ");
-  return {groups: sorted, newest, total: rows.length, counts};
+  return {groups: sorted, newest, total: rows.length, counts, due};
 }
 export type Brief = ReturnType<typeof groupUnread>;
 
@@ -102,7 +104,7 @@ export function ReturnHint({brief, open, dismiss}: {
 }) {
   return <div className="returnHint">
     <button onClick={open}>
-      <span role="status">{brief.counts}</span>
+      <span role="status">{brief.counts}{brief.due > 0 && " · 稍後提醒到期 " + brief.due + " 件"}</span>
       <b>查看異動</b><ChevronRight size={14}/>
     </button>
     <button aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
@@ -112,8 +114,8 @@ export function ReturnHint({brief, open, dismiss}: {
 function status(c: Unread) {
   if (c.closed) return c.alert ? "告警已解除" : "工單已結束";
   if (c.observation.since) return "助手觀察中";
-  if (c.prompt?.until) return new Date(c.prompt.until * 1000).toLocaleTimeString("zh-TW",
-    {hour: "2-digit", minute: "2-digit", hour12: false}) + (c.prompt.kind === "follow_up" ? " 跟進" : " 提醒");
+  if (c.prompt?.until) return <>{c.update.reminder_due_at && "目前 "}
+    <Deadline at={c.prompt.until} compact/>{c.prompt.kind === "follow_up" ? " 跟進" : " 提醒"}</>;
   if (c.prompt?.kind === "draft" && c.reply_base) return "確認是否已回覆";
   if (c.prompt) return labels[c.prompt.kind];
   if (c.sessions.standard?.state === "running") return "調查中";
@@ -133,6 +135,13 @@ export function ChangePanel({brief, act, select, history, close}: {
 }) {
   const [limit, setLimit] = useState(6);
   const [pending, setPending] = useState(false);
+  const [dueOnly, setDueOnly] = useState(false);
+  const filtered = dueOnly && brief.due > 0;
+  // A group can only be acknowledged when every member is shown.
+  const groups = filtered ? brief.groups.filter(g => g.items.some(c => c.update.reminder_due_at)) : brief.groups;
+  useEffect(() => {
+    if (!brief.due) setDueOnly(false);
+  }, [brief.due]);
   async function acknowledge(key: string, versions: string) {
     if (pending) return;
     setPending(true);
@@ -148,7 +157,14 @@ export function ChangePanel({brief, act, select, history, close}: {
       <button className="showHistory" onClick={history}>逐筆摘要</button>
       <button onClick={close} aria-label="收起異動摘要"><X size={15}/></button>
     </div>
-    {brief.groups.slice(0, limit).map(group => {
+    {brief.due > 0 && <div className="dueFilter">
+      <button className="filterDue" aria-pressed={filtered}
+        onClick={() => {setLimit(6); setDueOnly(!filtered);}}>
+        {filtered ? "顯示全部未讀" : "只看稍後提醒到期 · " + brief.due + " 件"}
+      </button>
+      {filtered && <span role="status">到期 {brief.due} 件{groups.some(g => g.items.length > 1) && "，含同組其他未讀"}</span>}
+    </div>}
+    {groups.slice(0, limit).map(group => {
       const versions = JSON.stringify(group.items.map(c => [c.id, c.update.seq]));
       return <div className="briefGroup" key={group.key}>
         <div className="briefRows">
@@ -156,9 +172,12 @@ export function ChangePanel({brief, act, select, history, close}: {
             <button className="briefJump" key={c.id} data-target={c.id} onClick={() => select(c.id)}>
               <span className="briefTitle"><b>{c.id}</b> {c.title}</span>
               <span className="briefEvents">
-                {new Date(c.update.at * 1000).toLocaleString("zh-TW", {
-                  month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false,
-                })} · {c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
+                {c.update.reminder_due_at && <span className="dueReason">
+                  稍後提醒到期 · <Deadline at={c.update.reminder_due_at}/>
+                </span>}
+                {c.update.events.length > 0 && <>{c.update.reminder_due_at ? "其他未讀" : <Deadline at={c.update.at}/>}
+                  {" · "}{c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
+                </>}
               </span>
               <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
             </button>
@@ -173,7 +192,7 @@ export function ChangePanel({brief, act, select, history, close}: {
         ) : <button onClick={history}>逐頁確認</button>}
       </div>;
     })}
-    {brief.groups.length > limit &&
-      <button className="moreGroups" onClick={() => setLimit(limit+6)}>再看 {Math.min(6,brief.groups.length-limit)} 組</button>}
+    {groups.length > limit &&
+      <button className="moreGroups" onClick={() => setLimit(limit+6)}>再看 {Math.min(6,groups.length-limit)} 組</button>}
   </section>;
 }

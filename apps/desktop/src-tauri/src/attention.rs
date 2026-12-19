@@ -44,10 +44,15 @@ fn action(c: &Case, state: Gate) -> Option<Kind> {
     }
 }
 
-pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> bool {
+pub(crate) enum Expired {
+    Reminder(u64),
+    FollowUp,
+}
+
+pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> Option<Expired> {
     let Some(kind) = action(c, state) else {
         c.prompt = None;
-        return false;
+        return None;
     };
     let mut next = Prompt {
         kind,
@@ -57,7 +62,7 @@ pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> bool {
         // Monitor heartbeats update timestamps even if nothing changed.
         updated: if c.alert { 0 } else { c.updated },
     };
-    let mut expired = false;
+    let mut expired = None;
     if kind == Kind::FollowUp {
         next.until = c.followup().unwrap();
         if next.until > 0 && next.until <= t {
@@ -65,7 +70,7 @@ pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> bool {
             next.until = 0;
             c.review.revision += 1;
             next.revision = c.review.revision;
-            expired = true;
+            expired = Some(Expired::FollowUp);
         }
     } else if let Some(old) = &c.prompt {
         next.until = old.until;
@@ -73,7 +78,7 @@ pub(crate) fn refresh(c: &mut Case, state: Gate, t: u64) -> bool {
             next.until = 0
         } else if old.until > 0 && old.until <= t {
             next.until = 0;
-            expired = true
+            expired = Some(Expired::Reminder(old.until))
         }
     }
     c.prompt = Some(next);

@@ -65,7 +65,7 @@ export type FollowResult = {
 export type Item = {
   kuma_id: number;
   observation: {since:number;available:boolean;version:number;reason:string};
-  update?: {seq:number;at:number;events:string[]};
+  update?: {seq:number;at:number;events:string[];reminder_due_at?:number};
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
   follow_result?: FollowResult;
@@ -1494,6 +1494,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "reminder-unread") {
+      const { testReminderUnread } = await import("./testReminderUnread");
+      await testReminderUnread(initial, wait, readWorkspace);
+      await call("smoke_done");
+      return;
+    }
     const startTracking = async (id: string, interval: number, duration: number, other?: string) => {
       const before = await readWorkspace();
       const input = document.querySelector<HTMLInputElement>(".composer input")!;
@@ -2038,8 +2044,26 @@ void call<boolean>("testing").then(async (enabled) => {
           !!document.querySelector(".nextSummary")?.textContent?.includes("待處理 1 件"));
         const after = await readWorkspace();
         if (!when || now() < when || after.cases["RM-102"].prompt?.until !== 0 ||
+            after.cases["RM-102"].update?.reminder_due_at !== when ||
             after.notices.filter(n => n === "提醒到期 · RM-102").length !== 1)
           throw Error("Expected one on-time local notification");
+        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        const due = () => document.querySelector('.briefJump[data-target="RM-102"] .dueReason');
+        await wait(() => !!due() && at(due()!) === when);
+        if (document.querySelectorAll(".briefJump .dueReason").length !== 1)
+          throw Error("Expected only the expired reminder to be highlighted");
+        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        await wait(() => !document.querySelector(".changePanel"));
+        const again = await configure("RM-102", 20);
+        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        await wait(() => {
+          const state = document.querySelector('.briefJump[data-target="RM-102"] .briefState');
+          return !!due() && !!state && at(due()!) === when && at(state) === again;
+        });
+        document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+        await wait(() => !document.querySelector(".changePanel"));
+        row("RM-102").querySelector<HTMLButtonElement>(".deferTask")!.click();
+        await wait(() => !row("RM-102").querySelector(".jumpTask time"));
         await call("smoke_done");
         return;
       }

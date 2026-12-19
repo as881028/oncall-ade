@@ -58,6 +58,8 @@ try {
       }
       assert.equal(saved[0].prompt.until, deadline);
       assert.equal(saved[1].prompt.until, 0);
+      assert.equal(saved[0].update?.reminder_due_at, undefined);
+      assert.equal(!!saved[1].update?.reminder_due_at, run === 2);
       if (run === 2) assert.deepEqual(b.notices.filter(n => n.startsWith("提醒到期")), ["提醒到期 · RM-102"]);
       for (const c of saved) assert.deepEqual(c.sessions, {});
       assert.equal(b.model.generation, 0);
@@ -72,7 +74,7 @@ try {
     }
   }
   console.log("PASS custom reminders, stale editor, 37 minutes across restart, 10 minute shortcut, chat 25 minutes, reschedule 73, cancel, drafts and no dispatch");
-  if (clock) console.log("PASS real one minute deadline returned to active with one notice and no dispatch");
+  if (clock) console.log("PASS real one minute deadline, one notice, unread time kept separate from new schedule and no dispatch");
 } finally {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 }

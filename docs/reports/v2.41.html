@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.41 從未讀異動找回到期提醒｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.41.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.41</small><em>macOS arm64</em></div>
+<h1>從未讀異動找回到期提醒</h1><p class="lead">在異動摘要篩出到期工單，對照原訂時間和目前狀態，直接回到該單。</p><h2>本階段結果</h2><p>離開視窗時錯過通知，回來可在「異動摘要」按「只看稍後提醒到期」。點選工單就能回到處理位置，查看後仍保留未讀。從一般對話輸入「未讀異動」也會列出到期原因。</p><p>原本到期提醒會回到待處理，未讀卻只保留新派單等既有原因。現在由確認到期的同一段程式記錄原期限。取消、改期、升級或工單更新也會清掉延後時間，這些操作不會被當成到期。</p>
+<section class="metrics" aria-label="桌面驗證">
+<div><strong>9 張</strong><span>每種情境的合成工單數</span></div>
+<div><strong>6 次</strong><span>兩個隔離工作區各啟動三次</span></div>
+<div><strong>0 次</strong><span>提醒或已讀操作引發的新派工</span></div>
+</section>
+<h2>錯過通知，回來怎麼找</h2>
+<p>合成工單 RM-109 在啟動前七分鐘到期。它的優先順序低於另外八張未讀工單，預設顯示的前六組看不到它。實測兩種工作區，先查看逐筆摘要，第二次啟動後篩選、前往該單，再按已讀。第三次啟動檢查是否重發。</p>
+<table>
+<tr><th>案例</th><th>實測結果</th></tr>
+<tr><td>獨立工單</td><td>篩選只顯示 RM-109。「新派單」和原訂到期時間合併在同一列。前往工單時未讀版本不變，明確標為已讀後其餘八張仍未讀。</td></tr>
+<tr><td>同一事件有兩張單</td><td>篩選同時列出 RM-108 和到期的 RM-109。按「整組已讀」後，其他七張仍未讀。兩種工作區重啟後均無重發。</td></tr>
+<tr><td>實等一分鐘</td><td>在另一個隔離工作區設定一分鐘提醒。到期產生一筆站內通知和一筆未讀。再排定二十分鐘後提醒，原期限和新排程各自顯示，取消後原到期未讀仍保留。</td></tr>
+<tr><td>同秒發生其他動作</td><td>查詢當下到期，該次異動摘要即可列出。改期、提前接手、工單更新或告警升級沒有產生假的到期事件。較早的摘要不能清掉後來到期的未讀。</td></tr>
+</table>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 190 項、獨立 OpenCode 測試 1 項、前端資料測試 46 項、到期未讀與群組已讀驗證通過。</p>
+<p>本機運行 Uptime Kuma、Grafana、Prometheus，搭配合成 Jira 介面。五筆未讀歸為三組，標記其中一組後仍保留三筆未讀。兩次恢復、跟進、重新連線及避免重複派工都通過，沒有外部寫入。另驗證定時追蹤報告、忙碌時操作與每日總結分頁。</p>
+<h2>限制與下一步</h2>
+<p>程式完全結束時會在重啟後核對期限。同一張單只記錄最近一次未讀到期，不會從舊版通知補建歷史。測試服務已關閉。本輪未驗證桌面通知橫幅、Ubuntu、線上 ChatGPT、公司 Skill 或 MCP。</p>
+<p>目前關聯單可整組或逐頁標記。<a href="../planning/ROADMAP.md">下一階段</a>將允許只標記已確認的那一張，保留其他關聯單的未讀。查證加速留待後續。</p>
+</main></body></html>

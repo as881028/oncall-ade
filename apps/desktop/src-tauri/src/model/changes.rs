@@ -1,6 +1,7 @@
 // Unread changes are scoped to the local operator and kept with the case.
-// Only categories are recorded, never a copy of the underlying evidence.
+// Keep categories and the most recent unread deadline, never the underlying evidence.
 use super::*;
+use crate::attention::Expired;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -45,24 +46,58 @@ pub struct Update {
     pub seq: u64,
     at: u64,
     events: BTreeSet<Event>,
+    // The original deadline can precede the update by hours after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder_due_at: Option<u64>,
+}
+
+fn elapsed(age: u64) -> String {
+    match age {
+        0..=59 => "剛剛".into(),
+        60..=3599 => format!("{} 分鐘前", age / 60),
+        3600..=86399 => format!("{} 小時前", age / 3600),
+        _ => format!("{} 天前", age / 86400),
+    }
 }
 
 impl Update {
     pub(super) fn summary(&self, t: u64) -> String {
-        let age = t.saturating_sub(self.at);
-        let time = match age {
-            0..=59 => "剛剛".into(),
-            60..=3599 => format!("{} 分鐘前", age / 60),
-            3600..=86399 => format!("{} 小時前", age / 3600),
-            _ => format!("{} 天前", age / 86400),
-        };
-        let labels = self
-            .events
-            .iter()
-            .map(|k| k.label())
-            .collect::<Vec<_>>()
-            .join("、");
-        format!("{time}更新 · {labels}")
+        let time = elapsed(t.saturating_sub(self.at));
+        let mut labels = self.events.iter().map(|k| k.label()).collect::<Vec<_>>();
+        let reminder;
+        if let Some(due) = self.reminder_due_at {
+            reminder = format!("稍後提醒到期（{}）", elapsed(t.saturating_sub(due)));
+            labels.push(&reminder);
+        }
+        format!("{time}更新 · {}", labels.join("、"))
+    }
+}
+
+fn advance<'a>(c: &'a mut Case, sequence: &mut u64, t: u64) -> &'a mut Update {
+    *sequence += 1;
+    let u = c.update.get_or_insert_with(Default::default);
+    u.seq = *sequence;
+    u.at = t;
+    // Never present an earlier review invitation after its case changed.
+    if !c
+        .prompt
+        .as_ref()
+        .is_some_and(|p| p.kind == crate::attention::Kind::Review)
+    {
+        u.events.remove(&Event::Reviewable);
+    }
+    u
+}
+
+// A list command may process the deadline before building that very list.
+// Capture the transition here. A cleared delay alone could also mean cancellation.
+pub(crate) fn deadline(c: &mut Case, sequence: &mut u64, expired: Expired, t: u64) {
+    let u = advance(c, sequence, t);
+    match expired {
+        Expired::Reminder(at) => u.reminder_due_at = Some(at),
+        Expired::FollowUp => {
+            u.events.insert(Event::FollowupDue);
+        }
     }
 }
 
@@ -75,7 +110,7 @@ fn latest(c: &Case) -> Option<&Turn> {
         .find(|v| !v.sop)
 }
 
-fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
+fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
     let Some(old) = old.filter(|v| control::visible(v)) else {
         return if c.closed {
             vec![]
@@ -113,9 +148,6 @@ fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
         || old.unlisted != c.unlisted
     {
         events.push(Event::Edited);
-    }
-    if old.followup().is_some_and(|at| at > 0 && at <= t) && c.followup() == Some(0) {
-        events.push(Event::FollowupDue);
     }
     if old.review.at != 0 && c.review.at == 0 && old.followup().is_none() {
         events.push(Event::Invalidated)
@@ -169,7 +201,7 @@ pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief
         if previous == Some(c) {
             continue;
         }
-        let events = collect(previous, c, t);
+        let events = collect(previous, c);
         // Pick one reason per case and commit, even if escalation also ends observation.
         let reason = if events.contains(&Event::Recovered) {
             Some("恢復")
@@ -209,19 +241,9 @@ pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief
         if events.is_empty() {
             continue;
         }
-        after.model.update_seq += 1;
-        let u = c.update.get_or_insert_with(Default::default);
-        u.seq = after.model.update_seq;
-        u.at = t;
-        u.events.extend(events);
-        // A recovered or invalidated case should not present an earlier invitation as current.
-        if !c
-            .prompt
-            .as_ref()
-            .is_some_and(|p| p.kind == crate::attention::Kind::Review)
-        {
-            u.events.remove(&Event::Reviewable);
-        }
+        advance(c, &mut after.model.update_seq, t)
+            .events
+            .extend(events);
     }
     brief
 }
@@ -307,6 +329,183 @@ mod tests {
             origin: id.into(),
         });
     }
+    #[test]
+    fn reminder_due_merges_unread_protects_against_old_ack_and_survives_restart_once() {
+        let mut b = alerts(1);
+        let id = "ALERT-00";
+        crate::review::reconcile(&mut b, 10);
+        let at = crate::attention::remind(&mut b, id, Some(1), 11).unwrap();
+        ask(&mut b, "異動摘要", at - 1).unwrap();
+        let page = b.agent.messages.last().unwrap().number.to_string();
+        let before = b.clone();
+        b.cases.get_mut(id).unwrap().updated = at; // An ordinary heartbeat.
+        let brief = crate::reconcile_board(&before, &mut b, at, false);
+        assert_eq!(crate::notify::take(&mut b, brief), "待辦提醒 1 件");
+        assert_eq!(b.notices, ["提醒到期 · ALERT-00"]);
+        let update = b.cases[id].update.as_ref().unwrap();
+        let summary = update.summary(at);
+        assert!(summary.contains("稍後提醒到期"), "{summary}");
+        assert!(summary.contains("新告警") && !summary.contains("跟進到期"));
+        assert_eq!(update.reminder_due_at, Some(at));
+        assert_eq!(update.seq, before.model.update_seq + 1);
+        assert!(b.cases[id].sessions.is_empty() && b.pending.is_empty());
+        assert!(
+            b.agent == before.agent && b.model.question.is_empty() && b.model.queued.is_empty()
+        );
+        assert!(acknowledge_group(&mut b, id, r#"[["ALERT-00",1]]"#).is_err());
+        acknowledge(&mut b, &page).unwrap();
+        assert!(b.cases[id].update.is_some());
+
+        for read in [false, true] {
+            if read {
+                acknowledge_group(&mut b, id, r#"[["ALERT-00",2]]"#).unwrap();
+            }
+            let saved = b.clone();
+            b = serde_json::from_value(json!(saved)).unwrap();
+            let brief = crate::reconcile_board(&saved, &mut b, at + 5, true);
+            assert!(crate::notify::take(&mut b, brief).is_empty());
+            assert_eq!(b.model.update_seq, 2);
+            assert_eq!(b.cases[id].update.is_none(), read);
+            assert!(b.cases[id].update == saved.cases[id].update);
+            assert_eq!(b.notices, saved.notices);
+        }
+    }
+    #[test]
+    fn reminder_expiring_in_the_summary_command_is_visible_on_that_page() {
+        let mut b = alerts(1);
+        let id = "ALERT-00";
+        acknowledge_group(&mut b, id, r#"[["ALERT-00",1]]"#).unwrap();
+        crate::review::reconcile(&mut b, 10);
+        let at = crate::attention::remind(&mut b, id, Some(1), 10).unwrap();
+        let before = b.clone();
+        ask(&mut b, "異動摘要", at).unwrap();
+        let page = b.agent.messages.last().unwrap();
+        assert_eq!(page.topics, [id]);
+        assert!(page.text.contains("稍後提醒到期"));
+        assert_eq!(page.through, Some(before.model.update_seq + 1));
+        let number = page.number.to_string();
+        let brief = crate::reconcile_board(&before, &mut b, at, false);
+        assert_eq!(crate::notify::take(&mut b, brief), "待辦提醒 1 件");
+        assert_eq!(b.model.update_seq, before.model.update_seq + 1);
+        acknowledge(&mut b, &number).unwrap();
+        assert!(b.cases[id].update.is_none());
+    }
+
+    #[test]
+    fn repeating_an_unread_reminder_preserves_the_last_due_time_until_the_next_expiry() {
+        let mut b = alerts(1);
+        let id = "ALERT-00";
+        crate::review::reconcile(&mut b, 10);
+        let first = crate::attention::remind(&mut b, id, Some(1), 10).unwrap();
+        crate::review::reconcile(&mut b, first);
+        let previous = b.cases[id].update.clone().unwrap();
+        let next = crate::attention::remind(&mut b, id, Some(30), first + 1).unwrap();
+        assert!(b.cases[id].update.as_ref() == Some(&previous));
+        ask(&mut b, "異動摘要", next - 1).unwrap();
+        let page = b.agent.messages.last().unwrap();
+        assert!(page.text.contains("稍後提醒到期") && page.text.contains("1 分鐘後提醒"));
+        let number = page.number.to_string();
+        crate::review::reconcile(&mut b, next);
+        acknowledge(&mut b, &number).unwrap();
+        let latest = b.cases[id].update.as_ref().unwrap();
+        assert_eq!(latest.seq, previous.seq + 1);
+        assert_eq!(latest.reminder_due_at, Some(next));
+        assert_eq!(latest.summary(next).matches("稍後提醒到期").count(), 1);
+        assert_eq!(b.notices.len(), 2);
+    }
+
+    #[test]
+    fn reminder_due_on_restart_is_distinct_from_external_followup() {
+        let mut b = alerts(1);
+        acknowledge_group(&mut b, "ALERT-00", r#"[["ALERT-00",1]]"#).unwrap();
+        b.jira_error = "offline".into();
+        b.cases.insert(
+            "JOB-1".into(),
+            Case {
+                id: "JOB-1".into(),
+                assignee: "demo".into(),
+                contact: Some(crate::review::Contact {
+                    at: 10,
+                    next: Some(70),
+                    stopped_follow: false,
+                }),
+                ..Default::default()
+            },
+        );
+        crate::review::reconcile(&mut b, 10);
+        crate::attention::remind(&mut b, "ALERT-00", Some(1), 10).unwrap();
+        let mut loaded = serde_json::from_value(json!(b)).unwrap();
+        let brief = crate::reconcile_board(&b, &mut loaded, 90, true);
+        assert_eq!(crate::notify::take(&mut loaded, brief), "待辦提醒 2 件");
+        let alarm = loaded.cases["ALERT-00"].update.as_ref().unwrap();
+        assert_eq!(alarm.reminder_due_at, Some(70));
+        assert!(alarm.summary(90).contains("稍後提醒到期") && alarm.events.is_empty());
+        let ticket = loaded.cases["JOB-1"].update.as_ref().unwrap();
+        assert_eq!(ticket.reminder_due_at, None);
+        assert!(ticket.events == BTreeSet::from([Event::FollowupDue]));
+        ask(&mut loaded, "異動摘要", 91).unwrap();
+        let m = loaded.agent.messages.last().unwrap();
+        assert!(m.text.contains("稍後提醒到期") && m.text.contains("跟進到期"));
+        assert_eq!(m.topics.len(), 2);
+    }
+
+    #[test]
+    fn reminder_cancel_or_reschedule_before_commit_does_not_report_the_old_deadline() {
+        let mut b = alerts(2);
+        crate::review::reconcile(&mut b, 10);
+        for id in ["ALERT-00", "ALERT-01"] {
+            crate::attention::remind(&mut b, id, Some(1), 10).unwrap();
+        }
+        // The command was accepted just before expiry. Commit crosses the second boundary.
+        let before = b.clone();
+        crate::attention::remind(&mut b, "ALERT-00", None, 69).unwrap();
+        let later = crate::attention::remind(&mut b, "ALERT-01", Some(2), 69).unwrap();
+        let brief = crate::reconcile_board(&before, &mut b, 70, false);
+        assert!(crate::notify::take(&mut b, brief).is_empty());
+        assert_eq!(b.model.update_seq, before.model.update_seq);
+        let before = b.clone();
+        // A local action can reconcile another case before the outer commit.
+        crate::attention::remind(&mut b, "ALERT-00", Some(1), later).unwrap();
+        let brief = crate::reconcile_board(&before, &mut b, later, false);
+        assert_eq!(crate::notify::take(&mut b, brief), "待辦提醒 1 件");
+        assert_eq!(b.notices, ["提醒到期 · ALERT-01"]);
+        assert!(b.cases["ALERT-00"].update == before.cases["ALERT-00"].update);
+        let update = b.cases["ALERT-01"].update.as_ref().unwrap();
+        assert_eq!(update.reminder_due_at, Some(later));
+        assert!(update.summary(later).contains("稍後提醒到期"));
+    }
+
+    #[test]
+    fn reminder_ticket_edit_or_escalation_at_deadline_only_records_the_change() {
+        let mut b = alerts(1);
+        b.cases.insert(
+            "JOB-1".into(),
+            Case {
+                id: "JOB-1".into(),
+                assignee: "demo".into(),
+                service: "build".into(),
+                ..Default::default()
+            },
+        );
+        crate::review::reconcile(&mut b, 10);
+        for id in ["ALERT-00", "JOB-1"] {
+            crate::attention::remind(&mut b, id, Some(1), 10).unwrap();
+        }
+        let before = b.clone();
+        b.cases.get_mut("ALERT-00").unwrap().severity = 3;
+        let ticket = b.cases.get_mut("JOB-1").unwrap();
+        ticket.updated = 70;
+        ticket.title = "修改需求".into();
+        let brief = crate::reconcile_board(&before, &mut b, 70, false);
+        assert!(b.notices.is_empty());
+        assert!(!crate::notify::take(&mut b, brief).contains("待辦提醒"));
+        for (id, label) in [("ALERT-00", "嚴重度升級"), ("JOB-1", "內容更新")] {
+            assert_eq!(b.cases[id].prompt.as_ref().unwrap().until, 0);
+            let text = b.cases[id].update.as_ref().unwrap().summary(70);
+            assert!(text.contains(label) && !text.contains("提醒到期"), "{text}");
+        }
+    }
+
     #[test]
     fn group_read_is_atomic_across_new_versions_links_and_visibility() {
         let mut b = alerts(4);
