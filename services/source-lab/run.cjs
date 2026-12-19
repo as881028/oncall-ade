@@ -136,11 +136,7 @@ function get(url, auth) {
     signal: AbortSignal.timeout(3000),
   });
 }
-async function run() {
-  const p = await listen(service),
-    k = await port(),
-    g = await port(),
-    m = await port();
+function startDashboard(p, g, m) {
   const grafana = path.join(root, "grafana");
   const prov = path.join(home, "provisioning");
   for (const dir of [
@@ -204,7 +200,15 @@ scrape_configs:
       GF_PATHS_PROVISIONING: prov,
     },
   );
-  launch("Kuma", process.execPath, ["server/server.js"], kuma, {
+}
+const kumaOnly = process.env.ADE_KUMA_LAB === "1";
+async function run() {
+  const p = await listen(service),
+    k = await port(),
+    g = await port(),
+    m = await port();
+  if (!kumaOnly) startDashboard(p, g, m);
+  const kumaServer = launch("Kuma", process.execPath, ["server/server.js"], kuma, {
     DATA_DIR: home + "/kuma/",
     UPTIME_KUMA_HOST: host,
     UPTIME_KUMA_PORT: k,
@@ -252,7 +256,7 @@ scrape_configs:
     rabbitmqNodes: [],
   });
   assert.equal(added.monitorID, 1);
-  await wait("Grafana", () =>
+  if (!kumaOnly) await wait("Grafana", () =>
     get(base(g) + "/api/health")
       .then((r) => r.ok)
       .catch(() => false),
@@ -271,7 +275,7 @@ scrape_configs:
     kuma_auth: basic("ade", kp),
   };
   await wait("first heartbeat", () => beat?.status === 1);
-  await wait("Prometheus via Grafana", async () => {
+  if (!kumaOnly) await wait("Prometheus via Grafana", async () => {
     const r = await get(gf, cfg.grafana_auth);
     return r.ok && (await r.json()).data.result[0]?.values.at(-1)[1] === "2";
   });
@@ -299,18 +303,64 @@ scrape_configs:
           .map((k) => [k, process.env[k]]),
       ),
       ADE_TEST_HOME: home + "/desktop",
-      ADE_SOURCE_LAB: JSON.stringify(cfg),
+      ...(kumaOnly ? {
+        HOME: process.env.HOME, ADE_PREVIEW_TEST:"1", ADE_MODEL_TEST:"1",
+        ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ADE_KUMA_INTERVAL:"1",
+      } : { ADE_SOURCE_LAB: JSON.stringify(cfg) }),
       ADE_TEST_VISIBLE: process.env.ADE_TEST_VISIBLE === "1" ? "1" : "0",
     },
   );
   const start = Date.now();
   async function rendered(i, description) {
-    await wait(description, () => app.log.includes("ADE rendered " + i));
+    await wait(description, () => app.log.includes("ADE rendered " + i), kumaOnly ? 90000 : 30000);
     console.log(
       "PASS",
       ((Date.now() - start) / 1000).toFixed(1) + "s",
       description,
     );
+  }
+  if (kumaOnly) {
+    await rendered(10, "Kuma inventory and initial UP in desktop");
+    down = true;
+    await rendered(11, "DOWN, local monitor agent returned evidence");
+    assert.equal(beat.status, 0);
+    assert.match(beat.msg, /503/);
+    const first = checks;
+    await wait("repeated failure", () => checks >= first + 2);
+    kumaServer.kill("SIGSTOP");
+    try {
+      await rendered(12, "Kuma timeout, incident remains open");
+    } finally {
+      kumaServer.kill("SIGCONT");
+    }
+    down = false;
+    app.finished = true;
+    await rendered(13, "UP, recovery in chat");
+    await wait("desktop exit", () => app.exitCode !== null);
+    assert.equal(app.exitCode, 0);
+    assert.equal(beat.status, 1);
+    assert.match(beat.msg, /200/);
+    const {DatabaseSync} = require("node:sqlite");
+    const db = new DatabaseSync(path.join(home,"desktop","kuma-" + k + ".sqlite"),{readOnly:true});
+    const rows = db.prepare("SELECT body FROM cases").all();
+    assert.equal(rows.length, 1);
+    const c = JSON.parse(rows[0].body);
+    assert.ok(c.closed && c.alert && c.kuma_id === 1);
+    const s = c.sessions.standard;
+    assert.equal(s.state, "done");
+    assert.equal(s.generation, 1);
+    assert.equal(s.turns.length, 1);
+    assert.equal(s.model,"Qwen 2.5 7B");
+    assert.match(s.turns[0].evidence.join(" "), /Uptime Kuma.*ade-payment.*異常/);
+    assert.doesNotMatch(rows[0].body, /GitLab|Harbor|127\.0\.0\.1/);
+    const raw = db.prepare("SELECT data FROM workspace").get().data;
+    assert.ok(!raw.includes(kp) && !raw.includes(cfg.kuma_auth));
+    assert.equal(JSON.parse(raw).notices.filter(s=>s.includes("已恢復")).length,1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM outbox").get().n,0);
+    db.close();
+    assert.equal(wrong,0);
+    console.log("PASS " + checks + " probes, one incident, one local investigation, one recovery");
+    return;
   }
   await rendered(0, "Kuma up, Grafana queue 2");
   queue = 42;

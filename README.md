@@ -1,4 +1,8 @@
 # Oncall ADE 值班工作平台
+[V2.6 Uptime Kuma 主動巡檢](docs/specs/Oncall-ADE-Spec-v2.6.md) · [V2.6 階段報告](docs/reports/v2.6.html)
+
+指定 ADE_KUMA_PORT 可啟動專用巡檢工作區。透過「主動巡檢」查看各監控項目，告警和恢復會出現在值班對話。此模式只用本機 Qwen。已完成本機模型安裝與 release 建置時，可用 `ADE_KUMA_LAB=1 sh scripts/source-lab.sh` 跑真實 Kuma 端到端測試。
+
 [V2.5 主 Agent 派工與上下文管理](docs/specs/Oncall-ADE-Spec-v2.5.md) · [V2.5 階段報告](docs/reports/v2.5.html)
 
 主要對話模型在設定頁選擇，這次啟動期間沿用。預設與背景工作使用本機 Qwen。訂閱環境安裝方式參考前版規格。

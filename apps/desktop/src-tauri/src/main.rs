@@ -3,6 +3,7 @@ mod agent;
 mod commands;
 mod domain;
 mod feedback;
+mod kuma;
 mod model;
 mod notify;
 mod preview;
@@ -136,6 +137,9 @@ fn action(
 fn send_preview(state: tauri::State<Arc<App>>, event: String) -> Result<(), String> {
     if !preview::enabled() {
         return Err("此工作區無法發送預覽事件".into());
+    }
+    if state.board.lock().map_err(|_| "狀態鎖定")?.kuma.is_some() {
+        return Err("巡檢工作區只接受 Uptime Kuma 的監控資料".into());
     }
     state.change(|b| match event.as_str() {
         "recheck" if b.model.enabled => model::recheck(b, now()),
@@ -295,21 +299,29 @@ fn main() {
                 app.path().app_data_dir()?
             };
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join(if model::enabled() {
-                "investigations.sqlite"
-            } else if preview::enabled() {
-                "preview.sqlite"
-            } else if fixtures() {
-                "demo.sqlite"
+            let kuma = kuma::Config::read()?;
+            let path = if let Some(cfg) = &kuma {
+                dir.join(format!("kuma-{}.sqlite", cfg.port))
             } else {
-                "workspace.sqlite"
-            });
+                dir.join(if model::enabled() {
+                    "investigations.sqlite"
+                } else if preview::enabled() {
+                    "preview.sqlite"
+                } else if fixtures() {
+                    "demo.sqlite"
+                } else {
+                    "workspace.sqlite"
+                })
+            };
             let mut board = storage::load(&path)?;
             if board.config.native && !testing() {
                 notify::authorize(false)
             }
             board.config.onboarded = true;
             if model::enabled() {
+                if let Some(cfg) = &kuma {
+                    cfg.prepare(&mut board);
+                }
                 model::prepare(&mut board, now())
             } else if preview::enabled() {
                 preview::prepare(&mut board, now())?
@@ -324,7 +336,10 @@ fn main() {
                 board: Mutex::new(board),
                 path,
             });
-            if sources::source_lab() {
+            if let Some(cfg) = kuma {
+                model::start(state.clone());
+                kuma::start(state.clone(), cfg);
+            } else if sources::source_lab() {
                 sources::start(state.clone())
             } else if preview::enabled() {
                 if model::enabled() {

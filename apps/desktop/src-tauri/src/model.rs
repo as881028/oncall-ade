@@ -90,7 +90,7 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.config.jira = "preview".into();
     b.config.feedback = false;
     b.config.skill = "oncall".into();
-    if b.cases.is_empty() {
+    if b.kuma.is_none() && b.cases.is_empty() {
         for c in tickets(t) {
             b.cases.insert(c.id.clone(), c);
         }
@@ -103,7 +103,7 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.tick(t);
 }
 pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
-    if !b.model.enabled || !b.model.question.is_empty() {
+    if b.kuma.is_some() || !b.model.enabled || !b.model.question.is_empty() {
         return Err("訂閱提問不能排隊，請等目前的問題完成。".into());
     }
     ask(b, q, t)?;
@@ -212,7 +212,12 @@ fn recall(b: &Board, q: &str) -> Vec<String> {
         } else {
             1
         };
-        matches.push((score, history && c.closed, c.opened, c.id.clone()))
+        let preferred = if b.kuma.is_some() {
+            history == c.closed
+        } else {
+            history && c.closed
+        };
+        matches.push((score, preferred, c.opened, c.id.clone()))
     }
     matches.sort_unstable_by(|a, b| b.cmp(a));
     let min = match matches.first().map(|x| x.0) {
@@ -414,6 +419,13 @@ impl Job {
     }
 }
 
+fn pending_case(b: &Board) -> Option<(&Case, &String, &crate::domain::Session)> {
+    b.cases
+        .values()
+        .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
+        .filter(|(_, _, s)| s.state == "running")
+        .min_by_key(|(c, _, s)| (s.started, c.opened))
+}
 fn plan(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
     if b.model.question.is_empty()
@@ -424,6 +436,37 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             .any(|c| c.sessions.values().any(|s| s.state == "running"))
     {
         return None;
+    }
+    if let Some(state) = &b.kuma {
+        let (target, topics, question, kind) = if !q.is_empty() {
+            let topics = recall(b, q);
+            (Target::Chat(b.model.since), topics, q.as_str(), "chat")
+        } else {
+            let (c, round, s) = pending_case(b)?;
+            (
+                Target::Case(c.id.clone(), round.clone(), s.generation),
+                vec![c.id.clone()],
+                s.question.as_str(),
+                "alert",
+            )
+        };
+        let mut data = serde_json::Map::new();
+        let mut context = vec![];
+        for id in &topics {
+            let c = &b.cases[id];
+            data.insert(format!("Uptime Kuma {id}"), json!(state.evidence(c)));
+            context.push(short(&card(c, t), 398));
+        }
+        if topics.is_empty() {
+            data.insert("Uptime Kuma".into(), json!(state.summary()));
+        }
+        let keys = data.keys().collect::<Vec<_>>();
+        return Some(Job {
+            manual: None,
+            target,
+            topics,
+            input: json!({"kind":kind,"single":kind=="chat","context":context.join("\n"),"question":question,"required":keys,"sources":data}),
+        });
     }
     let data = sources(b);
     if !q.is_empty() {
@@ -484,12 +527,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             input: json!({"kind":"runner","context":"GitLab Runner 排隊超標","question":"依目前的排隊、可用和離線數量，說明狀態及下一步。","sources":data,"required":["GitLab"]}),
         });
     }
-    let (c, round, s) = b
-        .cases
-        .values()
-        .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
-        .filter(|(_, _, s)| s.state == "running")
-        .min_by_key(|(c, _, s)| (s.started, c.opened))?;
+    let (c, round, s) = pending_case(b)?;
     let following = s.turns.last().is_some_and(|v| v.sop);
     if let Some(intent) = manual_intent(&s.question, following) {
         return Some(sop_job(
@@ -565,10 +603,43 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             return;
         }
     }
+    // A recovery or data gap can occur while Qwen is producing its answer.
+    let result = if let Some(state) = &b.kuma {
+        let stale = if j.topics.is_empty() {
+            j.input["sources"]["Uptime Kuma"] != state.summary()
+        } else {
+            j.topics.iter().any(|id| {
+                b.cases.get(id).is_none_or(|c| {
+                    j.input["sources"][format!("Uptime Kuma {id}")] != state.evidence(c)
+                })
+            })
+        };
+        if stale {
+            if let Target::Case(id, round, _) = &j.target {
+                // The generation check above excludes cancelled and recovered sessions.
+                if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
+                    s.state = "blocked".into();
+                }
+                b.model.status = "監控資料已變更，請重新查證".into();
+                b.notice(format!("{id} 調查受阻，監控資料已變更"));
+                return;
+            }
+            Some(Reply {
+                answer: "查證期間監控狀態已更新，已捨棄先前結果。請查看主動巡檢的最新資料。".into(),
+                draft: String::new(),
+                evidence: vec![],
+            })
+        } else {
+            result
+        }
+    } else {
+        result
+    };
     // A changed Harbor response invalidates a still-running release investigation.
     if let Target::Case(id, round, generation) = &j.target {
         if let Some(c) = b.cases.get(id) {
             if !c.closed
+                && b.kuma.is_none()
                 && c.service != "GitLab"
                 && c.sessions
                     .get(round)
@@ -696,6 +767,14 @@ pub fn start(app: Arc<App>) {
             if app
                 .change(|b| {
                     cloud = claim(b, &job)?;
+                    if b.kuma.is_some()
+                        && !next(b, now()).is_some_and(|current| {
+                            current.target == job.target
+                                && current.input["sources"] == job.input["sources"]
+                        })
+                    {
+                        return Err("監控任務已變更".into());
+                    }
                     b.model.status = if cloud {
                         "ChatGPT 單次查詢中"
                     } else {

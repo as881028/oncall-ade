@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.6 主動巡檢與恢復通知｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="#event">事件流程</a><a href="#checks">驗收</a><a href="#limits">限制</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.6</small><em>macOS arm64 · 本機服務</em></div>
+<h1>從監控異常到恢復通知</h1>
+<p class="lead">值班系統主動讀取真實 Uptime Kuma 2.5.13 的監控指標。一次持續故障只建立一件事件，交給本機監控 Agent 調查一次。監控服務暫停時保留事件，確認探測成功後才通知恢復。</p>
+<h2 id="event">實測經過</h2>
+<p>測試程式在本機啟動 Kuma 和可控制回應的付款 API，未建立 Webhook。Kuma 每兩秒探測一次，桌面程式每秒讀取一次 /metrics。以下時間從第一輪桌面程式啟動算起，包含測試程式刻意等待與切換狀態的時間。</p>
+<ol>
+<li><b>1.4 秒</b>　主動巡檢頁列出 ade-payment，狀態正常。測試端點隨後改回 HTTP 503。</li>
+<li><b>10.6 秒</b>　值班對話顯示 KUMA-1 及監控查證結果。OpenCode 1.3.0 與 Qwen 2.5 7B 收到該監控的狀態 0。持續異常期間未重複派工。</li>
+<li><b>20.4 秒</b>　暫停 Kuma 使讀取逾時。聊天提示監控狀態未知，事件仍開啟。</li>
+<li><b>22.9 秒</b>　恢復 Kuma 和端點，探測取得 HTTP 200，桌面讀到狀態 1，聊天出現告警解除。</li>
+</ol>
+<p>共 10 次 HTTP 探測。SQLite 驗證只有一件已關閉告警、一輪調查與一則恢復通知，外送佇列為空。測試程式透過 Kuma 心跳另行核對 HTTP 503 和 200。ADE 只使用狀態指標，沒有把測試程式知道的回應碼補給模型。</p>
+<p>三輪實測的 HTTP 探測次數依序為 10、10、9，每輪皆只有一件事件、一次本機調查、一次恢復。最終版在 8.8 秒顯示調查證據，19.0 秒提示監控失聯，21.5 秒顯示恢復。</p>
+<h2 id="checks">回歸與邊界</h2>
+<ul>
+<li>Rust 59 項一般測試通過。涵蓋多監控資料隔離、相同事件重啟、關閉自動查證、資料缺漏、重複 ID、再次故障，以及狀態改變後捨棄遲到回覆。</li>
+<li>核心 9 項、UI 文案和 Node 12 項通過。TypeScript、esbuild、Rust 格式、release 建置與 macOS Demo 2.6.0 本機簽章驗證通過。</li>
+<li>既有 Kuma、Grafana、Prometheus 與 Jira API 替身整合測試通過八個桌面步驟，15 次 HTTP 探測。六項值班平台情境 OC-01、02、03、05、07、08 全數通過。</li>
+<li>打包時的獨立 Qwen 回答品質檢查僅 OC-05 通過。OC-01 的重跑建議、OC-03 的跨系統因果判讀未達原標準。OC-02 草稿使用簡體「权限」，未符合原繁體關鍵詞檢查。沒有調整評分條件。這四題評估既有值班案例，不代表 Kuma 巡檢準確率。</li>
+</ul>
+<h2 id="limits">適用範圍</h2>
+<p>指定 ADE_KUMA_PORT 才進入獨立巡檢工作區。日常間隔預設 30 秒，可設 30–60 秒。自動調查可在設定關閉。正常巡檢及恢復不呼叫模型。這版未使用訂閱額度，未新增 Token 統計或派工圖。</p>
+<p>限本機 IPv4 回環連線。短於巡檢間隔的事故可能漏掉，指標也無法證明上游心跳持續更新。消失的項目保留為未知。尚未驗證公司環境、Ubuntu、遠端 TLS 或作業系統通知橫幅。測試驗證聊天內容與本機通知紀錄，使用隔離工作區並停用系統彈窗。</p>
+<p><a href="../specs/Oncall-ADE-Spec-v2.6.md">V2.6 規格、啟動與重跑方式</a>　<a href="v2.5.html">V2.5 派工與上下文</a></p>
+</main></body></html>

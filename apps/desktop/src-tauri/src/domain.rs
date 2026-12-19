@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    pub kuma_id: u64,
     pub id: String,
     pub title: String,
     pub assignee: String,
@@ -63,6 +64,7 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    pub kuma: Option<crate::kuma::State>,
     pub model: crate::model::State,
     pub agent: crate::agent::Agent,
     pub watch: crate::watch::Watch,
@@ -467,6 +469,9 @@ impl Board {
         self.last_check = 0;
     }
     pub fn tick(&mut self, now: u64) {
+        if self.kuma.is_some() {
+            return;
+        }
         if !self.config.onboarded {
             return;
         }

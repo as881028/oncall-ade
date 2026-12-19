@@ -163,10 +163,10 @@ function lines(b: Board): Line[] {
     if (c.closed && c.alert)
       rows.push({
         id: c.id + "-closed",
-        title: "告警解除 · " + c.title,
+        title: "告警解除 · " + (b.kuma ? c.title.replace(/ · 探測異常$/, "") : c.title),
         time: c.updated,
         order: c.closed_after_message * 2 + 1,
-        text: "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
+        text: b.kuma ? "Uptime Kuma 已回報正常，這次事件已結束。" : "監控來源已不再回報這個事件。請再確認實際使用是否恢復。",
         item: c,
       });
   }
@@ -328,6 +328,7 @@ export function AgentChat({
       {requests.panel}
       {b.model.enabled && (
         <div className="workStrip">
+          {b.kuma && <button onClick={watch}>Uptime Kuma · {b.unknown ? "狀態未知" : "巡檢中"}</button>}
           <button onClick={() => send("工作總覽")}>工作總覽</button>
           <button onClick={() => send("每日總結")}>每日總結</button>
           <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
@@ -370,7 +371,7 @@ export function AgentChat({
               <p>
                 {requests.count
                   ? "有待回覆的問題，請從上方清單查看。"
-                  : b.jira_at || b.sample
+                  : b.kuma ? "Uptime Kuma 主動巡檢已啟動。" : b.jira_at || b.sample
                     ? "目前沒有新的值班訊息。"
                     : "尚未連接 Jira 與監控來源。"}
                 <br />

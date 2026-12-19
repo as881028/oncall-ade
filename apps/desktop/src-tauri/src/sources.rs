@@ -88,12 +88,17 @@ enum Failure {
     Limited(Duration),
     Unavailable,
 }
+pub fn metrics(http: &ureq::Agent, port: u16, auth: &str) -> Option<String> {
+    fetch(http, port, "metrics", auth).ok()
+}
 fn fetch(http: &ureq::Agent, port: u16, path: &str, auth: &str) -> Result<String, Failure> {
-    let mut r = http
-        .get(format!("http://127.0.0.1:{port}/{path}"))
-        .header("Authorization", auth)
-        .call()
-        .map_err(|_| Failure::Unavailable)?;
+    let req = http.get(format!("http://127.0.0.1:{port}/{path}"));
+    let req = if auth.is_empty() {
+        req
+    } else {
+        req.header("Authorization", auth)
+    };
+    let mut r = req.call().map_err(|_| Failure::Unavailable)?;
     if r.status() == 429 {
         let seconds = r
             .headers()
@@ -232,7 +237,7 @@ pub fn source_lab() -> bool {
 }
 #[tauri::command]
 pub fn rendered(step: u8) {
-    if source_lab() {
+    if source_lab() || (crate::testing() && std::env::var_os("ADE_KUMA_PORT").is_some()) {
         println!("ADE rendered {step}")
     }
 }

@@ -61,6 +61,10 @@ export type Item = {
 };
 import { PreviewTools } from "./PreviewTools";
 export type Board = {
+  kuma: null | {
+    interval: number;
+    monitors: Record<string, {name: string; up: boolean | null; active: string | null}>;
+  };
   demo_outage: boolean;
   notice_times: number[];
   model: {
@@ -900,6 +904,21 @@ function App() {
       </div>
     </button>
   );
+  const kumaPanel = b.kuma && (
+    <section>
+      <h2>Uptime Kuma · 主動巡檢</h2>
+      <p>每 {b.kuma.interval} 秒讀取一次 · 上次取得資料 {clock(b.sample)}</p>
+      {b.monitor_error && <p role="status">{b.monitor_error}</p>}
+      {Object.entries(b.kuma.monitors).map(([key, monitor]) => (
+        <div className="sourceRow" key={key}>
+          <span>#{key}　{monitor.name}</span>
+          <strong>{monitor.up == null ? "未知" : monitor.up ? "正常" : "異常"}</strong>
+          {monitor.active && <button onClick={() => open(monitor.active!)}>{monitor.active} ↗</button>}
+        </div>
+      ))}
+      <p>資料來自本機監控指標，無法確認每次心跳的時間。調查只使用本機模型。</p>
+    </section>
+  );
   const status = (
     <section>
       <h2>連線狀態</h2>
@@ -909,7 +928,7 @@ function App() {
           <small>{b.model.status}</small>
         </div>
       )}
-      {cfg.jira === "preview" && (
+      {cfg.jira === "preview" && !b.kuma && (
         <p>工單和監控使用本機範例，不會寫入公司系統。</p>
       )}
       <div className="sourceRow">
@@ -976,7 +995,7 @@ function App() {
                   : ""
               }
             >
-              {b.watch.triggered != null && b.watch.recovered == null
+              {b.kuma ? (b.unknown ? "待確認" : "執行中") : b.watch.triggered != null && b.watch.recovered == null
                 ? "待確認"
                 : b.watch.next
                   ? "執行中"
@@ -1138,12 +1157,12 @@ function App() {
             className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}
           >
             {page === "主動巡檢" ? (
-              <Overview board={b} act={act} open={open} />
+              kumaPanel ?? <Overview board={b} act={act} open={open} />
             ) : page === "設定" ? (
               <div className="preferences">
                 <section>
                   <h2>工作區設定</h2>
-                  {b.model.enabled && (
+                  {b.model.enabled && !b.kuma && (
                     <div className="setting">
                       <label>主要對話模型
                         <select className="chatModel" aria-label="主要對話模型"
@@ -1164,7 +1183,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {teams}
+                  {b.kuma ? <p>Uptime Kuma 主動巡檢 · 本機 Qwen</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>
@@ -1183,7 +1202,7 @@ function App() {
                         : "你可以在案件內按「開始調查」，再請 Agent 協助。"}
                     </small>
                   </div>
-                  {cfg.jira === "preview" && (
+                  {cfg.jira === "preview" && !b.kuma && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
                 </section>
@@ -1378,6 +1397,22 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       throw Error("model timeout");
     };
+    if (initial.kuma) {
+      const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
+      find("主動巡檢")!.click();
+      await done(() => document.body.innerText.includes("ade-payment") && document.body.innerText.includes("正常"));
+      find("值班對話")!.click();
+      await call("rendered", {step: 10});
+      await done(() => log().includes("ade-payment") && log().includes("Uptime Kuma KUMA-1"));
+      await call("rendered", {step: 11});
+      await done(() => log().includes("監控狀態未知"));
+      if (log().includes("告警解除")) throw Error("premature recovery");
+      await call("rendered", {step: 12});
+      await done(() => log().includes("告警解除") && log().includes("Uptime Kuma 已回報正常"));
+      await call("rendered", {step: 13});
+      await call("smoke_done");
+      return;
+    }
     await done(
       () =>
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&

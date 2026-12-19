@@ -2,6 +2,9 @@
 use super::*;
 
 pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
+    if b.kuma.is_some() && value != "qwen" {
+        return Err("Kuma 工作區僅使用本機模型".into());
+    }
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
         return Err("請等目前問題與佇列完成後再切換模型".into());
     }
@@ -69,6 +72,7 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
     }
     let worker = match job.target {
         Target::Runner(_) => "monitor",
+        _ if b.kuma.is_some() => "monitor",
         Target::Chat(_) if job.topics.len() > 1 => "correlation",
         _ if job.topics.first().is_some_and(|id| b.cases[id].alert) => "monitor",
         _ => "investigation",
@@ -203,5 +207,47 @@ mod tests {
         assert_eq!(j.input["worker"], "monitor");
         assert_eq!(j.input["sources"].as_object().unwrap().len(), 1);
         assert!(j.input["sources"].get("GitLab").is_none());
+    }
+
+    #[test]
+    fn kuma_isolates_monitors_and_discards_late_results() {
+        let t = now();
+        let mut b = Board::default();
+        b.kuma = Some(Default::default());
+        prepare(&mut b, t);
+        let mut items = crate::kuma::Rows::from([
+            (41, ("web".into(), Some(false))),
+            (78, ("database".into(), Some(false))),
+        ]);
+        crate::kuma::apply(&mut b, Some(items.clone()), t);
+        let first = next(&b, t).unwrap();
+        assert_eq!(first.input["worker"], "monitor");
+        assert_eq!(first.input["sources"].as_object().unwrap().len(), 1);
+        assert!(first.input.to_string().contains("web"));
+        assert!(!first.input.to_string().contains("database"));
+        submit(&mut b, "KUMA-1 現況", t).unwrap();
+        let chat = next(&b, t).unwrap();
+        items.get_mut(&41).unwrap().1 = Some(true);
+        crate::kuma::apply(&mut b, Some(items), t + 1);
+        for job in [first, chat] {
+            finish(
+                &mut b,
+                &job,
+                Some(Reply {
+                    answer: "過時結果".into(),
+                    draft: String::new(),
+                    evidence: vec![],
+                }),
+                t + 2,
+            );
+        }
+        assert!(b.cases["KUMA-1"].sessions["standard"].turns.is_empty());
+        assert!(b.agent.messages.last().unwrap().text.contains("已捨棄"));
+        let other = next(&b, t + 3).unwrap();
+        assert_eq!(other.topics, ["KUMA-2"]);
+        crate::kuma::apply(&mut b, None, t + 4);
+        finish(&mut b, &other, None, t + 5);
+        assert_eq!(b.cases["KUMA-2"].sessions["standard"].state, "blocked");
+        assert!(!b.cases["KUMA-2"].closed);
     }
 }
