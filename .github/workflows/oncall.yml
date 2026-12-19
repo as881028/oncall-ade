@@ -21,9 +21,14 @@ jobs:
           sudo apt-get install -y build-essential dpkg-dev pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libsqlite3-dev libnotify-bin fonts-noto-cjk xvfb xauth
           rustup default stable
           rustup component add rustfmt
+      - uses: actions/cache@v4
+        with:
+          path: apps/desktop/src-tauri/target
+          key: ubuntu-24-tauri-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
       - run: ADE_PLATFORM_ONLY=1 sh scripts/verify.sh
-      - run: xvfb-run -a node tests/profile-instance.cjs
+      - run: xvfb-run -a dbus-run-session -- node tests/profile-instance.cjs
         env:
+          ADE_TEST_VISIBLE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
   scenarios:
     if: vars.ONCALL_MODEL_RUNNER == 'enabled'

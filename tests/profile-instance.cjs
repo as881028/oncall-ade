@@ -8,7 +8,7 @@ const exe = resolve(process.argv[2] || "apps/desktop/src-tauri/target/debug/onca
 const profile = join(root, "my settings.json");
 const env = {...process.env, ADE_PROFILE:profile, ADE_TEST_HOME:root,
   ADE_EMPTY_WORKSPACE:"1", ADE_KUMA_PORT:undefined, ADE_SOURCE_LAB:undefined,
-  ADE_MODEL_TEST:undefined, ADE_TEST_VISIBLE:undefined, ADE_OC_ROOTS:undefined};
+  ADE_MODEL_TEST:undefined, ADE_TEST_VISIBLE:process.env.ADE_TEST_VISIBLE, ADE_OC_ROOTS:undefined};
 function run(args, extra = {}) {
   const res = spawnSync(exe, args, {env:{...env,...extra}, encoding:"utf8", timeout:30000,killSignal:"SIGKILL"});
   assert.ifError(res.error);
@@ -30,7 +30,7 @@ try {
   assert.doesNotMatch(bad.stderr,/never-print-this/);
   assert.ok(!fs.existsSync(join(root,"instance.lock")));
   fs.writeFileSync(profile,"{}");
-  child=spawn(exe,[],{env,stdio:"ignore"});
+  child=spawn(exe,[],{env,stdio:["ignore","ignore","inherit"]});
   const deadline=Date.now()+20000;
   while (!fs.existsSync(join(root,"workspace.sqlite"))) {
     assert.ok(Date.now()<deadline,"first desktop failed to start");
@@ -42,10 +42,12 @@ try {
   assert.match(second.stderr,/已在執行/);
   assert.ok(!fs.existsSync(join(root,"demo.sqlite")));
   const other=run([],{ADE_TEST_HOME:join(root,"other")});
+  assert.equal(other.status,0,other.stderr);
   assert.match(other.stdout,/ADE smoke passed/,other.stderr);
   child.kill("SIGKILL");
   child=undefined;
   const restart=run([]);
+  assert.equal(restart.status,0,restart.stderr);
   assert.match(restart.stdout,/ADE smoke passed/,restart.stderr);
   console.log("PASS private profile, validation, duplicate exclusion, independent workspace and crash recovery");
 } finally {
