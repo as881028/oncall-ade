@@ -106,6 +106,9 @@ export type Board = {
     messages: {
       number: number;
       through?: number;
+      page?: [string, number];
+      pages?: number;
+      daily_start?: number;
       sop?: boolean;
       evidence: string[];
       time: number;
@@ -1464,6 +1467,40 @@ void call<boolean>("testing").then(async (enabled) => {
       back.click();
       await wait(() => document.activeElement === link);
     };
+    if (initial.config.scenario === "daily-pages") {
+      const composer = document.querySelector<HTMLInputElement>(".composer input")!;
+      const draft = "尚未送出的追問";
+      enterText(composer, draft);
+      document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+      await wait(() => !!find("每日總結"));
+      find("每日總結")!.click();
+      const summaries = () => Array.from(document.querySelectorAll(".messages .msg"))
+        .filter(row => row.querySelector("h3")?.textContent === "每日總結");
+      const controls = (row: Element) =>
+        Array.from(row.querySelectorAll<HTMLButtonElement>(".listPages button"));
+      for (const [step, page] of [1, 2, 3, 2].entries()) {
+        await wait(() => summaries().length === step + 1 &&
+          controls(summaries()[step]).some(button => !button.disabled));
+        const rows = summaries();
+        const latest = rows[step];
+        if (rows.slice(0, step).some(row => controls(row).length) ||
+            !latest.textContent?.includes(`未結工作共 23 件 · 第 ${page}/3 頁`))
+          throw Error("Incorrect daily page or stale controls");
+        const topics = Array.from(latest.querySelectorAll<HTMLElement>(".topicLinks [data-topic]"));
+        if (topics.length !== (page === 3 ? 3 : 10) ||
+            topics.some((link, i) => link.dataset.topic !== `DAILY-${101 + (page - 1) * 10 + i}`))
+          throw Error("Daily page links skipped or repeated work");
+        const button = (label: string) => controls(latest).find(el => el.textContent?.trim() === label);
+        if (!!button("上一頁") !== (page > 1) || !!button("下一頁") !== (page < 3))
+          throw Error("Wrong daily page directions");
+        if (page === 3) await visitFromAnswer(latest, "DAILY-123", "start",
+          document.querySelector('.msg[data-current][data-case="DAILY-123"] .recheckCase')!);
+        if (composer.value !== draft) throw Error("Paging erased unsent text");
+        if (step < 3) button(page === 3 ? "上一頁" : "下一頁")!.click();
+      }
+      await call("smoke_done");
+      return;
+    }
     if (initial.unified) {
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -1823,15 +1860,15 @@ void call<boolean>("testing").then(async (enabled) => {
       id: "",
       value: "不用查 SOP，REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？",
     });
-    await done(() =>
-      Array.from(document.querySelectorAll(".messages .topicLinks")).some(
+    const platformAnswer = () =>
+      Array.from(document.querySelectorAll(".messages .topicLinks")).find(
         (links) =>
           links.closest(".msg")?.querySelector("h3")?.textContent === "平台 · 案件查證" &&
-          links.textContent?.includes("REL-4827") &&
+          links.querySelector('[data-topic="REL-4827"][data-target-kind]') &&
           links.previousElementSibling?.textContent?.includes("403"),
-      ),
-    );
-    const answer = document.querySelector('.topicLinks [data-topic="REL-4827"][data-target-kind]')!.closest(".msg")!;
+      )?.closest(".msg");
+    await done(() => !!platformAnswer());
+    const answer = platformAnswer()!;
     enterText(composer, "尚未送出的追問");
     await visitFromAnswer(answer, "REL-4827", "case", document.querySelector('.msg[data-current][data-case="REL-4827"]')!);
     find("設定")!.click();

@@ -111,6 +111,7 @@ fn action(
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
+                "list_page" => return model::workspace::navigate(b, &id, &value, now()),
                 "ack_group" => return model::changes::acknowledge_group(b, &id, &value),
                 "ack_changes" => return model::changes::acknowledge(b, &id),
                 "track_reply" => return review::track_reply(b, &id, &value, now()),

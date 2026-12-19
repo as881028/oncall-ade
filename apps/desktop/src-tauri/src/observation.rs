@@ -103,6 +103,16 @@ fn difference(old: &Board, new: &Board, c: &Case) -> Option<&'static str> {
 }
 
 pub fn reconcile(before: &Board, b: &mut Board, t: u64, restart: bool) {
+    refresh(Some(before), b, t, restart);
+}
+
+// Lists can be opened between timer ticks. Recheck availability without
+// treating the act of reading the board as a new source snapshot.
+pub(crate) fn refresh_clock(b: &mut Board, t: u64) {
+    refresh(None, b, t, false);
+}
+
+fn refresh(before: Option<&Board>, b: &mut Board, t: u64, restart: bool) {
     if !b.model.enabled {
         return;
     }
@@ -116,7 +126,7 @@ pub fn reconcile(before: &Board, b: &mut Board, t: u64, restart: bool) {
         let unavailable = unavailable(b, c, t);
         let available = unavailable.is_none() && c.prompt.as_ref().is_some_and(|p| p.until == 0);
         let change = if state.available && available {
-            difference(before, b, c)
+            before.and_then(|old| difference(old, b, c))
         } else {
             None
         };

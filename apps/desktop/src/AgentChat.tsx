@@ -65,7 +65,8 @@ type Line = {
   reviewMoved?: boolean;
   runner?: boolean;
   linked?: boolean;
-  investigation?: boolean;
+  taskLinks?: boolean;
+  page?: {number:number; index:number; pages:number};
   previous?: Turn;
   digest?: {number:number; through:number};
   topics?: string[];
@@ -216,12 +217,17 @@ function lines(b: Board): Line[] {
           "排隊已持續超過 " + w.threshold + " 件，尚無查證結果。",
     });
   }
+  // The host resolves page commands against the latest list, even while
+  // other messages arrive. Never fall back to an older list after a reset.
+  const latestList = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.page);
   for (const m of b.agent.messages) {
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
     if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
-    const investigation = b.model.enabled && !!m.question && !m.sop && m.evidence.length > 0;
-    if ((m.through !== undefined || investigation) &&
+    const taskLinks = b.model.enabled && (m.daily_start !== undefined ||
+      (!!m.question && !m.sop && m.evidence.length > 0));
+    if ((m.page || m.through !== undefined || taskLinks) &&
         m.topics.some(id => !visibleCase(b.cases[id]))) continue;
     const key = "agent-" + m.number;
     if (m.question)
@@ -241,7 +247,9 @@ function lines(b: Board): Line[] {
       text: m.advice ? m.text : tw(m.text),
       advice: m.advice,
       evidence: m.evidence,
-      investigation,
+      taskLinks,
+      page: m === latestList && m.page && m.pages && m.pages > 1
+        ? {number:m.number, index:m.page[1], pages:m.pages} : undefined,
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
@@ -342,6 +350,7 @@ export function AgentChat({
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const feed = useRef<HTMLDivElement>(null),
+    list = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
   const tail = events.slice(-1)[0];
@@ -353,8 +362,11 @@ export function AgentChat({
   }
   useLayoutEffect(() => {
     if (!visible) return;
-    if (stick.current) end();
-    else more(true);
+    if (stick.current) {
+      end();
+      // A full page can be taller than the conversation window.
+      if (tail?.page) list.current?.scrollIntoView({block: "start"});
+    } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<Jump>();
   const targetIndex = destination ? locate(events, destination) : -1;
@@ -376,7 +388,7 @@ export function AgentChat({
   }
   function jump(id: string, from?: Line) {
     if (!visibleCase(b.cases[id])) return;
-    const mode = from?.digest ? "change" : !from || from.investigation ? "task" : "case";
+    const mode = from?.digest ? "change" : !from || from.taskLinks ? "task" : "case";
     const next: Jump = {id, mode, from: from?.id};
     if (locate(events, next) < 0) return open(id);
     stick.current = false;
@@ -420,16 +432,18 @@ export function AgentChat({
     save((old) => id + " " + old);
     prompt.current?.focus();
   }
-  async function send(text: string, choice = "", submitted = false) {
+  async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number} = {}) {
     if (!text.trim() || sending) return;
     lock(true);
     try {
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
-      const ok = daily
-        ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
-        : await act("agent", choice, text.trim());
+      const ok = options.page !== undefined
+        ? await act("list_page", String(options.page), text)
+        : daily
+          ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
+          : await act("agent", options.choice ?? "", text.trim());
       if (ok) {
-        if (submitted) save((old) => (old === text ? "" : old));
+        if (options.submitted) save((old) => (old === text ? "" : old));
         end();
       }
     } finally {
@@ -438,7 +452,7 @@ export function AgentChat({
   }
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void send(q, "", true);
+    void send(q, {submitted: true});
   }
   return (
     <div className="chat">
@@ -511,7 +525,7 @@ export function AgentChat({
             </p>
           )}
           {events.slice(start).map((row) => {
-            const c = row.item;
+            const c = row.item, page = row.page;
             const back = sourceIndex >= 0 && row === landing
               ? <button className="backToList" onClick={returnToList}>回到原訊息</button> : null;
             return (
@@ -522,6 +536,7 @@ export function AgentChat({
                   </div>
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
+                  ref={page ? list : undefined}
                   data-recovery={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.current || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -549,12 +564,12 @@ export function AgentChat({
                   )}
                   {row.topics && row.title !== "確認對象" && (
                     <div className="topicLinks">
-                      {row.investigation && row.topics.length > 0 && <span>目前</span>}
+                      {row.taskLinks && row.topics.length > 0 && <span>目前</span>}
                       {row.topics.map(id => {
                         if (id === "Runner Queue") return <button key={id} onClick={watch}>Runner Queue ↗</button>;
                         const ticket = b.cases[id];
                         if (!visibleCase(ticket)) return null;
-                        const link = row.investigation ? currentTarget(ticket) : undefined;
+                        const link = row.taskLinks ? currentTarget(ticket) : undefined;
                         if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
                         return <button key={id} data-topic={id} data-target-kind={link?.kind}
                           title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
@@ -574,6 +589,13 @@ export function AgentChat({
                       {unread > 0 && <button onClick={() => send("異動摘要")}>查看最新未讀</button>}
                     </div>
                   )}
+                  {page && <div className="listPages" role="group" aria-label="清單翻頁">
+                    {page.index > 0 && <button disabled={sending}
+                      onClick={() => send("上一頁", {page: page.number})}>上一頁</button>}
+                    <small>第 {page.index + 1} / {page.pages} 頁</small>
+                    {page.index + 1 < page.pages && <button disabled={sending}
+                      onClick={() => send("下一頁", {page: page.number})}>下一頁</button>}
+                  </div>}
                   {row.current && c && c.observation.since > 0 && <small className="observedCase">
                     {time(c.observation.since)} 起由助手觀察，沿用現有巡檢。升級、資料異動、失聯或恢復會提醒。
                     <button onClick={() => void act("take_back",c.id,String(c.observation.version))}>現在接回</button>
@@ -652,7 +674,7 @@ export function AgentChat({
                   type="button"
                   disabled={sending}
                   key={id}
-                  onClick={() => send(id, id)}
+                  onClick={() => send(id, {choice: id})}
                 >
                   {i + 1} · {id} {b.cases[id]?.title}
                 </button>

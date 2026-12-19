@@ -56,6 +56,12 @@ impl Gate {
         }
     }
 }
+pub(crate) fn source_gap(b: &Board, t: u64) -> bool {
+    b.unknown
+        || !b.monitor_error.is_empty()
+        || !b.jira_error.is_empty()
+        || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))
+}
 fn gate(b: &Board, c: &Case, t: u64) -> Gate {
     if c.unlisted {
         return Gate::Unlisted;
@@ -63,11 +69,7 @@ fn gate(b: &Board, c: &Case, t: u64) -> Gate {
     if c.changed {
         return Gate::Changed;
     }
-    if b.unknown
-        || !b.monitor_error.is_empty()
-        || !b.jira_error.is_empty()
-        || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))
-    {
+    if source_gap(b, t) {
         return Gate::Source;
     }
     if c.sessions

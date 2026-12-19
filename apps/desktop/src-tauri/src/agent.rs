@@ -31,6 +31,12 @@ pub struct Message {
     pub through: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) page: Option<(crate::model::workspace::Query, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pages: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) daily_start: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) page_prefix: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sop: bool,
     #[serde(default)]
@@ -87,6 +93,9 @@ impl Agent {
         self.messages.push(Message {
             advice: None,
             page: None,
+            pages: None,
+            daily_start: None,
+            page_prefix: None,
             through: None,
             sop: false,
             evidence: vec![],

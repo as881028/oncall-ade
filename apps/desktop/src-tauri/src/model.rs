@@ -741,7 +741,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 b.model.subscription = false;
                 b.model.status = "已更新工作清單".into();
                 let q = std::mem::take(&mut b.model.question);
-                workspace::show(b, &q, query, 0, t);
+                workspace::show(b, &q, query, t);
                 return;
             }
         }

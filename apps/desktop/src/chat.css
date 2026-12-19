@@ -710,7 +710,9 @@
   background: #e4f3ee;
   border-radius: 10px;
 }
-.readChanges {display:flex; gap:10px; align-items:center; margin-top:10px}
+.readChanges, .listPages {display:flex; gap:10px; align-items:center; margin-top:10px}
+.listPages {flex-wrap:wrap; color:#526b65; font-variant-numeric:tabular-nums}
+.listPages button {color:var(--accent); border-color:#a4cdc4}
 .readChanges .ackChanges {color:var(--accent);border-color:#a4cdc4}
 .followResult {font-size:12px;color:#526b65}
 .evidenceDelta {background:#f4f8fc;border-radius:8px;padding:9px 12px;font-size:13px}

@@ -18,7 +18,7 @@ pub(crate) enum Query {
 impl Query {
     fn label(self) -> &'static str {
         match self {
-            Self::Waiting => "等待更新",
+            Self::Waiting => "回覆跟進",
             Self::Observing => "助手觀察中",
             Self::Open => "未結工作",
             Self::Alerts => "未結告警",
@@ -35,8 +35,99 @@ fn blocked(c: &Case) -> bool {
             .get("standard")
             .is_some_and(|s| matches!(s.state.as_str(), "blocked" | "interrupted"))
 }
-pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bucket {
+    Now,
+    Later,
+    Waiting,
+    Observing,
+    Other,
+}
+impl Bucket {
+    fn of(c: &Case) -> Self {
+        match &c.prompt {
+            None => Self::Other,
+            Some(_) if c.observation.since > 0 => Self::Observing,
+            Some(p) if p.until == 0 => Self::Now,
+            Some(p) if p.kind == crate::attention::Kind::FollowUp => Self::Waiting,
+            Some(_) => Self::Later,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Now => "待處理",
+            Self::Later => "稍後提醒",
+            Self::Waiting => "等待更新",
+            Self::Observing => "觀察中",
+            Self::Other => "其他未結",
+        }
+    }
+}
+
+fn counts(cases: &[&Case]) -> String {
+    use Bucket::*;
+    let mut sizes = [0; 5];
+    for c in cases {
+        sizes[Bucket::of(c) as usize] += 1;
+    }
+    [Now, Later, Waiting, Observing, Other]
+        .into_iter()
+        .filter_map(|kind| {
+            let n = sizes[kind as usize];
+            (n > 0 || kind == Now).then(|| format!("{} {n} 件", kind.label()))
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+// Keep the order of actionable and timed work identical to NextAction.taskOrder.
+// Unfinished work without a prompt remains visible below all reminders.
+fn order(c: &Case) -> (bool, bool, u64, Reverse<u8>, bool, u64, &str) {
+    let (until, retry) = c.prompt.as_ref().map_or((0, false), |p| {
+        (p.until, p.kind == crate::attention::Kind::Retry)
+    });
+    (
+        c.prompt.is_none(),
+        c.observation.since > 0,
+        until,
+        Reverse(c.severity),
+        !retry,
+        c.opened,
+        &c.id,
+    )
+}
+
+// A compact change detector for earlier pages. Do not keep a copy of the
+// whole workspace or use the unread sequence to track ordinary lists.
+fn prefix(cases: &[&Case], page: usize) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for c in cases
+        .iter()
+        .take(page.saturating_add(1).saturating_mul(PAGE))
+    {
+        c.id.hash(&mut h);
+    }
+    h.finish()
+}
+
+pub(super) fn show(b: &mut Board, q: &str, query: Query, t: u64) {
+    display(b, q, query, None, None, t)
+}
+pub(super) fn daily(b: &mut Board, start: u64, t: u64) {
+    display(b, "每日總結", Query::Open, Some(start), None, t)
+}
+fn display(
+    b: &mut Board,
+    q: &str,
+    query: Query,
+    start: Option<u64>,
+    target: Option<usize>,
+    t: u64,
+) {
     crate::review::reconcile(b, t);
+    crate::observation::refresh_clock(b, t);
     let mut cases: Vec<_> = b
         .cases
         .values()
@@ -48,44 +139,87 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             Query::Tickets => !c.alert,
             Query::Observing => c.observation.since > 0,
             Query::Waiting => c.followup().is_some(),
-            Query::Attention => {
-                c.followup().unwrap_or(0) == 0 && c.prompt.is_some() && c.observation.since == 0
-            }
+            Query::Attention => Bucket::of(c) == Bucket::Now,
             Query::Review => c
                 .prompt
                 .as_ref()
                 .is_some_and(|p| p.kind == crate::attention::Kind::Review),
         })
         .collect();
-    cases.sort_by_key(|c| {
-        let (delay, priority) = if matches!(query, Query::Attention | Query::Waiting) {
-            c.prompt.as_ref().map_or((0, false), |p| {
-                (p.until, p.kind == crate::attention::Kind::Retry)
-            })
-        } else {
-            (0, blocked(c))
-        };
-        (delay, Reverse(c.severity), !priority, c.opened, &c.id)
-    });
-    if query == Query::Changes {
-        cases.sort_by_key(|c| Reverse(c.update.as_ref().map(|u| u.seq)));
+    if matches!(query, Query::Open | Query::Attention | Query::Waiting) {
+        cases.sort_by_key(|c| order(c));
+    } else if query == Query::Changes {
+        cases.sort_by_key(|c| {
+            (
+                Reverse(c.update.as_ref().unwrap().seq),
+                Reverse(c.severity),
+                !blocked(c),
+                c.opened,
+                &c.id,
+            )
+        });
+    } else {
+        cases.sort_by_key(|c| (Reverse(c.severity), !blocked(c), c.opened, &c.id));
     }
     let total = cases.len();
     let pages = total.div_ceil(PAGE).max(1);
-    let page = page.min(pages - 1);
-    let mut lines = vec![format!(
-        "{}共 {} 件 · 第 {}/{} 頁",
+    let changed = target.is_some()
+        && last(b).is_some_and(|m| {
+            let (_, prev) = m.page.unwrap();
+            m.page_prefix != Some(prefix(&cases, prev))
+                || m.through.is_some_and(|seq| seq != b.model.update_seq)
+        });
+    let page = if changed {
+        0
+    } else {
+        target.unwrap_or(0).min(pages - 1)
+    };
+    let mut lines = Vec::new();
+    if changed {
+        lines.push("清單已變動，從第一頁重新列出。".into());
+    }
+    // Only the opening request has a fresh local midnight. On later pages
+    // report live work without relabelling yesterday's activity as today's.
+    if let (Some(start), None) = (start, target) {
+        let tracked = cases
+            .iter()
+            .filter(|c| b.model.follows.get(&c.id).is_some_and(|f| f.until > t))
+            .count();
+        lines.push(format!(
+            "{} · 定時追蹤 {tracked} 件",
+            follow::activity(b, start, t)
+        ));
+    }
+    lines.push(format!(
+        "{}共 {total} 件 · 第 {}/{} 頁",
         query.label(),
-        total,
         page + 1,
         pages
-    )];
-    if b.unknown || !b.jira_error.is_empty() || !b.monitor_error.is_empty() {
-        lines.push("部分來源狀態未知，僅統計目前工作區已知資料。".into())
+    ));
+    if query == Query::Open {
+        lines.push(counts(&cases));
+    } else if query == Query::Waiting {
+        let due = cases.iter().filter(|c| c.followup() == Some(0)).count();
+        lines.push(format!(
+            "等待更新 {} 件 · 已到期 {due} 件（已列入待處理）",
+            total - due
+        ));
     }
+    if crate::review::source_gap(b, t) {
+        lines.push("部分來源狀態未知，僅統計目前工作區已知資料。".into());
+    }
+    let page_prefix = prefix(&cases, page);
     let mut ids = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
-        let state = control::status(c);
+        let state = match c.prompt.as_ref().map(|p| p.kind) {
+            Some(crate::attention::Kind::Start) if !c.closed => "待查證",
+            _ => control::status(c),
+        };
+        let category = if query == Query::Open {
+            format!("{} · ", Bucket::of(c).label())
+        } else {
+            String::new()
+        };
         let reason = if !c.observation.reason.is_empty() && !c.closed {
             format!(" · 上次停止觀察原因為{}", c.observation.reason)
         } else {
@@ -98,8 +232,9 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
         };
         let later = if let Some(next) = c.followup().filter(|next| *next > t) {
             format!(" · {} 分鐘後跟進", (next - t).div_ceil(60))
-        } else if c.prompt.as_ref().is_some_and(|p| p.until > t) {
-            " · 稍後提醒".into()
+        } else if let Some(p) = c.prompt.as_ref().filter(|p| p.until > t) {
+            let minutes = (p.until - t).div_ceil(60);
+            format!(" · {minutes} 分鐘後提醒")
         } else {
             String::new()
         };
@@ -110,7 +245,7 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             String::new()
         };
         lines.push(format!(
-            "{}. {} · {delta}{}{later} · {}{}{reason}",
+            "{}. {} · {category}{delta}{}{later} · {}{}{reason}",
             i + 1,
             c.id,
             state,
@@ -125,16 +260,20 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     if ids.len() > 1 {
         lines.push("可輸入「第 2 張」查看本頁案件。".into());
     }
-    let title = if query == Query::Changes {
+    let title = if start.is_some() {
+        "每日總結"
+    } else if query == Query::Changes {
         "異動摘要"
     } else {
         "工作總覽"
     };
     b.agent.say(t, q, title, lines.join("\n"), ids);
-    if query == Query::Changes {
-        b.agent.messages.last_mut().unwrap().through = Some(b.model.update_seq);
-    }
-    b.agent.messages.last_mut().unwrap().page = Some((query, page));
+    let m = b.agent.messages.last_mut().unwrap();
+    m.through = (query == Query::Changes).then_some(b.model.update_seq);
+    m.page = Some((query, page));
+    m.pages = Some(pages);
+    m.page_prefix = Some(page_prefix);
+    m.daily_start = start;
 }
 fn last(b: &Board) -> Option<&crate::agent::Message> {
     b.agent
@@ -142,6 +281,36 @@ fn last(b: &Board) -> Option<&crate::agent::Message> {
         .iter()
         .rev()
         .find(|m| m.number > b.model.reset_at && m.page.is_some())
+}
+// Buttons are bound to one message. A stale click cannot page another list.
+pub(crate) fn navigate(b: &mut Board, id: &str, cmd: &str, t: u64) -> Result<(), String> {
+    let m = last(b)
+        .filter(|m| Some(m.number) == id.parse::<u64>().ok())
+        .ok_or("清單已更新，請使用最新一頁")?;
+    let (_, index) = m.page.unwrap();
+    if !matches!(cmd, "上一頁" | "下一頁")
+        || (cmd == "上一頁" && index == 0)
+        || (cmd == "下一頁" && index.saturating_add(1) >= m.pages.unwrap_or(1))
+    {
+        return Err("沒有這一頁".into());
+    }
+    turn(b, cmd, t)
+}
+fn turn(b: &mut Board, cmd: &str, t: u64) -> Result<(), String> {
+    let m = last(b).ok_or("請先開啟工作總覽")?;
+    let (query, n) = m.page.unwrap();
+    if m.daily_start
+        .is_some_and(|start| start > t || t - start > 25 * 3600)
+    {
+        return Err("統計日期已變更，請重新開啟每日總結".into());
+    }
+    let page = if cmd == "下一頁" {
+        n.saturating_add(1)
+    } else {
+        n.saturating_sub(1)
+    };
+    display(b, cmd, query, m.daily_start, Some(page), t);
+    Ok(())
 }
 pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
     let query = match cmd {
@@ -159,37 +328,12 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
         "未結告警" => Query::Alerts,
         "未結工單" => Query::Tickets,
         "下一頁" | "上一頁" => {
-            let message = last(b).ok_or("請先開啟工作總覽")?;
-            let (query, n) = message.page.unwrap();
-            // Acknowledgement shrinks the list. Restart at the newest unread item
-            // instead of skipping the next ten or jumping over concurrent arrivals.
-            if let Some(through) = message.through {
-                if b.model.update_seq != through
-                    || message
-                        .topics
-                        .iter()
-                        .any(|id| b.cases.get(id).is_none_or(|c| c.update.is_none()))
-                {
-                    show(b, cmd, query, 0, t);
-                    return Ok(true);
-                }
-            }
-            show(
-                b,
-                cmd,
-                query,
-                if cmd == "下一頁" {
-                    n + 1
-                } else {
-                    n.saturating_sub(1)
-                },
-                t,
-            );
+            turn(b, cmd, t)?;
             return Ok(true);
         }
         _ => return Ok(false),
     };
-    show(b, cmd, query, 0, t);
+    show(b, cmd, query, t);
     Ok(true)
 }
 pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
@@ -228,6 +372,165 @@ pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn work(count: u64) -> Board {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        for n in 1..=count {
+            let id = format!("JOB-{n}");
+            b.cases.insert(
+                id.clone(),
+                Case {
+                    service: id.clone(),
+                    id,
+                    assignee: "demo".into(),
+                    opened: n,
+                    ..Default::default()
+                },
+            );
+        }
+        crate::review::reconcile(&mut b, 100);
+        b
+    }
+    #[test]
+    fn summary_partitions_visible_work_in_reminder_order() {
+        let mut b = work(9);
+        b.sample = 90;
+        b.next_monitor = 200;
+        for id in ["JOB-2", "JOB-3", "JOB-4", "JOB-5"] {
+            let c = b.cases.get_mut(id).unwrap();
+            let s = c.sessions.entry("standard".into()).or_default();
+            s.state = "done".into();
+            s.turns.push(Turn {
+                time: 90,
+                question: "q".into(),
+                answer: "a".into(),
+                evidence: vec!["proof".into()],
+                advice: None,
+                sop: false,
+            });
+        }
+        for (id, deadline) in [("JOB-2", 101), ("JOB-3", 300)] {
+            b.cases.get_mut(id).unwrap().contact = Some(crate::review::Contact {
+                at: 95,
+                next: Some(deadline),
+            });
+        }
+        let c = b.cases.get_mut("JOB-4").unwrap();
+        c.alert = true;
+        c.severity = 3;
+        b.cases.get_mut("JOB-5").unwrap().severity = 2;
+        b.cases
+            .get_mut("JOB-6")
+            .unwrap()
+            .sessions
+            .entry("standard".into())
+            .or_default()
+            .state = "running".into();
+        b.cases.get_mut("JOB-7").unwrap().closed = true;
+        b.cases.get_mut("JOB-8").unwrap().assignee = "other".into();
+        b.cases.get_mut("JOB-9").unwrap().changed = true;
+        crate::review::reconcile(&mut b, 100);
+        crate::observation::refresh_clock(&mut b, 100);
+        let version = b.cases["JOB-4"].observation.version.to_string();
+        crate::observation::select(&mut b, "JOB-4", &version, true, 100).unwrap();
+        let shown = serde_json::to_string(&b.cases["JOB-1"].prompt).unwrap();
+        crate::attention::defer(&mut b, "JOB-1", &shown, true, 100).unwrap();
+        follow::daily(&mut b, 80, 101).unwrap();
+        let m = last(&b).unwrap();
+        assert!(
+            m.text.contains(
+                "待處理 3 件 · 稍後提醒 1 件 · 等待更新 1 件 · 觀察中 1 件 · 其他未結 1 件"
+            ),
+            "{}",
+            m.text
+        );
+        assert_eq!(
+            m.topics,
+            ["JOB-5", "JOB-9", "JOB-2", "JOB-3", "JOB-1", "JOB-4", "JOB-6"]
+        );
+        let daily = m.topics.clone();
+        command(&mut b, "值班有什麼", 101).unwrap();
+        assert_eq!(last(&b).unwrap().topics, daily);
+        command(&mut b, "優先處理", 101).unwrap();
+        assert_eq!(last(&b).unwrap().topics, daily[..3]);
+        command(&mut b, "等待更新", 101).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, ["JOB-2", "JOB-3"]);
+        assert!(m.text.contains("等待更新 1 件 · 已到期 1 件"));
+        b.kuma = Some(Default::default());
+        b.sample = 0;
+        follow::daily(&mut b, 80, 102).unwrap();
+        let m = last(&b).unwrap();
+        assert!(m.text.contains("部分來源狀態未知") && !m.text.contains("觀察中 1 件"));
+        assert_eq!(m.topics[0], "JOB-4");
+        assert_eq!(b.cases["JOB-4"].observation.since, 0);
+        assert!(b.pending.is_empty() && b.model.question.is_empty());
+    }
+    #[test]
+    fn page_buttons_cannot_replay_redirect_or_acknowledge() {
+        let mut b = work(23);
+        follow::daily(&mut b, 90, 100).unwrap();
+        let id = last(&b).unwrap().number.to_string();
+        assert!(navigate(&mut b, &id, "上一頁", 101).is_err());
+        assert!(navigate(&mut b, &id, "重新查證 JOB-1", 101).is_err());
+        assert!(changes::acknowledge(&mut b, &id).is_err());
+        navigate(&mut b, &id, "下一頁", 101).unwrap();
+        assert!(navigate(&mut b, &id, "下一頁", 101).is_err());
+        let page = last(&b).unwrap().number.to_string();
+        assert!(navigate(&mut b, &page, "下一頁", 90 + 25 * 3600 + 1).is_err());
+        // Changing only the order on page one still invalidates page two.
+        b.cases.get_mut("JOB-8").unwrap().severity = 2;
+        navigate(&mut b, &page, "下一頁", 102).unwrap();
+        let m = last(&b).unwrap();
+        assert!(m.text.contains("清單已變動") && m.topics[0] == "JOB-8");
+        let old = m.number.to_string();
+        command(&mut b, "工作總覽", 103).unwrap();
+        assert!(navigate(&mut b, &old, "下一頁", 104).is_err());
+        b.model.reset_at = last(&b).unwrap().number;
+        let current = b.model.reset_at.to_string();
+        assert!(navigate(&mut b, &current, "下一頁", 105).is_err());
+        assert!(resolve(&b, "第一張").is_err());
+    }
+    #[test]
+    fn priority_honours_deferred_deadline_and_returns_once_due() {
+        let mut b = work(2);
+        let shown = serde_json::to_string(&b.cases["JOB-1"].prompt).unwrap();
+        crate::attention::defer(&mut b, "JOB-1", &shown, true, 100).unwrap();
+        ask_subscription(&mut b, "優先處理", 699).unwrap();
+        assert_eq!(last(&b).unwrap().topics, ["JOB-2"]);
+        ask_subscription(&mut b, "優先處理", 700).unwrap();
+        assert_eq!(last(&b).unwrap().topics, ["JOB-1", "JOB-2"]);
+        assert!(!b.model.subscription && b.model.question.is_empty());
+    }
+    #[test]
+    fn daily_owns_its_pages_and_references_while_busy() {
+        let mut b = work(21);
+        b.model.question = "調查中".into();
+        b.model.subscription = true;
+        ask_subscription(&mut b, "未結告警", 100).unwrap();
+        follow::daily(&mut b, 95, 100).unwrap();
+        assert_eq!(resolve(&b, "第一張").unwrap(), "JOB-1");
+        ask_subscription(&mut b, "下一頁", 101).unwrap();
+        assert_eq!(resolve(&b, "第十張").unwrap(), "JOB-20");
+        ask_subscription(&mut b, "下一頁", 102).unwrap();
+        let page = last(&b).unwrap();
+        assert_eq!(page.title, "每日總結");
+        assert_eq!(page.topics, ["JOB-21"]);
+        assert!(page.through.is_none() && page.text.contains("第 3/3 頁"));
+        ask_subscription(&mut b, "上一頁", 103).unwrap();
+        assert_eq!(resolve(&b, "第二張").unwrap(), "JOB-12");
+        assert_eq!(b.model.question, "調查中");
+        assert!(b.model.subscription && b.model.queued.is_empty());
+    }
+    #[test]
+    fn priority_does_not_skip_the_next_item_after_completion() {
+        let mut b = work(12);
+        command(&mut b, "優先處理", 100).unwrap();
+        b.cases.get_mut("JOB-1").unwrap().closed = true;
+        command(&mut b, "下一頁", 101).unwrap();
+        let m = last(&b).unwrap();
+        assert!(m.text.contains("清單已變動") && m.topics.contains(&"JOB-11".into()));
+    }
     #[test]
     fn review_list_matches_confirmation_while_incident_is_active() {
         use crate::domain::{Session, Turn};
@@ -318,6 +621,10 @@ mod tests {
         assert!(resolve(&b, "第一張").is_err());
         assert_eq!(resolve(&b, "第二張和第三張").unwrap(), "ITEM-0 和 ITEM-1");
         command(&mut b, "下一頁", 2).unwrap();
+        assert_eq!(last(&b).unwrap().page, Some((Query::Open, 0)));
+        assert!(last(&b).unwrap().text.contains("清單已變動"));
+        assert_eq!(resolve(&b, "第一張").unwrap(), "ITEM-0");
+        command(&mut b, "下一頁", 3).unwrap();
         assert_eq!(last(&b).unwrap().page, Some((Query::Open, 1)));
         assert!(resolve(&b, "第11張").is_err());
     }

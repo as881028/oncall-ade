@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.25 待辦排序與每日總結｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.25.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.25</small><em>macOS arm64</em></div>
+<h1>待辦排序與每日總結</h1><p class="lead">先列需要人處理的工作。每日總結可以逐頁查看所有未結案，從單號直達目前的操作位置。</p><h2>本階段結果</h2><p>「優先處理」原先漏了稍後提醒的期限判斷，按過「10 分鐘後」的單仍會被列出。現在只列當下需要介入的工作，提醒到期再放回。到期跟進仍能從「等待更新」找到，總數只計入待處理。</p><p>過去每日總結只列前 20 件，追問「第一張」可能指向先前開啟的清單。現在每日總結每頁 10 件，點選單號能直達該單目前的操作位置，返回後可繼續翻頁。</p>
+
+<div class="metrics">
+  <div><strong>23 件</strong><span>分三頁列出的未結案</span></div>
+  <div><strong>0 件</strong><span>跨頁漏列或重複的工單</span></div>
+  <div><strong>0 次</strong><span>翻頁與定位觸發的派工</span></div>
+</div>
+<section>
+<h2>同一個工作區的七件未結案</h2>
+<p>以固定時間模擬跟進到期。頂端有六件待辦，另有一件正在調查。工作總覽與每日總結列出相同的七件，順序一致。「優先處理」只列前三件。</p>
+<table>
+<tr><th scope="row">待處理 3 件</th><td>一件需確認影響、一件工單有更新、一件回覆已到跟進時間。</td></tr>
+<tr><th scope="row">等待更新 1 件</th><td>跟進期限尚未到，會比稍後提醒的工單更早到期。</td></tr>
+<tr><th scope="row">稍後提醒 1 件</th><td>選擇延後的工單仍在清單內，到期前不列入優先處理。</td></tr>
+<tr><th scope="row">觀察中 1 件</th><td>助手持續觀察的告警。模擬巡檢過期後，告警回到首位，並提示來源不完整。</td></tr>
+<tr><th scope="row">其他未結 1 件</th><td>查證正在進行，暫時不需另派調查。</td></tr>
+</table>
+</section>
+<section class="split">
+<article><h3>桌面操作</h3><p>從 25 筆合成紀錄排除一件他人工單和一件已結案。依序按到第 2、3 頁，開啟最後一張的查證位置後返回，再翻回第 2 頁。逐頁單號、輸入中的追問及操作按鈕都符合預期。</p></article>
+<article><h3>清單變動</h3><p>前頁有工單結束時，原本第 11 件會移到第一頁。現在翻頁會先核對已列出的單號和順序，有變動便提示並重新列出。舊按鈕無法操作另一份清單，普通清單也不能清除未讀異動。</p></article>
+</section>
+<section><h2>驗證範圍</h2><p>macOS arm64 建置及簽章通過。Rust 120 項、獨立 OpenCode 模擬測試 1 項、23 件桌面分頁、平台流程與多來源整合通過。</p>
+<p>第一次多來源測試等候 Uptime Kuma 啟動超過 30 秒。單獨重跑時約 1.8 秒取得 HTTP 200。原始腳本再次獨立執行也通過，首次逾時原因未確認。測試使用本機 Uptime Kuma、Grafana、Prometheus 及合成工單，完成 3 次調查、2 次關聯、2 次恢復，外部寫入 0 次。</p>
+<p>測試啟動的程序均已關閉。未使用 ChatGPT 訂閱、公司模型或正式 Jira。尚未在 Ubuntu 驗證。測試能確認清單及操作行為，尚未量測實際值班節省的時間。<a href="../planning/ROADMAP.md">下一階段</a>先檢查來源恢復後哪些工作仍需要補查，縮短查證時間繼續往後排。</p></section></main></body></html>

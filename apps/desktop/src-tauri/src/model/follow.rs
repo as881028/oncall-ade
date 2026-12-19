@@ -186,6 +186,11 @@ pub fn daily(b: &mut Board, start: u64, t: u64) -> Result<(), String> {
     if start > t || t - start > 25 * 3600 {
         return Err("本機日期異常，請重新整理".into());
     }
+    workspace::daily(b, start, t);
+    Ok(())
+}
+
+pub(super) fn activity(b: &Board, start: u64, t: u64) -> String {
     let today = |time: u64| (start..=t).contains(&time);
     let cases: Vec<_> = b.cases.values().filter(|c| control::visible(c)).collect();
     let opened = cases.iter().filter(|c| !c.alert && today(c.opened)).count();
@@ -196,44 +201,7 @@ pub fn daily(b: &mut Board, start: u64, t: u64) -> Result<(), String> {
         .flat_map(|s| &s.turns)
         .filter(|turn| !turn.sop && today(turn.time))
         .count();
-    let mut open: Vec<_> = cases.iter().filter(|c| !c.closed).collect();
-    open.sort_by_key(|c| {
-        (
-            !c.changed
-                && !c
-                    .sessions
-                    .get("standard")
-                    .is_some_and(|s| matches!(s.state.as_str(), "blocked" | "interrupted")),
-            c.opened,
-        )
-    });
-    let mut lines = vec![
-        format!("今日新開工單 {opened} 件 · 新告警 {alerts} 件 · 完成調查 {turns} 輪"),
-        format!(
-            "目前未結束 {} 件（含過往案件與告警） · 定時追蹤 {} 件",
-            open.len(),
-            b.model.follows.len()
-        ),
-    ];
-    lines.extend(open.iter().take(20).map(|c| {
-        format!(
-            "{} · {} · {}",
-            c.id,
-            control::status(c),
-            short(&c.title, 36)
-        )
-    }));
-    if open.len() > 20 {
-        lines.push("其餘請查看值班首頁。".into())
-    }
-    b.agent.say(
-        t,
-        "每日總結",
-        "每日總結",
-        lines.join("\n"),
-        open.iter().take(20).map(|c| c.id.clone()).collect(),
-    );
-    Ok(())
+    format!("今日新開工單 {opened} 件 · 新告警 {alerts} 件 · 完成調查 {turns} 輪")
 }
 
 #[cfg(test)]
