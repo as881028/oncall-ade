@@ -75,7 +75,7 @@ export function reviewHistory(b: Board, c: Item, alerts = linkedAlerts(b, c)): R
     const m = b.agent.messages[i];
     if (m.number <= b.model.reset_at || m.sop || m.page || !m.question ||
         m.time <= (latest?.time ?? own?.time ?? 0) || !m.topics.includes(c.id) ||
-        !m.question.toUpperCase().split(/[^A-Z0-9_-]+/).includes(c.id.toUpperCase())) continue;
+        !m.question.normalize("NFKC").toUpperCase().split(/[^A-Z0-9_-]+/).includes(c.id.toUpperCase())) continue;
     const peers = alerts.filter(a => m.topics.includes(a.id));
     if (m.topics.some(id => id !== c.id && !peers.some(a => a.id === id))) continue;
     const chat = ticketProof(m, peers);

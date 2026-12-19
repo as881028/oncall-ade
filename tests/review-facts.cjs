@@ -51,6 +51,7 @@ test("linked chat needs explicit case scope, visible members and matching eviden
   const m = chat({ topics: [id, owner], evidence: [ticketRow, alertRow], question: "請查lab-1？" });
   const facts = read(board({ messages: [m] }));
   assert.equal(facts.scope, "linked");
+  assert.equal(read(board({ messages: [{ ...m, question: "查ＬＡＢ－１" }] })).scope, "linked");
   assert.deepEqual(facts.evidence, m.evidence);
   for (const change of [{ question: "請查 LAB-10" }, { question: "LAB-1-B" }, { question: "目前呢" },
     { sop: true }, { page: ["open", 1] }, { number: 10 }, { topics: [] }, { evidence: [] },

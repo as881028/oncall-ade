@@ -205,6 +205,7 @@
   font-size: 12px;
 }
 .routing button,
+.resumeDrafts button,
 .topicLinks button,
 .resolve button {
   border: 0;
@@ -215,6 +216,19 @@
 }
 .routing button[aria-label] {
   padding: 2px;
+}
+.routing[data-scope] strong {
+  overflow-wrap: anywhere;
+}
+.composer .resumeDrafts {
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: 6px;
+  color: #506475;
+  font-size: 12px;
+}
+.resumeDrafts button {
+  flex-shrink: 0;
 }
 .composer .resolve {
   max-height: 105px;
@@ -246,6 +260,7 @@
   border-radius: 4px 12px 12px 4px;
 }
 .composer input {
+  min-width: 0;
   font-size: 15px;
   padding: 8px 4px;
   border: none;

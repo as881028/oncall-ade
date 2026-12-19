@@ -20,7 +20,7 @@ fn owns(b: &Board, j: &Job) -> bool {
     b.model.subscription
         && b.model.claimed
         && !b.model.question.is_empty()
-        && j.target == Target::Chat(b.model.since)
+        && j.target == Target::Chat(b.model.chat_id)
         && j.input["question"] == b.model.question
 }
 pub(super) fn begin(b: &mut Board, j: &Job) {

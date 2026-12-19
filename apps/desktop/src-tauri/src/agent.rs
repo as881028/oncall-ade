@@ -267,7 +267,12 @@ impl Board {
         };
         format!("{result}\n\n{}\n\n下一步　{next}", lines.join("\n"))
     }
-    fn answer_topics(&mut self, ids: Vec<String>, q: &str, now: u64) -> Result<(), String> {
+    pub(crate) fn answer_topics(
+        &mut self,
+        ids: Vec<String>,
+        q: &str,
+        now: u64,
+    ) -> Result<(), String> {
         if ids.is_empty()
             || ids
                 .iter()

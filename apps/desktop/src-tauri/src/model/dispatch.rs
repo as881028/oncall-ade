@@ -1,5 +1,7 @@
 // The coordinator owns routing. Workers never receive the Board or the chat transcript.
 use super::*;
+use std::collections::BTreeSet;
+use unicode_normalization::UnicodeNormalization;
 
 pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
@@ -22,26 +24,88 @@ pub fn submit(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     }
 }
 
-pub(super) fn mentions(q: &str, id: &str) -> bool {
-    q.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .any(|s| s.eq_ignore_ascii_case(id))
+pub(super) fn available(b: &Board, id: &str) -> bool {
+    b.cases
+        .get(id)
+        .is_some_and(|c| control::visible(c) && !c.closed && !c.unlisted)
 }
 
-pub(super) fn check_scope(b: &Board, q: &str) -> Result<(), String> {
-    let mut ids = std::collections::BTreeSet::new();
-    for token in q.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
-        let key = token.to_ascii_uppercase();
-        if let Some(c) = b.cases.get(&key) {
+// A case question is never a management command or an ordinal on the last list.
+pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), String> {
+    if !b.config.onboarded || !available(b, id) {
+        return Err("案件狀態已變更，請重新確認追問對象".into());
+    }
+    check_text(text)?;
+    let text = text.trim();
+    let ids = check_scope(b, text)?;
+    if ids.iter().any(|other| other != id) {
+        return Err("問題包含其他單號。要比對多件，請回一般對話並指定單號。".into());
+    }
+    let q = if ids.contains(id) {
+        text.to_owned()
+    } else {
+        format!("{id} {text}")
+    };
+    if text.is_empty() || q.chars().count() > 900 {
+        return Err("請輸入問題，含單號最多 900 個字".into());
+    }
+    check_text(&q)?;
+    if !b.model.enabled {
+        return b.answer_topics(vec![id.to_owned()], &q, t);
+    }
+    if !b.model.question.is_empty() {
+        return Err("請等目前的問題完成後再送出追問".into());
+    }
+    b.model.begin_chat(q, Some(id.to_owned()), t);
+    b.model.subscription = b.model.cloud_chat;
+    Ok(())
+}
+
+pub(crate) fn expire_scope(b: &mut Board, t: u64) -> bool {
+    if !b.model.scope.as_deref().is_some_and(|id| !available(b, id)) {
+        return false;
+    }
+    b.model.end_chat(t);
+    b.model.status = "追問已停止".into();
+    b.agent.say(
+        t,
+        "",
+        "追問已停止",
+        "案件已結束或不在目前清單，請重新確認追問對象。".into(),
+        vec![],
+    );
+    true
+}
+
+// Normalize only for matching. Keep the operator's original text in the chat.
+pub(super) fn tokens(q: &str) -> BTreeSet<String> {
+    q.nfkc()
+        .collect::<String>()
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|token| !token.is_empty())
+        .map(str::to_ascii_uppercase)
+        .collect()
+}
+
+pub(super) fn check_scope(b: &Board, q: &str) -> Result<BTreeSet<String>, String> {
+    let mut ids = BTreeSet::new();
+    for key in tokens(q) {
+        if let Some(c) = b
+            .cases
+            .get(&key)
+            .or_else(|| b.cases.values().find(|c| c.id.eq_ignore_ascii_case(&key)))
+        {
             if !control::visible(c) {
                 return Err("找不到可見的案件".into());
             }
-            ids.insert(key);
+            ids.insert(c.id.clone());
         } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
             if !suffix.is_empty()
                 && suffix.bytes().all(|v| v.is_ascii_digit())
-                && b.cases
-                    .keys()
-                    .any(|id| id.rsplit_once('-').is_some_and(|(p, _)| p == prefix))
+                && b.cases.keys().any(|id| {
+                    id.rsplit_once('-')
+                        .is_some_and(|(p, _)| p.eq_ignore_ascii_case(prefix))
+                })
             {
                 return Err("找不到指定單號，請核對後再提問".into());
             }
@@ -50,7 +114,7 @@ pub(super) fn check_scope(b: &Board, q: &str) -> Result<(), String> {
     if ids.len() > 3 {
         return Err("一次最多比較三件，請縮小範圍".into());
     }
-    Ok(())
+    Ok(ids)
 }
 
 impl Job {
@@ -101,6 +165,155 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, now());
         b
+    }
+
+    #[test]
+    fn scoped_question_pins_sources_without_running_commands() {
+        let t = now();
+        let mut b = setup();
+        b.agent.recent = vec!["REL-4827".into()];
+        select_model(&mut b, "subscription").unwrap();
+        let generation = b.model.generation;
+        for text in [
+            "取消調查",
+            "第 1 張",
+            "工作總覽",
+            "Harbor 有影響嗎？",
+            "查ci-3142？",
+        ] {
+            submit_case(&mut b, "CI-3142", text, t).unwrap();
+            let j = next(&b, t).unwrap();
+            assert_eq!(j.topics, ["CI-3142"]);
+            assert_eq!(j.input["worker"], "investigation");
+            assert_eq!(j.input["required"], json!(["GitLab"]));
+            assert!(!j.input.to_string().contains("REL-4827"));
+            assert_eq!(
+                b.model.question.to_uppercase().matches("CI-3142").count(),
+                1
+            );
+            assert!(claim(&mut b, &j).unwrap());
+            assert!(submit_case(&mut b, "REL-4827", "新問題", t).is_err());
+            assert!(b.model.queued.is_empty());
+            assert_eq!(b.model.generation, generation);
+            assert!(json!(b.model).get("scope").is_none());
+            finish(&mut b, &j, None, t);
+            assert!(!b.model.subscription && b.model.scope.is_none());
+        }
+        submit(&mut b, "CI-3142 與 REL-4827 比較", t).unwrap();
+        assert_eq!(next(&b, t).unwrap().input["worker"], "correlation");
+    }
+
+    #[test]
+    fn scope_checks_fullwidth_and_mixed_case_ids() {
+        let mut b = setup();
+        let t = now();
+        let mut gap = b.cases["CI-3142"].clone();
+        gap.id = "GAP-api-33-8".into();
+        b.cases.insert(gap.id.clone(), gap);
+        for other in ["ＲＥＬ－４８２７", "gap-API-33-8"] {
+            assert!(submit_case(&mut b, "CI-3142", other, t).is_err(), "{other}");
+        }
+        submit_case(&mut b, "CI-3142", "ＣＩ－３１４２和 Harbor 有關嗎", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert_eq!(j.input["question"], "ＣＩ－３１４２和 Harbor 有關嗎");
+        assert_eq!(j.topics, ["CI-3142"]);
+        assert_eq!(j.input["required"], json!(["GitLab"]));
+    }
+
+    #[test]
+    fn rejected_scope_never_queues_or_authorizes() {
+        let mut b = setup();
+        select_model(&mut b, "subscription").unwrap();
+        let t = now();
+        for text in [" ", "比較 rel-4827", "CI-999", &"問".repeat(900)] {
+            assert!(submit_case(&mut b, "CI-3142", text, t).is_err());
+        }
+        for change in ["closed", "unlisted", "other", "missing"] {
+            let mut copy = b.clone();
+            let c = copy.cases.get_mut("CI-3142").unwrap();
+            match change {
+                "closed" => c.closed = true,
+                "unlisted" => c.unlisted = true,
+                "other" => c.assignee = "other".into(),
+                _ => {
+                    copy.cases.remove("CI-3142");
+                }
+            }
+            assert!(submit_case(&mut copy, "CI-3142", "狀態", t).is_err());
+            assert!(copy.model.question.is_empty() && copy.model.queued.is_empty());
+            assert!(!copy.model.subscription && copy.model.scope.is_none());
+        }
+    }
+
+    #[test]
+    fn reassignment_discards_late_answer_even_after_same_second_resubmit() {
+        let t = now();
+        let mut b = setup();
+        select_model(&mut b, "subscription").unwrap();
+        submit_case(&mut b, "CI-3142", "現況", t).unwrap();
+        let old = next(&b, t).unwrap();
+        assert!(claim(&mut b, &old).unwrap());
+        let previous = b.clone();
+        b.cases.get_mut("CI-3142").unwrap().assignee = "other".into();
+        assert!(next(&b, t).is_none());
+        crate::reconcile_board(&previous, &mut b, t, false);
+        assert!(b.model.question.is_empty() && !b.model.subscription && !b.model.claimed);
+        assert!(b.model.progress.is_none());
+        assert_eq!(b.agent.messages.last().unwrap().title, "追問已停止");
+        b.cases.get_mut("CI-3142").unwrap().assignee = "demo".into();
+        submit_case(&mut b, "CI-3142", "現況", t).unwrap();
+        let current = next(&b, t).unwrap();
+        assert!(claim(&mut b, &current).unwrap());
+        let before = b.clone();
+        progress::delegated(&mut b, &old, None, t);
+        finish(&mut b, &old, platform::local(&old), t);
+        assert!(b.model == before.model && b.agent == before.agent);
+        finish(&mut b, &current, platform::local(&current), t);
+        assert_eq!(b.agent.messages.last().unwrap().topics, ["CI-3142"]);
+    }
+
+    #[test]
+    fn scoped_manual_keeps_ticket_on_shared_board() {
+        let mut b = setup();
+        let t = now();
+        b.kuma = Some(Default::default());
+        b.unified = true;
+        select_model(&mut b, "subscription").unwrap();
+        submit_case(&mut b, "CI-3142", "SOP 步驟", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert_eq!(j.topics, ["CI-3142"]);
+        assert!(!claim(&mut b, &j).unwrap());
+        let r = platform::local(&j).unwrap();
+        assert!(r.answer.contains("無法確認適用於本案"));
+        finish(&mut b, &j, Some(r), t);
+        assert_eq!(b.agent.recent, ["CI-3142"]);
+        assert!(b.agent.messages.last().unwrap().sop);
+        assert!(b.model.scope.is_none() && !b.model.subscription);
+        submit_case(&mut b, "CI-3142", "還有嗎？", t).unwrap();
+        let more = next(&b, t).unwrap();
+        assert_eq!(more.manual, Some(Manual::More));
+        assert!(!claim(&mut b, &more).unwrap());
+        finish(&mut b, &more, platform::local(&more), t);
+        submit_case(&mut b, "REL-4827", "還有嗎？", t).unwrap();
+        let other = next(&b, t).unwrap();
+        assert!(other.manual.is_none());
+        assert_eq!(other.topics, ["REL-4827"]);
+    }
+
+    #[test]
+    fn scoped_answer_cannot_redirect_to_workspace() {
+        let mut b = setup();
+        let t = now();
+        select_model(&mut b, "subscription").unwrap();
+        submit_case(&mut b, "CI-3142", "還有什麼待辦？", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        let mut answer = platform::local(&j).unwrap();
+        answer.query = Some(workspace::Query::Open);
+        finish(&mut b, &j, Some(answer), t);
+        let m = b.agent.messages.last().unwrap();
+        assert!(m.page.is_none() && m.topics.is_empty() && m.text.contains("一般對話"));
+        assert!(b.model.question.is_empty() && b.model.scope.is_none() && !b.model.subscription);
     }
 
     #[test]
@@ -309,5 +522,12 @@ mod tests {
         assert!(j.input["sources"].get("Jira LAB-804").is_some());
         assert!(!j.input.to_string().contains("another"));
         assert_eq!(b.model.generation, 2);
+        finish(&mut b, &j, platform::local(&j), t + 3);
+        b.config.onboarded = true;
+        b.cases.get_mut("LAB-804").unwrap().unlisted = true;
+        submit_case(&mut b, "KUMA-1", "現在有恢復嗎？", t + 4).unwrap();
+        let alert = next(&b, t + 4).unwrap();
+        assert_eq!(alert.topics, ["KUMA-1"]);
+        assert!(!alert.input.to_string().contains("LAB-804"));
     }
 }

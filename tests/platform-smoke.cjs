@@ -83,7 +83,8 @@ try {
   assert.match(more.text, /沒有收錄其他手冊/);
   assert.match(reply.text, /^來源摘要（未使用模型）/);
   assert.match(reply.text, /403/);
-  assert.ok(reply.topics.includes("REL-4827"));
+  assert.equal(reply.question, "不用查 SOP，REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？");
+  assert.deepEqual(reply.topics, ["REL-4827"]);
   assert.match(reply.evidence.join(" "), /403/);
   assert.equal(db.prepare("select count(*) n from outbox").get().n, 0);
   db.close();

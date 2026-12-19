@@ -449,6 +449,7 @@ async function run() {
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
     const answer=board.agent.messages.at(-1);
+    assert.equal(answer.question,"LAB-101 和哪一個事件有關？目前還需要做什麼？");
     assert.deepEqual(answer.topics,["LAB-101",bySource("Uptime Kuma").id]);
     assert.equal(answer.evidence.length,2);
     assert.ok(answer.evidence.some(s=>s.includes("Jira LAB-101")));

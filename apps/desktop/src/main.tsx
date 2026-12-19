@@ -1461,6 +1461,44 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    const scopeOf = (id: string) =>
+      document.querySelector(`.composer .routing[data-scope="${id}"]`)?.textContent?.includes(id);
+    const sendButton = () => document.querySelector<HTMLButtonElement>(".composer button.primary")!;
+    const selectCase = async (id: string, expected = "", resume = false) => {
+      const input = document.querySelector<HTMLInputElement>(".composer input")!;
+      const selector = resume ? `.composer [data-resume="${id}"]`
+        : `.msg[data-current][data-case="${id}"] .askCase`;
+      document.querySelector<HTMLButtonElement>(selector)!.click();
+      await wait(() => !!scopeOf(id) && document.activeElement === input);
+      if (input.value !== expected || sendButton().disabled !== !expected.trim())
+        throw Error("Wrong draft or send state for " + id);
+      return input;
+    };
+    const leaveCase = async (draft = "") => {
+      document.querySelector<HTMLButtonElement>(".composer .leaveCase")!.click();
+      await wait(() => !document.querySelector(".composer .leaveCase"));
+      if (document.querySelector<HTMLInputElement>(".composer input")?.value !== draft)
+        throw Error("General draft changed during a case follow-up");
+    };
+    const submitCase = async (id: string, question: string, typeAhead = false) => {
+      const general = "還沒問完的一般問題";
+      enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
+      const input = await selectCase(id);
+      enterText(input, question);
+      await wait(() => !sendButton().disabled);
+      sendButton().click();
+      if (typeAhead) {
+        const next = "另一個尚未送出的問題";
+        enterText(input, next);
+        await done(async () => (await readWorkspace()).agent.messages.at(-1)?.question === question);
+        if (input.value !== next) throw Error("A late response erased the next edit");
+        enterText(input, "");
+      }
+      await wait(() => input.value === "" && sendButton().disabled);
+      if (!scopeOf(id)) throw Error("Lost selected case after sending");
+      await leaveCase(general);
+      enterText(input, "");
+    };
     const reviewFacts = (row: Element, scope: "ticket" | "linked" | "alert", id: string, evidence: string[]) => {
       const facts = row.querySelector<HTMLElement>(".reviewPanel .reviewFacts");
       const proof = facts?.querySelector<HTMLDetailsElement>("details.proofList[data-raw]");
@@ -1516,6 +1554,25 @@ void call<boolean>("testing").then(async (enabled) => {
         if (composer.value !== draft) throw Error("Paging erased unsent text");
         if (step < 3) button(page === 3 ? "上一頁" : "下一頁")!.click();
       }
+      const first = "還需要哪些證據？", second = "目前影響範圍？";
+      enterText(await selectCase("DAILY-123"), first);
+      await wait(() => !sendButton().disabled);
+      await selectCase("DAILY-123", first);
+      enterText(await selectCase("DAILY-122"), second);
+      await selectCase("DAILY-123", first);
+      await leaveCase(draft);
+      await selectCase("DAILY-122", second, true);
+      const box = composer.closest<HTMLElement>(".composer")!;
+      box.style.width = "310px";
+      if (box.scrollWidth > box.clientWidth || !sendButton().getClientRects().length)
+        throw Error("Case drafts overflow the narrow composer");
+      const conflict = "想和 DAILY-123 比較";
+      enterText(composer, conflict);
+      sendButton().click();
+      await wait(() => !!document.querySelector('[role="alert"]')?.textContent?.includes("回一般對話"));
+      if (composer.value !== conflict || !scopeOf("DAILY-122"))
+        throw Error("Rejected cross-case submission lost its draft");
+      await leaveCase(draft);
       await call("smoke_done");
       return;
     }
@@ -1621,7 +1678,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const afterRead = await call<Board>("action", {op:"read", id:"", value:""});
       if (JSON.stringify(beforeRead.agent) !== JSON.stringify(afterRead.agent))
         throw Error("Reading changes altered the conversation");
-      await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
+      await submitCase("LAB-101", "和哪一個事件有關？目前還需要做什麼？");
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
       const answer = document.querySelector('.topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
@@ -1947,11 +2004,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("action", { op: "agent", id: "", value });
       await done(() => !!document.querySelector(".messages")?.textContent?.includes(expected));
     }
-    await call("action", {
-      op: "agent",
-      id: "",
-      value: "不用查 SOP，REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？",
-    });
+    await submitCase("REL-4827", "不用查 SOP，REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？", true);
     const platformAnswer = () =>
       Array.from(document.querySelectorAll(".messages .topicLinks")).find(
         (links) =>

@@ -37,6 +37,7 @@ fn now() -> u64 {
 }
 // Apply the same order at startup and after every committed workspace transition.
 fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> notify::Brief {
+    model::dispatch::expire_scope(after, t);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
@@ -98,6 +99,9 @@ fn action(
             .map_err(|_| "狀態鎖定".into());
     }
     state.change(|b| {
+        if op == "ask_case" {
+            return model::dispatch::submit_case(b, &id, &value, now());
+        }
         if b.model.enabled {
             match op.as_str() {
                 "notify_completed" => {

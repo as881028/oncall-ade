@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.28 分開保留每張工單的追問草稿｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.28.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.28</small><em>macOS arm64</em></div>
+<h1>分開保留每張工單的追問草稿</h1><p class="lead">切換工單時保留未送出的問題。送出前看得見追問對象，送出後只清除當次草稿。</p><h2>本階段結果</h2><p>之前每按一次「追問這件事」，介面就把單號加在原文前面。從一般問題切到第一張單，再連點第二張，實際得到「DAILY-102 DAILY-102 DAILY-101 一般問題是否已恢復？」。同一題帶了兩張單號，容易引發跨案查詢。</p><p>現在輸入框上方顯示追問對象。切到另一張單，未送出的文字留在原單。按草稿單號可接著寫，回一般對話可繼續先前的一般問題。選擇對象不會啟動查證。</p>
+
+<section class="metrics" aria-label="桌面實測">
+<div><strong>3 份</strong><span>一般對話與兩張單的獨立草稿</span></div>
+<div><strong>23 件</strong><span>每日總結跨頁定位的未結工作</span></div>
+<div><strong>0 次</strong><span>切換草稿觸發的派工</span></div>
+</section>
+<h2>從輸入框送出，核對收到的問題與證據</h2>
+<table>
+<tr><th scope="row">單張工單</th><td>在 REL-4827 詢問 Harbor 的 HTTP 狀態碼。原文已寫單號，送出後只出現一次。平台只回傳此單的來源，讀到 403。送出後立即輸入的下一題及原本的一般草稿都留在原處。</td></tr>
+<tr><th scope="row">工單與告警</th><td>在 LAB-101 直接問「和哪一個事件有關？目前還需要做什麼？」。本機平台補上單號，跨案查證只讀取 Jira LAB-101 和已關聯的 Uptime Kuma KUMA-1。另一組排隊告警沒有混入。</td></tr>
+<tr><th scope="row">需要比對其他單</th><td>選 DAILY-122，輸入另一張單 DAILY-123。平台提示回一般對話，沒有新增查詢，兩份草稿都保留。一般對話指定不同單號仍可派工比對。另核對 310 像素寬輸入區的按鈕與草稿列。</td></tr>
+</table>
+<section class="split">
+<article><h3>案件在途中改派</h3><p>主程式測試把案件改派給他人，再於同一秒改回並重送相同問題。舊進度與舊回覆都無法覆蓋新問題。已移出清單的工單也不會自動附加到告警查證。</p></article>
+<article><h3>手冊與控制指令</h3><p>共用工作區原本在建立手冊任務時遺失案件。修正後能提示本機範例的適用限制。同單追問「還有嗎？」仍查手冊，換單不沿用。指定單案時輸入「取消調查」不會直接改變案件狀態。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置及簽章、Rust 135 項、獨立 OpenCode 測試 1 項、覆核資料測試 7 項、桌面與本機多來源驗證通過。</p>
+<p>多來源測試使用本機 Uptime Kuma、Prometheus、Grafana 與 Jira 測試介面。流程共 5 筆紀錄、3 次調查、2 次事件關聯、2 次恢復及 0 次外部寫入。測試程序已關閉，保留原先執行中的 V2.20。</p>
+<p>本輪採用合成工單與本機測試回應，沒有使用 ChatGPT 訂閱、公司模型、正式 MCP 或 Ubuntu。外部服務已收到的請求可能繼續執行，本機能捨棄過期結果。草稿只留在目前視窗記憶體。尚未量測正式值班省下的時間。</p>
+<p><a href="../planning/ROADMAP.md">後續開發順序</a>先處理舊結論之後的案件異動，查證速度留待後續評估。</p></main></body></html>

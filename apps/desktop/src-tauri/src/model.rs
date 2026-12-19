@@ -40,6 +40,11 @@ pub struct State {
     pub update_seq: u64,
     pub enabled: bool,
     pub question: String,
+    // A replacement request can arrive in the same second as a revoked one.
+    #[serde(skip)]
+    chat_id: u64,
+    #[serde(skip)]
+    scope: Option<String>,
     // Consent belongs only to the active manual question. Never restore it from disk.
     #[serde(skip_deserializing)]
     pub subscription: bool,
@@ -57,6 +62,26 @@ pub struct State {
     pub status: String,
     pub generation: u64,
     pub reset_at: u64,
+}
+impl State {
+    fn begin_chat(&mut self, q: String, scope: Option<String>, t: u64) {
+        self.chat_id += 1;
+        self.since = t;
+        self.question = q;
+        self.scope = scope;
+    }
+
+    fn end_chat(&mut self, t: u64) -> String {
+        self.claimed = false;
+        self.subscription = false;
+        self.progress = None;
+        self.scope = None;
+        let q = std::mem::take(&mut self.question);
+        if let Some(next) = self.queued.pop_front() {
+            self.begin_chat(next, None, t);
+        }
+        q
+    }
 }
 pub fn tickets(t: u64) -> Vec<Case> {
     const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
@@ -99,6 +124,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.scope = None;
     b.model.progress = None;
     b.model.subscription = false;
     let active = !cfg!(test) && !crate::testing();
@@ -168,8 +194,7 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
         b.model.queued.push_back(q.trim().into());
         return Ok(());
     }
-    b.model.question = q.trim().into();
-    b.model.since = t;
+    b.model.begin_chat(q.trim().into(), None, t);
     Ok(())
 }
 fn short(s: &str, n: usize) -> String {
@@ -236,12 +261,13 @@ fn required(c: &Case) -> Vec<&'static str> {
 // Search case records, not the finite chat buffer. Rank exact IDs above service matches.
 fn recall(b: &Board, q: &str) -> Vec<String> {
     let lower = q.to_lowercase();
+    let tokens = dispatch::tokens(q);
     let history = ["上次", "以前", "之前", "歷史", "過去"]
         .iter()
         .any(|w| q.contains(w));
     let mut matches = Vec::new();
     for c in b.cases.values().filter(|c| control::visible(c)) {
-        let direct = dispatch::mentions(q, &c.id);
+        let direct = tokens.contains(&c.id.to_ascii_uppercase());
         let name = [
             "GitLab",
             "Harbor",
@@ -491,7 +517,11 @@ fn incident_sources(
     if b.unified {
         for id in topics.clone() {
             for peer in crate::unified::members(b, &b.cases[&id]) {
-                if topics.len() < 3 && control::visible(peer) && !topics.contains(&peer.id) {
+                if topics.len() < 3
+                    && !peer.unlisted
+                    && control::visible(peer)
+                    && !topics.contains(&peer.id)
+                {
                     topics.push(peer.id.clone());
                 }
             }
@@ -508,6 +538,14 @@ fn incident_sources(
 }
 fn plan(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
+    let scope = b.model.scope.as_deref();
+    if scope.is_some_and(|id| !dispatch::available(b, id)) {
+        return None;
+    }
+    let topics_for_chat = || match scope {
+        Some(id) => vec![id.to_owned()],
+        None => recall(b, q),
+    };
     if b.model.question.is_empty()
         && !b.model.runner
         && !b
@@ -517,20 +555,29 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     {
         return None;
     }
-    if (b.kuma.is_some() || b.model.company) && !q.is_empty() {
-        let following = b
-            .agent
-            .messages
-            .last()
-            .is_some_and(|m| m.sop && m.number > b.model.reset_at);
-        if let Some(intent) = manual_intent(q, following) {
-            return Some(sop_job(Target::Chat(b.model.since), vec![], q, intent));
+    if !q.is_empty() {
+        let following = b.agent.messages.last().is_some_and(|m| {
+            m.sop && m.number > b.model.reset_at && scope.is_none_or(|id| m.topics == [id])
+        });
+        let prompt = scope
+            .and_then(|id| q.strip_prefix(id))
+            .map_or(q.as_str(), str::trim_start);
+        if let Some(intent) = manual_intent(prompt, following) {
+            let topics = match scope {
+                Some(id) => vec![id.to_owned()],
+                None if b.kuma.is_some() || b.model.company => vec![],
+                None => dispatch::check_scope(b, q)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            };
+            return Some(sop_job(Target::Chat(b.model.chat_id), topics, q, intent));
         }
     }
     if let Some(state) = &b.kuma {
         let (target, topics, question, kind) = if !q.is_empty() {
-            let topics = recall(b, q);
-            (Target::Chat(b.model.since), topics, q.as_str(), "chat")
+            let topics = topics_for_chat();
+            (Target::Chat(b.model.chat_id), topics, q.as_str(), "chat")
         } else {
             let (c, round, s) = pending_case(b)?;
             (
@@ -579,7 +626,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             return None;
         }
         return Some(Job {
-            target: Target::Chat(b.model.since),
+            target: Target::Chat(b.model.chat_id),
             manual: None,
             topics: vec![],
             input: json!({"kind":"chat","worker":"investigation","single":true,"context":"","question":q,"required":[],"sources":{}}),
@@ -587,29 +634,19 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     }
     let data = sources(b);
     if !q.is_empty() {
-        let previous = b
-            .agent
-            .messages
-            .last()
-            .filter(|m| m.number > b.model.reset_at);
-        let following = previous.is_some_and(|m| m.sop);
-        if let Some(intent) = manual_intent(q, following) {
-            let topics = b
-                .cases
-                .keys()
-                .filter(|id| control::visible(&b.cases[*id]) && dispatch::mentions(q, id))
-                .cloned()
-                .collect();
-            return Some(sop_job(Target::Chat(b.model.since), topics, q, intent));
-        }
-        let mut topics = recall(b, q);
+        let mut topics = topics_for_chat();
         let mut named: Vec<_> = data
             .as_object()?
             .keys()
             .filter(|key| q.to_lowercase().contains(&key.to_lowercase()))
             .map(String::as_str)
             .collect();
-        if topics.iter().any(|id| dispatch::mentions(q, id)) {
+        let tokens = dispatch::tokens(q);
+        if scope.is_some()
+            || topics
+                .iter()
+                .any(|id| tokens.contains(&id.to_ascii_uppercase()))
+        {
             named.clear();
         } else if !named.is_empty() {
             topics.retain(|id| {
@@ -631,7 +668,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         keys.dedup();
         return Some(Job {
             manual: None,
-            target: Target::Chat(b.model.since),
+            target: Target::Chat(b.model.chat_id),
             topics,
             input: json!({"kind":"chat","single":true,"context":short(&context.join("\n"),1200),"question":q,"sources":data,"required":keys}),
         });
@@ -727,6 +764,14 @@ impl Drop for Runtime {
 }
 const ERROR: &str = "無法取得查證結果。請檢查來源資料後重試。";
 fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
+    if let Target::Chat(id) = j.target {
+        if b.model.chat_id != id || b.model.question.is_empty() {
+            return;
+        }
+        if dispatch::expire_scope(b, t) {
+            return;
+        }
+    }
     if let Target::Case(id, round, generation) = &j.target {
         if !b
             .cases
@@ -739,14 +784,24 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     }
     let stale_preview = progress::finish(b, j, t);
     // Read-only query decisions never reuse a stale model snapshot or invoke actions.
-    if let Target::Chat(at) = &j.target {
-        if b.model.since == *at && b.model.subscription {
+    if let Target::Chat(_) = &j.target {
+        if b.model.subscription {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
-                b.model.claimed = false;
-                b.model.subscription = false;
-                b.model.status = "已更新工作清單".into();
-                let q = std::mem::take(&mut b.model.question);
-                workspace::show(b, &q, query, t);
+                let scoped = b.model.scope.is_some();
+                let q = b.model.end_chat(t);
+                if scoped {
+                    b.model.status = "未取得案件查證".into();
+                    b.agent.say(
+                        t,
+                        &q,
+                        "未取得案件查證",
+                        "目前只追問所選案件。如需列出工作清單，請回一般對話。".into(),
+                        vec![],
+                    );
+                } else {
+                    b.model.status = "已更新工作清單".into();
+                    workspace::show(b, &q, query, t);
+                }
                 return;
             }
         }
@@ -828,14 +883,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         evidence: vec![],
     });
     match &j.target {
-        Target::Chat(at) if b.model.since == *at => {
-            let cloud = std::mem::take(&mut b.model.subscription) && j.manual.is_none();
-            b.model.claimed = false;
-            let q = std::mem::take(&mut b.model.question);
-            if let Some(next_q) = b.model.queued.pop_front() {
-                b.model.question = next_q;
-                b.model.since = t;
-            }
+        Target::Chat(_) => {
+            let cloud = b.model.subscription && j.manual.is_none();
+            let q = b.model.end_chat(t);
             // Candidate topics are not citations. A direct answer or failure
             // must not replace the last confirmed investigation.
             let topics = if cloud && r.evidence.is_empty() {

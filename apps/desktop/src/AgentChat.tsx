@@ -345,8 +345,18 @@ export function AgentChat({
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
   const cloud = b.model.cloud_chat;
-  const [q, save] = useState(""),
-    [sending, lock] = useState(false),
+  // The empty key is general chat. A submit captures the exact edit it sent.
+  const [scope, selectScope] = useState("");
+  const [drafts, setDrafts] = useState(() => new Map<string, {text: string}>());
+  const selected = b.cases[scope];
+  const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
+  const draft = drafts.get(scope);
+  const hidden = !!scope && !visibleCase(selected);
+  const q = hidden ? "" : draft?.text ?? "";
+  const blocked = unavailable || (!!b.model.question && (cloud || !!scope));
+  const resumes = Array.from(drafts.keys()).filter(id =>
+    id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
+  const [sending, lock] = useState(false),
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const feed = useRef<HTMLDivElement>(null),
@@ -429,21 +439,36 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
-    save((old) => id + " " + old);
+    selectScope(id);
     prompt.current?.focus();
   }
+  function edit(id: string, text: string) {
+    setDrafts(old => {
+      const next = new Map(old);
+      if (text) next.set(id, {text});
+      else next.delete(id);
+      return next;
+    });
+  }
   async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number} = {}) {
-    if (!text.trim() || sending) return;
+    if (!text.trim() || sending || (options.submitted && blocked)) return;
     lock(true);
     try {
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
-      const ok = options.page !== undefined
-        ? await act("list_page", String(options.page), text)
-        : daily
-          ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
-          : await act("agent", options.choice ?? "", text.trim());
+      const ok = options.submitted && scope
+        ? await act("ask_case", scope, text.trim())
+        : options.page !== undefined
+          ? await act("list_page", String(options.page), text)
+          : daily
+            ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
+            : await act("agent", options.choice ?? "", text.trim());
       if (ok) {
-        if (options.submitted) save((old) => (old === text ? "" : old));
+        if (options.submitted) setDrafts(old => {
+          if (old.get(scope) !== draft) return old;
+          const next = new Map(old);
+          next.delete(scope);
+          return next;
+        });
         end();
       }
     } finally {
@@ -633,7 +658,7 @@ export function AgentChat({
                   {c && row.current && (
                     <div className="contextActions">
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
-                        <button onClick={() => focus(c.id)}>追問這件事</button>
+                        <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
                       )}
                       {!c.unlisted && c.contact?.next == null &&
                         (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&
@@ -648,9 +673,9 @@ export function AgentChat({
                         <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
                       )}
                       {b.model.enabled && !c.unlisted && c.contact?.next == null && !b.model.follows[c.id] && (
-                        <button className="trackCase" disabled={!!q.trim()} onClick={() => {
-                          save("追蹤 " + c.id + " 每 10 分鐘 共 60 分鐘");
-                          prompt.current?.focus();
+                        <button className="trackCase" disabled={drafts.has("")} onClick={() => {
+                          edit("", "追蹤 " + c.id + " 每 10 分鐘 共 60 分鐘");
+                          focus("");
                         }}>定時追蹤</button>
                       )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
@@ -670,7 +695,23 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
-          {agent.choices.length > 0 ? (
+          {resumes.length > 0 && (
+            <div className="resumeDrafts" role="group" aria-label="未送出的追問">
+              草稿
+              {resumes.map(id => <button key={id} type="button" data-resume={id}
+                onClick={() => focus(id)}>{id}</button>)}
+            </div>
+          )}
+          {scope ? (
+            <div className="routing" data-scope={hidden ? "" : scope}>
+              <strong aria-live="polite" id="questionScope">
+                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : "")}
+              </strong>
+              <button type="button" className="leaveCase" onClick={() => focus("")}>
+                回一般對話{drafts.has("") ? "（有草稿）" : ""}
+              </button>
+            </div>
+          ) : agent.choices.length > 0 ? (
             <div className="resolve">
               {agent.choices.map((id, i) => (
                 <button
@@ -716,11 +757,15 @@ export function AgentChat({
             <input
               ref={prompt}
               aria-label="傳訊給值班 Agent"
+              aria-describedby={scope ? "questionScope" : undefined}
               value={q}
+              readOnly={unavailable}
               maxLength={900}
-              onChange={(e) => save(e.target.value)}
+              onChange={(e) => edit(scope, e.target.value)}
               placeholder={
-                agent.choices.length
+                unavailable ? "案件狀態已變更，請回一般對話"
+                : scope ? "直接輸入問題，無需重複單號…"
+                : agent.choices.length
                   ? "輸入編號，或直接問新的問題…"
                   : context.length
                     ? "接著追問，或直接提另一件事…"
@@ -730,7 +775,7 @@ export function AgentChat({
             <button
               className="primary"
               aria-label="送出追問"
-              disabled={!q.trim() || sending || (cloud && !!b.model.question)}
+              disabled={!q.trim() || sending || blocked}
             >
               <ArrowUp size={18} />
             </button>
