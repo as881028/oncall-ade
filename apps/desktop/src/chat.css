@@ -334,6 +334,18 @@
 }
 .composer .localMode strong { overflow-wrap: anywhere; }
 .composer .localMode button { white-space: normal; overflow-wrap: anywhere; }
+.chat .editFailure {
+  margin-top: 9px;
+  padding: 5px 10px;
+  border: 1px solid #b9dad4;
+  background: var(--soft);
+  color: var(--accent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.composer .editingQuestion { margin-bottom: 5px; }
+.editingQuestion span, .revisionNotice { color: #526373; }
+.revisionNotice { display: block; margin-top: 6px; }
 .composer > small {
   display: block;
   text-align: center;

@@ -52,6 +52,8 @@ pub struct State {
     chat_id: u64,
     #[serde(skip)]
     scope: Option<String>,
+    #[serde(skip)]
+    scope_prefixed: bool,
     // Later management receipts must not change the routing of an accepted question.
     #[serde(skip)]
     follows_sop: bool,
@@ -85,6 +87,7 @@ impl State {
         self.question = q.question;
         self.sent = Some(q.sent);
         self.scope = scope;
+        self.scope_prefixed = false;
         self.follows_sop = follows_sop;
     }
 
@@ -93,6 +96,7 @@ impl State {
         self.subscription = false;
         self.progress = None;
         self.scope = None;
+        self.scope_prefixed = false;
         self.follows_sop = false;
         let q = std::mem::take(&mut self.question);
         let sent = self.sent.take();
@@ -164,6 +168,7 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.sent = None;
     b.model.scope = None;
+    b.model.scope_prefixed = false;
     b.model.follows_sop = false;
     b.model.progress = None;
     b.model.subscription = false;
@@ -216,6 +221,10 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     }
     let resolved = workspace::resolve(b, q)?;
     let q = resolved.as_str();
+    check_text(q)?;
+    if q.chars().count() > 900 {
+        return Err("請縮短問題，含單號最多 900 個字".into());
+    }
     let cases = dispatch::check_scope(b, q)?;
     if !b.model.question.is_empty() && b.model.queued.len() >= 8 {
         return Err("已有 8 個問題排隊，請稍後再試".into());
@@ -565,7 +574,7 @@ fn incident_sources(
 fn plan(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
     let scope = b.model.scope.as_deref();
-    if scope.is_some_and(|id| !dispatch::available(b, id)) {
+    if dispatch::lost_scope(b) {
         return None;
     }
     let topics_for_chat = || match scope {
@@ -911,6 +920,11 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     match &j.target {
         Target::Chat(_) => {
             let cloud = b.model.subscription && j.manual.is_none();
+            let retry = (cloud && b.model.claimed && !ok).then(|| crate::agent::Retry {
+                scope: b.model.scope.clone(),
+                prefixed: b.model.scope_prefixed,
+                company: b.model.company,
+            });
             let (q, sent) = b.model.end_chat(t, j.manual.is_some());
             // Candidate topics are not citations. A direct answer or failure
             // must not replace the last confirmed investigation.
@@ -952,6 +966,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             };
             b.agent.say(t, &q, &title, answer, topics);
             if let Some(m) = b.agent.messages.last_mut() {
+                m.retry = retry;
                 m.sent = sent;
                 m.sop = j.manual.is_some();
                 m.advice = r.advice;
@@ -1045,6 +1060,9 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
     }
     if !matches!(job.target, Target::Chat(_)) || !b.model.subscription || job.manual.is_some() {
         return Ok(false);
+    }
+    if dispatch::lost_scope(b) || job.target != Target::Chat(b.model.chat_id) {
+        return Err("提問對象已變更，請重新確認".into());
     }
     if b.model.claimed || job.input["question"] != b.model.question {
         return Err("外部模型提問已處理".into());

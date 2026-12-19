@@ -128,6 +128,7 @@ export type Board = {
     messages: {
       number: number;
       sent?: QuestionPosition;
+      retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
       page?: [string, number];
       pages?: number;
@@ -1691,6 +1692,74 @@ void call<boolean>("testing").then(async (enabled) => {
           JSON.stringify(after.agent) !== JSON.stringify(before.agent))
         throw Error("Following an update dispatched work or changed the conversation for " + id);
     };
+    if (initial.config.scenario === "revise-question") {
+      const id = "REV-101", general = "REV-101 目前進度？", scoped = "查證有哪些缺口？";
+      const generalDraft = "原本的一般草稿", caseDraft = "原本的單案草稿";
+      const input = () => document.querySelector<HTMLInputElement>(".composer input")!;
+      const button = (n: number) => document.querySelector<HTMLButtonElement>(
+        `.msg[data-line="agent-${n}"] .editFailure`);
+      const editor = (scope: string) => document.querySelector(
+        `.composer .editingQuestion[data-scope="${scope}"]`);
+      const type = async (text: string) => {
+        enterText(input(), text);
+        await wait(() => input().value === text && !sendButton().disabled);
+      };
+      await call("action", {op:"chat_model", id:"", value:"subscription"});
+      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+      await type(general);
+      sendButton().click();
+      await wait(() => !!button(1));
+      await type(generalDraft);
+      await selectCase(id);
+      await type(scoped);
+      sendButton().click();
+      await wait(() => !!button(2));
+      await type(caseDraft);
+
+      // Revisit each failed question from the other composer, keeping both drafts intact.
+      for (const [n, scope, original, revised, saved] of [
+        [1, "", general, "重查 REV-101", caseDraft],
+        [2, id, scoped, "工作總覽", generalDraft],
+      ] as const) {
+        const before = await readWorkspace();
+        const retry = before.agent.messages[n - 1].retry;
+        if (!retry || retry.company || retry.scope !== (scope || null) || retry.prefixed !== !!scope)
+          throw Error("Wrong source for failed question " + n);
+        const unchanged = async () => {
+          const b = await readWorkspace();
+          if (b.model.question || b.model.subscription || b.model.queued.length || b.model.generation ||
+              b.pending.length || JSON.stringify(b.agent) !== JSON.stringify(before.agent))
+            throw Error("Editing or rejecting a revision changed the workspace");
+        };
+        const restored = () => !document.querySelector(".editingQuestion") && input().value === saved &&
+          (scope ? !document.querySelector(".composer .leaveCase") : !!scopeOf(id));
+        const edit = async (expected: string) => {
+          button(n)!.click();
+          await wait(() => !!editor(scope) && document.activeElement === input() && input().value === expected);
+        };
+        await edit(original);
+        await type(revised);
+        document.querySelector<HTMLButtonElement>(".composer .leaveEdit")!.click();
+        await wait(restored);
+        await edit(revised);
+        await unchanged();
+        if (!scope) {
+          await type("改問 REV-102");
+          sendButton().click();
+          await wait(() => !!document.querySelector('[role="alert"]') && !sendButton().disabled);
+          if (!editor(scope) || input().value !== "改問 REV-102") throw Error("Rejected edit was lost");
+          await unchanged();
+          await type(revised);
+        }
+        sendButton().click();
+        await wait(() => restored() && !button(n) && !!button(n + 2));
+        if (!scope) await leaveCase(generalDraft);
+      }
+      await selectCase(id, caseDraft);
+      await leaveCase(generalDraft);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "question-history") {
       const row = (key: string) => document.querySelector<HTMLElement>(`.messages .msg[data-line="agent-${key}"]`);
       const question = "目前的調查進度如何？";
@@ -1830,6 +1899,14 @@ void call<boolean>("testing").then(async (enabled) => {
           !link?.textContent?.includes("BUSY-101") || !link.getClientRects().length)
         throw Error("The delayed reply did not follow the final receipt or identify its question");
       await visitAndReturn(link, "BUSY-101", original);
+      reply.querySelector<HTMLButtonElement>(".editFailure")!.click();
+      await wait(() => !!document.querySelector(".editingQuestion") && input().value === question);
+      enterText(input(), "手動修改未送出");
+      await wait(() => !!document.querySelector(".resetEdit"));
+      document.querySelector<HTMLButtonElement>(".resetEdit")!.click();
+      await wait(() => input().value === question && !document.querySelector(".resetEdit"));
+      document.querySelector<HTMLButtonElement>(".leaveEdit")!.click();
+      await wait(() => local() && input().value === nextDraft);
       const returned = await readWorkspace();
       if (!local() || input().value !== nextDraft || sendButton().disabled ||
           JSON.stringify(returned.agent) !== JSON.stringify(completed.agent) ||

@@ -57,15 +57,88 @@ pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), St
         return Err("請等目前的問題完成後再送出追問".into());
     }
     accept_chat(b, q, Some(id.to_owned()), vec![id.to_owned()], t);
+    b.model.scope_prefixed = !ids.contains(id);
     b.model.subscription = b.model.cloud_chat;
     Ok(())
 }
 
+// The user sent an edited question, not the text of a management command.
+// A resolved ordinal can look exactly like "CI-3142 重查". Never route it
+// through the general command parser or silently rebind it to today's list.
+pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(), String> {
+    if !b.model.enabled || !b.config.onboarded || !b.model.cloud_chat {
+        return Err("請先確認原本的模型設定".into());
+    }
+    if !b.model.question.is_empty() || !b.model.queued.is_empty() {
+        return Err("請等目前的提問完成再送出".into());
+    }
+    let number = number.parse::<u64>().map_err(|_| "找不到原問題")?;
+    let (index, message) = b
+        .agent
+        .messages
+        .iter()
+        .enumerate()
+        .find(|(_, m)| m.number == number)
+        .ok_or("原問題已不在對話中")?;
+    let retry = message
+        .retry
+        .as_ref()
+        .ok_or("這筆問題已送出或無法重新編輯")?;
+    let sent = message.sent.as_ref().ok_or("缺少原問題的範圍")?;
+    if retry.company != b.model.company {
+        return Err("模型設定已改變，請使用原本的模型".into());
+    }
+    if sent.cases.iter().any(|id| !available(b, id)) {
+        return Err("案件狀態已變更，請核對後再提問".into());
+    }
+    if let Some(id) = retry.scope.clone() {
+        if sent.cases != [id.as_str()] {
+            return Err("無法確認原本的追問案件".into());
+        }
+        submit_case(b, &id, text, t)?;
+    } else {
+        check_text(text)?;
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > 900 {
+            return Err("請輸入 1 到 900 個字的問題".into());
+        }
+        if workspace::resolve(b, text)? != text {
+            return Err("重新編輯時請直接指定完整單號".into());
+        }
+        let cases = check_scope(b, text)?.into_iter().collect::<Vec<_>>();
+        if !sent.cases.is_empty() && cases != sent.cases {
+            return Err("請保留原問題的單號。若要改問其他案件，請另開提問。".into());
+        }
+        if cases.iter().any(|id| !available(b, id)) {
+            return Err("請核對案件狀態，再送出問題".into());
+        }
+        accept_chat(b, text.to_owned(), None, cases, t);
+        b.model.subscription = true;
+    }
+    // Consume the old action only after validation, in the same transaction.
+    b.agent.messages[index].retry = None;
+    Ok(())
+}
+
+// A named case must not silently be replaced by recall after reassignment.
+// General questions can refer to visible history, while scoped ones require
+// a current, open case.
+pub(super) fn lost_scope(b: &Board) -> bool {
+    b.model.scope.as_deref().is_some_and(|id| !available(b, id))
+        || b.model.sent.as_ref().is_some_and(|sent| {
+            sent.cases
+                .iter()
+                .any(|id| !b.cases.get(id).is_some_and(control::visible))
+        })
+}
+
 pub(crate) fn expire_scope(b: &mut Board, t: u64) -> bool {
-    if !b.model.scope.as_deref().is_some_and(|id| !available(b, id)) {
+    if !lost_scope(b) {
         return false;
     }
-    b.model.end_chat(t, false);
+    while lost_scope(b) {
+        b.model.end_chat(t, false);
+    }
     b.model.status = "追問已停止".into();
     b.agent.say(
         t,
@@ -156,6 +229,9 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
     input["context"] = json!(short(input["context"].as_str()?, 1200));
     Some(job)
 }
+
+#[cfg(test)]
+mod retry_tests;
 
 #[cfg(test)]
 mod tests {

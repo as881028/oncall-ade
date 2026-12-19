@@ -1,0 +1,46 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { revisionFor } = require("../apps/desktop/src/questionRevision.ts");
+
+const id = "REV-123";
+const board = (props = {}) => ({
+  model: {enabled: true, cloud_chat: true, company: false},
+  cases: {[id]: {id, assignee: "demo", ...props}},
+});
+const message = {
+  number: 7, question: id + " 目前進度？", text: "其他文字",
+  sent: {time: 30, after_message: 4, cases: [id]},
+  retry: {company: false, scope: id, prefixed: true}, evidence: [],
+};
+test("only a host-added prefix is removed, and a general question stays general", () => {
+  const b = board();
+  const scoped = revisionFor(b, message);
+  assert.equal(scoped.scope, id);
+  assert.equal(scoped.text, "目前進度？");
+  const explicit = {...message, retry: {...message.retry, prefixed: false}};
+  assert.equal(revisionFor(b, explicit).text, message.question);
+  const general = revisionFor(b, {...explicit, retry: {...explicit.retry, scope: null}});
+  assert.equal(general.scope, "");
+  assert.equal(general.text, message.question);
+});
+
+test("missing metadata, success and mismatched scopes cannot offer a revision", () => {
+  for (const change of [{retry: undefined}, {sent: undefined}, {sop: true},
+    {sent: {cases: ["REV-124"]}}, {page: ["open",0]}, {evidence: ["sample"]}, {question: "進度"}]) {
+    assert.equal(revisionFor(board(), {...message, ...change}), undefined);
+  }
+});
+
+test("reassignment hides the question and an inactive case or model blocks the action", () => {
+  assert.equal(revisionFor(board({assignee: "other"}), message), undefined);
+  for (const flags of [{unlisted: true}, {closed: true}]) {
+    assert.ok(revisionFor(board(flags), message).reason);
+  }
+  const b = board();
+  const company = {...message, retry: {...message.retry, company: true}};
+  assert.ok(revisionFor(b, company).reason);
+  b.model.company = true;
+  assert.equal(revisionFor(b, company).reason, undefined);
+  b.model.cloud_chat = false;
+  assert.ok(revisionFor(b, company).reason);
+});

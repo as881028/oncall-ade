@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.36 查證失敗後可取回原問題再編輯｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.36.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.36</small><em>macOS arm64</em></div>
+<h1>查證失敗後可取回原問題再編輯</h1><p class="lead">保留一般提問或指定案件的範圍，回到原輸入不會覆蓋手上的草稿。由本人確認後才重新提問。</p><h2>本階段結果</h2><p>值班人員處理別張單時收到查證失敗，可以先保留手上的草稿。按失敗訊息下的「重新編輯」，在同一個輸入框修改問題。可以「還原原文」或「回到原輸入」。只有本人按「重新提問」或 Enter 才重新查詢。</p>
+<section class="metrics" aria-label="一次隔離桌面測試">
+<div><strong>2 題</strong><span>取回後由人員確認送出</span></div>
+<div><strong>1 次</strong><span>拒絕換錯單，保留文字</span></div>
+<div><strong>0 次</strong><span>自動重送、誤啟調查或外部寫入</span></div>
+</section>
+<h2>在同一個輸入框重新編輯</h2>
+<table>
+<tr><th scope="row">一般提問</th><td>從 REV-101 的追問草稿取回一般問題。先試改成 REV-102，系統阻擋送出並保留文字。改回「重查 REV-101」後手動送出，確認它仍是提問，沒有啟動標準調查。</td></tr>
+<tr><th scope="row">指定單號追問</th><td>從一般草稿取回 REV-101 的追問，平台自動補上的單號顯示在欄位上方。修改為「工作總覽」並手動送出，仍查詢 REV-101，沒有執行總覽指令。送出後回到先前的一般草稿。</td></tr>
+<tr><th scope="row">本機指令</th><td>在原問題尚未回來時輸入另一筆指令。收到失敗訊息後重新編輯、還原原文、再回原輸入，指令草稿仍在。暫存資料庫沒有新增派工或寫入未送出的草稿。</td></tr>
+</table>
+<section class="split">
+<article><h3>避免把原問當成操作</h3><p>實測「第 1 張 重查」經清單解析會變成單號加上「重查」。若直接當一般輸入再次提交，會執行真正的重查。現在用訊息序號找回當時的提問範圍，保留已解析單號，避開管理指令解析。重新提問時取用最新資料。</p></article>
+<article><h3>改派後停止查證</h3><p>最初只有指定案件在派工時核對對象。一般問題若寫明單號，送出後卻剛好改派，仍可能改查其他案件。現在會再次核對可見性，阻擋派工或捨棄遲到結果。已交給模型的工作無法保證立即中止。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 168 項、獨立 OpenCode 測試 1 項、前端資料測試 22 項、手動重新提問與本機多來源驗證通過。</p><p>驗證連按兩次、模型來源變更、改派、敏感內容、資料過期、訊息移除、成功直答及清單回覆。完成一次手動重新提問後，原按鈕失效。再次失敗會在新紀錄顯示可編輯入口。</p>
+<p>另驗證 42 件長對話、23 件每日總結、定時追蹤與到期通知。本機 Uptime Kuma、Grafana、Prometheus 和 Jira 測試介面共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復，外部寫入 0 次。</p>
+<p>隔離桌面在模型呼叫前攔截並產生失敗，成功查證使用合成證據驗證。本輪未使用線上 ChatGPT，未驗證 Ubuntu、正式公司模型或 MCP。舊訊息無法補推原提問方式，未送出的修改只保留在目前視窗。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將讓每日總結列出當日查過的案件和解除的告警，減少翻找紀錄的時間。查證速度仍往後排。</p></main></body></html>

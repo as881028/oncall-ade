@@ -35,8 +35,19 @@ pub(crate) struct Sent {
     pub cases: Vec<String>,
 }
 
+// Created only by the host on a failed interactive model call. It carries
+// no authorization, model output, or duplicate copy of the question.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Retry {
+    pub scope: Option<String>,
+    pub prefixed: bool,
+    pub company: bool,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) retry: Option<Retry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sent: Option<Sent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +120,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            retry: None,
             sent: None,
             advice: None,
             page: None,

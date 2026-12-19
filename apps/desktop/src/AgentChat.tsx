@@ -18,6 +18,7 @@ import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
+import { revisionFor, type Revision } from "./questionRevision";
 
 function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
   const bySource = (turn: Turn) => new Map(turn.evidence.map(line => {
@@ -72,6 +73,7 @@ type Line = {
   checked?: string[];
   evidence?: string[];
   original?: {id: string; time: number; text: string};
+  revision?: Revision;
 };
 type Jump = { id: string; mode: "task" | "case" | "change" | "proof" | "question"; from?: string; update?: LaterUpdate };
 
@@ -279,6 +281,7 @@ function lines(b: Board): Line[] {
     rows.push({
       id: key,
       original: sent ? question : undefined,
+      revision: revisionFor(b, m),
       order: m.number * 2,
       time: m.time,
       title: m.title,
@@ -404,6 +407,21 @@ export function AgentChat({
   const [drafts, setDrafts] = useState(() => new Map<string, {text: string}>());
   const [mode, changeMode] = useState<"command" | "draft">();
   const [command, setCommand] = useState<{text: string}>();
+  // Keep edits on the failed turn, independent of the underlying composer.
+  const [editing, setEditing] = useState<number>();
+  const [revisions, setRevisions] = useState(() => new Map<number, string>());
+  const revision = editing === undefined ? undefined
+    : events.find(row => row.revision?.number === editing)?.revision;
+  const stopped = editing !== undefined && (!revision || !!revision.reason);
+  React.useEffect(() => {
+    if (!revisions.size) return;
+    const removed = [...revisions.keys()].filter(n => !events.some(row => row.revision?.number === n));
+    if (removed.length) setRevisions(old => {
+      const next = new Map(old);
+      for (const n of removed) next.delete(n);
+      return next;
+    });
+  }, [events, revisions]);
   const selected = b.cases[scope];
   const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
   const draft = drafts.get(scope);
@@ -411,10 +429,12 @@ export function AgentChat({
   const busy = b.model.enabled && cloud && !!b.model.question;
   // An unfinished command stays local even if the reply arrives before Enter.
   // Never reinterpret a general or case draft as a management action.
-  const local = b.model.enabled && (mode === "command" ||
+  const local = editing === undefined && b.model.enabled && (mode === "command" ||
     (!mode && !scope && !draft && (busy || !!command)));
-  const q = local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
-  const blocked = !local && (unavailable || busy || (!!b.model.question && !!scope));
+  const q = editing !== undefined ? (stopped ? "" : revisions.get(editing) ?? revision?.text ?? "")
+    : local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
+  const blocked = editing !== undefined ? stopped || !!b.model.question
+    : !local && (unavailable || busy || (!!b.model.question && !!scope));
   const resumes = Array.from(drafts.keys()).filter(id =>
     id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
   const [sending, lock] = useState(false),
@@ -515,8 +535,13 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    setEditing(undefined);
     changeMode(undefined);
     selectScope(id);
+    prompt.current?.focus();
+  }
+  function editFailure(number?: number) {
+    setEditing(number);
     prompt.current?.focus();
   }
   function switchMode(next: "draft" | "command") {
@@ -535,6 +560,13 @@ export function AgentChat({
     if (!text.trim() || sending || (options.submitted && blocked)) return;
     lock(true);
     try {
+      if (options.submitted && editing !== undefined) {
+        if (await act("ask_retry", String(editing), text.trim())) {
+          setEditing(current => current === editing ? undefined : current);
+          end();
+        }
+        return;
+      }
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
       const submittedCommand = options.submitted && local;
       const ok = options.submitted && !local && scope
@@ -696,6 +728,13 @@ export function AgentChat({
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                       : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                  {row.revision && (row.revision.reason
+                    ? <small className="revisionNotice">{row.revision.reason}</small>
+                    : <button type="button" className="editFailure" disabled={sending}
+                        onClick={() => editFailure(row.revision!.number)}>
+                        {revisions.has(row.revision.number) ? "繼續編輯" : "重新編輯"}
+                        {row.revision.scope ? " · " + row.revision.scope : " · 一般提問"}
+                      </button>)}
                   {row.recovered && (
                     <section className="recoveryList" aria-label="關聯工單現況">
                       <strong>關聯工單 · {row.recovered.length} 件未結</strong>
@@ -814,7 +853,27 @@ export function AgentChat({
                 onClick={() => focus(id)}>{id}</button>)}
             </div>
           )}
-          {local ? (
+          {editing !== undefined ? (
+            <div className="routing editingQuestion" data-scope={revision?.scope ?? ""}>
+              <strong id="editingTarget" role="status">
+                {stopped ? revision?.reason ?? "原問題已無法查看，已停止編輯。"
+                  : "重新編輯 · " + (revision?.scope ? "追問 " + revision.scope : "一般提問")}
+              </strong>
+              {!stopped && <span>{busy ? "查證中，請稍後送出"
+                : (b.model.company ? "公司模型" : "ChatGPT") + " · 只提問，不執行指令"}</span>}
+              {!stopped && q !== revision?.text &&
+                <button type="button" className="resetEdit" disabled={sending} onClick={() => {
+                  setRevisions(old => {
+                    const next = new Map(old);
+                    next.delete(editing);
+                    return next;
+                  });
+                  prompt.current?.focus();
+                }}>還原原文</button>}
+              <button type="button" className="leaveEdit" disabled={sending}
+                onClick={() => editFailure()}>回到原輸入</button>
+            </div>
+          ) : local ? (
             <div className="routing localMode">
               <strong id="commandMode" role="status">{busy ? "查證中 · " : ""}本機指令，僅在此裝置執行</strong>
               <button type="button" className="leaveLocal" onClick={() => switchMode("draft")}>
@@ -879,7 +938,7 @@ export function AgentChat({
               )}
             </div>
           )}
-          {!local && (busy || !!command) && <div className="routing commandChoice">
+          {editing === undefined && !local && (busy || !!command) && <div className="routing commandChoice">
             {busy && <span>查證中，可先寫下一題。</span>}
             <button type="button" className="localToggle" onClick={() => switchMode("command")}>
               {command ? "回本機指令草稿" : "本機指令"}
@@ -888,18 +947,20 @@ export function AgentChat({
           <div>
             <input
               ref={prompt}
-              aria-label={local ? "輸入本機指令" : "傳訊給值班 Agent"}
-              aria-describedby={local ? "commandMode" : scope ? "questionScope" : undefined}
+              aria-label={editing !== undefined ? "重新編輯問題" : local ? "輸入本機指令" : "傳訊給值班 Agent"}
+              aria-describedby={editing !== undefined ? "editingTarget" : local ? "commandMode" : scope ? "questionScope" : undefined}
               value={q}
-              readOnly={!local && unavailable}
+              readOnly={editing !== undefined ? stopped || sending : !local && unavailable}
               maxLength={900}
               onChange={(e) => {
                 const text = e.target.value;
-                if (local) setCommand(text ? {text} : undefined);
+                if (editing !== undefined) setRevisions(old => new Map(old).set(editing, text));
+                else if (local) setCommand(text ? {text} : undefined);
                 else edit(scope, text);
               }}
               placeholder={
-                local ? "工作總覽、查狀態 單號、重查 單號…"
+                editing !== undefined ? stopped ? "請回到原輸入" : "確認問題與單號後再送出…"
+                : local ? "工作總覽、查狀態 單號、重查 單號…"
                 : unavailable ? "案件狀態已變更，請回一般對話"
                 : scope ? "直接輸入問題，無需重複單號…"
                 : agent.choices.length
@@ -910,11 +971,11 @@ export function AgentChat({
               }
             />
             <button
-              className={local ? "primary runCommand" : "primary"}
-              aria-label={local ? "執行本機指令" : "送出追問"}
+              className={local || editing !== undefined ? "primary runCommand" : "primary"}
+              aria-label={editing !== undefined ? "重新送出問題" : local ? "執行本機指令" : "送出追問"}
               disabled={!q.trim() || sending || blocked}
             >
-              {local ? "執行" : <ArrowUp size={18} />}
+              {editing !== undefined ? "重新提問" : local ? "執行" : <ArrowUp size={18} />}
             </button>
           </div>
         </form>

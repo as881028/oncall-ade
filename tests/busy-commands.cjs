@@ -92,7 +92,7 @@ async function run(dir) {
     assert.deepEqual(rows[0].sessions, {});
     assert.equal(rows[1].sessions.standard.state, "cancelled");
     assert.deepEqual(rows[1].sessions.standard.turns, []);
-    assert.doesNotMatch(JSON.stringify([b, rows]), /還有哪些影響需要確認|重查 BUSY-101 BUSY-102|下一筆指令草稿/);
+    assert.doesNotMatch(JSON.stringify([b, rows]), /還有哪些影響需要確認|重查 BUSY-101 BUSY-102|下一筆指令草稿|手動修改未送出/);
     assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
     assert.equal(fs.existsSync(path.join(dir, ".local/share/oncall-ade/runtime")), false);
     console.log("PASS busy desktop, 4 local commands in order, delayed reply links to original question and back, separate drafts, rejected free text and multiple targets, no extra dispatch or outbox");
