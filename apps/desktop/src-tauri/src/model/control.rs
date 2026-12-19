@@ -168,7 +168,7 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
     Ok(true)
 }
 
-fn query_body(cmd: &str) -> &str {
+pub(super) fn query_body(cmd: &str) -> &str {
     request_body(cmd)
         .trim_end_matches(['。', '！', '？', '?', '!', '.'])
         .trim_end()

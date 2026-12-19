@@ -483,7 +483,7 @@ export function AgentChat({
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
   const now = Math.floor(Date.now() / 1000);
-  const totals = React.useMemo(() => overviewCounts(b), [b]);
+  const totals = React.useMemo(() => overviewCounts(b, now), [b, now]);
   const replies = React.useMemo(() => replyDays(b, now), [b, now]);
   const schedule = scheduleRows(b, now);
   const returns = returnCases(b, now);
@@ -805,6 +805,8 @@ export function AgentChat({
         <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}/>}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}
         summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
+        replyTasks={totals.counts.reply_tasks ? {count:totals.counts.reply_tasks, sending,
+          open:() => {showPanel(null); void send("回覆後待辦", {localOnly:true});}} : undefined}
         toggleReturns={() => showPanel(panel === "returns" ? null : "returns")}
         returnPanel={panel === "returns" && <ReturnList list={returns} visit={visitReturn}
           panel={{restore: restore && "returnId" in restore ? restore.returnId : undefined}}/>}/>}

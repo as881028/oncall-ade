@@ -169,12 +169,12 @@ test("filters use the full visible board while navigation keeps the original IDs
     ticket("D","follow_up",190),ticket("E","follow_up",0),ticket("F","retry"),
     {...ticket("H"), assignee:"other"}, {...ticket("X"), closed:true});
   const totals = overviewCounts(b);
-  assert.deepEqual(totals.counts, {open:7, alerts:2, tickets:5, attention:3, observing:1, waiting:2, review:2});
+  assert.deepEqual(totals.counts, {open:7, alerts:2, tickets:5, attention:3, observing:1, waiting:2, review:2, reply_tasks:1});
   assert.equal(totals.openSummary, "待處理 3 件 · 稍後提醒 1 件 · 等待更新 1 件 · 觀察中 1 件 · 其他未結 1 件");
   assert.equal(totals.followSummary, "等待更新 1 件 · 已到期 1 件");
   const m = snapshot(["B"]);
   for (const [query, command] of Object.entries({open:"工作總覽", alerts:"未結告警", tickets:"未結工單",
-      attention:"優先處理", observing:"助手觀察中", waiting:"等待更新", review:"待覆核"})) {
+      attention:"優先處理", observing:"助手觀察中", waiting:"等待更新", review:"待覆核", reply_tasks:"回覆後待辦"})) {
     const p = overviewPage(b, {...m, page:[query, 0]}, 100);
     assert.equal(p.total, totals.counts[query]);
     assert.equal(p.command, command);
@@ -183,6 +183,68 @@ test("filters use the full visible board while navigation keeps the original IDs
   assert.equal(isOverview({...m, page:["changes",0], through:7}),false);
   assert.equal(isOverview({...m, page:["unrecognized",0]}),false);
   assert.equal(isOverview({}),false);
+});
+
+test("reply tasks span registration dates, count read work and never add to the task total", () => {
+  const start = new Date(2026, 11, 20).getTime() / 1000;
+  const due = ticket("DUE", "follow_up");
+  due.contact.at = start - 1;
+  const changed = {...ticket("EDIT", "retry"), changed:true, contact:{at:start, next:null}};
+  const b = board(due, changed, ticket("NEW"));
+  const m = {...snapshot(["DUE","EDIT"]), page:["reply_tasks",0]};
+  const initial = structuredClone(b);
+  const page = overviewPage(b, m, start);
+  assert.equal(page.summary, "今天以前登記 1 件 · 今天登記 1 件");
+  assert.deepEqual(page.rows.map(r => r.registered), [start - 1, start]);
+  assert.deepEqual(page.rows.map(r => r.label), ["跟進時間已到","需要重新查證"]);
+  assert.equal(overviewCounts(b, start).counts.attention, 3);
+  assert.equal(overviewCounts(b, start).counts.waiting, 1);
+  assert.equal(overviewCounts(b, start).counts.reply_tasks, 2);
+  assert.deepEqual(b, initial);
+  const tomorrow = new Date(2026, 11, 21).getTime() / 1000;
+  assert.equal(overviewPage(b, m, tomorrow).summary, "今天以前登記 2 件 · 今天登記 0 件");
+  changed.source_check = "retry";
+  assert.equal(overviewPage(b, m, tomorrow).rows[1].label, "待補查");
+  b.jira_error = "gap";
+  assert.equal(overviewPage(b, m, tomorrow).rows[1].label, "來源待確認");
+  assert.equal(nextOverviewTask(b, m, "DUE", new Map(), tomorrow), undefined);
+  assert.equal(nextOverviewTask(b, m, "EDIT", new Map(), tomorrow).id, "DUE");
+});
+
+test("a removed registration cannot re-enter a reply pass as an ordinary draft", () => {
+  const b = board(ticket("A","follow_up"), ticket("B","follow_up"));
+  const m = {...snapshot(["A","B"],"follow_up"), page:["reply_tasks",0]};
+  const next = () => nextOverviewTask(b, m, "A", new Map(), 100);
+  assert.equal(next().id, "B");
+  b.cases.B = ticket("B","draft");
+  assert.equal(next(), undefined);
+  const page = overviewPage(b, m, 100);
+  assert.equal(page.total, 1);
+  assert.ok(page.rows[1].inactive && page.rows[1].changed);
+  assert.equal(page.rows[1].registered, undefined);
+  assert.equal(page.rows[1].label, "核對轉回草稿");
+  assert.equal(nextOverviewTask(b, snapshot(["A","B"]), "A", new Map(), 100).id, "B");
+  b.cases.B.contact = {at:100, next:null};
+  assert.equal(next().id, "B");
+  b.cases.B.assignee = "other";
+  assert.equal(next(), undefined);
+  assert.equal(overviewPage(b, m, 100), undefined);
+});
+
+test("the shortcut excludes ineligible contacts even when an old action is still present", () => {
+  const c = {...ticket("A","review"), contact:{at:50, next:null}};
+  for (const change of [
+    {alert:true}, {closed:true}, {assignee:"other"}, {contact:null}, {contact:{at:0, next:null}},
+    {contact:{at:101, next:null}}, {sessions:{standard:{state:"running"}}}, {observation:{since:2}},
+    {source_check:"tracked"}, {source_check:"running"}, {prompt:undefined}, {contact:{at:50, next:99}},
+    {prompt:{...c.prompt, until:120}}, {prompt:{...c.prompt, kind:"follow_up"}},
+  ]) {
+    const b = board({...c, ...change});
+    assert.equal(overviewCounts(b, 100).counts.reply_tasks, 0, JSON.stringify(change));
+  }
+  const b = board(c);
+  b.cases.alias = c;
+  assert.equal(overviewCounts(b,100).counts.reply_tasks, 1);
 });
 
 test("the displayed draft, own comment, gap, deadline and follow-up all use current authority", () => {

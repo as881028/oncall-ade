@@ -1,4 +1,4 @@
-.nextAction .returnToggle {
+.nextAction .returnToggle, .nextAction .replyTasksShortcut {
   color: var(--accent);
   background: #e0f1eb;
   font-weight: 600;

@@ -12,15 +12,21 @@ export function localMidnight(at: number) {
   return new Date(at * 1000).setHours(0, 0, 0, 0) / 1000;
 }
 
+export function registeredReply(c: Item, now: number) {
+  if (!visibleCase(c) || c.alert || !c.contact) return;
+  const {at} = c.contact;
+  if (Number.isSafeInteger(at) && at > 0 && at <= now) return c.contact;
+}
+
 // A contact is the operator's latest registration, never a delivery receipt.
 // Its deadline can change independently. Only the host can expire a deadline.
 export function replyDays(b: Board, now: number) {
   const days = new Map<number, ReplyDay>();
   if (!b.model.enabled) return days;
   for (const [id, c] of Object.entries(b.cases)) {
-    if (!visibleCase(c) || c.id !== id || c.alert || !c.contact) continue;
-    const {at, next} = c.contact;
-    if (!Number.isSafeInteger(at) || at <= 0 || at > now) continue;
+    const contact = registeredReply(c, now);
+    if (!contact || c.id !== id) continue;
+    const {at, next} = contact;
     const start = localMidnight(at);
     let day = days.get(start);
     if (!day) {

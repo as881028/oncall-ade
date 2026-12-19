@@ -1526,6 +1526,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "reply-tasks") {
+      const {testReplyTasks} = await import("./testReplyTasks");
+      await testReplyTasks(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2860,6 +2866,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => question().value === unsent);
       await sequence.start();
       sequence.waiting();
+      const replyTasks = () => document.querySelector<HTMLButtonElement>(".nextSummary .replyTasksShortcut");
+      if (replyTasks()) throw Error("A waiting registration was counted as active work");
       const scoped = await selectCase("LAB-101");
       const followUp = "這張單還有哪些資料需要確認？";
       enterText(scoped, followUp);
@@ -2880,7 +2888,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const interrupted = await readWorkspace();
       const held = interrupted.cases["LAB-101"];
       if (statusState() !== "waiting" || !returnStatus()?.textContent?.includes("來源待確認") ||
-          !interrupted.jira_error || sourceToggle() || held.source_version !== own.cases["LAB-101"].source_version ||
+          !interrupted.jira_error || sourceToggle() || replyTasks() || held.source_version !== own.cases["LAB-101"].source_version ||
           held.contact?.next !== waiting.contact.next || held.prompt?.kind !== "follow_up")
         throw Error("Jira gap lost the follow-up or exposed a premature check");
       await call("rendered", {step:35});
@@ -2986,6 +2994,22 @@ void call<boolean>("testing").then(async (enabled) => {
           if (related.id === "LAB-101") await visitAndReturn(link, related.id, retry);
         }
       }
+      if (replyTasks()?.textContent?.trim() !== "回覆後待辦 1 件")
+        throw Error("A mixed edit after a recorded reply did not return to the operator");
+      replyTasks()!.click();
+      const replyCard = () => document.querySelector('.workOverview[data-query="reply_tasks"]');
+      await done(() => !!replyCard());
+      const registeredTask = replyCard()!.querySelector<HTMLButtonElement>('[data-topic="LAB-101"]');
+      if (!registeredTask || replyCard()!.querySelectorAll("[data-topic]").length !== 1 ||
+          registeredTask.dataset.targetKind !== "retry" || !registeredTask.innerText.includes("待補查") ||
+          registeredTask.querySelector<HTMLTimeElement>(".replyRegistration time")?.dateTime !==
+            new Date(mixed.contact.at * 1000).toISOString() || registeredTask.querySelector(".replyInactive, .overviewAction time"))
+        throw Error("The follow-up list confused the registered ticket, deadline and linked incident");
+      await visitAndReturn(registeredTask, "LAB-101", retry);
+      const afterReplies = await readWorkspace();
+      if (question().value !== unsent || afterReplies.model.generation !== afterJump.model.generation ||
+          afterReplies.pending.length || afterReplies.cases["LAB-101"].update?.seq !== mixed.update.seq)
+        throw Error("Reviewing reply tasks altered the active draft, unread state or dispatch count");
       await call("smoke_done");
       return;
     }

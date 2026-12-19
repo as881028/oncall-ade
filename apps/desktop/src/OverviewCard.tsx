@@ -36,7 +36,7 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
   sources: () => void;
 }) {
   const {original, rows, label, command, changed, total, summary, gap} = page;
-  return <section className="workOverview" data-legacy={!original || undefined} aria-label={label + "的目前狀態"}>
+  return <section className="workOverview" data-query={page.query} data-legacy={!original || undefined} aria-label={label + "的目前狀態"}>
     <header>
       <span>{original ? "查詢時 · " + label + "共 " + original.total + " 件" : "舊版清單 · " + label}
         {" · 第 " + (page.index + 1) + "/" + page.pages + " 頁"}</span>
@@ -58,13 +58,15 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
         {!!changed && <strong>本頁 {changed} 件已更新</strong>}
       </div>
       <div className="topicLinks">
-        {rows.map(({c, label, changed, owner, until, follow}, index) =>
+        {rows.map(({c, label, changed, owner, until, follow, registered, inactive}, index) =>
           <button type="button" key={c.id} data-topic={c.id} data-target-kind={target(c)}
             data-updated={changed || undefined} onClick={() => visit(c.id)}>
             <span className="overviewIndex">{index + 1}</span>
             <span className="overviewTicket">
               <b>{c.id}</b>{changed && <strong>已更新</strong>}
               <span>{c.title}</span>
+              {registered && <small className="replyRegistration"><Deadline at={registered}/> 登記外部回覆</small>}
+              {inactive && <small className="replyInactive">已移出回覆後待辦</small>}
               {owner && <small>關聯 {owner}</small>}
               {!c.closed && c.observation.reason && <small>停止觀察 · {c.observation.reason}</small>}
             </span>

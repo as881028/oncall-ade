@@ -135,6 +135,20 @@ test("coordinator can request waiting cases but cannot record a reply", async ()
   await assert.rejects(simulate(job,JSON.stringify({query:"track_reply"})),/invalid answer template/);
 });
 
+test("a reply task query cannot supply case IDs, message text or an investigation", async () => {
+  const job = {kind:"chat", coordinator:true, required:["jira"], sources:{jira:"sample"},
+    question:"之前答覆過的單子，有沒有現在就得處理的？"};
+  const result = await simulate(job, JSON.stringify({
+    query:"reply_tasks", topics:["OTHER-1"], delegate:true, answer:"fake", draft:"fake",
+  }));
+  assert.equal(result.query, "reply_tasks");
+  assert.equal(result.usage.calls, 1);
+  assert.equal(result.topics, undefined);
+  assert.equal(result.answer, "工作總覽");
+  assert.equal(result.draft, "");
+  assert.equal(result.evidence.length, 0);
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

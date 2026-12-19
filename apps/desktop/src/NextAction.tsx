@@ -68,7 +68,7 @@ function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}
   </>;
 }
 
-export function NextAction({b, act, jump, sources, summary, returnPanel, toggleReturns}: {
+export function NextAction({b, act, jump, sources, summary, returnPanel, toggleReturns, replyTasks}: {
   b: Board;
   act: Action;
   jump: (id: string) => void;
@@ -76,6 +76,7 @@ export function NextAction({b, act, jump, sources, summary, returnPanel, toggleR
   summary: string;
   returnPanel?: React.ReactNode;
   toggleReturns: () => void;
+  replyTasks?: {count: number; sending: boolean; open: () => void};
 }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState<{id: string; prompt: Prompt}>();
@@ -99,7 +100,7 @@ export function NextAction({b, act, jump, sources, summary, returnPanel, toggleR
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
-  const compact = !gap && !summary && !returnPanel && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
+  const compact = !gap && !summary && !returnPanel && !replyTasks && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
   // An unrelated urgent task must stay visible while reviewing drafts.
   const visibleTasks = returnPanel
     ? tasks.filter(c => c.prompt.kind !== "draft" && !c.prompt.until && !c.observation.since).slice(0, 1)
@@ -122,6 +123,11 @@ export function NextAction({b, act, jump, sources, summary, returnPanel, toggleR
           {expanded && !returnPanel ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
         </button>
       ) : <span role="status">{counts}</span>}
+      {replyTasks && <button type="button" className="replyTasksShortcut" disabled={replyTasks.sending}
+        title="從待處理工單找出已登記外部回覆的案件，包含先前日期"
+        onClick={() => {setExpanded(false); replyTasks.open();}}>
+        回覆後待辦 {replyTasks.count} 件
+      </button>}
       {(summary || returnPanel) && <button type="button" className="returnToggle" aria-expanded={!!returnPanel}
         onClick={() => {setExpanded(false); toggleReturns();}}>
         <span role="status">{summary || "轉回清單"}</span>

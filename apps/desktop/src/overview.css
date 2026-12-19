@@ -48,6 +48,7 @@
 .overviewTicket strong { font-size: 12px; margin-right: 8px; }
 .overviewAction { font-size: 13px; color: var(--accent); text-align: right; }
 .overviewTicket small, .overviewAction small { display: block; color: #506777; font-size: 12px; }
+.overviewTicket .replyInactive { color: #914f0b; }
 .overviewActions {
   display: flex;
   flex-wrap: wrap;

@@ -467,7 +467,14 @@ async function run() {
     console.log("PASS linked return status follows active alert, review, approval, Jira outage, own comment, follow-up and retry");
     assert.deepEqual(board.agent.messages.filter(m=>m.title==="追蹤排程").map(m=>m.question),
       ["追蹤 LAB-101 每 10 分鐘 共 60 分鐘"]);
-    const daily=board.agent.messages.at(-1);
+    const replyTasks=board.agent.messages.at(-1);
+    assert.deepEqual(replyTasks.page,["reply_tasks",0]);
+    assert.deepEqual(replyTasks.topics,["LAB-101"]);
+    assert.equal(replyTasks.page_state.total,1);
+    assert.equal(replyTasks.page_state.rows[0].kind,"retry");
+    assert.ok(!replyTasks.evidence.length && !replyTasks.sent);
+    console.log("PASS a recorded reply stays out of active work during a gap and returns for recheck after mixed edits");
+    const daily=board.agent.messages.at(-2);
     assert.equal(daily.title,"每日總結");
     const activity=daily.daily_activity || [];
     const rounds=cases.flatMap(c=>c.sessions.standard?.turns || []).filter(t=>t.time>=daily.daily_start);
@@ -475,7 +482,7 @@ async function run() {
     const recovered=cases.filter(c=>c.closed && c.alert && c.updated>=daily.daily_start);
     assert.deepEqual(activity.filter(entry=>entry.recovered_at).map(entry=>entry.id).sort(),recovered.map(c=>c.id).sort());
     console.log("PASS daily summary",rounds.length,"original investigations and",recovered.length,"recovered alerts");
-    const answer=board.agent.messages.at(-2);
+    const answer=board.agent.messages.at(-3);
     assert.equal(answer.question,"LAB-101 和哪一個事件有關？目前還需要做什麼？");
     assert.deepEqual(daily.daily_answers || [], answer.time >= daily.daily_start ? [answer.number] : []);
     console.log("PASS daily cross-case questions",(daily.daily_answers || []).length,"without new investigation");

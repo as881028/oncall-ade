@@ -24,6 +24,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/daily-pages.cjs
  node tests/daily-activity.cjs
  node tests/daily-replies.cjs
+ node tests/reply-tasks.cjs
  node tests/daily-questions.cjs
  node tests/recent-check.cjs
  node tests/reminder-time.cjs

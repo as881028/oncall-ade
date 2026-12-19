@@ -14,11 +14,13 @@ pub(crate) enum Query {
     Changes,
     Observing,
     Waiting,
+    ReplyTasks,
 }
 impl Query {
     fn label(self) -> &'static str {
         match self {
             Self::Waiting => "回覆跟進",
+            Self::ReplyTasks => "回覆後待辦",
             Self::Observing => "助手觀察中",
             Self::Open => "未結工作",
             Self::Alerts => "未結告警",
@@ -121,6 +123,28 @@ impl Bucket {
     }
 }
 
+// A Jira edit can clear the deadline while retaining the registration.
+// Use the current prompt, independent of the registration day and unread state.
+fn reply_task(c: &Case, t: u64) -> bool {
+    use recovery::Check;
+    let (Some(contact), Some(prompt)) = (&c.contact, &c.prompt) else {
+        return false;
+    };
+    !c.alert
+        && contact.at > 0
+        && contact.at <= t
+        && Bucket::of(c) == Bucket::Now
+        && !c
+            .sessions
+            .get("standard")
+            .is_some_and(|s| s.state == "running")
+        && !matches!(c.source_check, Some(Check::Running | Check::Tracked))
+        && match prompt.kind {
+            crate::attention::Kind::FollowUp => contact.next == Some(0),
+            _ => contact.next.is_none(),
+        }
+}
+
 fn counts(cases: &[&Case]) -> String {
     use Bucket::*;
     let mut sizes = [0; 5];
@@ -186,23 +210,28 @@ fn display(
     crate::observation::refresh_clock(b, t);
     let mut cases: Vec<_> = b
         .cases
-        .values()
-        .filter(|c| control::visible(c) && (query == Query::Changes || !c.closed))
-        .filter(|c| match query {
+        .iter()
+        .filter(|(_, c)| control::visible(c) && (query == Query::Changes || !c.closed))
+        .filter(|(id, c)| match query {
             Query::Open => true,
             Query::Changes => c.update.is_some(),
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
             Query::Observing => c.observation.since > 0,
             Query::Waiting => c.followup().is_some(),
+            Query::ReplyTasks => **id == c.id && reply_task(c, t),
             Query::Attention => Bucket::of(c) == Bucket::Now,
             Query::Review => c
                 .prompt
                 .as_ref()
                 .is_some_and(|p| p.kind == crate::attention::Kind::Review),
         })
+        .map(|(_, c)| c)
         .collect();
-    if matches!(query, Query::Open | Query::Attention | Query::Waiting) {
+    if matches!(
+        query,
+        Query::Open | Query::Attention | Query::Waiting | Query::ReplyTasks
+    ) {
         cases.sort_by_key(|c| order(c));
     } else if query == Query::Changes {
         cases.sort_by_key(|c| {
@@ -339,6 +368,8 @@ fn display(
         "每日總結"
     } else if query == Query::Changes {
         "異動摘要"
+    } else if query == Query::ReplyTasks {
+        query.label()
     } else {
         "工作總覽"
     };
@@ -432,6 +463,23 @@ fn turn(b: &mut Board, cmd: &str, t: u64) -> Result<(), String> {
     display(b, cmd, query, m.daily_start, Some(page), t);
     Ok(())
 }
+// Keep scoped questions and requests to perform a follow-up out of this list.
+fn reply_tasks_request(cmd: &str) -> bool {
+    static QUERY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?x)^(?:查看|列出)?\s*(?:
+            回覆後待辦
+          | (?:目前|現在)?(?:有?哪些已回覆的工?單|已回覆的工?單(?:還|仍)?有?哪些)
+            (?:還|仍)?(?:需要?|要)跟進
+        )$",
+        )
+        .unwrap()
+    });
+    QUERY.is_match(control::query_body(
+        cmd.strip_prefix("請問").unwrap_or(cmd).trim_start(),
+    ))
+}
+
 pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
     let query = match cmd {
         "工作總覽"
@@ -447,6 +495,7 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
         "優先處理" => Query::Attention,
         "未結告警" => Query::Alerts,
         "未結工單" => Query::Tickets,
+        _ if reply_tasks_request(cmd) => Query::ReplyTasks,
         "下一頁" | "上一頁" => {
             turn(b, cmd, t)?;
             return Ok(true);
@@ -534,6 +583,161 @@ mod tests {
         }
         crate::review::reconcile(&mut b, 100);
         b
+    }
+
+    fn registration(at: u64) -> crate::review::Contact {
+        crate::review::Contact {
+            at,
+            next: None,
+            stopped_follow: false,
+        }
+    }
+
+    #[test]
+    fn reply_tasks_combine_cross_day_edits_and_due_work_without_duplicate_notices() {
+        let mut b = work(17);
+        let now = 180_000;
+        for c in b.cases.values_mut() {
+            c.contact = Some(registration(now - 90_000));
+        }
+        let owner = b.cases.get_mut("JOB-17").unwrap();
+        owner.alert = true;
+        owner.closed = true;
+        for (id, next) in [
+            ("JOB-1", Some(now)),
+            ("JOB-2", Some(now + 300)),
+            ("JOB-3", None),
+        ] {
+            let c = b.cases.get_mut(id).unwrap();
+            c.signal = Some(crate::unified::Signal {
+                origin: "Jira".into(),
+                symptom: "payment".into(),
+                owner: "JOB-17".into(),
+            });
+            c.contact.as_mut().unwrap().next = next;
+        }
+        let edited = b.cases.get_mut("JOB-4").unwrap();
+        edited.changed = true;
+        edited.contact.as_mut().unwrap().next = Some(now + 300);
+        b.cases.get_mut("JOB-5").unwrap().unlisted = true;
+        b.cases.get_mut("JOB-6").unwrap().closed = true;
+        b.cases.get_mut("JOB-7").unwrap().assignee = "other".into();
+        let running = b.cases.get_mut("JOB-8").unwrap();
+        running.unlisted = true;
+        running.sessions.entry("standard".into()).or_default().state = "running".into();
+        b.cases.get_mut("JOB-9").unwrap().source_check = Some(recovery::Check::Running);
+        b.cases.get_mut("JOB-10").unwrap().source_check = Some(recovery::Check::Tracked);
+        b.cases.get_mut("JOB-11").unwrap().contact = None;
+        b.cases.get_mut("JOB-12").unwrap().alert = true;
+        b.cases.get_mut("JOB-13").unwrap().contact = Some(registration(0));
+        b.cases.get_mut("JOB-14").unwrap().contact = Some(registration(now + 100));
+        b.cases.get_mut("JOB-15").unwrap().contact = Some(registration(now));
+        crate::review::reconcile(&mut b, now - 1);
+        crate::attention::remind(&mut b, "JOB-16", Some(5), now - 1).unwrap();
+        control::local_command(&mut b, "回覆後待辦", now).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, ["JOB-4", "JOB-1", "JOB-3", "JOB-5", "JOB-15"]);
+        assert_eq!(m.page_owners, ["JOB-17"]);
+        assert_eq!(b.cases["JOB-4"].followup(), None);
+        assert_eq!(b.notifications, ["提醒到期 · JOB-1"]);
+        let before = b.clone();
+        control::local_command(&mut b, "等待更新", now).unwrap();
+        assert_eq!(last(&b).unwrap().topics, ["JOB-1", "JOB-2"]);
+        control::local_command(&mut b, "回覆後待辦", now).unwrap();
+        assert_eq!(last(&b).unwrap().topics, last(&before).unwrap().topics);
+        assert!(b.cases == before.cases && b.model == before.model);
+        b.jira_error = "gap".into();
+        control::local_command(&mut b, "回覆後待辦", now + 1).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.topics, ["JOB-4", "JOB-1", "JOB-5"]);
+        assert!(m.page_state.as_ref().unwrap().gap);
+        assert_eq!(b.notifications, before.notifications);
+        assert!(b.pending.is_empty() && b.model.question.is_empty());
+    }
+
+    #[test]
+    fn reply_tasks_keep_numbered_pages_and_refresh_after_reassignment() {
+        let mut b = work(12);
+        for c in b.cases.values_mut() {
+            c.contact = Some(registration(100));
+        }
+        b.cases.insert("wrong-key".into(), b.cases["JOB-3"].clone());
+        control::local_command(&mut b, "回覆後待辦", 200_000).unwrap();
+        let first = last(&b).unwrap();
+        assert_eq!(first.topics.len(), PAGE);
+        assert_eq!(first.page_state.as_ref().unwrap().total, 12);
+        assert_eq!(json!(first.page), json!(["reply_tasks", 0]));
+        let mut b: Board = serde_json::from_value(json!(b)).unwrap();
+        control::local_command(&mut b, "下一頁", 300_000).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(m.page, Some((Query::ReplyTasks, 1)));
+        assert_eq!(m.topics, ["JOB-11", "JOB-12"]);
+        assert_eq!(resolve(&b, "第二張").unwrap(), "JOB-12");
+        let page = m.number.to_string();
+        b.cases.get_mut("JOB-11").unwrap().assignee = "other".into();
+        assert!(resolve(&b, "第二張").is_err());
+        navigate(&mut b, &page, "上一頁", 300_001).unwrap();
+        let page = last(&b).unwrap().page_state.as_ref().unwrap();
+        assert!(page.restarted && page.total == 11);
+        assert!(b.notifications.is_empty() && next(&b, 300_001).is_none());
+    }
+
+    #[test]
+    fn reply_tasks_are_local_only_for_complete_unscoped_requests() {
+        for cloud in [true, false] {
+            let mut b = work(1);
+            b.config.onboarded = true;
+            b.model.cloud_chat = cloud;
+            for q in [
+                "回覆後待辦",
+                "請幫我查看回覆後待辦。",
+                "請 幫我 列出回覆後待辦",
+                "已回覆的工單還有哪些要跟進？",
+                "哪些已回覆的工單要跟進？",
+                "請問目前有哪些已回覆的單還需要跟進?",
+            ] {
+                dispatch::submit(&mut b, q, 101).unwrap();
+                let m = last(&b).unwrap();
+                assert_eq!(m.title, "回覆後待辦");
+                assert!(m.topics.is_empty() && m.sent.is_none());
+                assert!(next(&b, 101).is_none());
+            }
+            dispatch::submit_case(&mut b, "JOB-1", "回覆後待辦", 102).unwrap();
+            assert_eq!(b.model.question, "JOB-1 回覆後待辦");
+            let busy = b.model.clone();
+            dispatch::submit(&mut b, "哪些已回覆的工單要跟進？", 103).unwrap();
+            control::local_command(&mut b, "回覆後待辦", 104).unwrap();
+            assert!(b.model == busy && b.pending.is_empty());
+            let before = b.clone();
+            for q in [
+                "哪些工單還要跟進？",
+                "昨天已回覆的工單還有哪些要跟進？",
+                "回覆後待辦的規則是什麼",
+                "JOB-1 回覆後待辦",
+                "幫我跟進已回覆的工單",
+                "請幫我查看回覆後待辦，並直接送出",
+            ] {
+                assert!(!control::dispatch(&mut b, q, 105).unwrap(), "{q}");
+                assert!(control::local_command(&mut b, q, 105).is_err());
+            }
+            assert!(b == before);
+        }
+    }
+
+    #[test]
+    fn reply_tasks_requested_by_model_use_live_work_without_dispatch() {
+        let mut b = work(2);
+        b.config.onboarded = true;
+        ask_subscription(&mut b, "請列出之前已回覆還需要我處理的案件", 100).unwrap();
+        let j = next(&b, 100).unwrap();
+        b.cases.get_mut("JOB-2").unwrap().contact = Some(registration(101));
+        let reply = serde_json::from_value(
+            json!({"query":"reply_tasks","answer":"JOB-1","draft":"","evidence":[]}),
+        )
+        .unwrap();
+        finish(&mut b, &j, Some(reply), 102);
+        assert_eq!(last(&b).unwrap().topics, ["JOB-2"]);
+        assert!(next(&b, 102).is_none() && b.pending.is_empty());
     }
 
     #[test]
