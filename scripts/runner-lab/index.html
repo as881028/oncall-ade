@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>CI-3142 · Runner 值班演練</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #f3f6fa;
+      color: #18283e;
+      font: 16px/1.6 system-ui;
+      margin: auto;
+      max-width: 900px;
+      padding: 4vw;
+    }
+    header,
+    article,
+    form {
+      background: white;
+      border: 1px solid #dce3ed;
+      padding: 20px;
+      border-radius: 14px;
+      margin: 12px 0;
+    }
+    small,
+    details {
+      color: #51647b;
+    }
+    h1 {
+      font-size: 26px;
+      margin: 4px 0;
+    }
+    h2 {
+      font-size: 19px;
+    }
+    button,
+    input {
+      font: inherit;
+      padding: 8px 12px;
+      border: 1px solid #c3cedc;
+      border-radius: 8px;
+      background: white;
+      color: inherit;
+      margin: 3px;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #eef6ff;
+    }
+    button[aria-pressed="true"],
+    button[type="submit"] {
+      background: #18539b;
+      color: white;
+    }
+    button:disabled {
+      opacity: 0.55;
+    }
+    input {
+      min-width: 0;
+      flex: 1;
+    }
+    div {
+      display: flex;
+      flex-wrap: wrap;
+    }
+    p {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #stats {
+      font-size: 19px;
+      font-weight: bold;
+    }
+    #status {
+      color: #925010;
+    }
+  </style>
+  <small>ONCALL ADE　/　CI-3142　/　STAGE</small>
+  <h1>GitLab Runner 值班演練</h1>
+  <small
+    >本機合成資料與示範手冊，請勿輸入真實資料。所有分頁共用同一次演練。</small
+  >
+  <header>
+    <div id="buttons">
+      <button data-id="down">故障</button
+      ><button data-id="partial">部分恢復</button
+      ><button data-id="blind">監控中斷</button
+      ><button data-id="up">恢復</button>
+    </div>
+    <p id="stats"></p>
+    <small id="log"></small>
+  </header>
+  <form>
+    <div id="quick">
+      <button type="button">現在 GitLab 狀況如何</button
+      ><button type="button">為什麼離線</button
+      ><button type="button">怎麼解決</button
+      ><button type="button">查詢修復離線 Runner 的 SOP</button
+      ><button type="button">還有什麼問題未解決</button>
+    </div>
+    <div>
+      <input
+        aria-label="追問"
+        placeholder="輸入追問或點選上方問題"
+        required
+        maxlength="400"
+      /><button type="submit">送出</button>
+    </div>
+    <small id="status" role="status"></small>
+  </form>
+  <section></section>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    function show(s) {
+      for (const b of document.querySelectorAll("[data-id]"))
+        b.setAttribute("aria-pressed", b.dataset.id === s.stage);
+      $("#stats").textContent =
+        s.stage === "blind"
+          ? "HTTP 503 · 無法取得指標與日誌"
+          : `排隊 ${s.queue} 件　最久 ${s.minutes} 分鐘　可用 ${s.free} 台　離線 ${s.offline} 台`;
+      $("#log").textContent = s.log || "等待監控恢復";
+    }
+    async function run(url, data) {
+      const all = document.querySelectorAll("button,input");
+      all.forEach((b) => (b.disabled = true));
+      $("#status").textContent = url === "/ask" ? "OpenCode 正在調查…" : "";
+      try {
+        const r = await fetch(
+          url,
+          data
+            ? {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(data),
+              }
+            : {},
+        );
+        const v = await r.json();
+        if (!r.ok) throw Error(v.error || "請求失敗");
+        show(v.state || v);
+        if (v.answer) {
+          const a = document.createElement("article");
+          a.innerHTML =
+            "<small></small><h2></h2><p></p><details><summary>查證來源</summary><p></p></details>";
+          a.querySelector("small").textContent =
+            v.state.label + " · " + new Date(v.state.at).toLocaleTimeString();
+          a.querySelector("h2").textContent = data.question;
+          a.querySelector("p").textContent = v.answer;
+          a.querySelector("details p").textContent = v.evidence.join("\n");
+          $("section").prepend(a);
+          $("input").value = "";
+        }
+        $("#status").textContent = "";
+      } catch (e) {
+        $("#status").textContent = e.message;
+      } finally {
+        all.forEach((b) => (b.disabled = false));
+      }
+    }
+    for (const b of document.querySelectorAll("[data-id]"))
+      b.onclick = () => run("/stage", { stage: b.dataset.id });
+    for (const b of document.querySelectorAll("#quick button"))
+      b.onclick = () => run("/ask", { question: b.textContent });
+    $("form").onsubmit = (e) => {
+      e.preventDefault();
+      run("/ask", { question: $("input").value });
+    };
+    run("/state");
+  </script>
+</html>
