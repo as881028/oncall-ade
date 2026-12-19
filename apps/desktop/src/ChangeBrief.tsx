@@ -1,0 +1,177 @@
+import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
+import {Check, ChevronRight, X} from "lucide-react";
+import type {Action, Board, Item} from "./main";
+import {labels, sourceGap, taskOrder, type Task} from "./NextAction";
+
+type Unread = Item & {update: NonNullable<Item["update"]>};
+type Group = {key: string; items: Unread[]; newest: number};
+
+function active(c: Item): c is Task {
+  return !c.closed && !!c.prompt && !c.prompt.until && !c.observation.since;
+}
+
+function priority(a: Unread, b: Unread) {
+  if (active(a) && active(b)) return taskOrder(a, b);
+  return Number(active(b)) - Number(active(a)) || b.update.seq - a.update.seq;
+}
+
+function visible(c?: Item) {
+  return !!c && (c.alert || c.assignee === "demo");
+}
+
+export function unreadCase(c: Item): c is Unread {
+  return !!c.update && visible(c);
+}
+
+export function groupUnread(b: Board) {
+  const rows = Object.values(b.cases).filter(unreadCase);
+  const groups = new Map<string, Group>();
+  let newest = 0;
+  for (const c of rows) {
+    const owner = b.unified && c.signal?.owner;
+    const key = owner && visible(b.cases[owner]) ? owner : c.id;
+    const group = groups.get(key) ?? {key, items: [] as Unread[], newest: 0};
+    group.items.push(c);
+    group.newest = Math.max(group.newest, c.update.seq);
+    newest = Math.max(newest, group.newest);
+    groups.set(key, group);
+  }
+  const sorted = Array.from(groups.values());
+  for (const group of sorted) group.items.sort(priority);
+  sorted.sort((a, b) => active(a.items[0]) || active(b.items[0])
+    ? priority(a.items[0], b.items[0]) : b.newest - a.newest);
+
+  const needs = rows.filter(active);
+  const review = needs.filter(c => c.prompt?.kind === "review").length;
+  const recovered = rows.filter(c => c.alert && c.closed).length;
+  const counts = [
+    "未讀 " + rows.length + " 筆",
+    groups.size < rows.length && groups.size + " 組",
+    needs.length > review && needs.length + " 件待處理",
+    review > 0 && (review < needs.length ? "其中 " : "") + review + " 件待覆核",
+    recovered > 0 && recovered + " 件告警解除",
+    sourceGap(b) && "來源不完整",
+  ].filter(Boolean).join(" · ");
+  return {groups: sorted, newest, total: rows.length, counts};
+}
+export type Brief = ReturnType<typeof groupUnread>;
+
+// A return is a cue to summarize unread work, never a read receipt. The
+// webview may suspend its polling while hidden, so include the next board read.
+export function useReturnHint(visible: boolean, b: Board, newest: number) {
+  const [foreground, setForeground] = useState(true);
+  const [show, setShow] = useState(newest > 0);
+  const seen = useRef(newest);
+  const away = useRef<number | null>(null);
+  const resume = useRef<Board | null>(null);
+  useEffect(() => {
+    const leave = () => setForeground(false);
+    const back = () => setForeground(true);
+    const change = () => setForeground(!document.hidden);
+    window.addEventListener("blur", leave);
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", change);
+    return () => {
+      window.removeEventListener("blur", leave);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", change);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (!visible || !foreground) {
+      away.current ??= seen.current;
+      resume.current = null;
+      return;
+    }
+    if (away.current !== null) {
+      if (newest > away.current) setShow(true);
+      else if (!resume.current) resume.current = b;
+      if (newest > away.current || resume.current !== b) {
+        away.current = null;
+        resume.current = null;
+      }
+    }
+    if (!newest) setShow(false);
+    seen.current = Math.max(seen.current, newest);
+  }, [b, newest, visible, foreground]);
+  return {show: show && newest > 0, dismiss: () => setShow(false)};
+}
+
+export function ReturnHint({brief, open, dismiss}: {
+  brief: Brief; open: () => void; dismiss: () => void;
+}) {
+  return <div className="returnHint">
+    <button onClick={open}>
+      <span role="status">{brief.counts}</span>
+      <b>查看異動</b><ChevronRight size={14}/>
+    </button>
+    <button aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
+  </div>;
+}
+
+function status(c: Unread) {
+  if (c.closed) return c.alert ? "告警已解除" : "工單已結束";
+  if (c.observation.since) return "助手觀察中";
+  if (c.prompt?.until) return new Date(c.prompt.until * 1000).toLocaleTimeString("zh-TW",
+    {hour: "2-digit", minute: "2-digit", hour12: false}) + " 提醒";
+  if (c.prompt) return labels[c.prompt.kind];
+  if (c.sessions.standard?.state === "running") return "調查中";
+  return c.review?.reason || "查看現況";
+}
+
+// These are historical changes. The action always comes from the current case.
+const changes: Record<string, string> = {
+  Assigned: "新派單", Alert: "新告警", Escalated: "嚴重度升級", Edited: "內容更新",
+  Evidence: "證據異動", Blocked: "查證曾受阻", Invalidated: "轉回建議曾失效",
+  Reviewable: "曾開放覆核", Recovered: "告警解除", Handback: "觀察有變", Closed: "工單結束",
+};
+
+export function ChangePanel({brief, act, select, history, close}: {
+  brief: Brief; act: Action; select: (id: string) => void; history: () => void; close: () => void;
+}) {
+  const [limit, setLimit] = useState(6);
+  const [pending, setPending] = useState(false);
+  async function acknowledge(key: string, versions: string) {
+    if (pending) return;
+    setPending(true);
+    try {
+      await act("ack_group", key, versions);
+    } finally {
+      setPending(false);
+    }
+  }
+  return <section className="workPanel changePanel" aria-label="依事件整理的未讀異動">
+    <div className="briefHead">
+      <strong role="status">{brief.total ? brief.counts : "目前沒有未讀異動"}</strong>
+      <button className="showHistory" onClick={history}>逐筆摘要</button>
+      <button onClick={close} aria-label="收起異動摘要"><X size={15}/></button>
+    </div>
+    {brief.groups.slice(0, limit).map(group => {
+      const versions = JSON.stringify(group.items.map(c => [c.id, c.update.seq]));
+      return <div className="briefGroup" key={group.key}>
+        <div className="briefRows">
+          {group.items.map(c => (
+            <button className="briefJump" key={c.id} data-target={c.id} onClick={() => select(c.id)}>
+              <span className="briefTitle"><b>{c.id}</b> {c.title}</span>
+              <span className="briefEvents">
+                {new Date(c.update.at * 1000).toLocaleString("zh-TW", {
+                  month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false,
+                })} · {c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
+              </span>
+              <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
+            </button>
+          ))}
+        </div>
+        {group.items.length <= 10 ? (
+          <button key={versions} className="ackGroup" disabled={pending}
+            aria-label={"標示已讀 " + group.items.map(c => c.id).join("、")}
+            onClick={() => void acknowledge(group.key, versions)}>
+            <Check size={14}/>{group.items.length === 1 ? "標為已讀" : "整組已讀"}
+          </button>
+        ) : <button onClick={history}>逐頁確認</button>}
+      </div>;
+    })}
+    {brief.groups.length > limit &&
+      <button className="moreGroups" onClick={() => setLimit(limit+6)}>再看 {Math.min(6,brief.groups.length-limit)} 組</button>}
+  </section>;
+}

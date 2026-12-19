@@ -420,7 +420,10 @@ async function run() {
       assert.equal(ticket.review.draft,"");
     }
     assert.ok(bySource("Jira").update.events.includes("Invalidated"));
-    assert.ok(!bySource("GitLab").update.events.includes("Invalidated"));
+    assert.equal(bySource("GitLab").update,undefined);
+    assert.equal(bySource("Grafana").update,undefined);
+    assert.equal(cases.filter(c=>c.update).length,3);
+    console.log("PASS 5 unread, 3 incident groups, one group acknowledged, 3 other records still unread");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n,0);
     assert.equal(wrong,0);
     db.close();

@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef } from "react";
 import { Activity, ChevronDown } from "lucide-react";
-import type { Board } from "./main";
+import { ChangePanel, type Brief } from "./ChangeBrief";
+import type { Action, Board } from "./main";
 
 const followStates = {
   waiting: "尚未比對",
@@ -10,18 +11,21 @@ const followStates = {
   recheck: "已排入重查",
 };
 
-type Panel = "more" | "follow";
+export type Panel = "more" | "follow" | "changes" | null;
 
-export function WorkTools({ b, send, sources, watch, time, visible, unread }: {
+export function WorkTools({ b, send, sources, watch, time, visible, brief, panel, setPanel, act, jump }: {
   b: Board;
   send: (text: string) => void;
   sources: () => void;
   watch: () => void;
   time: (seconds: number) => string;
   visible: boolean;
-  unread: number;
+  brief: Brief;
+  panel: Panel;
+  setPanel: (panel: Panel) => void;
+  act: Action;
+  jump: (id: string) => void;
 }) {
-  const [panel, setPanel] = useState<Panel | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const follows = Object.entries(b.model.follows);
   const unavailable = follows.filter(([, w]) => w.last === "unavailable").length;
@@ -57,9 +61,13 @@ export function WorkTools({ b, send, sources, watch, time, visible, unread }: {
   return (
     <div className="workStrip" ref={strip}>
       <button onClick={() => command("工作總覽")}>工作總覽</button>
-      <button className="changesButton" onClick={() => command("異動摘要")}>
-        異動摘要 <b>{unread}</b>
+      <button className="changesButton" aria-expanded={panel === "changes"}
+        onClick={() => setPanel(panel === "changes" ? null : "changes")}>
+        異動摘要 <b>{brief.total}</b>
       </button>
+      {panel === "changes" && <ChangePanel brief={brief} act={act}
+        select={id => {setPanel(null); jump(id);}}
+        close={() => setPanel(null)} history={() => command("異動摘要")}/>}
       {follows.length > 0 && (
         <>
           <button title={unavailable ? "部分追蹤資料不完整，無法比對" : "查看追蹤排程"}

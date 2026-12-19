@@ -110,6 +110,7 @@ fn action(
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
+                "ack_group" => return model::changes::acknowledge_group(b, &id, &value),
                 "ack_changes" => return model::changes::acknowledge(b, &id),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),

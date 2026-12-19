@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.19 回到對話時的未讀快報｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.19.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.19</small><em>macOS arm64</em></div>
+<h1>回到對話時的未讀快報</h1><p class="lead">依事件整理未讀異動，從摘要直接處理當前待辦。</p><h2>同一批異動，兩種閱讀方式</h2>
+<p>兩張畫面以本機整合測試的合成資料在 Chrome 重現。桌面操作另用 macOS 應用程式驗證。</p>
+<figure style="margin:16px 0">
+<figcaption>回到對話先看一行重點。快報會統計先前尚未讀取的異動。</figcaption>
+<img style="display:block;width:100%;max-width:900px;aspect-ratio:3/2;object-position:top;object-fit:cover" src="assets/v2.19-hint.png" alt="對話上方顯示 5 筆未讀、3 組事件、3 件待覆核及 2 件告警解除。">
+</figure>
+<figure style="margin:24px 0">
+<figcaption>展開可看到每一組的告警和工單。點選工單可直接核對影響。</figcaption>
+<img style="display:block;width:100%;aspect-ratio:1180/810;object-position:top;object-fit:cover" src="assets/v2.19-groups.png" alt="發佈失敗獨立列出，付款與佇列各顯示一張未結工單及一個解除的告警。">
+</figure>
+<h2>本階段結果</h2><p>值班對話載入既有未讀，或在其他頁收到新異動後回到對話，會顯示目前未讀的重點。已讀與待辦各自保留，查看清單不會改變主 Agent 的追問對象，也不會消耗模型額度。</p><p>在 macOS 隔離桌面中，離開對話後讓一筆查證證據改變並解除一個告警。側欄出現 2 筆未讀，回到對話即可看到快報。收起後再切換頁面，沒有新版本就不再提示。輸入框的草稿完整保留，逐筆摘要仍能查看查證差異及逐頁確認。</p><p>使用本機 Uptime Kuma、Grafana、Prometheus 與合成 Jira API 測試。5 筆未讀分成付款、佇列及獨立發佈問題 3 組。兩個監控已恢復、Jira 仍限流時，清單沒有顯示可覆核的動作。來源恢復後，點付款工單即可在對話內填寫確認結果。再次失聯時轉回建議及草稿撤回。</p><p>選擇「整組已讀」確認佇列告警和關聯工單後，SQLite 只清除這兩筆的未讀狀態，其他 3 筆仍未讀。確認前後對話與追問對象一致。5 筆來源紀錄共觸發 3 次查證、2 組關聯、2 次恢復和 0 次對外寫入。</p><p>另驗證同組成員增加、告警升級、工單可見性改變、重複識別碼與舊版畫面都無法誤清整組。超過十筆的群組需按逐筆摘要分頁確認。單組按鈕只處理目前未讀，不會結案、撤銷覆核或停止觀察。</p><p>Chrome 以合成資料檢查視窗失焦、回到前景後才收到下一輪資料、沒有異動時再次返回、隱藏非本人案件和多組清單。尚未實測作業系統休眠喚醒、Ubuntu 桌面或正式輪值的工作量。未連接 ChatGPT 訂閱、公司模型或正式工單。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、型別檢查、桌面流程及多來源整合通過。Rust 93 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

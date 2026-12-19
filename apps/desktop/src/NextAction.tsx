@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 
-const labels = {
+export const labels = {
   alert: "查看未解除告警",
   start: "待查證",
   retry: "需重新查證",
@@ -16,14 +16,19 @@ export type Prompt = {
   revision: number;
   updated: number;
 };
-type Task = Item & { prompt: Prompt };
+export type Task = Item & { prompt: Prompt };
 
-function order(a: Task, b: Task) {
+export function taskOrder(a: Task, b: Task) {
   return Number(!!a.observation.since) - Number(!!b.observation.since) ||
     a.prompt.until - b.prompt.until ||
     b.severity - a.severity ||
     Number(b.prompt.kind === "retry") - Number(a.prompt.kind === "retry") ||
     a.opened - b.opened || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+export function sourceGap(b: Board) {
+  return b.unknown || b.monitor_error || b.jira_error ||
+    (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
 }
 
 export function NextAction({b, act, jump, sources}: {
@@ -35,12 +40,11 @@ export function NextAction({b, act, jump, sources}: {
   const [expanded, setExpanded] = useState(false);
   const tasks = Object.values(b.cases)
     .filter((c): c is Task => !!c.prompt && !c.closed && (c.alert || c.assignee === "demo"))
-    .sort(order);
+    .sort(taskOrder);
   const waiting = tasks.filter(c => c.prompt.until > 0).length;
   const watching = tasks.filter(c => c.observation.since > 0).length;
   const active = tasks.length - waiting - watching;
-  const gap = b.unknown || b.monitor_error || b.jira_error ||
-    (b.kuma && (!b.sample || Date.now()/1000 > b.sample + 2*b.kuma.interval + 5));
+  const gap = sourceGap(b);
   if (!tasks.length && !gap) return null;
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");

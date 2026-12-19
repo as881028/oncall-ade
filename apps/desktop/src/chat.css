@@ -706,3 +706,70 @@
 .recoveryTicket .proposal textarea:focus {outline: 1px solid #82b8af; outline-offset: 2px;}
 .recoveryHold { margin-top: 5px; color: #865415; line-height: 1.7; }
 .msg .goToReview { margin: 10px 0; }
+
+.returnHint, .briefHead, .briefGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.returnHint {
+  padding: 3px 18px;
+  border-bottom: 1px solid #d6e8e4;
+  background: #edf7f4;
+}
+.returnHint button {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  padding: 4px 6px;
+  font-size: 13px;
+}
+.returnHint button:first-child { flex: 1; text-align: left; }
+.returnHint button b { margin-left: auto; white-space: nowrap; }
+.returnHint button:hover { background: #dff1ec; }
+.changePanel {
+  padding: 0;
+  width: min(660px, 74vw);
+  max-height: min(68vh, 580px);
+  font-size: 13px;
+  border-color: #bbd7d1;
+}
+.changePanel button { margin: 0; }
+.briefHead {
+  background: #f1f8f6;
+  padding: 10px 12px;
+  color: #18554c;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: 1px solid #d6e8e4;
+}
+.briefHead strong { line-height: 1.6; flex: 1; }
+.briefHead button { white-space: nowrap; font-size: 12px; }
+.briefGroup {
+  gap: 10px;
+  padding: 7px 12px;
+}
+.briefGroup + .briefGroup { border-top: 1px solid #deebe7; }
+.briefRows { flex: 1; min-width: 0; }
+.briefGroup:has(.briefJump + .briefJump) .briefRows {
+  border-left: 3px solid #91c4ba;
+  padding-left: 3px;
+}
+.briefRows .briefJump {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(42%);
+  gap: 4px 12px;
+  padding: 7px 9px;
+  text-align: left;
+  border: none;
+  color: #24384d;
+  overflow-wrap: anywhere;
+}
+.briefTitle b { font-size: 13px; color: var(--accent); margin-right: 5px; }
+.briefEvents { grid-column: 1; color: #536c78; font-size: 12px; font-weight: 400; }
+.briefNext, .briefState { grid-area: 1 / 2 / 3; text-align: right; color: #5a6878; font-size: 12px; }
+.briefNext { color: var(--accent); background: #e8f5f0; border-radius: 6px; padding: 3px 6px; }
+.briefGroup > button { font-size: 12px; justify-content: center; min-width: 83px; }
+.changePanel .moreGroups { margin: 8px auto 14px; }

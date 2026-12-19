@@ -229,6 +229,38 @@ pub fn acknowledge(b: &mut Board, num: &str) -> Result<(), String> {
     Ok(())
 }
 
+// Only an explicit UI action can clear a live group. Resolve membership again
+// inside the same transaction, including newly linked or newly updated cases.
+fn group<'a>(b: &'a Board, c: &'a Case) -> &'a str {
+    if b.unified {
+        let root = crate::unified::root(c);
+        if !root.is_empty() && b.cases.get(root).is_some_and(control::visible) {
+            return root;
+        }
+    }
+    &c.id
+}
+
+pub fn acknowledge_group(b: &mut Board, key: &str, input: &str) -> Result<(), String> {
+    let shown: Vec<(String, u64)> = serde_json::from_str(input).map_err(|_| "無效的異動版本")?;
+    if shown.is_empty() || shown.len() > 10 || key.is_empty() {
+        return Err("請開啟逐筆摘要確認異動".into());
+    }
+    let current: BTreeSet<_> = b
+        .cases
+        .values()
+        .filter(|c| control::visible(c) && group(b, c) == key)
+        .filter_map(|c| Some((c.id.clone(), c.update.as_ref()?.seq)))
+        .collect();
+    if current.len() != shown.len() || current != shown.into_iter().collect() {
+        return Err("這組異動已更新，請重新核對後再標示已讀".into());
+    }
+    for (id, _) in current {
+        b.cases.get_mut(&id).unwrap().update = None;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +282,69 @@ mod tests {
         record(&Board::default(), &mut b, 10);
         b
     }
+    fn join(b: &mut Board, id: &str) {
+        b.unified = true;
+        b.cases.get_mut(id).unwrap().signal = Some(crate::unified::Signal {
+            owner: "ALERT-00".into(),
+            symptom: "delay".into(),
+            origin: id.into(),
+        });
+    }
+    #[test]
+    fn group_read_is_atomic_across_new_versions_links_and_visibility() {
+        let mut b = alerts(4);
+        let root = "ALERT-00";
+        join(&mut b, "ALERT-01");
+        let viewed = r#"[["ALERT-00",1],["ALERT-01",2]]"#;
+        let mut copy = b.clone();
+        for invalid in [
+            "[]",
+            "bad",
+            r#"[["ALERT-00",1]]"#,
+            r#"[["ALERT-00",1],["ALERT-00",1]]"#,
+            r#"[["ALERT-00",1],["ALERT-02",3]]"#,
+        ] {
+            assert!(acknowledge_group(&mut copy, root, invalid).is_err());
+        }
+        join(&mut copy, "ALERT-02");
+        assert!(acknowledge_group(&mut copy, root, viewed).is_err());
+        copy.cases.get_mut("ALERT-02").unwrap().signal = None;
+        copy.cases.get_mut(root).unwrap().alert = false;
+        assert!(acknowledge_group(&mut copy, root, viewed).is_err());
+        assert_eq!(group(&copy, &copy.cases["ALERT-01"]), "ALERT-01");
+        assert!(copy.cases.values().all(|c| c.update.is_some()));
+
+        let before = b.clone();
+        b.cases.get_mut("ALERT-01").unwrap().severity = 3;
+        record(&before, &mut b, 11);
+        assert!(acknowledge_group(&mut b, root, viewed).is_err());
+        assert!(b.cases.values().all(|c| c.update.is_some()));
+        let shown = r#"[["ALERT-01",5],["ALERT-00",1]]"#;
+        let before = b.clone();
+        acknowledge_group(&mut b, root, shown).unwrap();
+        assert!(record(&before, &mut b, 12).text().is_empty());
+        assert!(b.cases[root].update.is_none() && b.cases["ALERT-01"].update.is_none());
+        assert!(b.cases["ALERT-02"].update.is_some() && b.cases["ALERT-03"].update.is_some());
+        assert!(b.agent == before.agent && b.pending.is_empty() && b.model == before.model);
+        assert!(acknowledge_group(&mut b, root, shown).is_err());
+    }
+
+    #[test]
+    fn group_larger_than_one_page_requires_paged_acknowledgement() {
+        let mut b = alerts(11);
+        for n in 1..11 {
+            join(&mut b, &format!("ALERT-{n:02}"));
+        }
+        let versions: Vec<_> = b
+            .cases
+            .values()
+            .map(|c| (&c.id, c.update.as_ref().unwrap().seq))
+            .collect();
+        let shown = serde_json::to_string(&versions).unwrap();
+        assert!(acknowledge_group(&mut b, "ALERT-00", &shown).is_err());
+        assert!(b.cases.values().all(|c| c.update.is_some()));
+    }
+
     #[test]
     fn only_ack_displayed_versions_including_concurrent_updates() {
         let mut b = alerts(25);

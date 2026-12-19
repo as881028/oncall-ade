@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { tw, ActivityFeed, Evidence } from "./Activity";
 import { useRequests } from "./Requests";
+import { unreadCase } from "./ChangeBrief";
 import { AgentChat, lastInvestigation } from "./AgentChat";
 
 export type Turn = {
@@ -41,7 +42,7 @@ type Session = {
 };
 export type Item = {
   observation: {since:number;available:boolean;version:number;reason:string};
-  update?: {seq:number;at:number};
+  update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
@@ -859,6 +860,7 @@ function App() {
       (c.id + c.title + c.service)
         .toLowerCase()
         .includes(keyword.trim().toLowerCase());
+  const unreadAway = b.model.enabled && page !== "值班對話" ? cases.filter(unreadCase).length : 0;
   const active = cases.filter((c) => !c.closed),
     tickets = active.filter((c) => !c.alert),
     alerts = active
@@ -1001,6 +1003,8 @@ function App() {
             值班對話
             {requests.count > 0 && page !== "值班對話" ? (
               <small>{requests.count} 待答</small>
+            ) : unreadAway > 0 ? (
+              <small aria-label={unreadAway + " 筆未讀"}>{unreadAway > 99 ? "99+" : unreadAway} 未讀</small>
             ) : (
               latest !== lastRead.current && <small>新訊息</small>
             )}
@@ -1454,9 +1458,21 @@ void call<boolean>("testing").then(async (enabled) => {
         el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea"));
       const ready = () => tickets().length === 2 && tickets().every(el =>
         el.querySelector("summary")?.textContent?.includes("待人工覆核"));
-      await mark(25, () => log().split("告警解除").length === 3 && blocked() &&
+      await done(() => log().split("告警解除").length === 3 && blocked() &&
         !log().includes("關聯工單待覆核") && !log().includes("請確認此單的影響是否解除"));
-      await done(ready);
+      const changes = () => document.querySelector<HTMLButtonElement>(".changesButton")!;
+      const row = (id: string) => document.querySelector<HTMLButtonElement>('.briefJump[data-target="' + id + '"]');
+      changes().click();
+      await mark(25, () => document.querySelectorAll(".briefGroup").length === 3 &&
+        document.querySelectorAll(".briefJump").length === 5 &&
+        !!row("LAB-101")?.innerText.includes("資料不完整") && !document.querySelector(".briefNext"));
+      await done(() => ready() && !!row("LAB-101")?.querySelector(".briefNext") &&
+        !!document.querySelector(".briefHead")?.textContent?.includes("2 件告警解除"));
+      if (row("LAB-101")?.closest(".briefGroup") !== row("KUMA-1")?.closest(".briefGroup"))
+        throw Error("Payment incident was split");
+      row("LAB-101")!.click();
+      await wait(() => !document.querySelector(".changePanel") &&
+        document.activeElement === linked("LAB-101")?.querySelector(".reviewPanel textarea"));
       const jira = linked("LAB-101")!;
       if (jira.closest<HTMLElement>(".msg")?.dataset.case !== "KUMA-1" ||
           !linked("CI-3142")?.closest<HTMLElement>(".msg")?.dataset.case?.startsWith("QUEUE-"))
@@ -1481,6 +1497,21 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(27, () => blocked() && !log().includes("可轉回給報單人") &&
         !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal"));
       await mark(28, () => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "");
+      changes().click();
+      await wait(() => !!row("CI-3142"));
+      const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
+      if (beforeRead.cases["CI-3142"].update?.events.includes("Invalidated"))
+        throw Error("Unrelated ticket invalidated");
+      const queue = row("CI-3142")!.closest(".briefGroup")!;
+      if (!queue.querySelector('[data-target^="QUEUE-"]') || queue.querySelectorAll(".briefJump").length !== 2)
+        throw Error("Wrong group to acknowledge");
+      queue.querySelector<HTMLButtonElement>(".ackGroup")!.click();
+      await wait(() => !row("CI-3142") && !!row("LAB-101") && !!row("REL-4827") &&
+        document.querySelectorAll(".briefJump").length === 3);
+      changes().click();
+      const afterRead = await call<Board>("action", {op:"read", id:"", value:""});
+      if (JSON.stringify(beforeRead.agent) !== JSON.stringify(afterRead.agent))
+        throw Error("Reading changes altered the conversation");
       await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       await call("smoke_done");
@@ -1578,6 +1609,8 @@ void call<boolean>("testing").then(async (enabled) => {
     focused.querySelector<HTMLButtonElement>(".backToList")!.click();
     await wait(() => document.activeElement === topic);
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+    await wait(() => document.querySelectorAll(".briefGroup").length === 3);
+    document.querySelector<HTMLButtonElement>(".showHistory")!.click();
     await wait(() => !!document.querySelector(".ackChanges") && !!document.querySelector(".messages")?.textContent?.includes("未讀異動共 3 件"));
     document.querySelector<HTMLButtonElement>(".ackChanges")!.click();
     await wait(() => !document.querySelector(".ackChanges") && !!document.querySelector(".changesButton")?.textContent?.includes("0"));
@@ -1648,9 +1681,28 @@ void call<boolean>("testing").then(async (enabled) => {
           links.previousElementSibling?.textContent?.includes("403"),
       ),
     );
+    enterText(composer, "尚未送出的追問");
+    find("設定")!.click();
+    await wait(() => !!document.querySelector(".chatModel"));
     await call("send_preview",{event:"recheck"});
-    await wait(() => !!document.querySelector('[data-case="REL-4827"][data-current] .evidenceDelta'));
+    await wait(() => !!document.querySelector('[data-case="REL-4827"][data-current] .evidenceDelta') &&
+      !!find("值班對話")?.innerText.includes("2 未讀"));
+    find("值班對話")!.click();
+    await wait(() => !!document.querySelector(".returnHint")?.textContent?.includes("未讀 2 筆"));
+    document.querySelector<HTMLButtonElement>(".returnHint button")!.click();
+    await wait(() => document.querySelectorAll(".briefGroup").length === 2);
+    if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問" || !document.querySelector(".changePanel")?.textContent?.includes("證據異動"))
+      throw Error("Return summary lost draft or evidence");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await wait(() => !document.querySelector(".changePanel") && !document.querySelector(".returnHint"));
+    find("設定")!.click();
+    await wait(() => !!document.querySelector(".chatModel"));
+    find("值班對話")!.click();
+    await wait(() => !!composer.getClientRects().length);
+    if (document.querySelector(".returnHint")) throw Error("Repeated summary without new changes");
     document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+    await wait(() => !!document.querySelector(".showHistory"));
+    document.querySelector<HTMLButtonElement>(".showHistory")!.click();
     await wait(() => !!document.querySelector(".ackChanges") &&
       !!document.querySelector(".messages")?.textContent?.includes("未讀異動共 2 件"));
     const latestDigest = document.querySelector(".ackChanges")!.closest(".msg")!;

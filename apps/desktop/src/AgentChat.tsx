@@ -9,7 +9,8 @@ import {
 import type { Action, Board, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
-import { WorkTools } from "./WorkTools";
+import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
+import { WorkTools, type Panel } from "./WorkTools";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups } from "./Review";
 import { NextAction } from "./NextAction";
 import { tw, Evidence } from "./Activity";
@@ -258,7 +259,14 @@ export function AgentChat({
 
   const events = lines(b);
   const cases = Object.values(b.cases);
-  const unread = cases.filter(c => c.update && (c.alert || c.assignee === "demo")).length;
+  const brief = React.useMemo(() => groupUnread(b), [b]);
+  const unread = brief.total;
+  const hint = useReturnHint(visible, b, brief.newest);
+  const [panel, setPanel] = useState<Panel>(null);
+  function showPanel(next: Panel) {
+    if (next === "changes" || panel === "changes") hint.dismiss();
+    setPanel(next);
+  }
   const running = cases.filter(c => !c.closed && c.sessions.standard?.state === "running").length;
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
@@ -371,7 +379,8 @@ export function AgentChat({
         <div className="chatActions">
           {requests.button}
           {b.model.enabled ? (
-            <WorkTools b={b} unread={unread} visible={visible} send={send} sources={sources} watch={watch} time={time}/>
+            <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act} jump={jump}
+              visible={visible} send={send} sources={sources} watch={watch} time={time}/>
           ) : (
             <button className="sourceStatus" onClick={sources}>
               <Activity size={15}/>{b.sample || b.jira_at ? "來源狀態" : "來源未連線"}
@@ -380,6 +389,8 @@ export function AgentChat({
         </div>
       </div>
       {requests.panel}
+      {b.model.enabled && hint.show && !panel &&
+        <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss}/>}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}/>}
       <div
         ref={feed}
