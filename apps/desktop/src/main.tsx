@@ -40,6 +40,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  update?: {seq:number;at:number};
   prompt?: import("./NextAction").Prompt;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
@@ -77,10 +78,14 @@ export type Board = {
     subscription: boolean;
     company: boolean; cloud_chat: boolean;
     queued: string[];
-    follows: Record<string, {interval: number; next: number; until: number}>;
+    follows: Record<string, {
+      interval: number; next: number; until: number; checked: number; unchanged: number;
+      last: "waiting" | "busy" | "unavailable" | "same" | "recheck";
+    }>;
     question: string;
     since: number;
     status: string;
+    reset_at: number;
     restored: boolean;
     runner: boolean;
   };
@@ -90,6 +95,7 @@ export type Board = {
     choices: string[];
     messages: {
       number: number;
+      through?: number;
       evidence: string[];
       time: number;
       question: string;
@@ -1492,6 +1498,10 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("來源摘要"));
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("未結工作共 3 件 · 第 1/1 頁"));
+    document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+    await wait(() => !!document.querySelector(".ackChanges") && !!document.querySelector(".messages")?.textContent?.includes("未讀異動共 3 件"));
+    document.querySelector<HTMLButtonElement>(".ackChanges")!.click();
+    await wait(() => !document.querySelector(".ackChanges") && !!document.querySelector(".changesButton")?.textContent?.includes("0"));
     find("每日總結")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("完成調查 3 輪"));
     document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();
@@ -1538,6 +1548,22 @@ void call<boolean>("testing").then(async (enabled) => {
           links.previousElementSibling?.textContent?.includes("403"),
       ),
     );
+    await call("send_preview",{event:"recheck"});
+    await wait(() => !!document.querySelector('[data-case="REL-4827"][data-current] .evidenceDelta'));
+    document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+    await wait(() => !!document.querySelector(".ackChanges") &&
+      !!document.querySelector(".messages")?.textContent?.includes("未讀異動共 2 件"));
+    const latestDigest = document.querySelector(".ackChanges")!.closest(".msg")!;
+    if (!latestDigest.textContent?.includes("告警解除") || !latestDigest.textContent?.includes("證據異動"))
+      throw Error("Missing recovery or changed evidence");
+    Array.from(latestDigest.querySelectorAll<HTMLButtonElement>(".topicLinks button"))
+      .find(button => button.textContent?.includes("REL-4827"))!.click();
+    await wait(() => !!document.querySelector(".evidenceDelta[open]"));
+    const diff = document.querySelector(".evidenceDelta[open]")!.textContent || "";
+    if (!diff.includes("HTTP 403") || !diff.includes("HTTP 200") || diff.includes("Azure DevOps"))
+      throw Error("Incorrect comparison");
+    document.querySelector<HTMLButtonElement>(".ackChanges")!.click();
+    await wait(() => !document.querySelector(".ackChanges"));
     await call("smoke_done");
     return;
   }

@@ -63,12 +63,19 @@ try {
       assert.doesNotMatch(evidence, /GitLab|DevVM/);
     }
   }
-  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "平台 · 案件查證"]);
+  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "異動摘要", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "平台 · 案件查證", "異動摘要"]);
+  const digest = b.agent.messages[1];
+  assert.deepEqual(digest.topics.slice().sort(), ["CI-3142","HARBOR-403","REL-4827"]);
+  assert.ok(digest.through > 0 && digest.text.includes("待人工覆核"));
+  assert.ok(cases.every(c => !c.update));
   assert.equal(b.model.cloud_chat, false);
   assert.deepEqual(b.model.follows, {});
   assert.equal(b.model.queued.length, 0);
   assert.equal(b.model.question, "");
-  const [manual, more, reply] = b.agent.messages.slice(-3);
+  const [manual, more, reply, changes] = b.agent.messages.slice(-4);
+  assert.deepEqual(changes.topics.slice().sort(), ["HARBOR-403","REL-4827"]);
+  assert.match(changes.text, /證據異動/);
+  assert.match(changes.text, /告警解除/);
   assert.ok(manual.sop && more.sop && !reply.sop);
   assert.match(manual.text, /SOP-STAGE-7/);
   assert.deepEqual(manual.topics, []);

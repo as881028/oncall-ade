@@ -20,6 +20,25 @@ export function lastInvestigation(turns: Turn[]) {
   }
 }
 
+function EvidenceDelta({before, after}: {before: Turn; after: Turn}) {
+  const bySource = (turn: Turn) => new Map(turn.evidence.map(line => {
+    const [key,...text] = line.split(" · ");
+    return [key,text.join(" · ")] as const;
+  }));
+  const old = bySource(before), current = bySource(after);
+  const keys = [...new Set([...old.keys(),...current.keys()])]
+    .filter(key => old.get(key) !== current.get(key));
+  if (!keys.length) return null;
+  return <details className="evidenceDelta">
+    <summary>與上次查證不同 · {keys.join("、")}</summary>
+    {keys.map(key => <div key={key}>
+      <b>{key}</b>
+      <span>上次　{old.get(key) ?? "上輪未列入"}</span>
+      <span>這次　{current.get(key) ?? "本輪未取得，不代表恢復"}</span>
+    </div>)}
+  </details>;
+}
+
 function suggested(c: Item) {
   const action =
     c.id === "DEMO-101" || c.id === "PAY-4827"
@@ -113,6 +132,8 @@ type Line = {
   current?: boolean;
   runner?: boolean;
   linked?: boolean;
+  previous?: Turn;
+  digest?: {number:number; through:number};
   topics?: string[];
   evidence?: string[];
 };
@@ -127,6 +148,7 @@ function lines(b: Board): Line[] {
       : "已派給你 · " + c.title);
     const turns = s?.turns || [];
     const draftTurn = lastInvestigation(turns);
+    let previous:Turn|undefined;
     turns.forEach((t, i) => {
       if (!["首次唯讀查證", "重新查證"].includes(t.question))
         rows.push({
@@ -142,6 +164,7 @@ function lines(b: Board): Line[] {
         time: t.time,
         item: c,
         turn: t,
+        previous: !t.sop && b.model.enabled ? previous : undefined,
         title: i ? "追問結果 · " + c.title : title,
         text: tw(t.answer),
         reply:
@@ -149,6 +172,7 @@ function lines(b: Board): Line[] {
           !c.alert && !c.changed && !c.review?.at && (!b.model.enabled || !!s.draft),
         current,
       });
+      if(!t.sop) previous=t;
     });
     if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
       const status = !s
@@ -217,6 +241,10 @@ function lines(b: Board): Line[] {
     });
   }
   for (const m of b.agent.messages) {
+    if (m.through !== undefined && m.topics.some(id => {
+      const c = b.cases[id];
+      return !c || (!c.alert && c.assignee !== "demo");
+    })) continue;
     const key = "agent-" + m.number;
     if (m.question)
       rows.push({
@@ -234,6 +262,7 @@ function lines(b: Board): Line[] {
       title: m.title,
       text: tw(m.text),
       evidence: m.evidence,
+      digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
       topics: m.topics,
@@ -289,6 +318,7 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const events = lines(b);
+  const unread = Object.values(b.cases).filter(c=>c.update && (c.alert || c.assignee==="demo")).length;
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
   const cloud = b.model.cloud_chat;
@@ -311,20 +341,25 @@ export function AgentChat({
     if (stick.current) end();
     else more(true);
   }, [visible, tail?.id, tail?.text, events.length]);
-  const [destination, navigate] = useState<{id:string}>();
-  function jump(id: string) {
-    const index = events.findIndex(row => row.current && row.item?.id === id);
-    if (index < 0) return;
+  const [destination, navigate] = useState<{id:string;change:boolean}>();
+  function jump(id: string, change = false) {
+    const index = events.findIndex(row => row.item?.id === id &&
+      (row.current || (change && row.id === id + "-closed")));
+    if (index < 0) return open(id);
     stick.current = false;
     expand(n => Math.max(n, events.length - index + 5));
-    navigate({id});
+    navigate({id, change});
   }
   useLayoutEffect(() => {
     if (!destination || !feed.current) return;
-    const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current]"))
+    const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-current], .msg[data-recovery]"))
       .find(el => el.dataset.case === destination.id);
     if (row) {
-      const target = row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row;
+      const delta = row.querySelector<HTMLDetailsElement>(".evidenceDelta");
+      if (delta && destination.change) delta.open=true;
+      const target = destination.change
+        ? (delta?.querySelector<HTMLElement>("summary") ?? row)
+        : (row.querySelector<HTMLElement>(".reviewPanel textarea") ?? row);
       target.focus({preventScroll:true});
       target.scrollIntoView({block:target === row ? "start" : "center"});
       more(true);
@@ -383,6 +418,9 @@ export function AgentChat({
           <button onClick={() => send("工作總覽")}>工作總覽</button>
           <button onClick={() => send("優先處理")}>優先處理</button>
           <button onClick={() => send("待覆核")}>待覆核</button>
+          <button className="changesButton" onClick={() => send("異動摘要")}>
+            異動摘要 <b>{unread}</b>
+          </button>
           <button onClick={() => send("每日總結")}>每日總結</button>
           <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
@@ -399,6 +437,12 @@ export function AgentChat({
                 {w.next < w.until ? " · 下次 " + time(w.next) : " · 等待到期"}
                 {" · 截止 " + time(w.until)}
               </span>
+              {w.checked > 0 && <span className="followResult">
+                {time(w.checked)} · {({
+                  waiting:"尚未比對", busy:"調查中，略過本輪", unavailable:"資料不完整，無法比對",
+                  same:"來源未變", recheck:"已排入重查",
+                })[w.last]}{w.unchanged > 0 && " · 累計略過 " + w.unchanged + " 次相同結果"}
+              </span>}
               <button onClick={() => send("停止追蹤 " + id)}>停止追蹤</button>
             </div>
           ))}
@@ -450,7 +494,8 @@ export function AgentChat({
                   </div>
                 )}
                 <div className="msg" data-case={c?.id} data-current={row.current || undefined}
-                  tabIndex={row.current ? -1 : undefined}>
+                  data-recovery={c && row.id === c.id+"-closed" || undefined}
+                  tabIndex={row.current || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
@@ -470,14 +515,25 @@ export function AgentChat({
                           </button>
                         ) : (
                           b.cases[id] && (
-                            <button key={id} onClick={() => open(id)}>
-                              {id} ↗
+                            <button key={id} onClick={() => row.digest ? jump(id,true) : open(id)}>
+                              {id} {row.digest ? "↑" : "↗"}
                             </button>
                           )
                         ),
                       )}
                     </div>
                   )}
+                  {row.digest && !!row.topics?.length && (
+                    <div className="readChanges">
+                      {row.topics.some(id => (b.cases[id]?.update?.seq ?? Infinity) <= row.digest!.through)
+                        ? <button className="ackChanges" onClick={() => void act("ack_changes", String(row.digest!.number))}>
+                            標示本頁已讀
+                          </button>
+                        : <small>本頁顯示的版本已讀或已有更新</small>}
+                      {unread > 0 && <button onClick={() => send("異動摘要")}>查看最新未讀</button>}
+                    </div>
+                  )}
+                  {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
                   {row.reply && c && (
                     <Reply
                       c={c}

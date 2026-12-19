@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.15 異動摘要與定時比對｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.15.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.15</small><em>macOS arm64</em></div>
+<h1>異動摘要與定時比對</h1><p class="lead">同一案件的未讀更新合併顯示，定時追蹤遇到相同證據時保留覆核和草稿。</p><h2>本階段結果</h2><p>定時追蹤原先在證據不變時也會重開調查，重現案例的派工序號由 3 變成 4，原本的覆核也會重置。修正後，在兩輪相同結果、一輪來源不完整和一輪資料改變的模擬中，只派出一次重查。相同結果保留已確認的草稿。另驗證不同監控的變動不影響原案，樣本過期會標為無法比對，恢復會停止追蹤。</p><p>25 件未讀中顯示 10 件，讀取期間一件升級。還原序列化狀態後，標示本頁已讀仍保留 16 件，包括新升級的案件。連續心跳不新增未讀，告警發生再解除合併為一列。</p><p>在隔離 macOS 桌面以三件模擬資料打開異動摘要並標示已讀。模擬發布恢復後只顯示告警解除及工單更新兩件。由單號跳回原對話，比對 Harbor 從 HTTP 403 改為 HTTP 200，未變的 Azure DevOps 未列入差異。</p><p>首次恢復流程發現本機模擬會寫入一筆 closed 待傳紀錄，沒有實際送出。已修正本機調查模式的寫入路徑，重跑確認 SQLite 待傳為零。沒有刪除既有工作區的任何紀錄。</p><p>本輪未使用個人訂閱、公司模型或正式資料，未執行 Ubuntu 或真實 Uptime Kuma 服務。追蹤以目前工作區可取得的證據為限。實際整班節省時間仍待驗證。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、型別檢查與離線桌面流程通過。Rust 85 項通過，略過 1 項需獨立 OpenCode 服務的測試。</p></main></body></html>

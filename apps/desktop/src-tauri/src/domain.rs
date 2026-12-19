@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct Case {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<crate::model::changes::Update>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prompt: Option<crate::attention::Prompt>,
     pub review: crate::review::Review,
     pub signal: Option<crate::unified::Signal>,
@@ -401,8 +403,11 @@ impl Board {
                 recovered.push(c.id.clone())
             }
         }
-        for id in recovered {
-            self.queue(&id, "closed", now, serde_json::json!(true))
+        // Recovery in a local investigation workspace is not a feedback submission.
+        if !self.model.enabled {
+            for id in recovered {
+                self.queue(&id, "closed", now, serde_json::json!(true))
+            }
         }
         if new > 0 {
             self.notice(format!("本輪 {new} 件新事件，請查看調查進度"))

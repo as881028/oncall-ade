@@ -11,6 +11,7 @@ pub(crate) enum Query {
     Tickets,
     Attention,
     Review,
+    Changes,
 }
 impl Query {
     fn label(self) -> &'static str {
@@ -19,6 +20,7 @@ impl Query {
             Self::Alerts => "未結告警",
             Self::Tickets => "未結工單",
             Self::Attention => "優先處理",
+            Self::Changes => "未讀異動",
             Self::Review => "待覆核",
         }
     }
@@ -34,9 +36,10 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     let mut cases: Vec<_> = b
         .cases
         .values()
-        .filter(|c| control::visible(c) && !c.closed)
+        .filter(|c| control::visible(c) && (query == Query::Changes || !c.closed))
         .filter(|c| match query {
             Query::Open => true,
+            Query::Changes => c.update.is_some(),
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
             Query::Attention => c.prompt.is_some(),
@@ -56,6 +59,9 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
         };
         (delay, Reverse(c.severity), !priority, c.opened, &c.id)
     });
+    if query == Query::Changes {
+        cases.sort_by_key(|c| Reverse(c.update.as_ref().map(|u| u.seq)));
+    }
     let total = cases.len();
     let pages = total.div_ceil(PAGE).max(1);
     let page = page.min(pages - 1);
@@ -72,6 +78,11 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     let mut ids = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
         let state = control::status(c);
+        let delta = if query == Query::Changes {
+            format!("{} · 目前", c.update.as_ref().unwrap().summary(t))
+        } else {
+            String::new()
+        };
         let later = if c.prompt.as_ref().is_some_and(|p| p.until > t) {
             " · 稍後提醒"
         } else {
@@ -84,7 +95,7 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             String::new()
         };
         lines.push(format!(
-            "{}. {} · {}{later} · {}{}",
+            "{}. {} · {delta}{}{later} · {}{}",
             i + 1,
             c.id,
             state,
@@ -99,7 +110,15 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     if ids.len() > 1 {
         lines.push("可輸入「第 2 張」查看本頁案件。".into());
     }
-    b.agent.say(t, q, "工作總覽", lines.join("\n"), ids);
+    let title = if query == Query::Changes {
+        "異動摘要"
+    } else {
+        "工作總覽"
+    };
+    b.agent.say(t, q, title, lines.join("\n"), ids);
+    if query == Query::Changes {
+        b.agent.messages.last_mut().unwrap().through = Some(b.model.update_seq);
+    }
     b.agent.messages.last_mut().unwrap().page = Some((query, page));
 }
 fn last(b: &Board) -> Option<&crate::agent::Message> {
@@ -117,12 +136,27 @@ pub(super) fn command(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> 
         | "有什麼事要處理"
         | "值班有什麼"
         | "現在值班有什麼" => Query::Open,
+        "異動摘要" | "未讀異動" => Query::Changes,
         "待覆核" => Query::Review,
         "優先處理" => Query::Attention,
         "未結告警" => Query::Alerts,
         "未結工單" => Query::Tickets,
         "下一頁" | "上一頁" => {
-            let (query, n) = last(b).and_then(|m| m.page).ok_or("請先開啟工作總覽")?;
+            let message = last(b).ok_or("請先開啟工作總覽")?;
+            let (query, n) = message.page.unwrap();
+            // Acknowledgement shrinks the list. Restart at the newest unread item
+            // instead of skipping the next ten or jumping over concurrent arrivals.
+            if let Some(through) = message.through {
+                if b.model.update_seq != through
+                    || message
+                        .topics
+                        .iter()
+                        .any(|id| b.cases.get(id).is_none_or(|c| c.update.is_none()))
+                {
+                    show(b, cmd, query, 0, t);
+                    return Ok(true);
+                }
+            }
             show(
                 b,
                 cmd,
@@ -165,7 +199,7 @@ pub(super) fn resolve(b: &Board, q: &str) -> Result<String, String> {
         .get(id)
         .filter(|c| control::visible(c))
         .ok_or("該案件已無法查看，請更新清單")?;
-    if c.closed {
+    if c.closed && !last(b).is_some_and(|m| matches!(m.page, Some((Query::Changes, _)))) {
         return Err(format!("{id} 已結束，請更新工作總覽"));
     }
     let token = cap.get(0).unwrap();

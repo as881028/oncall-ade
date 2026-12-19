@@ -39,7 +39,9 @@ impl App {
         let mut current = self.board.lock().map_err(|_| "狀態鎖定")?;
         let mut next = current.clone();
         f(&mut next)?;
-        review::reconcile(&mut next, now());
+        let t = now();
+        review::reconcile(&mut next, t);
+        model::changes::record(&current, &mut next, t);
         storage::save(&self.path, &mut next, Some(&current))?;
         let messages = std::mem::take(&mut next.notifications);
         let enabled = next.config.native;
@@ -86,6 +88,7 @@ fn action(
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
+                "ack_changes" => return model::changes::acknowledge(b, &id),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),
                 "agent" => return model::dispatch::submit(b, &value, now()),
@@ -354,6 +357,7 @@ fn main() {
             if board.config.native && !testing() {
                 notify::authorize(false)
             }
+            let previous = board.clone();
             board.config.onboarded = true;
             if model::enabled() {
                 if let Some(cfg) = &kuma {
@@ -365,7 +369,10 @@ fn main() {
             } else if fixtures() {
                 board.tick(now());
             }
-            review::reconcile(&mut board, now());
+            let t = now();
+            review::reconcile(&mut board, t);
+            model::changes::record(&previous, &mut board, t);
+            drop(previous);
             storage::save(&path, &mut board, None)?;
             if board.config.native {
                 notify::deliver(&std::mem::take(&mut board.notifications));

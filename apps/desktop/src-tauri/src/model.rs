@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+pub(crate) mod changes;
 pub(crate) mod company;
 pub(crate) mod control;
 pub mod dispatch;
@@ -28,6 +29,7 @@ pub fn enabled() -> bool {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    pub update_seq: u64,
     pub enabled: bool,
     pub question: String,
     // Consent belongs only to the active manual question. Never restore it from disk.
@@ -471,6 +473,29 @@ fn pending_case(b: &Board) -> Option<(&Case, &String, &crate::domain::Session)> 
         .filter(|(_, _, s)| s.state == "running")
         .min_by_key(|(c, _, s)| (s.started, c.opened))
 }
+// Use exactly the same incident members for the local comparison and a dispatched job.
+fn incident_sources(
+    b: &Board,
+    mut topics: Vec<String>,
+) -> (Vec<String>, serde_json::Map<String, Value>) {
+    if b.unified {
+        for id in topics.clone() {
+            for peer in crate::unified::members(b, &b.cases[&id]) {
+                if topics.len() < 3 && control::visible(peer) && !topics.contains(&peer.id) {
+                    topics.push(peer.id.clone());
+                }
+            }
+        }
+    }
+    let data = topics
+        .iter()
+        .map(|id| {
+            let (key, value) = crate::unified::evidence(b, &b.cases[id]);
+            (key, json!(value))
+        })
+        .collect();
+    (topics, data)
+}
 fn plan(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
     if b.model.question.is_empty()
@@ -505,24 +530,11 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
                 if c.alert { "alert" } else { "ticket" },
             )
         };
-        let mut topics = topics;
-        if b.unified {
-            for id in topics.clone() {
-                for peer in crate::unified::members(b, &b.cases[&id]) {
-                    if topics.len() < 3 && !topics.contains(&peer.id) {
-                        topics.push(peer.id.clone());
-                    }
-                }
-            }
-        }
-        let mut data = serde_json::Map::new();
-        let mut context = vec![];
-        for id in &topics {
-            let c = &b.cases[id];
-            let (key, value) = crate::unified::evidence(b, c);
-            data.insert(key, json!(value));
-            context.push(short(&card(c, t), 398));
-        }
+        let (topics, mut data) = incident_sources(b, topics);
+        let context = topics
+            .iter()
+            .map(|id| short(&card(&b.cases[id], t), 398))
+            .collect::<Vec<_>>();
         if topics.is_empty() {
             data.insert("Uptime Kuma".into(), json!(state.summary()));
         }

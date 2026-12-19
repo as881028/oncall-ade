@@ -7,6 +7,71 @@ pub struct Follow {
     pub interval: u64,
     pub next: u64,
     pub until: u64,
+    #[serde(default)]
+    pub checked: u64,
+    #[serde(default)]
+    pub unchanged: u32,
+    #[serde(default)]
+    pub last: Check,
+}
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    #[default]
+    Waiting,
+    Busy,
+    Unavailable,
+    Same,
+    Recheck,
+}
+
+// Compare only the visible, scoped evidence recorded by the last successful investigation.
+// A gap, a new ticket revision or an interrupted run never qualifies as "unchanged".
+fn compare(b: &Board, c: &Case, t: u64) -> Check {
+    let session = c.sessions.get("standard");
+    if session.is_some_and(|s| s.state == "running") {
+        return Check::Busy;
+    }
+    if b.unknown
+        || !b.monitor_error.is_empty()
+        || !b.jira_error.is_empty()
+        || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))
+        || (b.kuma.is_none()
+            && (b.model.company
+                || (required(c).contains(&"GitLab")
+                    && b.watch.samples.last().is_some_and(|s| !s.valid))))
+    {
+        return Check::Unavailable;
+    }
+    let Some(previous) = session
+        .filter(|s| s.state == "done" && !c.changed)
+        .and_then(|s| s.turns.iter().rev().find(|v| !v.sop))
+    else {
+        return Check::Recheck;
+    };
+    let (data, keys) = if b.kuma.is_some() {
+        let (_, map) = incident_sources(b, vec![c.id.clone()]);
+        let keys = map.keys().cloned().collect::<Vec<_>>();
+        (Value::Object(map), keys)
+    } else {
+        (
+            sources(b),
+            required(c).into_iter().map(str::to_owned).collect(),
+        )
+    };
+    let mut current = Vec::new();
+    for key in keys {
+        let Some(value) = data[&key].as_str().filter(|v| !v.trim().is_empty()) else {
+            return Check::Unavailable;
+        };
+        current.push(format!("{} · {}", key, short(value, 320)));
+    }
+    if !current.is_empty() && current == previous.evidence {
+        Check::Same
+    } else {
+        Check::Recheck
+    }
 }
 
 pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
@@ -52,9 +117,12 @@ pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
                 interval: step * 60,
                 next: t + step * 60,
                 until: t + total * 60,
+                checked: 0,
+                unchanged: 0,
+                last: Check::Waiting,
             },
         );
-        format!("{id} 每 {step} 分鐘重查，{total} 分鐘後停止。忙碌時略過，僅程式執行期間有效。")
+        format!("{id} 每 {step} 分鐘比對已取得的來源，內容有變或缺少查證才重查。{total} 分鐘後停止，僅程式執行期間有效。")
     } else {
         if cap.get(3).is_some() {
             return Err(syntax.into());
@@ -91,14 +159,16 @@ pub fn tick(b: &mut Board, t: u64) {
         if t < w.next {
             continue;
         }
+        let check = compare(b, &b.cases[&id], t);
         // Advance past missed slots without replaying a burst after sleep.
         let w = b.model.follows.get_mut(&id).unwrap();
         w.next += ((t - w.next) / w.interval + 1) * w.interval;
-        if b.cases[&id]
-            .sessions
-            .get("standard")
-            .is_some_and(|s| s.state == "running")
-        {
+        w.checked = t;
+        w.last = check;
+        if check == Check::Same {
+            w.unchanged += 1;
+        }
+        if check != Check::Recheck {
             continue;
         }
         if b.schedule(&id, "standard", "重新查證", t).is_err() {
@@ -172,6 +242,79 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, t);
         b
+    }
+    #[test]
+    fn monitor_tracking_uses_only_scoped_fresh_evidence() {
+        let t = now();
+        let mut b = Board::default();
+        b.kuma = Some(Default::default());
+        prepare(&mut b, t);
+        let mut rows = crate::kuma::Rows::from([
+            (1, ("web".into(), Some(false))),
+            (2, ("database".into(), Some(true))),
+        ]);
+        crate::kuma::apply(&mut b, Some(rows.clone()), t);
+        let job = next(&b, t).unwrap();
+        finish(&mut b, &job, platform::local(&job), t);
+        let id = job.topics[0].clone();
+        ask(&mut b, &format!("追蹤 {id} 每 1 分鐘 共 10 分鐘"), t).unwrap();
+        rows.get_mut(&2).unwrap().0 = "changed".into();
+        crate::kuma::apply(&mut b, Some(rows.clone()), t + 60);
+        tick(&mut b, t + 60);
+        assert_eq!(b.model.follows[&id].last, Check::Same);
+        tick(&mut b, t + 120);
+        assert_eq!(b.model.follows[&id].last, Check::Unavailable);
+        let generation = b.model.generation;
+        rows.get_mut(&1).unwrap().1 = Some(true);
+        crate::kuma::apply(&mut b, Some(rows), t + 180);
+        tick(&mut b, t + 180);
+        assert!(b.cases[&id].closed && b.model.follows.is_empty());
+        assert_eq!(generation, b.model.generation);
+    }
+    #[test]
+    fn same_evidence_preserves_review_and_silences_background() {
+        let t = now();
+        let mut b = setup(t);
+        while let Some(job) = next(&b, t) {
+            finish(&mut b, &job, platform::local(&job), t);
+        }
+        crate::review::reconcile(&mut b, t);
+        let revision = b.cases[ID].review.revision;
+        crate::review::confirm(
+            &mut b,
+            ID,
+            &json!({"revision":revision,"note":"已確認"}).to_string(),
+            t,
+        )
+        .unwrap();
+        crate::review::reconcile(&mut b, t);
+        let before = b.cases[ID].clone();
+        ask(&mut b, "追蹤 CI-3142 每 1 分鐘 共 10 分鐘", t).unwrap();
+        let generation = b.model.generation;
+        let count = b.notifications.len();
+        let mut b: Board = serde_json::from_value(json!(b)).unwrap();
+        assert!(count > 0);
+        tick(&mut b, t + 60);
+        assert_eq!(b.model.generation, generation);
+        assert!(b.cases[ID] == before);
+        assert!(b.notifications.is_empty());
+        assert_eq!(b.model.follows[ID].unchanged, 1);
+        b.unknown = true;
+        tick(&mut b, t + 120);
+        assert_eq!(b.model.follows[ID].last, Check::Unavailable);
+        assert_eq!(b.model.generation, generation);
+        b.unknown = false;
+        b.start_watch("30", "10", t + 121).unwrap();
+        tick(&mut b, t + 180);
+        assert_eq!(b.model.generation, generation + 1);
+        assert!(b.cases[ID].review.draft.is_empty());
+        let j = next(&b, t + 180).unwrap();
+        assert!(!claim(&mut b, &j).unwrap());
+        finish(&mut b, &j, platform::local(&j), t + 180);
+        assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 2);
+        tick(&mut b, t + 240);
+        assert_eq!(b.model.follows[ID].unchanged, 2);
+        assert_eq!(b.model.generation, generation + 1);
     }
     #[test]
     fn no_overlap_no_backfill_and_expiry() {
