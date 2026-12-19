@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.51 從原工作總覽核對目前待辦｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.51.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.51</small><em>macOS arm64</em></div>
+<h1>從原工作總覽核對目前待辦</h1><p class="lead">保留原頁次與單號順序，逐列顯示目前狀態。跟進改期後，先前開過的清單也會顯示最新日期與時間。</p><h2>本階段結果</h2><p>工作總覽、各類工作清單和每日總結中的未結案件都保留原本的單號位置。查詢當時的總數與目前件數分開顯示。點選「已更新」的列可直接處理，再回到原列。要查看新增案件和最新優先順序，按「重新列出」。</p>
+<h2>跨頁處理同一張工單</h2>
+<p>以 12 張合成工單建立三份總覽。每次操作都從第二頁前往工單，再返回原列。對話裡尚未送出的問題持續保留。</p>
+<table>
+<tr><th>操作</th><th>原頁顯示</th><th>按下工單後</th></tr>
+<tr><td>第一次開啟第二頁</td><td>OPS-111 在 OPS-112 之前，尚待覆核。</td><td>定位到確認使用者影響的欄位。</td></tr>
+<tr><td>人工確認影響解除</td><td>OPS-111 標示已更新，顯示核對轉回草稿。</td><td>直接查看可編輯草稿。</td></tr>
+<tr><td>登記已回覆，設定 15 分鐘後跟進</td><td>前兩份總覽都改為等待更新，原本的單號順序不變。</td><td>前往跟進欄，沒有舊的轉回提示。</td></tr>
+<tr><td>重新列出後改為 30 分鐘</td><td>只有新清單把 OPS-112 排在前面，三份總覽都改為最新跟進時間。</td><td>返回時仍定位同一張單。</td></tr>
+<tr><td>重新啟動</td><td>缺少比對資料的舊頁能顯示目前跟進時間，含改派案件的頁面隱藏。</td><td>舊頁也能開啟最新跟進欄。</td></tr>
+</table>
+<h2>來源中斷時的保護</h2>
+<p>使用本機 Uptime Kuma、Grafana、Prometheus 和合成 Jira 等來源。LAB-101 已通過覆核時開啟工作總覽，模擬 Jira 中斷後原頁撤下草稿提示。恢復後從該頁直接回到 KUMA-1 下的 LAB-101 覆核欄。本人留言後改為核對是否已回覆，登記後顯示跟進時間，收到其他人更新後改為重新查證。五筆來源共三次調查、兩組關聯，查詢沒有額外派工，對外寫入零次。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置和本機簽章通過。Rust 211 項、隔離 OpenCode 契約 1 項和前端資料測試 81 項通過。桌面另驗證 23 件每日總結跨頁、42 件長對話、未讀、排程、轉回清單及忙碌操作。測試程序已關閉。</p>
+<p>本輪未使用線上 ChatGPT，未驗證 Ubuntu、正式 Jira 或公司 Skill 與 MCP。已更新代表目前和查詢當時有差異，沒有追蹤期間每一次變更。新增案件不會插入原頁。舊版資料缺少比對欄位，僅顯示現況。實際節省的值班時間尚未量測。</p>
+<h2>下一階段</h2>
+<p>單張「查狀態」仍保留當時的說明。<a href="../planning/ROADMAP.md">下一階段</a>將讓這項指令也能帶到最新工作，並區分關聯告警的共用調查與工單自己的待辦。查證耗時的改善留待後續。</p>
+</main></body></html>

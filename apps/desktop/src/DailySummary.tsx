@@ -103,6 +103,6 @@ export function DailySummary({b, day, text, time, jump, visit, hasUpdate}: Quest
       </>}
     </details>}
     {!!day.answers.length && <Questions answers={day.answers} time={time} visit={visit} hasUpdate={hasUpdate}/>}
-    <p>{work.join("\n")}</p>
+    {work.length > 0 && <p>{work.join("\n")}</p>}
   </>;
 }

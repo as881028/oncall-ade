@@ -135,6 +135,7 @@ export type Board = {
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
       page?: [string, number];
+      page_state?: import("./workOverview").PageState;
       pages?: number;
       daily_start?: number;
       page_owners?: string[];
@@ -1498,6 +1499,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "work-overview") {
+      const {testWorkOverview} = await import("./testWorkOverview");
+      await testWorkOverview(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2600,6 +2607,13 @@ void call<boolean>("testing").then(async (enabled) => {
         document.activeElement === jira.querySelector(".proposal textarea") &&
         jira.innerText.includes("可轉回給報單人") &&
         !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核") && !sourceToggle());
+      document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
+      const liveEntry = () => document.querySelector<HTMLButtonElement>('.workOverview [data-topic="LAB-101"]');
+      await wait(() => liveEntry()?.dataset.targetKind === "draft");
+      const overview = liveEntry()!.closest(".workOverview")!;
+      if (liveEntry()!.dataset.updated || !liveEntry()!.textContent?.includes("核對轉回草稿"))
+        throw Error("A fresh overview did not show the valid draft");
+      await visitFromAnswer(overview, "LAB-101", "draft", jira.querySelector(".proposal textarea")!);
       changes().click();
       await wait(() => !!row("LAB-101"));
       row("LAB-101")!.click();
@@ -2616,6 +2630,9 @@ void call<boolean>("testing").then(async (enabled) => {
       if (statusState() !== "gap" || document.querySelector(".returnJump") ||
           !document.querySelector(".returnPanel")?.textContent?.includes("來源不完整"))
         throw Error("A stale suggestion survived the Jira outage");
+      if (!overview.querySelector(".overviewGap") || liveEntry()?.dataset.updated !== "true" ||
+          !liveEntry()?.textContent?.includes("來源待確認") || overview.textContent?.includes("轉回草稿"))
+        throw Error("Work overview kept a stale draft or missed the unavailable source");
       returns()!.click();
       await reviewUpdate(false);
       await call("rendered", {step: 27});
@@ -2647,13 +2664,14 @@ void call<boolean>("testing").then(async (enabled) => {
       await submitCase("LAB-101", "和哪一個事件有關？目前還需要做什麼？");
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
-      const answer = document.querySelector('.topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
+      const answer = document.querySelector('.msg > .topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
       if (answer.querySelector(".laterUpdates"))
         throw Error("An alert that recovered before the answer was presented as a later change");
       await visitFromAnswer(answer, "KUMA-1", "recovery", ticket().closest(".msg")!);
       const editor = ticket().querySelector("details")!;
       if (editor.open) editor.querySelector("summary")!.click();
       await visitFromAnswer(answer, "LAB-101", "review", editor.querySelector(".reviewPanel textarea")!);
+      await visitFromAnswer(overview, "LAB-101", "review", editor.querySelector(".reviewPanel textarea")!);
       if (!editor.open || linked("CI-3142")?.querySelector("details[open]"))
         throw Error("Wrong recovery editor opened");
       const correlation = (await readWorkspace()).agent.messages.at(-1)!;
@@ -2689,6 +2707,9 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("A public comment still prompts another reply");
       returnRow("check")!.click();
       await wait(() => !document.querySelector(".returnPanel") && document.activeElement === minutes);
+      if (!liveEntry()?.textContent?.includes("確認是否已回覆") || overview.textContent?.includes("核對轉回草稿"))
+        throw Error("Own comment did not withdraw the old overview's return offer");
+      await visitFromAnswer(overview, "LAB-101", "draft", minutes);
       const beforeSwitch = await readWorkspace();
       const seen = beforeSwitch.cases["LAB-101"];
       if (!prepared.source_version || seen.reply_base!==prepared.source_version ||
@@ -2705,6 +2726,8 @@ void call<boolean>("testing").then(async (enabled) => {
       if (returns() || statusState() !== "waiting") throw Error("Recorded reply stayed on the return list");
       const baseline = await readWorkspace();
       const waiting = baseline.cases["LAB-101"];
+      if (liveEntry()?.querySelector("time")?.dateTime !== new Date(waiting.contact!.next! * 1000).toISOString())
+        throw Error("Work overview missed the new follow-up deadline");
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
           waiting.contact?.stopped_follow !== true || baseline.model.follows["LAB-101"] ||
           !document.querySelector('.scheduleToggle[data-tracking="0"]') || baseline.model.generation !== beforeSwitch.model.generation ||
@@ -2807,6 +2830,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => document.activeElement === returnStatus()?.querySelector(".returnStatusJump"));
       await visitUpdate(answer, "LAB-101", "updated", retry);
       await visitFromAnswer(answer, "LAB-101", "retry", retry);
+      await visitFromAnswer(overview, "LAB-101", "retry", retry);
+      if (liveEntry()?.querySelector("time")) throw Error("Stale deadline after the Jira update");
       const prompt = sourceToggle();
       if (prompt?.textContent?.trim() !== "來源已恢復 · 待補查 1 件" ||
           prompt.getAttribute("aria-expanded") !== "false" || document.querySelector(".nextSummary .gap"))

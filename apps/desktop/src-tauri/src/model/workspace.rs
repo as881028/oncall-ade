@@ -29,6 +29,62 @@ impl Query {
         }
     }
 }
+
+// Only the numbered rows on this page are compared with current work.
+// Roles, permissions and available actions always come from the live board.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PageState {
+    total: usize,
+    gap: bool,
+    restarted: bool,
+    // Only a fresh daily query carries aggregate counts, even on a quiet day.
+    #[serde(default)]
+    opening: bool,
+    rows: Vec<PageRow>,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct PageRow {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<crate::attention::Kind>,
+    until: u64,
+    revision: u64,
+    updated: u64,
+    severity: u8,
+    state: String,
+    observing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    own: bool,
+    unlisted: bool,
+    changed: bool,
+}
+
+impl PageRow {
+    fn capture(c: &Case, owner: Option<&str>) -> Self {
+        Self {
+            id: c.id.clone(),
+            kind: c.prompt.as_ref().map(|p| p.kind),
+            until: c.prompt.as_ref().map_or(0, |p| p.until),
+            revision: c.review.revision,
+            // A monitor heartbeat can advance updated without changing the alert.
+            updated: if c.alert { 0 } else { c.updated },
+            severity: c.severity,
+            state: c
+                .sessions
+                .get("standard")
+                .map(|s| s.state.clone())
+                .unwrap_or_default(),
+            observing: c.observation.since > 0,
+            owner: owner.map(str::to_owned),
+            own: c.reply_base.is_some(),
+            unlisted: c.unlisted,
+            changed: c.changed,
+        }
+    }
+}
+
 fn blocked(c: &Case) -> bool {
     c.changed
         || c.sessions
@@ -207,9 +263,17 @@ fn display(
             total - due
         ));
     }
-    if crate::review::source_gap(b, t) {
+    let gap = crate::review::source_gap(b, t);
+    if gap {
         lines.push("部分來源狀態未知，僅統計目前工作區已知資料。".into());
     }
+    let mut page_state = (query != Query::Changes).then_some(PageState {
+        total,
+        gap,
+        restarted: changed,
+        opening: opening.is_some(),
+        rows: Vec::new(),
+    });
     let page_prefix = prefix(&cases, page);
     let mut ids = vec![];
     let mut page_owners = vec![];
@@ -242,7 +306,12 @@ fn display(
             String::new()
         };
         let owner = crate::unified::root(c);
-        let link = if owner != c.id && b.cases.get(owner).is_some_and(control::visible) {
+        let owner =
+            (owner != c.id && b.cases.get(owner).is_some_and(control::visible)).then_some(owner);
+        if let Some(snapshot) = &mut page_state {
+            snapshot.rows.push(PageRow::capture(c, owner));
+        }
+        let link = if let Some(owner) = owner {
             if !page_owners.iter().any(|id| id == owner) {
                 page_owners.push(owner.to_owned());
             }
@@ -281,6 +350,7 @@ fn display(
     m.through = (query == Query::Changes).then_some(b.model.update_seq);
     m.page = Some((query, page));
     m.pages = Some(pages);
+    m.page_state = page_state;
     m.page_owners = page_owners;
     m.page_prefix = Some(page_prefix);
     m.daily_start = start;
@@ -435,6 +505,109 @@ mod tests {
         m.evidence.push("Jira JOB-1 · 原始依據".into());
         m
     }
+
+    #[test]
+    fn page_state_preserves_only_the_visible_numbered_rows_across_changes_and_restart() {
+        let mut b = work(13);
+        b.cases.get_mut("JOB-12").unwrap().assignee = "other".into();
+        b.cases.get_mut("JOB-13").unwrap().closed = true;
+        dispatch::submit(&mut b, "工作總覽", 100).unwrap();
+        let first = last(&b).unwrap().clone();
+        let snapshot = first.page_state.as_ref().unwrap();
+        assert_eq!(snapshot.total, 11);
+        assert!(!snapshot.gap && !snapshot.restarted && !snapshot.opening);
+        assert_eq!(snapshot.rows.len(), PAGE);
+        assert!(snapshot.rows.iter().map(|r| &r.id).eq(&first.topics));
+        assert!(snapshot.rows.iter().all(|r| r.state.is_empty()));
+        dispatch::submit(&mut b, "下一頁", 101).unwrap();
+        let second = last(&b).unwrap().page_state.as_ref().unwrap();
+        assert_eq!(second.rows.len(), 1);
+        assert_eq!(second.rows[0].id, "JOB-11");
+        assert_eq!(second.total, 11);
+        assert!(!second.restarted);
+        b.cases.get_mut("JOB-2").unwrap().severity = 3;
+        dispatch::submit(&mut b, "上一頁", 102).unwrap();
+        let latest = last(&b).unwrap().page_state.as_ref().unwrap();
+        assert!(latest.restarted);
+        assert_eq!(latest.rows[0].id, "JOB-2");
+        assert_eq!(latest.rows[0].severity, 3);
+        assert!(b.agent.messages[0] == first);
+        assert!(next(&b, 102).is_none() && b.pending.is_empty());
+
+        let mut saved = json!(b.agent);
+        let loaded: crate::agent::Agent = serde_json::from_value(saved.clone()).unwrap();
+        assert!(loaded == b.agent);
+        // Earlier clients stored the text, topics and page without a comparison state.
+        saved["messages"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("page_state");
+        let legacy: crate::agent::Agent = serde_json::from_value(saved.clone()).unwrap();
+        assert!(legacy.messages[0].page_state.is_none());
+        assert_eq!(json!(legacy), saved);
+    }
+
+    #[test]
+    fn page_state_excludes_free_text_and_leaves_the_digest_and_model_unchanged() {
+        let mut b = work(1);
+        complete(&mut b, "JOB-1", "standard", 81, false);
+        let c = b.cases.get_mut("JOB-1").unwrap();
+        c.title = "工單標題".into();
+        c.description = "工單明細".into();
+        c.updated = 80;
+        c.sessions.get_mut("standard").unwrap().state = "done".into();
+        c.review = crate::review::Review {
+            at: 90,
+            revision: 4,
+            note: "覆核說明".into(),
+            draft: "草稿原文".into(),
+            ..Default::default()
+        };
+        c.reply_base = Some("原本的工單版本".into());
+        crate::review::reconcile(&mut b, 98);
+        let until = crate::attention::remind(&mut b, "JOB-1", Some(15), 99).unwrap();
+        let model = b.model.clone();
+        dispatch::submit(&mut b, "未結工單", 100).unwrap();
+        let m = last(&b).unwrap();
+        assert_eq!(
+            json!(m)["page_state"]["rows"],
+            json!([{
+                "id": "JOB-1", "kind":"draft", "until": until, "updated":80,
+                "revision":4, "state":"done", "severity":0, "observing":false,
+                "own":true, "changed":false, "unlisted":false,
+            }])
+        );
+        assert!(m.text.contains("工單標題"));
+        dispatch::submit(&mut b, "異動摘要", 101).unwrap();
+        assert!(json!(last(&b).unwrap()).get("page_state").is_none());
+        assert!(b.model == model && b.pending.is_empty());
+        dispatch::submit(&mut b, "JOB-1 有新資料嗎？", 102).unwrap();
+        let job = next(&b, 102).unwrap();
+        assert_eq!(job.topics, ["JOB-1"]);
+        b.agent.messages[0].page_state = None;
+        assert_eq!(job.input, next(&b, 102).unwrap().input);
+    }
+
+    #[test]
+    fn daily_opening_is_explicit_even_without_activity_or_answers() {
+        let mut b = work(11);
+        follow::daily(&mut b, 90, 100).unwrap();
+        let first = last(&b).unwrap();
+        assert!(first.daily_activity.is_empty() && first.daily_answers.is_empty());
+        assert!(first.page_state.as_ref().unwrap().opening);
+        let mut old = json!(first);
+        old["page_state"].as_object_mut().unwrap().remove("opening");
+        let old: crate::agent::Message = serde_json::from_value(old).unwrap();
+        assert!(!old.page_state.unwrap().opening);
+        for direction in ["下一頁", "上一頁"] {
+            command(&mut b, direction, 101).unwrap();
+            let m = last(&b).unwrap();
+            assert_eq!(m.daily_start, Some(90));
+            assert!(!m.page_state.as_ref().unwrap().opening);
+        }
+        assert_eq!(last(&b).unwrap().page, Some((Query::Open, 0)));
+    }
+
     #[test]
     fn daily_answers_use_completion_order_and_stay_separate_from_cases_and_pages() {
         let mut b = work(12);
@@ -644,6 +817,11 @@ mod tests {
         let m = last(&b).unwrap();
         assert_eq!(m.text.matches("關聯 JOB-11").count(), 2);
         assert_eq!(m.page_owners, ["JOB-11"]);
+        let rows = &m.page_state.as_ref().unwrap().rows;
+        assert!(rows[..2]
+            .iter()
+            .all(|row| row.owner.as_deref() == Some("JOB-11")));
+        assert!(rows[2..].iter().all(|row| row.owner.is_none()));
         assert_eq!(m.topics.len(), PAGE);
         assert_eq!(resolve(&b, "第十張").unwrap(), "JOB-10");
         let first_page = m.topics.clone();
@@ -660,6 +838,7 @@ mod tests {
         assert_eq!(m.topics, first_page);
         assert!(!m.text.contains("JOB-11"), "{}", m.text);
         assert!(m.page_owners.is_empty());
+        assert!(!json!(m)["page_state"].to_string().contains("JOB-11"));
         b.cases.remove("JOB-11");
         follow::daily(&mut b, 80, 103).unwrap();
         let m = last(&b).unwrap();
@@ -697,6 +876,7 @@ mod tests {
         }
         let c = b.cases.get_mut("JOB-4").unwrap();
         c.alert = true;
+        c.updated = 85;
         c.severity = 3;
         b.cases.get_mut("JOB-5").unwrap().severity = 2;
         b.cases
@@ -728,6 +908,14 @@ mod tests {
             m.topics,
             ["JOB-5", "JOB-9", "JOB-2", "JOB-3", "JOB-1", "JOB-4", "JOB-6"]
         );
+        let rows = &m.page_state.as_ref().unwrap().rows;
+        assert!(rows.iter().map(|r| &r.id).eq(&m.topics));
+        assert!(rows[1].changed);
+        assert_eq!(rows[2].until, 0);
+        assert_eq!(rows[3].until, 300);
+        assert_eq!(rows[5].updated, 0);
+        assert!(rows[5].observing);
+        assert!(rows[6].kind.is_none());
         let daily = m.topics.clone();
         command(&mut b, "值班有什麼", 101).unwrap();
         assert_eq!(last(&b).unwrap().topics, daily);
@@ -742,6 +930,7 @@ mod tests {
         follow::daily(&mut b, 80, 102).unwrap();
         let m = last(&b).unwrap();
         assert!(m.text.contains("部分來源狀態未知") && !m.text.contains("觀察中 1 件"));
+        assert!(m.page_state.as_ref().unwrap().gap);
         assert_eq!(m.topics[0], "JOB-4");
         assert_eq!(b.cases["JOB-4"].observation.since, 0);
         assert!(b.pending.is_empty() && b.model.question.is_empty());

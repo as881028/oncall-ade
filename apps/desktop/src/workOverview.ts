@@ -1,0 +1,104 @@
+import type {Board, Item} from "./main";
+import {visibleCase} from "./laterUpdates.ts";
+import {sourceGap, active} from "./workPriority.ts";
+import {returnStatus} from "./returnStatus.ts";
+
+type Message = Board["agent"]["messages"][number];
+type PageRow = {
+  id:string; kind?:string; until:number; revision:number; updated:number; severity:number;
+  state:string; observing:boolean; owner?:string; own:boolean; unlisted:boolean; changed:boolean;
+};
+export type PageState = {total:number; gap:boolean; restarted:boolean; opening:boolean; rows:PageRow[]};
+
+const queries = {
+  open: ["未結工作", "工作總覽"], alerts: ["未結告警", "未結告警"], tickets: ["未結工單", "未結工單"],
+  attention: ["優先處理", "優先處理"], review: ["待覆核", "待覆核"],
+  observing: ["助手觀察中", "助手觀察中"], waiting: ["回覆跟進", "等待更新"],
+} as const;
+type Query = keyof typeof queries;
+
+// Aggregate once for all retained pages. The original page's IDs, including
+// those no longer matching the filter, are never replaced with today's order.
+export function overviewCounts(b: Board) {
+  const counts = {open:0, alerts:0, tickets:0, attention:0, review:0, observing:0, waiting:0};
+  let later = 0, waiting = 0, due = 0, other = 0;
+  for (const c of Object.values(b.cases)) {
+    if (c.closed || !visibleCase(c)) continue;
+    counts.open++;
+    if (c.alert) counts.alerts++;
+    else counts.tickets++;
+    if (c.prompt?.kind === "review") counts.review++;
+    if (c.contact?.next != null) {
+      counts.waiting++;
+      if (!c.contact.next) due++;
+    }
+    if (c.observation.since) counts.observing++;
+    else if (!c.prompt) other++;
+    else if (active(c)) counts.attention++;
+    else if (c.prompt.kind === "follow_up") waiting++;
+    else later++;
+  }
+  const openSummary = ["待處理 " + counts.attention + " 件", later && "稍後提醒 " + later + " 件",
+    waiting && "等待更新 " + waiting + " 件", counts.observing && "觀察中 " + counts.observing + " 件",
+    other && "其他未結 " + other + " 件"].filter(Boolean).join(" · ");
+  const followSummary = "等待更新 " + (counts.waiting - due) + " 件 · 已到期 " + due + " 件";
+  return {counts, openSummary, followSummary};
+}
+
+export function isOverview(m: Message) {
+  return !!m.page && m.through === undefined && Object.hasOwn(queries, m.page[0]);
+}
+
+function differs(old: PageRow, c: Item, owner?: string) {
+  return c.closed || old.kind !== c.prompt?.kind || old.until !== (c.prompt?.until ?? 0) ||
+    old.revision !== (c.review?.revision ?? 0) || old.updated !== (c.alert ? 0 : c.updated) ||
+    old.severity !== c.severity || old.state !== (c.sessions.standard?.state ?? "") ||
+    old.observing !== !!c.observation.since || old.owner !== owner || old.own !== (c.reply_base != null) ||
+    old.unlisted !== c.unlisted || old.changed !== c.changed;
+}
+
+// Use the same live eligibility as the single-ticket card. The old text can
+// include a return recommendation or a countdown and is never a fallback.
+function stage(b: Board, c: Item, now: number) {
+  if (c.closed) return {label:c.alert ? "告警已解除" : "工單已結束"};
+  if (c.alert) return {label:c.observation.since ? "助手觀察中" :
+    c.sessions.standard?.state === "running" ? "查證中" : c.severity ? "告警未解除" : "監控資料中斷"};
+  const status = returnStatus(b, c, now);
+  if (!status) return {label:"查看工單"};
+  switch (status.state) {
+    case "ready": return {label:"核對轉回草稿"};
+    case "later": return {label:c.reply_base != null ? "確認是否已回覆" : "核對轉回草稿"};
+    case "review": return {label:"待人工覆核"};
+    case "waiting": return {label:"等待更新"};
+    case "blocked": return {label:status.reason};
+    case "gap": return {label:"來源待確認"};
+    default: return {label:status.label};
+  }
+}
+
+export function overviewPage(b: Board, m: Message, now: number, totals = overviewCounts(b)) {
+  if (!isOverview(m) || !m.page || !b.model.enabled ||
+      [...m.topics, ...m.page_owners ?? []].some(id => !visibleCase(b.cases[id]))) return;
+  const [key, index] = m.page;
+  const query = key as Query;
+  const [label, command] = queries[query];
+  const gap = sourceGap(b, now);
+  const saved = m.page_state;
+  const original = saved && saved.rows.length === m.topics.length &&
+    saved.rows.every((r, i) => r.id === m.topics[i]) ? saved : undefined;
+  const rows = m.topics.map((id, i) => {
+    const c = b.cases[id];
+    const root = c.signal?.owner;
+    const owner = root && root !== id && visibleCase(b.cases[root]) ? root : undefined;
+    const changed = original && differs(original.rows[i], c, owner);
+    const until = c.closed || c.observation.since ? 0 : c.prompt?.until ?? 0;
+    const follow = c.prompt?.kind === "follow_up";
+    return {c, ...stage(b, c, now), owner, changed, until, follow};
+  });
+  return {
+    label, command:m.daily_start !== undefined ? "每日總結" : command,
+    index, pages:m.pages ?? 1, original, rows, gap, total:totals.counts[query],
+    changed:rows.filter(r => r.changed).length,
+    summary:query === "open" ? totals.openSummary : query === "waiting" ? totals.followSummary : "",
+  };
+}

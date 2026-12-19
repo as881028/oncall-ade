@@ -1,0 +1,58 @@
+import React from "react";
+import {ChevronRight, RefreshCw} from "lucide-react";
+import type {Item} from "./main";
+import type {overviewPage} from "./workOverview";
+import {Deadline} from "./ReminderDialog";
+import "./overview.css";
+
+export function OverviewCard({page, latest, sending, target, visit, refresh, sources}: {
+  page: NonNullable<ReturnType<typeof overviewPage>>;
+  latest: boolean;
+  sending: boolean;
+  target: (c: Item) => string;
+  visit: (id: string) => void;
+  refresh: (query: string) => void;
+  sources: () => void;
+}) {
+  const {original, rows, label, command, changed, total, summary, gap} = page;
+  return <section className="workOverview" data-legacy={!original || undefined} aria-label={label + "的目前狀態"}>
+    <header>
+      <span>{original ? "查詢時 · " + label + "共 " + original.total + " 件" : "舊版清單 · " + label}
+        {" · 第 " + (page.index + 1) + "/" + page.pages + " 頁"}</span>
+      <button type="button" className="refreshOverview" disabled={sending} onClick={() => refresh(command)}
+        title={"重新查詢「" + command + "」，從第一頁列出"}>
+        <RefreshCw size={13} aria-hidden="true"/>重新列出
+      </button>
+    </header>
+    {original?.restarted && <div>清單已變動，從第一頁重新列出。</div>}
+    <div className="overviewNow">
+      <b>目前共 {total} 件</b>{summary && <span>{summary}</span>}
+    </div>
+    {gap ? <button className="overviewGap" type="button" onClick={sources}>來源不完整，查看來源狀態</button>
+      : original?.gap && <div>查詢時來源不完整，現已恢復。</div>}
+    {rows.length > 0 && <>
+      <div className="overviewHint">
+        <span>{latest ? "依本頁編號顯示目前狀態" : "保留原順序，請點選單號查看現況"}</span>
+        {!!changed && <strong>本頁 {changed} 件已更新</strong>}
+      </div>
+      <div className="topicLinks">
+        {rows.map(({c, label, changed, owner, until, follow}, index) =>
+          <button type="button" key={c.id} data-topic={c.id} data-target-kind={target(c)}
+            data-updated={changed || undefined} onClick={() => visit(c.id)}>
+            <span className="overviewIndex">{index + 1}</span>
+            <span className="overviewTicket">
+              <b>{c.id}</b>{changed && <strong>已更新</strong>}
+              <span>{c.title}</span>
+              {owner && <small>關聯 {owner}</small>}
+              {!c.closed && c.observation.reason && <small>停止觀察 · {c.observation.reason}</small>}
+            </span>
+            <span className="overviewAction">{label}
+              {!!until && <small><Deadline at={until}/> {follow ? "跟進" : "提醒"}</small>}
+            </span>
+            <ChevronRight size={15} aria-hidden="true"/>
+          </button>)}
+      </div>
+    </>}
+    {!rows.length && !!total && <div>原頁沒有案件，請重新列出目前清單。</div>}
+  </section>;
+}

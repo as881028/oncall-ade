@@ -26,6 +26,8 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
+import { OverviewCard } from "./OverviewCard";
+import { isOverview, overviewCounts, overviewPage } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
@@ -81,6 +83,8 @@ type Line = {
   scheduleView?: "live" | "earlier";
   returnView?: "live" | "earlier";
   returnTicket?: Item;
+  overview?: Board["agent"]["messages"][number];
+  latestOverview?: boolean;
   page?: {number:number; index:number; pages:number};
   day?: Day;
   previous?: Turn;
@@ -310,12 +314,14 @@ function lines(b: Board): Line[] {
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
     if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
-    const taskLinks = b.model.enabled && (m.daily_start !== undefined || m.reminder_at !== undefined ||
+    const overview = isOverview(m);
+    const taskLinks = b.model.enabled && (overview || m.daily_start !== undefined || m.reminder_at !== undefined ||
       (!!m.question && !m.sop && m.evidence.length > 0));
     if (hidden(m.sent)) continue;
     const key = "agent-" + m.number;
     const answers = dailyQuestions(b, m);
-    const day = taskLinks && m.daily_start !== undefined && (m.daily_activity?.length || answers.length)
+    const opening = m.page_state?.opening ?? m.question === "每日總結";
+    const day = taskLinks && m.daily_start !== undefined && (opening || m.daily_activity?.length || answers.length)
       ? {entries: m.daily_activity ?? [], answers, start: m.daily_start, at: m.time} : undefined;
     const unavailable = (id: string) => !visibleCase(b.cases[id]);
     if ((m.sent || m.page || m.through !== undefined || m.reminder_at !== undefined || taskLinks) &&
@@ -348,10 +354,13 @@ function lines(b: Board): Line[] {
       returnView: latestReturns && m.return_view && m.number > b.model.reset_at
         ? (m === latestReturns ? "live" : "earlier") : undefined,
       returnTicket: currentQuery ? ticket : undefined,
+      overview: overview ? m : undefined,
+      latestOverview: m === latestList,
       order: m.number * 2,
       time: m.time,
       title: m.title,
-      text: ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
+      text: overview ? (day ? tw(m.text.split("\n", 1)[0]) : "")
+        : ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
         : m.advice ? m.text : tw(m.text),
       advice: m.advice,
       evidence: m.evidence,
@@ -363,7 +372,7 @@ function lines(b: Board): Line[] {
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
-      topics: m.return_status ? undefined : m.topics,
+      topics: m.return_status || overview ? undefined : m.topics,
     });
   }
   if (b.model.question && !hidden(b.model.sent)) {
@@ -463,6 +472,7 @@ export function AgentChat({
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
   const now = Math.floor(Date.now() / 1000);
+  const totals = React.useMemo(() => overviewCounts(b), [b]);
   const schedule = scheduleRows(b, now);
   const returns = returnCases(b, now);
   type Origin = BriefVisit | ScheduleVisit | {returnId: string};
@@ -530,7 +540,7 @@ export function AgentChat({
     if (stick.current) {
       end();
       // A full page can be taller than the conversation window.
-      if (tail?.page || tail?.returnView === "live") list.current?.scrollIntoView({block: "start"});
+      if (tail?.page || tail?.overview || tail?.returnView === "live") list.current?.scrollIntoView({block: "start"});
     } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<Jump>();
@@ -642,7 +652,8 @@ export function AgentChat({
         const editor = ticket?.querySelector("details");
         if (editor) editor.open = true;
         const scope = ticket ?? (row.dataset.case === id ? row : undefined);
-        const checkReply = destination.returnFrom && kind === "draft" && b.cases[id].reply_base != null;
+        const checkReply = (destination.returnFrom || events[sourceIndex]?.overview) &&
+          kind === "draft" && b.cases[id].reply_base != null;
         target = scope?.querySelector<HTMLElement>(kind === "follow_up" ? ".replyWait input"
           : checkReply ? ".followupControls input" : ".reviewPanel textarea") ?? row;
       } else if (kind === "retry" || kind === "start") {
@@ -804,6 +815,7 @@ export function AgentChat({
           )}
           {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            const work = row.overview && overviewPage(b, row.overview, now, totals);
             const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
@@ -834,7 +846,7 @@ export function AgentChat({
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={row === tail && (page || row.returnView === "live") ? list : undefined}
+                  ref={row === tail && (page || row.overview || row.returnView === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -881,6 +893,7 @@ export function AgentChat({
                         hasUpdate={number => updates.has("agent-" + number)}
                         visit={(number, button) => visitAnswer(number, row, button)}
                         jump={(id, button) => jump(id, row, undefined, true, button)}/>
+                    : row.overview ? null
                     : row.followResult
                     ? <FollowSummary result={row.followResult} time={time}/>
                     : row.id === "waiting" && b.model.subscription
@@ -888,6 +901,10 @@ export function AgentChat({
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                       : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                  {work && <OverviewCard page={work} latest={!!row.latestOverview} sending={sending}
+                    target={ticket => currentTarget(ticket, sourcesReady).kind}
+                    refresh={command => void send(command, {localOnly:true})}
+                    visit={id => jump(id, row, undefined, true)} sources={sources}/>}
                   {row.revision && (row.revision.reason
                     ? <small className="revisionNotice">{row.revision.reason}</small>
                     : <button type="button" className="editFailure" disabled={sending}

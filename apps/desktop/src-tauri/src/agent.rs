@@ -70,6 +70,8 @@ pub struct Message {
     pub(crate) page: Option<(crate::model::workspace::Query, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pages: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) page_state: Option<crate::model::workspace::PageState>,
     // Referenced by the page text but never added to the numbered list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) page_owners: Vec<String>,
@@ -151,6 +153,7 @@ impl Agent {
             advice: None,
             page: None,
             pages: None,
+            page_state: None,
             page_owners: vec![],
             daily_start: None,
             daily_activity: vec![],

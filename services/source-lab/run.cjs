@@ -449,6 +449,11 @@ async function run() {
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
     assert.deepEqual(board.model.follows,{});
+    const pages = board.agent.messages.filter(m=>m.title==="工作總覽");
+    assert.equal(pages.length,1);
+    assert.equal(pages[0].page_state.rows.find(r=>r.id==="LAB-101").kind,"draft");
+    assert.equal(bySource("Jira").prompt.kind,"retry");
+    console.log("PASS original overview reflects linked review, Jira outage, comment, deadline and retry without redispatch");
     const statuses = board.agent.messages.filter(m=>m.return_status);
     assert.deepEqual(statuses.map(m=>m.topics), [["LAB-101"]]);
     assert.doesNotMatch(statuses[0].text,/可轉回|已回覆|確認影響|待覆核/);
