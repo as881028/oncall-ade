@@ -25,6 +25,7 @@ impl Query {
 }
 fn review(b: &Board, c: &Case) -> bool {
     !c.alert
+        && c.review.at == 0
         && (c
             .sessions
             .get("standard")
@@ -50,7 +51,10 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
             Query::Alerts => c.alert,
             Query::Tickets => !c.alert,
             Query::Attention => {
-                c.alert || blocked(c) || review(b, c) || !c.sessions.contains_key("standard")
+                c.alert
+                    || blocked(c)
+                    || review(b, c)
+                    || (c.review.at == 0 && !c.sessions.contains_key("standard"))
             }
             Query::Review => review(b, c),
         })
@@ -71,7 +75,9 @@ pub(super) fn show(b: &mut Board, q: &str, query: Query, page: usize, t: u64) {
     }
     let mut ids = vec![];
     for (i, c) in cases.into_iter().skip(page * PAGE).take(PAGE).enumerate() {
-        let state = if review(b, c) && !blocked(c) {
+        let state = if c.review.at > 0 {
+            "建議轉回，尚未送出"
+        } else if review(b, c) && !blocked(c) {
             "待人工覆核"
         } else {
             control::status(c)

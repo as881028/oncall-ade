@@ -10,6 +10,7 @@ mod preview;
 mod privacy;
 mod profile;
 mod requests;
+mod review;
 mod skills;
 mod sources;
 mod storage;
@@ -37,6 +38,7 @@ impl App {
         let mut current = self.board.lock().map_err(|_| "狀態鎖定")?;
         let mut next = current.clone();
         f(&mut next)?;
+        review::reconcile(&mut next, now());
         storage::save(&self.path, &mut next, Some(&current))?;
         let messages = std::mem::take(&mut next.notifications);
         let enabled = next.config.native;
@@ -80,6 +82,7 @@ fn action(
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }
+                "confirm_review" => return review::confirm(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),
                 "agent" => return model::dispatch::submit(b, &value, now()),
                 "agent_reset" => {
@@ -347,6 +350,7 @@ fn main() {
             } else if fixtures() {
                 board.tick(now());
             }
+            review::reconcile(&mut board, now());
             storage::save(&path, &mut board, None)?;
             if board.config.native {
                 notify::deliver(&std::mem::take(&mut board.notifications));

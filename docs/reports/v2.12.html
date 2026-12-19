@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.12 工單覆核與建議轉回｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.12.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.12</small><em>macOS arm64</em></div>
+<h1>工單覆核與建議轉回</h1><p class="lead">在對話中核對影響、確認結果並準備回覆草稿。</p><h2>本階段結果</h2><p>告警恢復只提示驗證影響。調查結果可供覆核時，原對話提供輸入區與確認動作，完成後顯示可編輯的回覆草稿。遇到來源中斷或工單變更會停止顯示過期建議。</p><p>後端檢查未恢復、已恢復、重複確認與來源中斷四種狀態，確認過程未關閉工單，外送佇列為空。</p>
+<h2>驗證範圍</h2><p>覆核相關本機測試與前端建置通過。未操作外部工單。</p></main></body></html>

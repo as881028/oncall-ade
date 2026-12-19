@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Case {
+    pub review: crate::review::Review,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,
     pub id: String,
@@ -444,6 +445,10 @@ impl Board {
             crate::model::configure(session, self.model.generation, q)
         } else {
             false
+        };
+        case.review = crate::review::Review {
+            revision: case.review.revision + 1,
+            ..Default::default()
         };
         session.new_alert = false;
         session.partial.clear();

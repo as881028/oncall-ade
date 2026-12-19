@@ -116,6 +116,9 @@ fn parse(text: &str) -> Option<Rows> {
 }
 
 impl State {
+    pub(crate) fn fresh(&self, sample: u64, t: u64) -> bool {
+        sample > 0 && t.saturating_sub(sample) <= self.interval * 2 + 5
+    }
     pub fn down(&self, id: u64) -> bool {
         self.monitors.get(&id).is_some_and(|m| m.up == Some(false))
     }

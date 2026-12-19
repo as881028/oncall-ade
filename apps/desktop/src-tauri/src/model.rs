@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-mod control;
+pub(crate) mod control;
 pub mod dispatch;
 mod platform;
 pub(crate) mod workspace;

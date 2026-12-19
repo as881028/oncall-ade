@@ -8,6 +8,9 @@ pub(super) fn status(c: &Case) -> &'static str {
     if c.closed {
         return "已結束";
     }
+    if c.review.at > 0 {
+        return "建議轉回，尚未送出";
+    }
     match c.sessions.get("standard").map(|s| s.state.as_str()) {
         Some("running") => "待執行或調查中",
         Some("cancelled") => "已取消",
@@ -20,7 +23,7 @@ pub(super) fn status(c: &Case) -> &'static str {
     }
 }
 
-pub(super) fn visible(c: &Case) -> bool {
+pub(crate) fn visible(c: &Case) -> bool {
     c.alert || c.assignee == "demo"
 }
 

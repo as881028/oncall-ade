@@ -77,6 +77,28 @@ function Reply({
     </div>
   );
 }
+function ReviewPanel({c,act}:{c:Item;act:Action}){
+  const [note,setNote]=useState("");
+  const [draft,edit]=useState(c.review?.draft || "");
+  const review=c.review;
+  if(!review) return null;
+  if(review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
+  if(review.at) return <div className="reviewPanel">
+    <strong>可轉回給報單人</strong>
+    <small>已確認影響解除 · 尚未轉單</small>
+    <Reply c={c} draft={draft} edit={edit}/>
+  </div>;
+  return <div className="reviewPanel">
+    <strong>影響已解除嗎？</strong>
+    <label>請先核對使用者端與服務現況
+      <textarea rows={2} maxLength={240} value={note}
+        onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
+    </label>
+    <button disabled={!note.trim()} onClick={()=>void act("confirm_review",c.id,
+        JSON.stringify({revision:review.revision,note}))}>確認影響解除並準備草稿</button>
+    <small>只記錄在本機，不會自動轉單</small>
+  </div>;
+}
 type Line = {
   order?: number;
   id: string;
@@ -123,14 +145,14 @@ function lines(b: Board): Line[] {
         text: tw(t.answer),
         reply:
           t === draftTurn && !c.closed && s.state === "done" &&
-          !c.alert && !c.changed && (!b.model.enabled || !!s.draft),
+          !c.alert && !c.changed && !c.review?.at && (!b.model.enabled || !!s.draft),
         current,
       });
     });
     if (!c.closed && (!s || s.state !== "done" || c.changed)) {
       const status = !s
         ? shared ? (shared.closed
-            ? shared.id + " 已恢復。請確認此單的影響是否解除，尚未轉回。"
+            ? shared.id + (c.review?.at ? " 已恢復，影響已由值班人員確認。" : " 已恢復。請確認此單的影響是否解除，尚未轉回。")
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
@@ -448,6 +470,9 @@ export function AgentChat({
                   {row.turn && <Evidence rows={row.turn.evidence} />}
                   {row.evidence && <Evidence rows={row.evidence} />}
                   {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
+                  {c && row.current && b.model.enabled && !c.alert && (
+                    <ReviewPanel key={c.id+"-"+c.review?.revision} c={c} act={act}/>
+                  )}
                   {c && row.current && (
                     <div className="contextActions">
                       {c.sessions.standard?.state !== "running" && (

@@ -551,3 +551,14 @@
   background: #f5faf9;
   margin-left: 8px;
 }
+.reviewPanel,.reviewBlock {
+  display:grid; gap:8px; padding:12px 14px; margin-top:12px;
+  border-left:3px solid #268675; background:#f1f9f7;
+  border-radius:6px; color:#17594d; font-size:14px;
+}
+.reviewBlock {border-color:#b88422; background:#fff8e9; color:#735415}
+.reviewPanel small {font-size:12px; color:#456960}
+.reviewPanel label {display:grid; gap:6px; font-size:13px}
+.reviewPanel label textarea {resize:vertical; font:inherit; padding:8px; border:1px solid #bbd9d3;border-radius:6px}
+.reviewPanel>button {justify-self:start; background:#126d60; color:white; padding:7px 12px}
+.reviewPanel>button:disabled {opacity:.5}

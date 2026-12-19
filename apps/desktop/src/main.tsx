@@ -40,6 +40,7 @@ type Session = {
   turns: Turn[];
 };
 export type Item = {
+  review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
   closed_after_message: number;
   updated: number;
