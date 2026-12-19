@@ -65,6 +65,7 @@ export type Board = {
   notice_times: number[];
   model: {
     enabled: boolean;
+    subscription: boolean;
     queued: string[];
     follows: Record<string, {interval: number; next: number; until: number}>;
     question: string;
@@ -1367,6 +1368,14 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
         document.querySelectorAll(".messages .proofList").length >= 3,
     );
+    const selector = document.querySelector<HTMLSelectElement>(".modelPicker select")!;
+    if (selector.value !== "qwen") throw Error("Unexpected cloud default");
+    selector.value = "subscription";
+    selector.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => !!document.querySelector(".modelPicker")?.textContent?.includes("使用訂閱額度"));
+    selector.value = "qwen";
+    selector.dispatchEvent(new Event("change", { bubbles: true }));
+    await wait(() => !!document.querySelector(".modelPicker")?.textContent?.includes("背景調查只用本機模型"));
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
     find("每日總結")!.click();

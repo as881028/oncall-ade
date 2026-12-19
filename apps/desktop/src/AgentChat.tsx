@@ -220,7 +220,7 @@ function lines(b: Board): Line[] {
       {
         id: "waiting",
         time: b.model.since,
-        title: "OpenCode",
+        title: b.model.subscription ? "ChatGPT 訂閱 · 僅本題" : "OpenCode",
         text: "正在比對案件和最新資料…",
       },
     );
@@ -260,6 +260,7 @@ export function AgentChat({
   const events = lines(b);
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
+  const [cloud, selectCloud] = useState(false);
   const [q, save] = useState(""),
     [sending, lock] = useState(false),
     [unseen, more] = useState(false),
@@ -283,14 +284,14 @@ export function AgentChat({
     save((old) => id + " " + old);
     prompt.current?.focus();
   }
-  async function send(text: string, choice = "") {
+  async function send(text: string, choice = "", once = false) {
     if (!text.trim() || sending) return;
     lock(true);
     try {
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
       const ok = daily
         ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
-        : await act("agent", choice, text.trim());
+        : await act(once ? "subscription" : "agent", choice, text.trim());
       if (ok) {
         if (!choice) save((old) => (old === text ? "" : old));
         end();
@@ -301,7 +302,9 @@ export function AgentChat({
   }
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void send(q);
+    const once = cloud && b.model.enabled;
+    selectCloud(false);
+    void send(q, "", once);
   }
   return (
     <div className="chat">
@@ -467,6 +470,20 @@ export function AgentChat({
         </div>
       </div>
       <div className="composer chatWidth">
+        {b.model.enabled && (
+          <div className="modelPicker">
+            <label>本次提問
+              <select aria-label="本次提問模型" value={cloud ? "subscription" : "qwen"}
+                onChange={e => selectCloud(e.target.value === "subscription")}>
+                <option value="qwen">本機 Qwen 2.5 7B</option>
+                <option value="subscription" disabled={!!b.model.question}>ChatGPT 訂閱 · GPT-5.4（一次）</option>
+              </select>
+            </label>
+            <span role="status">{cloud
+              ? "將傳送問題、相關案件摘要與證據至 OpenAI，使用訂閱額度。送出後切回本機。"
+              : "背景調查只用本機模型"}</span>
+          </div>
+        )}
         {unseen && (
           <button className="newer" onClick={end}>
             <ArrowDown size={15} />
@@ -533,8 +550,8 @@ export function AgentChat({
             />
             <button
               className="primary"
-              aria-label="送出追問"
-              disabled={!q.trim() || sending}
+              aria-label={cloud ? "使用訂閱送出一次" : "送出追問"}
+              disabled={!q.trim() || sending || (cloud && !!b.model.question)}
             >
               <ArrowUp size={18} />
             </button>

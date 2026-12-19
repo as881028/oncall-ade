@@ -24,6 +24,11 @@ pub fn enabled() -> bool {
 pub struct State {
     pub enabled: bool,
     pub question: String,
+    // Consent belongs only to the active manual question. Never restore it from disk.
+    #[serde(skip_deserializing)]
+    pub subscription: bool,
+    #[serde(skip)]
+    claimed: bool,
     pub queued: std::collections::VecDeque<String>,
     pub follows: std::collections::BTreeMap<String, follow::Follow>,
     pub since: u64,
@@ -74,6 +79,8 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.subscription = false;
+    b.model.claimed = false;
     b.model.status = "等待調查".into();
     b.config.jira = "preview".into();
     b.config.feedback = false;
@@ -89,6 +96,15 @@ pub fn prepare(b: &mut Board, t: u64) {
         b.notice("上次追問與排隊問題已中斷，請重新提問".into())
     }
     b.tick(t);
+}
+pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
+    if !b.model.enabled || !b.model.question.is_empty() {
+        return Err("訂閱提問不能排隊，請等目前的問題完成。".into());
+    }
+    ask(b, q, t)?;
+    // Local management commands do not set a pending question.
+    b.model.subscription = !b.model.question.is_empty();
+    Ok(())
 }
 pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     check_text(q)?;
@@ -452,7 +468,8 @@ fn next(b: &Board, t: u64) -> Option<Job> {
             .iter()
             .rev()
             .filter(|m| {
-                m.title == "OpenCode"
+                !b.model.subscription
+                    && m.title == "OpenCode"
                     && m.text != ERROR
                     && !m.sop
                     && m.number > b.model.reset_at
@@ -472,11 +489,17 @@ fn next(b: &Board, t: u64) -> Option<Job> {
         }
         keys.sort_unstable();
         keys.dedup();
+        let mut scoped = data.clone();
+        if !keys.is_empty() {
+            scoped
+                .as_object_mut()?
+                .retain(|key, _| keys.contains(&key.as_str()));
+        }
         return Some(Job {
             manual: None,
             target: Target::Chat(b.model.since),
             topics,
-            input: json!({"kind":"chat","context":short(&context.join("\n"),1200),"question":q,"sources":data,"required":keys}),
+            input: json!({"kind":"chat","single":true,"context":short(&context.join("\n"),1200),"question":q,"sources":scoped,"required":keys}),
         });
     }
     if b.model.runner {
@@ -528,12 +551,16 @@ struct Runtime {
 }
 impl Runtime {
     fn start() -> Option<Self> {
+        Self::launch(false)
+    }
+    fn launch(subscription: bool) -> Option<Self> {
         let root = std::path::PathBuf::from(std::env::var_os("HOME")?)
             .join(".local/share/oncall-ade/runtime");
         let mut child = Command::new(root.join("node"))
             .current_dir(root)
             .env_clear()
             .args(["-e", include_str!("model.cjs")])
+            .arg(if subscription { "subscription" } else { "qwen" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -600,6 +627,8 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     });
     match &j.target {
         Target::Chat(at) if b.model.since == *at => {
+            let cloud = std::mem::take(&mut b.model.subscription) && j.manual.is_none();
+            b.model.claimed = false;
             let q = std::mem::take(&mut b.model.question);
             if let Some(next_q) = b.model.queued.pop_front() {
                 b.model.question = next_q;
@@ -615,10 +644,17 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             }
             let title = if j.manual.is_some() {
                 "本機 SOP"
+            } else if cloud {
+                "OpenCode · ChatGPT 訂閱 · GPT-5.4"
             } else {
                 "OpenCode"
             };
-            b.agent.say(t, &q, title, r.answer, j.topics.clone());
+            let answer = if cloud && !ok {
+                "訂閱查詢未取得有效回答。請核對 OpenCode 登入、模型權限及格式。已停止，不會自動重送。".into()
+            } else {
+                r.answer
+            };
+            b.agent.say(t, &q, title, answer, j.topics.clone());
             if let Some(m) = b.agent.messages.last_mut() {
                 m.sop = j.manual.is_some();
                 m.evidence = r.evidence
@@ -666,6 +702,16 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         _ => {}
     }
 }
+fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
+    if !matches!(job.target, Target::Chat(_)) || !b.model.subscription || job.manual.is_some() {
+        return Ok(false);
+    }
+    if b.model.claimed || job.input["question"] != b.model.question {
+        return Err("訂閱提問已處理".into());
+    }
+    b.model.claimed = true;
+    Ok(true)
+}
 pub fn start(app: Arc<App>) {
     std::thread::spawn(move || {
         let mut runtime = None;
@@ -674,13 +720,33 @@ pub fn start(app: Arc<App>) {
             let Some(job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
                 continue;
             };
-            let _ = app.change(|b| {
-                b.model.status = "正在查詢".into();
-                Ok(())
-            });
+            let mut cloud = false;
+            if app
+                .change(|b| {
+                    cloud = claim(b, &job)?;
+                    b.model.status = if cloud {
+                        "ChatGPT 單次查詢中"
+                    } else {
+                        "正在查詢"
+                    }
+                    .into();
+                    Ok(())
+                })
+                .is_err()
+            {
+                continue;
+            }
             if let Some(reply) = job.sop_reply() {
                 let _ = app.change(|b| {
                     finish(b, &job, Some(reply), now());
+                    Ok(())
+                });
+                continue;
+            }
+            if cloud {
+                let reply = Runtime::launch(true).and_then(|mut r| r.run(&job.input));
+                let _ = app.change(|b| {
+                    finish(b, &job, reply, now());
                     Ok(())
                 });
                 continue;
@@ -718,6 +784,33 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, now());
         b
+    }
+    #[test]
+    fn subscription_is_single_use_and_never_queued_or_restored() {
+        let t = now();
+        let mut b = setup();
+        let case = next(&b, t).unwrap();
+        ask_subscription(&mut b, "工作總覽", t).unwrap();
+        assert!(!b.model.subscription);
+        ask_subscription(&mut b, "CI-3142 現況", t).unwrap();
+        assert!(!claim(&mut b, &case).unwrap());
+        assert!(ask_subscription(&mut b, "another", t).is_err());
+        assert!(
+            !serde_json::from_value::<State>(json!(b.model))
+                .unwrap()
+                .subscription
+        );
+        ask(&mut b, "本機追問", t).unwrap();
+        let job = next(&b, t).unwrap();
+        assert_eq!(job.input["single"], true);
+        assert!(job.input["sources"].get("Harbor").is_none());
+        assert!(claim(&mut b, &job).unwrap());
+        assert!(claim(&mut b, &job).is_err());
+        finish(&mut b, &job, None, t);
+        assert!(!b.model.subscription);
+        assert_eq!(b.model.question, "本機追問");
+        let local = next(&b, t).unwrap();
+        assert!(!claim(&mut b, &local).unwrap());
     }
     #[test]
     fn sop_lookup() {

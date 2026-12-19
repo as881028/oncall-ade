@@ -1,4 +1,5 @@
-// Private line protocol with the desktop. No model-controlled paths, shell or external endpoints.
+// Launch mode comes from the host process, never from a prompt or model output.
+const subscription = process.argv[1] === "subscription";
 const fs = require("node:fs"),
   path = require("node:path"),
   net = require("node:net");
@@ -11,7 +12,8 @@ fs.mkdirSync(work);
 const env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: home },
   children = [];
 const pass = randomBytes(24).toString("hex"),
-  model = "qwen2.5:7b";
+  model = subscription ? "gpt-5.4" : "qwen2.5:7b";
+const provider = subscription ? "openai" : "local";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function port() {
   const s = net.createServer();
@@ -69,7 +71,7 @@ async function oc(route, body) {
   if (!r.ok) throw Error("OpenCode");
   return r.json();
 }
-async function init() {
+async function startLocal() {
   const host = "127.0.0.1:" + (await port()),
     url = "http://" + host;
   start("engine/ollama", ["serve"], {
@@ -89,11 +91,22 @@ async function init() {
       ).json()
     ).models.some((x) => x.name === model),
   );
+  return url;
+}
+async function init() {
+  const data = path.join(root, "subscription", ".local", "share");
+  // Fail closed. Never use API billing, login data from Codex CLI, or an inherited key.
+  if (subscription) {
+    const file = path.join(data, "opencode", "auth.json");
+    if (JSON.parse(fs.readFileSync(file, "utf8")).openai?.type !== "oauth")
+      throw Error("subscription login required");
+  }
+  const url = subscription ? null : await startLocal();
   const p = await port();
   base = "http://127.0.0.1:" + p + "/";
   const config = {
-    enabled_providers: ["local"],
-    provider: {
+    enabled_providers: [provider],
+    provider: subscription ? {} : {
       local: {
         npm: "@ai-sdk/openai-compatible",
         name: "local",
@@ -103,10 +116,13 @@ async function init() {
         },
       },
     },
-    model: "local/" + model,
-    small_model: "local/" + model,
+    model: provider + "/" + model,
+    small_model: provider + "/" + model,
     permission: { "*": "deny" },
+    share: "disabled",
     agent: {
+      title: { disable: true },
+      summary: { disable: true },
       oncall: {
         mode: "primary",
         temperature: 0,
@@ -117,6 +133,7 @@ async function init() {
   };
   fs.writeFileSync(path.join(work, "opencode.json"), JSON.stringify(config));
   start("opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
+    ...(subscription ? { XDG_DATA_HOME: data } : {}),
     OPENCODE_SERVER_PASSWORD: pass,
     OPENCODE_DISABLE_AUTOUPDATE: "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
@@ -125,6 +142,8 @@ async function init() {
   await ready(async () => (await oc("global/health")).version === "1.3.0");
 }
 async function run(job) {
+  if (subscription && (job.kind !== "chat" || !job.single)) throw Error("manual chat only");
+  const usage = { input: 0, output: 0, reasoning: 0, cached: 0, calls: 0 };
   const s = await oc("session", { title: "Oncall " + job.kind });
   if (!/^ses_[a-zA-Z0-9_-]+$/.test(s.id)) throw Error("session");
   async function ask(text) {
@@ -139,6 +158,13 @@ async function run(job) {
       r.info.finish !== "stop"
     )
       throw Error("model");
+    if (subscription && r.info.providerID !== provider) throw Error("provider");
+    const tokens = r.info.tokens || {};
+    usage.calls++;
+    usage.input += tokens.input || 0;
+    usage.output += tokens.output || 0;
+    usage.reasoning += tokens.reasoning || 0;
+    usage.cached += tokens.cache?.read || 0;
     const result = r.parts
       .filter((x) => x.type === "text" && !x.synthetic)
       .map((x) => x.text)
@@ -152,7 +178,7 @@ async function run(job) {
   const keys = Object.keys(job.sources).filter(
     (k) => scope.size === 0 || scope.has(k),
   );
-  const plan = await ask(
+  const plan = job.single ? keys.join(", ") : await ask(
     "維運事件：" +
       job.context +
       "\n問題：" +
@@ -185,11 +211,11 @@ async function run(job) {
     "問題：" + job.question,
     "只依本次資料描述現況。歷史資料僅供對照。證據不足時指出缺少什麼，不推測因果、不承諾時間或自動處理，不建議停機、刪除或更改權限。",
     "比較前後時，分別列出先前和本次的數值。保留系統、版本及工作編號原文，不翻譯或改寫。",
-    "只輸出 JSON 物件，保留以下欄位名稱，把每個值換成一句精簡的繁體中文答案，不使用 Markdown。",
+    "只輸出 JSON 物件，保留以下欄位名稱，每個值只用一段精簡繁體中文字串，禁止陣列、巢狀物件與 Markdown。總覽需涵蓋各案、未結工作和資料缺口。不可聲稱已執行操作。",
     JSON.stringify(template),
   ].join("\n");
   const fields = Object.keys(template);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (job.single ? 1 : 2); attempt++) {
     const raw = await ask(
       attempt
         ? "上次格式不完整，請重新填寫所有欄位，每個值必須是非空字串。\n" + prompt
@@ -214,7 +240,7 @@ async function run(job) {
       .map((key) => key + "：" + values[key].trim().replace(/\s+/g, " "));
     if (!chat) lines.splice(1, 0, "依據：" + (evidence.join(" ") || "沒有資料"));
     const draft = job.kind === "ticket" ? values.回覆.trim() : "";
-    return { answer: lines.join("\n"), draft, evidence, selected };
+    return { answer: lines.join("\n"), draft, evidence, selected, usage, model };
   }
   throw Error("invalid answer template");
 }
@@ -222,13 +248,17 @@ async function run(job) {
   const input = require("node:readline").createInterface({
     input: process.stdin,
   });
+  // A cloud bridge lives for one explicit question and has an absolute deadline.
+  if (subscription) setTimeout(close, 95000).unref();
   for await (const line of input) {
     try {
       if (!base) await init();
       const result = await run(JSON.parse(line));
       process.stdout.write(JSON.stringify(result) + "\n");
-    } catch {
-      process.stdout.write("{}\n");
+      if (subscription) await close();
+    } catch (e) {
+      const error = ["offline", "OpenCode", "model", "invalid answer template", "provider", "subscription login required"].includes(e.message) ? e.message : e.name;
+      process.stdout.write(JSON.stringify({error})+"\n");
       await close();
       break;
     }

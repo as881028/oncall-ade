@@ -20,7 +20,7 @@ function simulate(job, ...responses) {
   };
   const run = vm.runInNewContext(
     bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
-    { oc, model: "test" },
+    { oc, model: "test", subscription: false },
   );
   return run(job);
 }
@@ -41,4 +41,49 @@ test("synthetic samples never replace model recommendations or drafts", async ()
     const chat = await simulate({ ...job, kind: "chat" }, name, JSON.stringify({ 回答: "待查", 依據: name, 下一步: "請確認" }));
     assert.equal(chat.answer, `回答：待查\n依據：${name}\n下一步：請確認`);
   }
+});
+
+test("subscription accepts one explicit chat only, no planning or format retry", async () => {
+  let calls = 0;
+  let response = JSON.stringify({回答:"待查",依據:"樣本",下一步:"確認"});
+  const oc = async (route) => {
+    if (route === "session") return { id:"ses_isolated" };
+    calls++;
+    return {
+      info: { modelID:"test", providerID:"openai", sessionID:"ses_isolated", finish:"stop", tokens:{input:10,output:5} },
+      parts:[{type:"text",text:response}],
+    };
+  };
+  const run = vm.runInNewContext(
+    bridge.slice(bridge.indexOf("async function run(job)"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+    {oc, model:"test", subscription:true, provider:"openai"},
+  );
+  const job={kind:"chat",required:["mock"],sources:{mock:"樣本"},question:"?",single:true};
+  await assert.rejects(run({...job,kind:"ticket"}),/manual chat only/);
+  await assert.rejects(run({...job,single:false}),/manual chat only/);
+  assert.equal(calls,0);
+  const r=await run(job);
+  assert.equal(r.usage.calls,1);
+  assert.equal(r.usage.input,10);
+  response="bad";
+  await assert.rejects(run(job),/invalid answer template/);
+  assert.equal(calls,2);
+});
+
+test("subscription refuses API key credentials before starting a server", async () => {
+  const dir = fs.mkdtempSync(require("node:path").join(require("node:os").tmpdir(),"ade-auth-check-"));
+  const path = require("node:path");
+  try {
+    const data = path.join(dir,"subscription/.local/share/opencode");
+    fs.mkdirSync(data,{recursive:true});
+    fs.writeFileSync(path.join(data,"auth.json"),JSON.stringify({openai:{type:"api"}}));
+    const child = require("node:child_process").spawn(process.execPath,["-e",bridge,"subscription"],{cwd:dir,env:{},timeout:5000});
+    const done=require("node:events").once(child,"close");
+    let out="";
+    child.stdout.on("data",v=>out+=v);
+    child.stdin.write('{"kind":"chat","single":true}\n');
+    await done;
+    assert.equal(JSON.parse(out).error,"subscription login required");
+    assert.deepEqual(fs.readdirSync(dir),["subscription"]);
+  } finally {fs.rmSync(dir,{force:true,recursive:true});}
 });
