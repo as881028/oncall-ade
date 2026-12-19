@@ -75,6 +75,26 @@ impl App {
         }
         Ok(next)
     }
+
+    // Match the command to work it created under the same lock. A poll or an
+    // automatic job may advance the workspace before the caller sees the reply.
+    fn operator_action(
+        &self,
+        op: &str,
+        id: &str,
+        apply: impl FnOnce(&mut Board) -> Result<(), String>,
+    ) -> Result<Board, String> {
+        let mut requested = None;
+        let mut result = self.change(|b| {
+            let before = (b.model.generation, b.agent.serial);
+            apply(b)?;
+            requested = model::progress::requested(b, op, id, before);
+            Ok(())
+        })?;
+        // The shared Board and SQLite have already been committed without it.
+        result.model.requested = requested;
+        Ok(result)
+    }
 }
 #[tauri::command]
 fn history_page(
@@ -98,7 +118,7 @@ fn action(
             .map(|b| b.clone())
             .map_err(|_| "狀態鎖定".into());
     }
-    state.change(|b| {
+    state.operator_action(&op, &id, |b| {
         if op == "ask_case" {
             return model::dispatch::submit_case(b, &id, &value, now());
         }

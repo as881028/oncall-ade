@@ -18,6 +18,7 @@ import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
+import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
 import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
@@ -110,6 +111,7 @@ export type Board = {
     generation: number;
     subscription: boolean;
     executing?: [string, number];
+    requested?: [string, number];
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: {question: string; sent: QuestionPosition}[];
@@ -857,17 +859,31 @@ function App() {
   const chatSearch = React.useRef<HTMLButtonElement>(null);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
-  const [b, set] = useState<Board>(),
+  const [workspace, setWorkspace] = useState<Workspace>(),
     [err, error] = useState(""),
     [page, go] = useState("值班對話"),
     [id, select] = useState(""),
     [filter, team] = useState("全部"),
     [env, setEnv] = useState("全部"),
     [keyword, search] = useState("");
+  const b = workspace?.board;
+  const changeView = React.useCallback((update: (view:ViewedInvestigations) => ViewedInvestigations) => {
+    setWorkspace(old => {
+      if (!old) return old;
+      const view = update(old.view);
+      return view === old.view ? old : {...old, view};
+    });
+  }, []);
+  // Ignore reads issued before a more recent action response. An older
+  // snapshot must not remove the reference to a newly accepted investigation.
+  const lastResponse = React.useRef(0);
   const act: Action = async (op, id = "", value = "") => {
+    const before = lastResponse.current;
     try {
       const data = await call<Board>("action", { op, id, value });
-      set(data);
+      if (op === "read" && before !== lastResponse.current) return true;
+      lastResponse.current++;
+      setWorkspace(old => receiveWorkspace(old, data, op));
       if (op !== "read") error("");
       return true;
     } catch (e) {
@@ -1236,7 +1252,8 @@ function App() {
                 sources={() => go("通知與來源")}
                 requests={requests}
                 visible={page === "值班對話"}
-                b={b}
+                workspace={workspace}
+                changeView={changeView}
                 act={act}
                 open={open}
                 watch={() => go("主動巡檢")}
@@ -1505,6 +1522,16 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (["requested-investigations","requested-details"].includes(initial.config.scenario)) {
+      try {
+        const {testRequestedInvestigations} = await import("./testRequestedInvestigations");
+        await testRequestedInvestigations(wait, readWorkspace, enterText, done, initial.config.scenario === "requested-details");
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.config.scenario === "investigations-reopen") {
       try {
         const {testInvestigationsReopen} = await import("./testInvestigations");

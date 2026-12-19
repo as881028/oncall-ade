@@ -140,11 +140,13 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
     // disk so older clients that expect an array of strings can still load it.
     let preview = b.model.progress.take();
     let executing = b.model.executing.take();
+    let requested = b.model.requested.take();
     let queued = std::mem::take(&mut b.model.queued);
     let data = serde_json::to_string(b);
     b.model.queued = queued;
     b.model.progress = preview;
     b.model.executing = executing;
+    b.model.requested = requested;
     b.cases = cases;
     b.pending = pending;
     b.history = history;

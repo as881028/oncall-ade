@@ -19,8 +19,8 @@ import { ReturnList, returnAnchor } from "./ReturnList";
 import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
 import { CaseStatusCard, InvestigationList } from "./CaseStatusCard";
-import { executing, incident, investigations, sameIncident } from "./caseStatus";
-import { clearResults, initialView, investigationResults, updateView } from "./investigationResults";
+import { executing, incident, sameIncident } from "./caseStatus";
+import { clearResults, investigationResults, updateView, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
@@ -481,7 +481,8 @@ export function AgentChat({
   sources,
   requests,
   visible,
-  b,
+  workspace,
+  changeView,
   act,
   open,
   watch,
@@ -490,24 +491,24 @@ export function AgentChat({
   sources: () => void;
   requests: ReturnType<typeof useRequests>;
   visible: boolean;
-  b: Board;
+  workspace: Workspace;
+  changeView: (update:(view:ViewedInvestigations) => ViewedInvestigations) => void;
   act: Action;
   open: (id: string) => void;
   watch: () => void;
 }) {
   const [edits, keep] = useState<Record<string, string>>({});
 
+  const {board:b, view:viewed, running} = workspace;
   const events = lines(b);
   const {updates, latest} = caseTimeline(b, events);
   const now = Math.floor(Date.now() / 1000);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
-  const running = React.useMemo(() => investigations(b), [b]);
-  const [viewed, setViewed] = useState(() => initialView(b));
   const currentView = updateView(b, viewed, running, visible);
   useLayoutEffect(() => {
-    if (currentView !== viewed) setViewed(currentView);
-  }, [currentView, viewed]);
+    if (currentView !== viewed) changeView(old => old === viewed ? currentView : old);
+  }, [currentView, viewed, changeView]);
   const results = investigationResults(b, currentView, now);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
@@ -673,7 +674,7 @@ export function AgentChat({
   function visitInvestigation(id: string, owner: string, from: string) {
     const session = b.cases[owner]?.sessions.standard;
     if (!session) return;
-    if (session.state === "running") setViewed(old => updateView(b, old, running, visible, id));
+    if (session.state === "running") changeView(old => updateView(b, old, running, visible, id));
     visitCase({id, mode:"task", from, returnFrom:"investigations", investigation:{owner, generation:session.generation}}, true);
   }
   function answerOrigin(from?: Line) {
@@ -834,6 +835,8 @@ export function AgentChat({
     e.preventDefault();
     void send(q, {submitted: true});
   }
+  const idleCommand = b.model.enabled && !busy && !command && (scope || draft) &&
+    <button type="button" className="localToggle" onClick={() => switchMode("command")}>本機指令</button>;
   return (
     <ReviewEditors b={b} now={now}><div className="chat">
       <div className="chatTop">
@@ -846,7 +849,7 @@ export function AgentChat({
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
             調查中 {running.length} 件
           </button>}
-          {!running.length && results.length > 0 && <button type="button" className="investigationResultsButton"
+          {results.length > 0 && <button type="button" className="investigationResultsButton"
             disabled={sending} onClick={() => void send("調查結果", {localOnly:true})}>
             調查結果 {results.length} 件
           </button>}
@@ -1003,7 +1006,7 @@ export function AgentChat({
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.investigations === "live"
                     ? <InvestigationList rows={running} results={results} gap={!sourcesReady} sources={sources}
-                        clear={() => setViewed(old => clearResults(old, results))}
+                        clear={() => changeView(old => clearResults(old, results))}
                         visit={(id, owner) => visitInvestigation(id, owner, row.id)}/>
                     : row.investigations === "earlier"
                     ? <button type="button" className="askInvestigationsAgain openSchedule" disabled={sending}
@@ -1242,6 +1245,7 @@ export function AgentChat({
               <button type="button" className="leaveCase" onClick={() => focus("")}>
                 回一般對話{drafts.has("") ? "（有草稿）" : ""}
               </button>
+              {idleCommand}
             </div>
           ) : agent.choices.length > 0 ? (
             <div className="resolve">
@@ -1258,6 +1262,7 @@ export function AgentChat({
               <button type="button" disabled={!!b.model.question} onClick={() => act("agent_reset")}>
                 取消
               </button>
+              {idleCommand}
             </div>
           ) : (
             <div className="routing" data-context={context.join(",")}>
@@ -1284,6 +1289,7 @@ export function AgentChat({
                   比對最近兩件
                 </button>
               )}
+              {idleCommand}
             </div>
           )}
           {visible && b.model.enabled && editing === undefined && !local && scope && !hidden &&

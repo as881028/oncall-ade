@@ -41,6 +41,9 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    // Sent only on the successful operator action's return value.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) requested: Option<(String, u64)>,
     // The single worker publishes the exact standard session it accepted.
     // "running" alone also includes sessions still waiting in the queue.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]

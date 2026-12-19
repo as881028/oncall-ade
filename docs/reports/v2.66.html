@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.66 手動查證完成後直接找回結果｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.66.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.66</small><em>macOS arm64</em></div>
+<h1>手動查證完成後直接找回結果</h1><p class="lead">值班人員發起的標準查證，即使完成前沒開調查清單，也能從「調查結果」接續覆核。</p><h2>本階段結果</h2><p>在兩個隔離桌面工作區，先讓一張工單自動查完，再由值班人員發起另外兩張標準查證。直到三份調查全部結束才開啟「調查結果」。兩個工作區都只列出值班人員要求的兩份調查，主案顯示「你發起」。兩張工單都能從結果直接進入各自的覆核欄，再返回原列。</p><h2>未開清單時的實測</h2>
+<table>
+<tr><th scope="col">工單</th><th scope="col">第一組</th><th scope="col">第二組</th><th scope="col">結果捷徑</th></tr>
+<tr><td>REQ-103</td><td>自動調查</td><td>自動調查</td><td>未列入</td></tr>
+<tr><td>REQ-101</td><td>對話中的按鈕</td><td>工單詳情</td><td>你發起，可覆核</td></tr>
+<tr><td>REQ-102</td><td>一般輸入框重查</td><td>保留草稿後以本機指令重查</td><td>你發起，可覆核</td></tr>
+</table>
+<p>第一組從對話按鈕和一般輸入框發起。第二組從工單詳情發起，等查證完成才回到對話，並在已有草稿時切換到本機指令重查另一張單。兩組都沒有先開調查清單。查看結果後總輪次仍為三次，沒有額外派工或外部寫入。</p><h2>草稿切換與受理紀錄</h2><p>測試發現原本只有主模型忙碌或已存在指令草稿時，才會顯示切換按鈕。即使未開過任何工單，輸入草稿並等候畫面刷新後，按鈕仍然缺席。補上一般草稿和指定工單的本機指令入口後，重跑簡化案例與工單詳情流程，兩種草稿均可原樣返回。</p><p>主機只在成功受理當次回傳對應的單號及輪次。驗證同一秒取消與重查、受阻、改派、手冊與獨立查證排除。主機後續讀取與 SQLite 都未留下受理標記。兩次桌面測試分別核對清除結果、跨越輪詢、未送出的問題和原案資料。</p><p>另以本機 Uptime Kuma、Grafana、Prometheus 和合成 Jira、GitLab、Harbor 驗證多來源。五筆紀錄形成三份調查與兩個關聯，兩次恢復均完成，外部寫入為零。</p><h2>使用限制與下一步</h2><p>結果捷徑只留在當前視窗。若有多張單同時查完，仍需逐列判斷哪張需要先處理。下一步會在這批結果中指出目前可以接續的待辦，並讓值班人員從原案直接到下一張。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 143 項、Rust 237 項、OpenCode 隔離驗收、六題離線回放、兩組手動查證、九組桌面回歸和多來源演練通過。本階段未使用 ChatGPT 訂閱，未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。</p></main></body></html>

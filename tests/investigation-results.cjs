@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {investigations} = require("../apps/desktop/src/caseStatus.ts");
-const {initialView, updateView, investigationResults, clearResults} = require("../apps/desktop/src/investigationResults.ts");
+const {initialView, updateView, investigationResults, clearResults, receiveWorkspace} = require("../apps/desktop/src/investigationResults.ts");
 
 const turn = () => ({question:"重新查證", answer:"不重複答案", time:100, evidence:["不重複依據"]});
 const ticket = (id, owner = id) => ({
@@ -149,4 +149,84 @@ test("clearing completed rows preserves pending work and never discards a newer 
   const newer = updateView(b,kept,investigations(b),true);
   finish(a);
   assert.deepEqual(ids(b,clearResults(newer,old)),[["A","T"],["X"]]);
+});
+
+test("a rapid result can arrive in the same render batch as a manual request without opening a list", () => {
+  for (const op of ["standard","agent","local_command"]) {
+    const {b,x,a} = setup();
+    b.agent.messages = [];
+    const first = receiveWorkspace(undefined, structuredClone(b), "read");
+    b.model.requested = ["X",2];
+    const accepted = receiveWorkspace(first, structuredClone(b), op);
+    delete b.model.requested;
+    finish(x);
+    finish(a);
+    const latest = receiveWorkspace(accepted,b,"read");
+    assert.deepEqual(ids(b,latest.view),[["X"]]);
+    const [result] = results(b,latest.view);
+    assert.equal(result.requested,true);
+    assert.equal(result.outcome,"查證完成");
+    assert.doesNotMatch(JSON.stringify(latest.view), /正在查看|不重複|重新查證|不複製/);
+    const cleared = {...latest, view:clearResults(latest.view,[result])};
+    assert.deepEqual(receiveWorkspace(cleared,b,"read").view.seen,[]);
+    assert.deepEqual(receiveWorkspace(latest,b,"agent_reset").view.seen,[]);
+    assert.deepEqual(receiveWorkspace(undefined,b,"read").view.seen,[]);
+  }
+});
+
+test("a stale or mismatched receipt cannot mark an unrelated operator, shared member or background case", () => {
+  const {b} = setup();
+  b.agent.messages = [];
+  const initial = receiveWorkspace(undefined,b,"read");
+  for (const [op,requested] of [["standard",["T",1]], ["agent",["X",1]], ["agent",["MISSING",1]],
+      ["agent",undefined], ["read",["X",2]], ["personal",["A",1]], ["auto",["X",2]], ["ask_case",["X",2]]]) {
+    b.model.requested = requested;
+    assert.deepEqual(receiveWorkspace(initial,b,op).view.seen,[]);
+  }
+  b.model.requested = ["X",2];
+  b.cases.X.assignee = "other";
+  assert.deepEqual(receiveWorkspace(initial,b,"standard").view.seen,[]);
+});
+
+test("opening the list preserves operator attribution, and a new generation never borrows it", () => {
+  const {b,a,x} = setup();
+  b.agent.messages = [];
+  b.model.requested = ["A",1];
+  const active = receiveWorkspace(undefined,b,"standard");
+  assert.deepEqual(active.view.seen.map(v => v.id),["A"]);
+  delete b.model.requested;
+  b.agent.messages.push({number:1,investigations:true});
+  const view = updateView(b,active.view,investigations(b),true);
+  a.sessions.standard.state = "blocked";
+  finish(x);
+  assert.deepEqual(results(b,view).map(r => [r.id,r.requested,r.outcome]), [
+    ["X",false,"查證完成"], ["A",true,"查證受阻"],
+  ]);
+  assert.deepEqual(ids(b,view),[["X"],["A","T"]]);
+  a.sessions.standard = pending(3);
+  b.agent.messages.push({number:2,investigations:true});
+  const next = updateView(b,view,investigations(b),true);
+  finish(a);
+  assert.equal(results(b,next)[0].requested,false);
+});
+
+test("a busy command replaces the original round even on the same second, without a list or extra turn", () => {
+  const {b,x} = setup();
+  b.agent.messages = [];
+  b.model.question = "保留中的原始追問";
+  b.model.requested = ["X",2];
+  const old = receiveWorkspace(undefined,structuredClone(b),"standard");
+  x.sessions.standard.state = "cancelled";
+  const previousResults = results(b,old.view);
+  assert.equal(previousResults[0].outcome,"已取消");
+  x.sessions.standard = pending(3);
+  b.model.requested = ["X",3];
+  const retry = receiveWorkspace(old,structuredClone(b),"local_command");
+  delete b.model.requested;
+  finish(x);
+  const current = receiveWorkspace(retry,b,"read");
+  const rows = results(b,clearResults(current.view,previousResults));
+  assert.deepEqual(rows.map(r => [r.id,r.generation,r.requested]),[["X",3,true]]);
+  assert.equal(current.board.model.question,"保留中的原始追問");
+  assert.equal(current.board.agent.messages.length,0);
 });

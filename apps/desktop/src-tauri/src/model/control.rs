@@ -366,7 +366,7 @@ pub(super) fn investigations(b: &mut Board, q: &str, t: u64) {
         t,
         q,
         "進行中調查",
-        "列出進行中的調查、共用單號，以及本視窗在清單看過的調查結果。".into(),
+        "列出進行中的調查、共用單號，以及你在本視窗發起或從清單看過的調查結果。".into(),
         vec![],
     );
     b.agent.messages.last_mut().unwrap().investigations = true;

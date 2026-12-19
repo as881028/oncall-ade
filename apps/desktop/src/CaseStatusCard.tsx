@@ -34,7 +34,7 @@ export function InvestigationList({rows, results, gap, visit, sources, clear}: {
             <ChevronRight size={15} aria-hidden="true"/>
           </button>)}
       </div>)}
-    {results.length > 0 && <section className="investigationResults" aria-label="本視窗看過的調查結果">
+    {results.length > 0 && <section className="investigationResults" aria-label="本視窗的調查結果">
       <div className="resultHeading">
         <strong>調查結果 · {results.length} 件</strong>
         <button type="button" className="clearResults" title="只清除這些結果捷徑，保留原案紀錄"
@@ -42,10 +42,12 @@ export function InvestigationList({rows, results, gap, visit, sources, clear}: {
           清除結果捷徑
         </button>
       </div>
-      {results.map(group => <div className="caseStatus resultGroup" key={group.id} data-owner={group.id}>
+      {results.map(group => <div className="caseStatus resultGroup" key={group.id} data-owner={group.id}
+        data-requested={group.requested || undefined}>
         {group.rows.map(row => <button type="button" key={row.id} className="caseStatusJump investigationResult"
           data-result-id={row.id} onClick={() => visit(row.id,group.id)}>
-          <span className="statusObject"><small>{row.alert ? "告警" : "工單"}</small><b>{row.id}</b>{row.title}</span>
+          <span className="statusObject"><small>{row.id === group.id && group.requested && "你發起 · "}
+            {row.alert ? "告警" : "工單"}</small><b>{row.id}</b>{row.title}</span>
           <span className="statusWork">
             <strong>{row.id === group.id ? group.outcome : "共用 " + group.id + " 的調查"}</strong>
             <span>{row.stage}</span>
@@ -54,7 +56,7 @@ export function InvestigationList({rows, results, gap, visit, sources, clear}: {
         </button>)}
       </div>)}
     </section>}
-    {!results.length && !rows.length && <div className="noRecentResults">本視窗沒有已看過的調查結果。可用「找案」查看其他工單。</div>}
+    {!results.length && !rows.length && <div className="noRecentResults">本視窗尚無調查結果。可用「找案」查看其他工單。</div>}
     <small>不含對話追問、等待回覆或尚未到期的排程。</small>
   </section>;
 }

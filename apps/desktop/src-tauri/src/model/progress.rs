@@ -115,6 +115,44 @@ impl Progress {
         })
     }
 }
+// Standard actions name their case. For chat commands the parser has already
+// resolved spelling and scope, so use its new single-case receipt.
+pub(crate) fn requested(
+    b: &Board,
+    op: &str,
+    id: &str,
+    (generation, serial): (u64, u64),
+) -> Option<(String, u64)> {
+    if !b.model.enabled || b.model.generation != generation.checked_add(1)? {
+        return None;
+    }
+    let id = match op {
+        "standard" => id,
+        "agent" | "local_command" => {
+            let receipt = b.agent.messages.last()?;
+            if receipt.number <= serial || receipt.topics.len() != 1 {
+                return None;
+            }
+            &receipt.topics[0]
+        }
+        _ => return None,
+    };
+    if !dispatch::available(b, id) {
+        return None;
+    }
+    let c = &b.cases[id];
+    let s = c.sessions.get("standard")?;
+    if c.id != id
+        || s.state != "running"
+        || s.generation != b.model.generation
+        || s.new_alert
+        || manual_intent(&s.question, s.turns.last().is_some_and(|v| v.sop)).is_some()
+    {
+        return None;
+    }
+    Some((id.to_owned(), s.generation))
+}
+
 // Called inside the committed claim, after the host rechecked the target and inputs.
 pub(super) fn accepted(b: &mut Board, j: &Job) {
     b.model.executing = match &j.target {
@@ -167,6 +205,137 @@ pub(super) fn finish(b: &mut Board, j: &Job, t: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ID: &str = "CI-3142";
+
+    fn idle(t: u64) -> Board {
+        let mut b = Board::default();
+        b.config.onboarded = true;
+        b.config.auto = false;
+        prepare(&mut b, t);
+        b
+    }
+
+    #[test]
+    fn requested_is_only_on_the_committed_action_reply_even_on_same_second_retry() {
+        let t = now();
+        let dir = std::env::temp_dir().join(format!("ade-request-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("request.sqlite");
+        crate::storage::load(&path).unwrap();
+        let mut b = idle(t);
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let app = App {
+            board: std::sync::Mutex::new(b),
+            path,
+        };
+        let first = app
+            .operator_action("standard", ID, |b| b.apply("standard", ID, "重新查證", t))
+            .unwrap();
+        assert_eq!(json!(first.model)["requested"], json!([ID, 1]));
+        assert!(app.board.lock().unwrap().model.requested.is_none());
+        assert!(app
+            .operator_action("agent", "", |b| dispatch::submit(b, "重查 CI-3142", t))
+            .is_err());
+        assert_eq!(app.board.lock().unwrap().model.generation, 1);
+        let cancelled = app
+            .operator_action("local_command", "", |b| {
+                control::local_command(b, "取消調查 CI-3142", t)
+            })
+            .unwrap();
+        assert!(cancelled.model.requested.is_none());
+        let mut retry = app
+            .operator_action("agent", "", |b| dispatch::submit(b, "ci-3142 重查", t))
+            .unwrap();
+        assert_eq!(json!(retry.model)["requested"], json!([ID, 2]));
+        assert_eq!(retry.cases[ID].sessions["standard"].started, t);
+        assert_eq!(first.model.requested, Some((ID.into(), 1)));
+        assert!(app.board.lock().unwrap().model.requested.is_none());
+        let read = app
+            .operator_action("local_command", "", |b| {
+                control::local_command(b, "調查結果", t)
+            })
+            .unwrap();
+        assert!(read.model.requested.is_none());
+        let check_disk = || {
+            let raw: String = rusqlite::Connection::open(&app.path)
+                .unwrap()
+                .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
+                .unwrap();
+            assert!(serde_json::from_str::<Value>(&raw).unwrap()["model"]
+                .get("requested")
+                .is_none());
+        };
+        check_disk();
+        // Even saving an exported return value or loading stale JSON cannot replay it.
+        crate::storage::save(&app.path, &mut retry, None).unwrap();
+        check_disk();
+        assert!(serde_json::from_value::<State>(json!(retry.model))
+            .unwrap()
+            .requested
+            .is_none());
+        let reloaded = crate::storage::load(&app.path).unwrap();
+        assert!(reloaded.model.requested.is_none());
+        assert_eq!(reloaded.model.generation, 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn requested_matches_only_the_new_visible_standard_session_and_current_receipt() {
+        let t = now();
+        let mut b = idle(t);
+        dispatch::select_model(&mut b, "subscription").unwrap();
+        dispatch::submit(&mut b, "其他來源的現況", t).unwrap();
+        assert!(requested(&b, "agent", "", (0, 0)).is_none());
+        let before = (b.model.generation, b.agent.serial);
+        control::local_command(&mut b, "請幫我重新調查 CI-3142", t).unwrap();
+        assert_eq!(
+            requested(&b, "local_command", "", before),
+            Some((ID.into(), 1))
+        );
+        assert_eq!(b.model.question, "其他來源的現況");
+        assert!(requested(&b, "agent", "", (0, b.agent.serial)).is_none());
+        assert!(requested(&b, "standard", "REL-4827", before).is_none());
+        let mut hidden = b.clone();
+        hidden.cases.get_mut(ID).unwrap().assignee = "other".into();
+        assert!(requested(&hidden, "local_command", "", before).is_none());
+        let mut stale = b.clone();
+        stale
+            .cases
+            .get_mut(ID)
+            .unwrap()
+            .sessions
+            .get_mut("standard")
+            .unwrap()
+            .generation = 0;
+        assert!(requested(&stale, "standard", ID, before).is_none());
+        for (round, q) in [("personal", "重新查證"), ("standard", "Harbor SOP")] {
+            let mut other = idle(t);
+            other.apply(round, ID, q, t).unwrap();
+            assert_eq!(other.model.generation, 1);
+            assert!(requested(&other, round, ID, (0, 0)).is_none());
+        }
+    }
+
+    #[test]
+    fn requested_excludes_automatic_and_scheduled_investigations() {
+        let t = now();
+        let mut b = idle(t);
+        schedule_event(&mut b, ID, t);
+        assert_eq!(b.model.generation, 1);
+        assert!(requested(&b, "auto", ID, (0, 0)).is_none());
+        assert!(requested(&b, "local_command", "", (0, 0)).is_none());
+        let job = next(&b, t).unwrap();
+        super::super::finish(&mut b, &job, platform::local(&job), t);
+        dispatch::submit(&mut b, "追蹤 CI-3142 每 1 分鐘 共 10 分鐘", t).unwrap();
+        let before = (b.model.generation, b.agent.serial);
+        b.start_watch("30", "10", t + 1).unwrap();
+        follow::tick(&mut b, t + 60);
+        assert_eq!(b.model.generation, 2);
+        assert_eq!(b.cases[ID].sessions["standard"].state, "running");
+        assert!(requested(&b, "agent", "", before).is_none());
+        assert!(b.model.requested.is_none());
+    }
+
     #[test]
     fn executing_is_live_only_and_bound_to_an_accepted_standard_generation() {
         let t = now();

@@ -1,5 +1,5 @@
 import type {Board, Item} from "./main";
-import {incident, type Investigation} from "./caseStatus.ts";
+import {incident, investigations, type Investigation} from "./caseStatus.ts";
 import {visibleCase} from "./laterUpdates.ts";
 import {workStage} from "./workOverview.ts";
 import {sourceGap} from "./workPriority.ts";
@@ -8,7 +8,7 @@ import {sourceGap} from "./workPriority.ts";
 // Do not keep copies of tickets, titles, drafts, answers or source readings.
 type Seen = {
   id:string; opened:number; owner?:string; generation:number; started:number; turns:number;
-  shared:{id:string; opened:number}[];
+  requested:boolean; shared:{id:string; opened:number}[];
 };
 export type ViewedInvestigations = {reset:number; through:number; seen:Seen[]};
 
@@ -34,7 +34,7 @@ function member(b: Board, root: Item, entry: Seen["shared"][number]) {
 // Capture the pending rows of an explicitly requested list. A later background
 // poll can remove a reference but can't enroll an unrelated investigation.
 export function updateView(b: Board, previous: ViewedInvestigations, rows: Investigation[],
-  visible: boolean, selected?: string): ViewedInvestigations {
+  visible: boolean, selected?: string, accepted?: [string, number]): ViewedInvestigations {
   if (!b.model.enabled) return previous.seen.length ? initialView(b) : previous;
   const view = previous.reset === b.model.reset_at ? previous : initialView(b);
   const request = visible && [...b.agent.messages].reverse().find(m =>
@@ -46,12 +46,14 @@ export function updateView(b: Board, previous: ViewedInvestigations, rows: Inves
     const shared = entry.shared.filter(ref => member(b,c,ref));
     seen.set(entry.id, shared.length === entry.shared.length ? entry : {...entry, shared});
   }
-  if (request || selected) {
+  if (request || selected || accepted) {
     for (const row of rows) {
-      if (!request && row.id !== selected && !row.shared.some(c => c.id === selected)) continue;
       const c = b.cases[row.id], s = c.sessions.standard;
-      if (s.generation <= 0 || !s.started || s.state !== "running") continue;
+      const requested = accepted?.[0] === row.id && accepted[1] === s.generation;
+      if (!request && !requested && row.id !== selected && !row.shared.some(c => c.id === selected)) continue;
+      if (!Number.isSafeInteger(s.generation) || s.generation <= 0 || !s.started || s.state !== "running") continue;
       seen.set(row.id, {id:row.id, opened:c.opened, owner:c.signal?.owner, generation:s.generation,
+        requested:requested || !!seen.get(row.id)?.requested,
         started:s.started, turns:s.turns.length,
         shared:row.shared.map(({id}) => ({id, opened:b.cases[id].opened}))});
     }
@@ -59,6 +61,19 @@ export function updateView(b: Board, previous: ViewedInvestigations, rows: Inves
   if (!request && seen.size === view.seen.length && view.seen.every(entry => seen.get(entry.id) === entry))
     return view;
   return {...view, through:request ? request.number : view.through, seen:[...seen.values()]};
+}
+
+export type Workspace = {board:Board; view:ViewedInvestigations; running:Investigation[]};
+
+// Consume a successful command response before a fast worker's next poll can
+// replace it. React can batch both responses into a single visible frame.
+export function receiveWorkspace(previous: Workspace | undefined, b: Board, op: string): Workspace {
+  const running = investigations(b);
+  const requested = op === "standard" || op === "agent" || op === "local_command"
+    ? b.model.requested : undefined;
+  const view = op === "agent_reset" ? initialView(b)
+    : updateView(b, previous?.view ?? initialView(b), running, false, undefined, requested);
+  return {board:b, view, running};
 }
 
 function outcome(c: Item, entry: Seen, gap: boolean) {
@@ -80,7 +95,7 @@ function outcome(c: Item, entry: Seen, gap: boolean) {
 
 export type ResultRow = {id:string; title:string; alert:boolean; stage:string};
 export type InvestigationResult = {
-  id:string; generation:number; outcome:string; rows:ResultRow[];
+  id:string; generation:number; requested:boolean; outcome:string; rows:ResultRow[];
 };
 
 export function clearResults(view: ViewedInvestigations, results: InvestigationResult[]) {
@@ -106,7 +121,7 @@ export function investigationResults(b: Board, view: ViewedInvestigations, now: 
       const linked = member(b,c,ref);
       if (linked) rows.push(line(linked));
     }
-    results.push({id:c.id, generation:entry.generation, outcome:label, rows});
+    results.push({id:c.id, generation:entry.generation, requested:entry.requested, outcome:label, rows});
   }
   return results.sort((a,b) => b.generation - a.generation);
 }
