@@ -43,7 +43,10 @@ function query(job) {
 async function main() {
   const live = process.argv[2] === "--live";
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
-  assert.deepEqual(jobs.map(row => row.expected), ["unfinished_edits","attention","return_view","first_task","investigations"]);
+  assert.deepEqual(jobs.map(row => row.expected),
+    ["unfinished_edits","attention","return_view","first_task","investigations","investigations"]);
+  assert.deepEqual(jobs.filter(row => row.expected === "investigations").map(row => row.job.question),
+    ["還有哪些單在查？","剛才查的單，結果出來了嗎？"]);
   const replies = [];
   for (const {job, expected} of jobs) {
     assert.deepEqual(job, {question:job.question, kind:"chat", context:"", required:[],
@@ -64,6 +67,7 @@ async function main() {
   }
   const checks = contract(replies).filter(s => s.startsWith("PASS host "));
   assert.equal(checks.length, jobs.length);
+  assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
   console.log(live ? "Subscription replay" : "Offline replay", checks.join(", "));
 }
 

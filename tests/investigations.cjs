@@ -3,12 +3,13 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const {spawn} = require("node:child_process");
+const {spawn, execFileSync} = require("node:child_process");
 const {once} = require("node:events");
 const {DatabaseSync} = require("node:sqlite");
 const {setTimeout:delay} = require("node:timers/promises");
 
 async function run(home) {
+  const clear = process.argv.includes("--clear");
   const file = path.join(home, "investigations.sqlite");
   const ids = ["INV-101", "INV-102", "INV-103", "INV-104", "INV-105"];
   const now = Math.floor(Date.now() / 1000);
@@ -26,7 +27,7 @@ async function run(home) {
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
-      config:{ai:true, logs:true, auto:false, scenario:"investigations", jira:"preview",
+      config:{ai:true, logs:true, auto:false, scenario:clear ? "investigations-clear" : "investigations", jira:"preview",
         skill:"oncall", onboarded:true, team:"平台", feedback:false},
       cases, unified:true, model:{restored:true},
     }));
@@ -34,14 +35,15 @@ async function run(home) {
     seed.close();
   }
 
+  const binary = process.argv[2] || path.resolve(__dirname, "../apps/desktop/src-tauri/target/debug/oncall-ade");
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("ADE_"))),
+    HOME:home, ADE_TEST_HOME:home, ADE_PLATFORM_TEST:"1", ADE_PREVIEW_TEST:"1",
+  };
   const db = new DatabaseSync(file, {readOnly:true});
-  const child = spawn(process.argv[2] || path.resolve(__dirname, "../apps/desktop/src-tauri/target/debug/oncall-ade"), [], {
+  const child = spawn(binary, [], {
     timeout:50000, stdio:["ignore","pipe","inherit"],
-    env:{
-      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("ADE_"))),
-      HOME:home, ADE_TEST_HOME:home, ADE_PLATFORM_TEST:"1", ADE_PREVIEW_TEST:"1",
-      ADE_TEST_HOLD_CHAT:"1", ADE_TEST_HOLD_CASE:"1",
-    },
+    env:{...env, ADE_TEST_HOLD_CHAT:"1", ADE_TEST_HOLD_CASE:"1"},
   });
   const closed = once(child, "close");
   let output = "";
@@ -81,9 +83,16 @@ async function run(home) {
     assert.equal(code, 0);
     assert.match(output, /ADE smoke passed \(hidden\)/);
     const b = read(), final = rows();
-    assert.deepEqual(b.agent.messages.slice(0, -1), held.agent.messages);
-    assert.deepEqual(b.agent.messages.at(-1).sent, held.model.sent);
-    assert.equal(b.agent.messages.at(-1).question, held.model.question);
+    assert.deepEqual(b.agent.messages.slice(0, -2), held.agent.messages);
+    assert.deepEqual(b.agent.messages.at(-2).sent, held.model.sent);
+    assert.equal(b.agent.messages.at(-2).question, held.model.question);
+    const results = b.agent.messages.at(-1);
+    assert.equal(results.question, "調查結果");
+    assert.equal(results.investigations, true);
+    assert.equal(results.sent, undefined);
+    assert.deepEqual(results.topics, []);
+    assert.deepEqual(results.evidence, []);
+    assert.doesNotMatch(JSON.stringify(results), /INV-|改派工單|已取消|查證完成|GitLab · /);
     assert.equal(b.model.question, "");
     assert.equal(b.model.subscription, false);
     assert.equal(b.model.executing, undefined);
@@ -99,7 +108,26 @@ async function run(home) {
     assert.doesNotMatch(JSON.stringify([b, final]), /接下來想問的調查細節/);
     assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
     assert.equal(fs.existsSync(path.join(home, ".local/share/oncall-ade/runtime")), false);
-    console.log("PASS busy investigation list, two jobs for three visible cases, reassigned ticket hidden, draft and return focus, queued to executing, cancellation and return after completion, no extra dispatch or outbox");
+    // Change only the test entry point. The second window gets the same
+    // saved queries and sessions but must have no memory of viewed results.
+    const state = new DatabaseSync(file);
+    try {
+      state.exec("UPDATE workspace SET data=json_set(data,'$.config.scenario','investigations-reopen') WHERE id=1");
+    } finally {
+      state.close();
+    }
+    const again = execFileSync(binary, [], {env, encoding:"utf8", timeout:30000});
+    assert.match(again, /ADE smoke passed \(hidden\)/);
+    const reopened = read();
+    assert.deepEqual(reopened.agent.messages, b.agent.messages);
+    assert.deepEqual(rows().map(c => c.sessions), final.map(c => c.sessions));
+    assert.equal(reopened.model.generation, 2);
+    assert.equal(reopened.model.question, "");
+    assert.deepEqual(reopened.model.queued, []);
+    assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
+    assert.equal(fs.existsSync(path.join(home, ".local/share/oncall-ade/runtime")), false);
+    console.log("PASS busy investigation list, two jobs for three visible cases, reassigned ticket hidden, draft and return focus, queued to executing, shared cancellation and completion, review focus, results lookup and restart, no extra dispatch or outbox",
+      clear ? "(clear ended, retain pending)" : "(keep both results)");
   } finally {
     db.close();
     if (child.exitCode === null && child.signalCode === null) child.kill();

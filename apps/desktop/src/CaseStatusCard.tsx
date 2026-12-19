@@ -3,13 +3,15 @@ import {ChevronRight} from "lucide-react";
 import type {Board, Item} from "./main";
 import type {ScheduleRow} from "./schedule";
 import {caseStatus, type Investigation} from "./caseStatus";
+import type {InvestigationResult} from "./investigationResults";
 import {Deadline} from "./ReminderDialog";
 import "./caseStatus.css";
 
 const times = {follow_up:"跟進", reminder:"提醒", compare:"下次比對", end:"定時追蹤結束"};
 
-export function InvestigationList({rows, gap, visit, sources}: {
-  rows: Investigation[]; gap: boolean; visit: (id: string) => void; sources: () => void;
+export function InvestigationList({rows, results, gap, visit, sources, clear}: {
+  rows: Investigation[]; results: InvestigationResult[]; gap: boolean;
+  visit: (id: string, owner: string) => void; sources: () => void; clear: () => void;
 }) {
   const shared = rows.reduce((count, row) => count + row.shared.length, 0);
   const executing = rows.filter(row => row.executing).length;
@@ -23,7 +25,7 @@ export function InvestigationList({rows, gap, visit, sources}: {
       <div className="caseStatus investigationGroup" key={group.id} data-owner={group.id}>
         {[group, ...group.shared].map(row =>
           <button key={row.id} type="button" className="caseStatusJump investigationJump"
-            data-investigation-id={row.id} onClick={() => visit(row.id)}>
+            data-investigation-id={row.id} onClick={() => visit(row.id,group.id)}>
             <span className="statusObject"><small>{row.alert ? "告警" : "工單"}</small><b>{row.id}</b>{row.title}</span>
             <span className="statusWork">{row === group
               ? <><strong>{group.executing ? "執行中" : "等待執行"}</strong>
@@ -32,6 +34,27 @@ export function InvestigationList({rows, gap, visit, sources}: {
             <ChevronRight size={15} aria-hidden="true"/>
           </button>)}
       </div>)}
+    {results.length > 0 && <section className="investigationResults" aria-label="本視窗看過的調查結果">
+      <div className="resultHeading">
+        <strong>調查結果 · {results.length} 件</strong>
+        <button type="button" className="clearResults" title="只清除這些結果捷徑，保留原案紀錄"
+          onClick={e => {e.currentTarget.closest<HTMLElement>(".investigations")?.focus(); clear();}}>
+          清除結果捷徑
+        </button>
+      </div>
+      {results.map(group => <div className="caseStatus resultGroup" key={group.id} data-owner={group.id}>
+        {group.rows.map(row => <button type="button" key={row.id} className="caseStatusJump investigationResult"
+          data-result-id={row.id} onClick={() => visit(row.id,group.id)}>
+          <span className="statusObject"><small>{row.alert ? "告警" : "工單"}</small><b>{row.id}</b>{row.title}</span>
+          <span className="statusWork">
+            <strong>{row.id === group.id ? group.outcome : "共用 " + group.id + " 的調查"}</strong>
+            <span>{row.stage}</span>
+          </span>
+          <ChevronRight size={15} aria-hidden="true"/>
+        </button>)}
+      </div>)}
+    </section>}
+    {!results.length && !rows.length && <div className="noRecentResults">本視窗沒有已看過的調查結果。可用「找案」查看其他工單。</div>}
     <small>不含對話追問、等待回覆或尚未到期的排程。</small>
   </section>;
 }

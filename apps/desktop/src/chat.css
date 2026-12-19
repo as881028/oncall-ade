@@ -29,12 +29,12 @@
 .chatIdentity b {
   font-size: 16px;
 }
-.chatIdentity > span, .chat .investigationCount {
+.chatIdentity > span, .chat .investigationCount, .chat .investigationResultsButton {
   color: var(--accent);
   font-size: 12px;
   margin-left: 10px;
 }
-.chat .investigationCount {
+.chat .investigationCount, .chat .investigationResultsButton {
   display: inline-flex;
   padding: 2px 8px;
   border: 1px solid #b8d7ce;
@@ -42,7 +42,7 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.chat .investigationCount:hover { background: #d9efe7; }
+.chat .investigationCount:hover, .chat .investigationResultsButton:hover { background: #d9efe7; }
 .chatIdentity small span { white-space: nowrap; }
 .chatTop small {
   display: block;

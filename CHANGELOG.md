@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.65 | [剛才查的單，結果出來了嗎？](docs/reports/v2.65.html) | macOS arm64 建置和簽章、Node 139 項、Rust 234 項、OpenCode 隔離驗收、ChatGPT 六題、兩組結果清單桌面驗收、六組既有桌面回歸及多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |
 | v2.64 | [還有哪些單在查？](docs/reports/v2.64.html) | macOS arm64 建置與簽章、Node 132 項、Rust 234 項、OpenCode 隔離測試、ChatGPT 五題、調查清單桌面驗收、六組既有桌面回歸和多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |
 | v2.63 | [在優先工單旁核對未讀異動](docs/reports/v2.63.html) | 核對同一筆異動並回到優先建議，實測從 5 次點擊減為 3 次。驗證到期、同組未讀與重啟。 |
 | v2.62 | [回到對話先看最要緊的一件](docs/reports/v2.62.html) | 四張合成工單的兩條路徑實測，找齊三份資訊從 5 次點擊減為 1 次。實際 ChatGPT 四題均選對查詢。 |

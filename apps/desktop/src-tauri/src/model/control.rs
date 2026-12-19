@@ -366,7 +366,7 @@ pub(super) fn investigations(b: &mut Board, q: &str, t: u64) {
         t,
         q,
         "進行中調查",
-        "依目前工作區顯示尚未取得結果的案件調查與關聯單號。".into(),
+        "列出進行中的調查、共用單號，以及本視窗在清單看過的調查結果。".into(),
         vec![],
     );
     b.agent.messages.last_mut().unwrap().investigations = true;
@@ -408,7 +408,7 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     }
     if matches!(
         suggestion,
-        "進行中調查" | "查看進行中調查" | "調查清單" | "查看調查清單"
+        "進行中調查" | "查看進行中調查" | "調查清單" | "查看調查清單" | "調查結果" | "查看調查結果"
     ) {
         investigations(b, q, t);
         return Ok(true);
@@ -560,11 +560,18 @@ mod tests {
             let before = b.clone();
             let pending = next(&b, t).unwrap();
             assert!(matches!(pending.target, Target::Case(_, _, _)));
-            for q in ["進行中調查", "調查清單", "請幫我查看調查清單？"] {
+            for q in [
+                "進行中調查",
+                "調查清單",
+                "請幫我查看調查清單？",
+                "調查結果",
+                "查看調查結果",
+            ] {
                 dispatch::submit(&mut b, q, t).unwrap();
                 let m = b.agent.messages.last().unwrap();
                 assert!(m.investigations && m.title == "進行中調查");
                 assert_eq!(m.question, q);
+                assert!(m.text.contains("結果") && m.text.contains("視窗"));
                 assert!(m.topics.is_empty() && m.evidence.is_empty() && m.sent.is_none());
                 assert!(m.page.is_none() && m.page_state.is_none() && m.advice.is_none());
                 assert!(!json!(m).to_string().contains("CI-3142"));
@@ -594,6 +601,7 @@ mod tests {
     fn live_model_views_reuse_native_controls_and_ignore_supplied_content() {
         for (query, command, q) in [
             ("investigations", "調查清單", "還有哪些單在查？"),
+            ("investigations", "調查結果", "剛才查的單，結果出來了嗎？"),
             (
                 "unfinished_edits",
                 "未完成編輯",
@@ -647,6 +655,7 @@ mod tests {
             dispatch::submit(&mut b, "工作總覽", 101).unwrap();
             for (scoped, q) in [
                 (true, "調查清單"),
+                (true, "調查結果"),
                 (true, "未完成編輯"),
                 (false, "JOB-1 有哪些草稿？"),
                 (false, "第一張有沒有寫完？"),
@@ -664,8 +673,14 @@ mod tests {
                 assert!(b.agent.messages.last().unwrap().unfinished_edits);
                 dispatch::submit(&mut b, "進行中調查", 103).unwrap();
                 assert!(b.agent.messages.last().unwrap().investigations);
+                dispatch::submit(&mut b, "查看調查結果", 103).unwrap();
+                assert!(b.agent.messages.last().unwrap().investigations);
                 for mixed in [
                     "調查清單 JOB-1",
+                    "查看調查結果 JOB-1",
+                    "查看調查結果並重查 JOB-2",
+                    "第二張調查結果",
+                    "剛才查的單，結果出來了嗎？",
                     "查看進行中調查並重查 JOB-2",
                     "第一張調查清單",
                     "還有哪些單在查？",

@@ -20,6 +20,7 @@ import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
 import { CaseStatusCard, InvestigationList } from "./CaseStatusCard";
 import { executing, incident, investigations, sameIncident } from "./caseStatus";
+import { clearResults, initialView, investigationResults, updateView } from "./investigationResults";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
@@ -110,6 +111,7 @@ type Jump = {
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
   priorityVersion?: UnreadVersion;
+  investigation?: {owner:string; generation:number};
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
@@ -501,6 +503,12 @@ export function AgentChat({
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
   const running = React.useMemo(() => investigations(b), [b]);
+  const [viewed, setViewed] = useState(() => initialView(b));
+  const currentView = updateView(b, viewed, running, visible);
+  useLayoutEffect(() => {
+    if (currentView !== viewed) setViewed(currentView);
+  }, [currentView, viewed]);
+  const results = investigationResults(b, currentView, now);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
@@ -629,8 +637,7 @@ export function AgentChat({
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
-      : destination.returnFrom === "investigations" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".investigationJump") ?? [])
-          .find(el => el.dataset.investigationId === destination.id) ?? source?.querySelector<HTMLElement>(".investigations, .askInvestigationsAgain")
+      : destination.investigation && source ? investigationAnchor(source, destination.id, destination.investigation)
       : destination.returnFrom === "edits" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".unfinishedJump") ?? [])
           .find(el => el.dataset.editId === destination.id) ?? source?.querySelector<HTMLElement>(".unfinishedEdits, .askEditsAgain")
       : fromPriority && source ? priorityAnchor(source, destination.id, destination.returnFrom === "related")
@@ -653,6 +660,21 @@ export function AgentChat({
         : destination.mode === "answer" ? ".dailyQuestions > summary" : ".dailyActivity > summary") ?? source) : button ?? source;
     anchor?.focus({ preventScroll: true });
     anchor?.scrollIntoView({ block: "center" });
+  }
+  function investigationAnchor(source: HTMLElement, id: string, visit: NonNullable<Jump["investigation"]>) {
+    if (b.cases[visit.owner]?.sessions.standard?.generation === visit.generation) {
+      const match = Array.from(source.querySelectorAll<HTMLButtonElement>(".investigationJump, .investigationResult"))
+        .find(el => (el.dataset.investigationId ?? el.dataset.resultId) === id &&
+          el.closest<HTMLElement>("[data-owner]")?.dataset.owner === visit.owner);
+      if (match) return match;
+    }
+    return source.querySelector<HTMLElement>(".investigations, .askInvestigationsAgain");
+  }
+  function visitInvestigation(id: string, owner: string, from: string) {
+    const session = b.cases[owner]?.sessions.standard;
+    if (!session) return;
+    if (session.state === "running") setViewed(old => updateView(b, old, running, visible, id));
+    visitCase({id, mode:"task", from, returnFrom:"investigations", investigation:{owner, generation:session.generation}}, true);
   }
   function answerOrigin(from?: Line) {
     return destination?.mode === "answer" && from === landing ? destination : undefined;
@@ -824,6 +846,10 @@ export function AgentChat({
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
             調查中 {running.length} 件
           </button>}
+          {!running.length && results.length > 0 && <button type="button" className="investigationResultsButton"
+            disabled={sending} onClick={() => void send("調查結果", {localOnly:true})}>
+            調查結果 {results.length} 件
+          </button>}
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
           <small>
             {b.model.enabled && (cloud
@@ -976,8 +1002,9 @@ export function AgentChat({
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.investigations === "live"
-                    ? <InvestigationList rows={running} gap={!sourcesReady} sources={sources}
-                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"investigations"}, true)}/>
+                    ? <InvestigationList rows={running} results={results} gap={!sourcesReady} sources={sources}
+                        clear={() => setViewed(old => clearResults(old, results))}
+                        visit={(id, owner) => visitInvestigation(id, owner, row.id)}/>
                     : row.investigations === "earlier"
                     ? <button type="button" className="askInvestigationsAgain openSchedule" disabled={sending}
                         onClick={() => void send("進行中調查", {localOnly:true})}>查看目前進行中調查</button>

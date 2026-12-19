@@ -4,6 +4,7 @@ export async function testInvestigations(
   until: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement, text: string) => void,
   done: (check: () => Promise<boolean>) => Promise<void>, rendered: (step:number) => Promise<void>,
+  clear: boolean,
 ) {
   const question = "INV-101 目前進度如何？", draft = "接下來想問的調查細節";
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
@@ -12,6 +13,7 @@ export async function testInvestigations(
   const send = () => button(".composer button.primary");
   const card = () => document.querySelector<HTMLElement>(".investigations")!;
   const count = () => button(".chatTop .investigationCount");
+  const result = (id: string) => button('.investigationResults .investigationResult[data-result-id="' + id + '"]');
   const wait = async (step: string, condition: () => boolean) => {
     try { await until(condition); }
     catch { throw Error("Investigation list timeout at " + step); }
@@ -26,6 +28,28 @@ export async function testInvestigations(
   const checkDraft = () => {
     if (local() || !input.isConnected || input.value !== draft)
       throw Error("Investigation lookup replaced the unsent question");
+  };
+  const checkResults = async (complete: boolean) => {
+    const expected = complete ? clear ? "INV-103" : "INV-102,INV-103,INV-104" : "INV-102,INV-104";
+    await wait("results " + expected, () => complete ? !!result("INV-103") : !!result("INV-102"));
+    const ids = Array.from(card().querySelectorAll<HTMLButtonElement>(".investigationResults .investigationResult"),
+      el => el.dataset.resultId).sort().join();
+    if (ids !== expected || document.querySelectorAll(".investigationResults").length !== 1 ||
+        ((!clear || !complete) && (!result("INV-102").innerText.includes("已取消") || !result("INV-104").innerText.includes("共用"))) ||
+        (complete && (!result("INV-103").innerText.includes("查證完成") || !result("INV-103").innerText.includes("待人工覆核"))) ||
+        /INV-101|INV-105|改派工單|接下來想問/.test(card().outerHTML))
+      throw Error("Incorrect investigation results or stale links for " + expected);
+  };
+  const visitResult = async (id: string) => {
+    const link = result(id), row = '.msg[data-current][data-case="' + id + '"]';
+    if (!link.innerText.includes(id) || !link.getClientRects().length) throw Error("Missing result " + id);
+    link.click();
+    await wait("open result " + id, () => !!document.activeElement?.closest(row));
+    if (id === "INV-103" && !document.activeElement?.matches(".reviewPanel textarea"))
+      throw Error("Result did not focus the review editor");
+    button(row + " .returnInvestigation").click();
+    await wait("return to result " + id, () => document.activeElement === link);
+    checkDraft();
   };
   const checkRows = async (message: number, shared: boolean) => {
     const group = (id: string) => card().querySelector<HTMLElement>('.investigationGroup[data-owner="' + id + '"]')!;
@@ -53,6 +77,7 @@ export async function testInvestigations(
   await wait("two pending", () => input.value === draft && send().disabled && !!count() && !count().disabled);
   count().click();
   await checkRows(3, true);
+  if (card().querySelector(".investigationResult")) throw Error("A pending case was presented as a result");
   checkDraft();
   for (const id of ["INV-104", "INV-102", "INV-103"]) {
     const link = button('.investigationJump[data-investigation-id="' + id + '"]');
@@ -79,9 +104,24 @@ export async function testInvestigations(
   button(".composer .leaveLocal").click();
   await wait("resume draft", () => !local());
   checkDraft();
+  await checkResults(false);
+  await visitResult("INV-104");
+  if (clear) {
+    const beforeClear = await read();
+    button(".clearResults").click();
+    await wait("clear cancelled group", () => !card().querySelector(".investigationResults") && document.activeElement === card());
+    await checkRows(4,false);
+    const afterClear = await read();
+    if (JSON.stringify(afterClear.cases) !== JSON.stringify(beforeClear.cases) ||
+        JSON.stringify(afterClear.agent) !== JSON.stringify(beforeClear.agent) || afterClear.model.generation !== 2)
+      throw Error("Clearing result shortcuts changed the investigation or conversation");
+    checkDraft();
+  }
   // Let the runner check the saved receipts before releasing the held chat.
   await rendered(5);
-  await wait("accepted", () => card()?.querySelector(".statusWork strong")?.textContent === "執行中");
+  await wait("accepted", () => card()?.querySelector(".investigationGroup .statusWork strong")?.textContent === "執行中");
+  if (!clear) await checkResults(false);
+  else if (card().querySelector(".investigationResults")) throw Error("Cleared results came back after a poll");
   const current = await read();
   if (current.model.executing?.[0] !== "INV-103" ||
       current.model.executing[1] !== current.cases["INV-103"].sessions.standard.generation)
@@ -93,10 +133,39 @@ export async function testInvestigations(
   await rendered(6);
   await wait("remaining investigation finished", () => !count() &&
     !!card()?.innerText.includes("目前沒有進行中的案件調查") && !card().querySelector(".investigationGroup"));
+  await checkResults(true);
   checkDraft();
   button(row + " .returnInvestigation").click();
-  await wait("return after completion", () => document.activeElement === card());
+  await wait("return after completion", () => document.activeElement === result("INV-103"));
   checkDraft();
   if (send().disabled || card().querySelector(".investigationJump"))
     throw Error("Completion left stale links or a locked composer");
+  const before = await read();
+  await visitResult("INV-103");
+  await wait("results shortcut", () => !!button(".investigationResultsButton:enabled"));
+  button(".investigationResultsButton").click();
+  await wait("new results message", () => !!document.querySelector('.msg[data-line="agent-7"] .investigations'));
+  await checkResults(true);
+  if (count() || document.querySelectorAll(".investigations").length !== 1 ||
+      document.querySelector('.msg[data-line="agent-4"] .investigationResult'))
+    throw Error("A previous query kept a live results list");
+  checkDraft();
+  const after = await read();
+  if (JSON.stringify(before.cases) !== JSON.stringify(after.cases) ||
+      after.agent.messages.at(-1)?.question !== "調查結果" || after.model.generation !== 2 ||
+      after.model.question || after.model.queued.length || after.pending.length)
+    throw Error("Reading results changed a case, dispatched work or lost the receipt");
+}
+
+export async function testInvestigationsReopen(
+  wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
+) {
+  await wait(() => !!document.querySelector('.msg[data-line="agent-7"] .investigations'));
+  const b = await read();
+  if (b.agent.messages.at(-1)?.question !== "調查結果" || b.model.generation !== 2 ||
+      b.cases["INV-102"].sessions.standard.state !== "cancelled" ||
+      b.cases["INV-103"].sessions.standard.state !== "done" ||
+      document.querySelector(".investigationResult, .investigationResultsButton, .investigationCount, .investigationJump") ||
+      document.querySelector<HTMLInputElement>(".composer input")?.value)
+    throw Error("Restart restored a window-only result or lost the saved investigation records");
 }

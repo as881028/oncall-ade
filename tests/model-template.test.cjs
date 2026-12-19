@@ -194,6 +194,21 @@ test("the investigation list cannot dispatch again or persist a model's case lis
   await assert.rejects(simulate(job, JSON.stringify({query:"cancel_investigation"})), /invalid answer template/);
 });
 
+test("an investigation outcome lookup can use an empty context and cannot supply the outcome", async () => {
+  const job = {kind:"chat", coordinator:true, required:[], sources:{}, context:"",
+    question:"剛才查的單，結果出來了嗎？"};
+  const result = await simulate(job, JSON.stringify({
+    query:"investigations", answer:"fake", generation:99, action:"retry",
+    completed:[{id:"FAKE-1", state:"done"}], delegate:true,
+  }));
+  assert.equal(result.query, "investigations");
+  assert.equal(result.usage.calls, 1);
+  assert.equal(result.answer, "工作總覽");
+  assert.equal(result.evidence.length, 0);
+  assert.equal(result.draft, "");
+  assert.doesNotMatch(JSON.stringify(result), /fake|retry|generation|completed/i);
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

@@ -1505,11 +1505,22 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
-    if (initial.config.scenario === "investigations") {
+    if (initial.config.scenario === "investigations-reopen") {
+      try {
+        const {testInvestigationsReopen} = await import("./testInvestigations");
+        await testInvestigationsReopen(wait, readWorkspace);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
+    if (["investigations", "investigations-clear"].includes(initial.config.scenario)) {
       try {
         await call("action", {op:"chat_model", id:"", value:"subscription"});
         const {testInvestigations} = await import("./testInvestigations");
-        await testInvestigations(wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
+        await testInvestigations(wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}),
+          initial.config.scenario === "investigations-clear");
         await call("smoke_done");
       } catch (error) {
         await call("smoke_done", {failure:String(error)});

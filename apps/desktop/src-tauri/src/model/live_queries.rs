@@ -26,6 +26,7 @@ fn routing_contract() {
             "我回來了。先做哪件最要緊？也想一起看還沒讀的待辦和我改到一半的回覆。",
         ),
         ("investigations", "還有哪些單在查？"),
+        ("investigations", "剛才查的單，結果出來了嗎？"),
     ];
     if let Some(r) = &replies {
         assert_eq!(r.len(), scenarios.len());
@@ -61,6 +62,6 @@ fn routing_contract() {
             _ => false,
         });
         assert!(next(&b, 102).is_none() && b.pending.is_empty() && !b.model.subscription);
-        println!("PASS host {expected}");
+        println!("PASS host {expected} #{}", index + 1);
     }
 }

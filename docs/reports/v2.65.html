@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.65 剛才查的單，結果出來了嗎？｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.65.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.65</small><em>macOS arm64</em></div>
+<h1>剛才查的單，結果出來了嗎？</h1><p class="lead">本視窗看過的調查結束後，原清單會保留結果和各單目前待辦。點單號可以直接接續覆核。</p><h2>本階段結果</h2><p>值班人員查看兩份調查，先取消共用的告警調查，再去看另一張還在查的工單。第二張單查完時，從工單返回會聚焦同一輪的結果。再按一次單號就能進入工單覆核欄。先前寫到一半的提問還在。</p><h2>保留和清除捷徑的差異</h2>
+<table>
+<tr><th scope="col">操作</th><th scope="col">共用調查 INV-102、INV-104</th><th scope="col">獨立工單 INV-103</th></tr>
+<tr><td>保留結果</td><td>列出取消狀態及共用的工單，能前往原案再返回</td><td>從排隊轉為執行，完成後可直接覆核</td></tr>
+<tr><td>清除已取消的捷徑</td><td>從結果清單移除，保留原案件紀錄</td><td>持續執行，完成後仍顯示結果並可覆核</td></tr>
+</table>
+<p>在兩個隔離工作區各執行一次，再從同一份資料庫重啟。兩次都保留原始調查與實際對話，未送的文字與結果捷徑都沒有在新視窗重現。查詢結果時派工輪次維持兩次，外送佇列為空。</p><p>另外驗證同一秒出現舊回覆和新調查。只有同案同輪新增對應回覆且有依據才標「查證完成」。若是手冊回覆、來源中斷、已改派、調查受阻或重新查證，舊結果不會被當成本輪成功。</p><h2>主 Agent 和多來源驗證</h2><p>OpenCode 使用現有 ChatGPT 訂閱，gpt-6.1-sol 在六個合成問題中都選對查詢。「還有哪些單在查？」與「剛才查的單，結果出來了嗎？」各呼叫主模型一次，沒有呼叫子 Agent。這兩題和另外四題皆使用空白案件脈絡與來源。測試確認選擇查詢和主機回放，清單的實際內容另在桌面驗證。</p><p>本機 Uptime Kuma、Grafana、Prometheus 搭配合成的 Jira、GitLab、Harbor 來源，驗證五筆紀錄、三份調查、兩個關聯與兩次恢復，沒有對外寫入。</p><h2>目前限制與下一步</h2><p>尚未開啟清單就查完的工作沒有本視窗的捷徑。可從「找案」或「查狀態 單號」接續。下一步會處理使用者主動發起查證、但沒有先開啟清單的情況。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置和簽章、Node 139 項、Rust 234 項、OpenCode 隔離驗收、ChatGPT 六題、兩組結果清單桌面驗收、六組既有桌面回歸及多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。</p></main></body></html>
