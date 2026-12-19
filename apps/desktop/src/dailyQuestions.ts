@@ -1,5 +1,5 @@
 import type { Board } from "./main";
-import { checkedTopics, visibleCase } from "./laterUpdates.ts";
+import { retainedTopics } from "./laterUpdates.ts";
 
 type Message = Board["agent"]["messages"][number];
 export type DailyAnswer = Pick<Message, "number" | "time" | "question" | "topics">;
@@ -11,10 +11,9 @@ export function dailyQuestions(b: Board, summary: Message): DailyAnswer[] {
   const candidates = new Set(summary.daily_answers);
   const answers: DailyAnswer[] = [];
   for (const m of b.agent.messages) {
-    if (!candidates.has(m.number) || m.number <= b.model.reset_at || m.number >= summary.number ||
-        m.time < summary.daily_start || m.time > summary.time || m.retry ||
-        !m.question.trim() || !m.text.trim() || m.sent?.cases?.some(id => !visibleCase(b.cases[id]))) continue;
-    const topics = checkedTopics(b, m);
+    if (!candidates.has(m.number) || m.number >= summary.number ||
+        m.time < summary.daily_start || m.time > summary.time) continue;
+    const topics = retainedTopics(b, m);
     if (topics.length) answers.push({number: m.number, time: m.time, question: m.question, topics});
   }
   return answers.sort((a, z) => z.time - a.time || z.number - a.number);

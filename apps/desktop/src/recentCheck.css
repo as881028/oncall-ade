@@ -1,0 +1,53 @@
+.composer .recentCheck {
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.recentCheck .inspectCheck {
+  padding: 3px 7px;
+  border: 0;
+  color: #235779;
+  background: #eef5fb;
+  font-size: inherit;
+  white-space: normal;
+}
+.checkWarning {
+  color: #8a460d;
+  background: #fff4de;
+  border-radius: 6px;
+  padding: 3px 7px;
+  overflow-wrap: anywhere;
+}
+.checkPreview {
+  width: min(620px, 94vw);
+  max-height: 85vh;
+  margin: auto;
+  padding: 0;
+  color: #203b4e;
+  background: white;
+  border: 1px solid #c9dcd8;
+  border-radius: 16px;
+  box-shadow: 0 16px 58px #12334030;
+  overflow-wrap: anywhere;
+}
+.checkPreview[open] { display: flex; flex-direction: column; }
+.checkPreview::backdrop { background: #102c4059; }
+.checkHead, .checkStatus, .checkPages {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+}
+.checkHead { justify-content: space-between; }
+.checkHead h2 { margin: 0; font-size: 16px; }
+.checkPreview button { font-size: 13px; padding: 5px 10px; }
+.checkPreview .backToDraft { color: white; background: var(--accent); }
+.checkStatus { background: var(--soft); font-size: 13px; color: var(--accent); }
+.checkBody { overflow: auto; padding: 14px 16px; font-size: 14px; line-height: 1.65; }
+.checkBody h3 { font-size: 13px; color: var(--accent); margin: 0 0 3px; }
+.checkBody p { margin: 0 0 12px; white-space: pre-wrap; }
+.checkQuestion { color: #465e73; border-left: 3px solid #bfd3df; padding-left: 10px; }
+.checkBody .proofRow { display: block; white-space: pre-wrap; }
+.checkPages { justify-content: center; border-top: 1px solid var(--line); }

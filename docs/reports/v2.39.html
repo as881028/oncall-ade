@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.39 單案追問前查看最近查證｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.39.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.39</small><em>macOS arm64</em></div>
+<h1>單案追問前查看最近查證</h1><p class="lead">從草稿旁查看原答與證據。工單更新或來源中斷時，警示會跟著目前狀態改變，當時的查證內容保留原樣。</p><h2>本階段結果</h2><p>選定一張工單準備追問時，輸入框旁會提示最近查證的時間和需要留意的變化。按「看原答與依據」即可確認當時查到什麼，再回原草稿決定是否還要問。</p>
+
+<section class="metrics" aria-label="單案追問預覽">
+<div><strong>3 種</strong><span>標準調查、個人查證、對話追問</span></div>
+<div><strong>2 次</strong><span>隔離啟動，含 Jira 失聯後重啟</span></div>
+<div><strong>0 次</strong><span>預覽觸發的新派工與外部寫入</span></div>
+</section>
+<h2>預覽開著，來源狀況改變了</h2>
+<p>本機實際運行 Uptime Kuma、Grafana 與 Prometheus，搭配合成工單和 Jira 測試介面。在付款工單 LAB-101 的草稿旁開啟原查證，讓預覽持續顯示至 Jira 恢復。</p>
+<table>
+<tr><th scope="row">正常巡檢</th><td>顯示工單和 KUMA-1 的兩筆原始依據。這次回答已經知道告警解除，先前的解除與本人留言都沒有被當成新的變化。</td></tr>
+<tr><th scope="row">Jira 暫停回應</th><td>介面回傳 429。原預覽顯示「來源待確認」，當時的證據及原定跟進時間維持不變。</td></tr>
+<tr><th scope="row">來源恢復</th><td>中斷期間回報人和本人都留言。雖然最後留言者是本人，系統仍辨識出回報人的更新。提示改為「工單已更新」和「待補查」。預覽也保留原來的兩筆依據。</td></tr>
+<tr><th scope="row">回到草稿</th><td>輸入焦點回到 LAB-101，保留追問文字。切回一般對話時，先前的一般問題也仍在。整體演練共 5 筆紀錄、3 次調查、2 次關聯、2 次告警解除，外部寫入 0 次。</td></tr>
+</table>
+<section class="split">
+<article><h3>辨別先後與來源</h3><p>兩筆同秒回答可以來回切換。明確的個人查證時間較新時，優先顯示個人紀錄。只含手冊、沒有原始依據或關聯單號已改派的回覆會略過。沒有可用紀錄時不顯示入口。</p></article>
+<article><h3>保留輸入中的文字</h3><p>在合成工單之間切換並取回草稿。每次預覽後都保留輸入框中第 2 至第 5 個位置的選取範圍。未送出的草稿沒有寫入工作區，重新啟動後可以再次預覽已保存的查證。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 175 項、獨立 OpenCode 測試 1 項、前端資料測試 42 項、草稿復原與本機多來源驗證通過。</p>
+<p>另驗證 42 件工單與 12 題追問、23 件未結案分頁、查證期間操作、失敗後重新提問及平台草稿。所有測試服務已關閉。本輪沒有使用線上 ChatGPT，未驗證 Ubuntu、公司 Skill 或 MCP。</p>
+<h2>限制與下一步</h2>
+<p>只能回看目前可見且能核對依據的紀錄。對話受最近 32 則助手訊息及清除接續限制。新完成的個人查證會記錄對話順序。若同秒的兩次查證仍無法分辨先後，預覽會提示。歷史答案不作為目前可轉回工單的授權。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>會讓值班人員自行指定待辦提醒時間，保留原有 10 分鐘快捷操作。查證速度仍往後排。</p>
+</main></body></html>

@@ -15,14 +15,23 @@ export function checkedTopics(b: Board, m: Message): string[] {
   const named = m.question.normalize("NFKC").toUpperCase().split(/[^A-Z0-9_-]+/);
   return m.topics.filter(id => {
     if (!b.unified && !b.kuma) return named.includes(id.toUpperCase());
-    // A standalone Kuma alert has no signal. Its evidence still carries
-    // the same exact source and incident key as a shared workspace.
-    const c = b.cases[id];
-    const origin = b.unified ? c.signal?.origin : c.alert && c.kuma_id > 0 ? "Uptime Kuma" : undefined;
-    if (!origin) return false;
-    const key = origin + " " + id + " · ";
-    return m.evidence.some(line => line.startsWith(key) && line.slice(key.length).trim());
+    return m.evidence.some(line => matchesSource(b, b.cases[id], line));
   });
+}
+
+// A standalone Kuma alert has no signal. Its evidence still carries the
+// same exact source and incident key as a shared workspace.
+export function matchesSource(b: Board, c: Item, line: string) {
+  const origin = b.unified ? c.signal?.origin : b.kuma && c.alert && c.kuma_id > 0 ? "Uptime Kuma" : undefined;
+  if (!origin) return false;
+  const key = origin + " " + c.id + " · ";
+  return line.startsWith(key) && !!line.slice(key.length).trim();
+}
+
+export function retainedTopics(b: Board, m: Message) {
+  if (m.number <= b.model.reset_at || m.retry || !m.question.trim() || !m.text.trim() ||
+      m.sent?.cases?.some(id => !visibleCase(b.cases[id]))) return [];
+  return checkedTopics(b, m);
 }
 
 export function visibleCase(c?: Item) {

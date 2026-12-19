@@ -1974,6 +1974,60 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (initial.config.scenario === "recent-check") {
+      const input = document.querySelector<HTMLInputElement>(".composer input")!;
+      const general = "查證預覽草稿 · 一般", draft = "查證預覽草稿 · 單案";
+      const hint = () => document.querySelector<HTMLElement>(".composer .recentCheck");
+      const preview = () => document.querySelector<HTMLDialogElement>("dialog.checkPreview[open]");
+      const inspect = async (id: string, label: string, saved = "", warning?: string) => {
+        await selectCase(id, saved, !!saved);
+        if (!saved) {
+          enterText(input, draft + id);
+          await wait(() => !sendButton().disabled);
+        }
+        const bar = hint();
+        if (bar?.dataset.case !== id || !bar.innerText.includes("最近查證") || !/\d{1,2}:\d{2}/.test(bar.innerText))
+          throw Error("Missing recent check or timestamp for " + id);
+        if (warning && !bar.innerText.includes(warning))
+          throw Error("Stale evidence was not flagged before opening " + id);
+        input.setSelectionRange(2, 5);
+        bar.querySelector<HTMLButtonElement>("button.inspectCheck")!.click();
+        await wait(() => !!preview());
+        const dialog = preview()!;
+        const proof = Array.from(dialog.querySelectorAll<HTMLElement>(".proofRow"), el => el.innerText);
+        if (!dialog.querySelector(".checkConclusion")?.textContent?.includes(label) ||
+            proof.length !== 1 || proof[0] !== `Jira ${id} · ${label}樣本` ||
+            (warning && !dialog.querySelector(".checkWarning")?.textContent?.includes(warning)))
+          throw Error("Wrong original check or warning for " + id);
+        if (id === "RC-101") {
+          const step = async (button: string, expected: string) => {
+            dialog.querySelector<HTMLButtonElement>(button)!.click();
+            await wait(() => dialog.querySelector(".checkConclusion")?.textContent === expected &&
+              dialog.querySelector(".proofRow")?.textContent === `Jira RC-101 · ${expected}樣本`);
+          };
+          await step(".olderCheck", "第一筆");
+          await step(".newerCheck", "第二筆");
+        }
+        dialog.querySelector<HTMLButtonElement>("button.backToDraft")!.click();
+        await wait(() => !preview() && document.activeElement === input);
+        if (input.selectionStart !== 2 || input.selectionEnd !== 5 || input.value !== draft + id ||
+            !scopeOf(id) || sendButton().disabled)
+          throw Error("Reviewing evidence changed the draft or selection for " + id);
+      };
+      enterText(input, general);
+      await wait(() => !sendButton().disabled);
+      if (hint()) throw Error("Unexpected recent check in general chat");
+      await inspect("RC-101", "第二筆", "", initial.jira_error ? "來源待確認" : undefined);
+      await inspect("RC-102", "標準查證", "", initial.jira_error ? undefined : "工單已更新");
+      await inspect("RC-103", "個人查證");
+      await selectCase("RC-104");
+      if (hint()) throw Error("A case without evidence borrowed a check");
+      await inspect("RC-101", "第二筆", draft + "RC-101");
+      await leaveCase(general);
+      if (hint()) throw Error("Recent check remained after leaving a case");
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "daily-questions") {
       const general = "回看問題草稿", draft = "回看問題草稿 · 單案";
       enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
@@ -2441,8 +2495,23 @@ void call<boolean>("testing").then(async (enabled) => {
       const question = () => document.querySelector<HTMLInputElement>(".composer input")!;
       const unsent = "付款服務還需要核對哪些紀錄？";
       enterText(question(), unsent);
-      await mark(33, () => ownShown() && question().value === unsent);
+      await wait(() => question().value === unsent);
+      const scoped = await selectCase("LAB-101");
+      const followUp = "這張單還有哪些資料需要確認？";
+      enterText(scoped, followUp);
+      await wait(() => scoped.value === followUp && !sendButton().disabled);
+      document.querySelector<HTMLButtonElement>(".composer .inspectCheck")!.click();
+      const preview = () => document.querySelector<HTMLDialogElement>("dialog.checkPreview[open]");
+      const notice = () => preview()?.querySelector(".checkWarning")?.textContent || "";
+      const originalProof = () => JSON.stringify(Array.from(preview()!.querySelectorAll(".proofRow"),
+        row => row.textContent)) === JSON.stringify(correlation.evidence);
+      await wait(() => !!preview());
+      if (!originalProof() || notice().includes("告警已解除") || notice().includes("工單已更新"))
+        throw Error("Prior recovery or own comments presented as a new change");
+      await mark(33, () => ownShown() && scoped.value === followUp);
       await done(() => !!document.querySelector(".nextSummary .gap") && waitingShown());
+      if (!notice().includes("來源待確認") || !originalProof())
+        throw Error("Source outage displaced the open investigation or missed its warning");
       const interrupted = await readWorkspace();
       const held = interrupted.cases["LAB-101"];
       if (!interrupted.jira_error || sourceToggle() || held.source_version !== own.cases["LAB-101"].source_version ||
@@ -2451,6 +2520,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("rendered", {step:35});
       await done(() => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
         !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
+      if (notice().includes("來源待確認") || !notice().includes("工單已更新") ||
+          !notice().includes("待補查") || !originalProof())
+        throw Error("Open preview missed a ticket edit after source recovery");
+      preview()!.querySelector<HTMLButtonElement>(".backToDraft")!.click();
+      await wait(() => document.activeElement === scoped && scoped.value === followUp);
+      await leaveCase(unsent);
       const retry = document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!;
       await visitUpdate(answer, "LAB-101", "updated", retry);
       await visitFromAnswer(answer, "LAB-101", "retry", retry);

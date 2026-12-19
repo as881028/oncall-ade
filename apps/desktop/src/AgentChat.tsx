@@ -19,6 +19,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
+import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
 import { revisionFor, type Revision } from "./questionRevision";
@@ -986,6 +987,8 @@ export function AgentChat({
               )}
             </div>
           )}
+          {visible && b.model.enabled && editing === undefined && !local && scope && !hidden &&
+            <RecentCheckHint b={b} key={scope} id={scope} gap={!sourcesReady} input={prompt} time={time}/>}
           {editing === undefined && !local && (busy || !!command) && <div className="routing commandChoice">
             {busy && <span>查證中，可先寫下一題。</span>}
             <button type="button" className="localToggle" onClick={() => switchMode("command")}>
