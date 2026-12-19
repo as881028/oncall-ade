@@ -14,6 +14,7 @@ import { WorkTools, type Panel } from "./WorkTools";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
+import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
@@ -70,6 +71,7 @@ type Line = {
   linked?: boolean;
   taskLinks?: boolean;
   followResult?: FollowResult;
+  reminderAt?: number;
   page?: {number:number; index:number; pages:number};
   day?: Day;
   previous?: Turn;
@@ -277,7 +279,7 @@ function lines(b: Board): Line[] {
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
     if (!m.question && (m.title === "關聯工單待覆核" || m.title === "建議轉回")) continue;
-    const taskLinks = b.model.enabled && (m.daily_start !== undefined ||
+    const taskLinks = b.model.enabled && (m.daily_start !== undefined || m.reminder_at !== undefined ||
       (!!m.question && !m.sop && m.evidence.length > 0));
     if (hidden(m.sent)) continue;
     const key = "agent-" + m.number;
@@ -285,7 +287,7 @@ function lines(b: Board): Line[] {
     const day = taskLinks && m.daily_start !== undefined && (m.daily_activity?.length || answers.length)
       ? {entries: m.daily_activity ?? [], answers, start: m.daily_start, at: m.time} : undefined;
     const unavailable = (id: string) => !visibleCase(b.cases[id]);
-    if ((m.sent || m.page || m.through !== undefined || taskLinks) &&
+    if ((m.sent || m.page || m.through !== undefined || m.reminder_at !== undefined || taskLinks) &&
         (m.topics.some(unavailable) || m.page_owners?.some(unavailable))) {
       // Only the first line of a new daily summary contains aggregate counts.
       // Drop the entire numbered list, including links, if its scope changed.
@@ -309,6 +311,7 @@ function lines(b: Board): Line[] {
       id: key,
       original: sent ? question : undefined,
       revision: revisionFor(b, m),
+      reminderAt: m.reminder_at,
       order: m.number * 2,
       time: m.time,
       title: m.title,
@@ -794,6 +797,8 @@ export function AgentChat({
                       ))}
                     </section>
                   )}
+                  {row.reminderAt !== undefined && row.topics?.length === 1 &&
+                    <ReminderReceipt at={row.reminderAt} item={b.cases[row.topics[0]]}/>}
                   {row.topics && row.title !== "確認對象" && (
                     <div className="topicLinks">
                       {row.taskLinks && row.topics.length > 0 && <span>目前</span>}
@@ -1011,7 +1016,7 @@ export function AgentChat({
               }}
               placeholder={
                 editing !== undefined ? stopped ? "請回到原輸入" : "確認問題與單號後再送出…"
-                : local ? "工作總覽、查狀態 單號、重查 單號…"
+                : local ? "工作總覽、查狀態 單號、提醒我 30 分鐘後看 單號…"
                 : unavailable ? "案件狀態已變更，請回一般對話"
                 : scope ? "直接輸入問題，無需重複單號…"
                 : agent.choices.length

@@ -46,6 +46,9 @@ pub(crate) struct Retry {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    // Deadline from the local command receipt, never a scheduler input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reminder_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) retry: Option<Retry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +133,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            reminder_at: None,
             retry: None,
             sent: None,
             advice: None,

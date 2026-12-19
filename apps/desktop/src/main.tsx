@@ -127,6 +127,7 @@ export type Board = {
     choices: string[];
     messages: {
       number: number;
+      reminder_at?: number;
       sent?: QuestionPosition;
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
@@ -1275,7 +1276,7 @@ function App() {
                           onChange={e => void act("notify_completed","",String(e.target.checked))}/>
                         桌面也通知一般查證完成
                       </label>
-                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
+                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
                   <div className="setting">
@@ -1971,6 +1972,119 @@ void call<boolean>("testing").then(async (enabled) => {
       if (after.model.generation !== initial.model.generation || after.model.question || after.model.queued.length || after.pending.length ||
           JSON.stringify(after.agent) !== JSON.stringify(initial.agent))
         throw Error("Tracking results changed the conversation or dispatched work");
+      await call("smoke_done");
+      return;
+    }
+    if (initial.config.scenario === "reminder-time") {
+      const general = "提醒測試草稿 · 一般", draft = "提醒測試草稿 · 單案";
+      const input = document.querySelector<HTMLInputElement>(".composer input")!;
+      const row = (id: string) =>
+        document.querySelector<HTMLElement>(`.taskRow[data-task="${id}"]`)!;
+      const expand = async () => {
+        document.querySelector<HTMLButtonElement>('.toggleTasks[aria-expanded="false"]')?.click();
+        await wait(() => !!row("RM-101") && !!row("RM-102"));
+      };
+      const dialog = () => document.querySelector<HTMLDialogElement>("dialog.reminderDialog[open]");
+      const at = (el: Element) => Date.parse(el.querySelector("time[datetime]")?.getAttribute("datetime") || "") / 1000;
+      const now = () => Math.floor(Date.now() / 1000);
+      const deadline = async (id: string, minutes: number, before: number) => {
+        await expand();
+        const actual = (await readWorkspace()).cases[id].prompt!.until;
+        if (minutes ? actual < before + minutes * 60 || actual > now() + minutes * 60 : actual !== 0)
+          throw Error("Incorrect reminder deadline for " + id);
+        await wait(() => minutes ? at(row(id).querySelector(".jumpTask")!) === actual
+          : !row(id).querySelector(".jumpTask time"));
+        return actual;
+      };
+      const configure = async (id: string, minutes: number, cancel = false) => {
+        const original = (await readWorkspace()).cases[id].prompt!.until;
+        row(id).querySelector<HTMLButtonElement>(".customReminder")!.click();
+        await wait(() => !!dialog());
+        const field = dialog()!.querySelector<HTMLInputElement>(".reminderMinutes")!;
+        const save = dialog()!.querySelector<HTMLButtonElement>(".saveReminder")!;
+        const preview = () => dialog()!.querySelector(".reminderPreview")?.textContent ?? "";
+        if (!original && field.value !== "30") throw Error("Wrong reminder default");
+        if (cancel) {
+          for (const invalid of ["0", "1441", "2.5"]) {
+            enterText(field, invalid);
+            await wait(() => save.disabled);
+          }
+        }
+        enterText(field, String(minutes));
+        await wait(() => !save.disabled && preview().includes(id) &&
+          new RegExp(minutes + "\\s*分鐘").test(preview()) && /\d{1,2}:\d{2}/.test(preview()));
+        const before = now();
+        if (cancel) dialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
+        else save.click();
+        await wait(() => !dialog());
+        if (!cancel) return deadline(id, minutes, before);
+        if ((await readWorkspace()).cases[id].prompt!.until !== original)
+          throw Error("Closing reminder editor changed the deadline");
+      };
+      const command = async (text: string, minutes: number) => {
+        enterText(input, text);
+        await wait(() => !sendButton().disabled);
+        const before = now();
+        sendButton().click();
+        await wait(() => !input.value && sendButton().disabled);
+        return deadline("RM-102", minutes, before);
+      };
+      await expand();
+      const stored = initial.cases["RM-101"].prompt!.until;
+      if (initial.agent.messages.length) {
+        // Optional third cold start exercises the host clock, without advancing SQLite timestamps.
+        const when = await configure("RM-102", 1);
+        await done(() => !row("RM-102")?.querySelector(".jumpTask time") &&
+          !!document.querySelector(".nextSummary")?.textContent?.includes("待處理 1 件"));
+        const after = await readWorkspace();
+        if (!when || now() < when || after.cases["RM-102"].prompt?.until !== 0 ||
+            after.notices.filter(n => n === "提醒到期 · RM-102").length !== 1)
+          throw Error("Expected one on-time local notification");
+        await call("smoke_done");
+        return;
+      }
+      enterText(input, general);
+      await wait(() => !sendButton().disabled);
+      enterText(await selectCase("RM-102"), draft);
+      await wait(() => !sendButton().disabled);
+      if (!stored) {
+        for (const minutes of [10, 0]) {
+          const before = now();
+          row("RM-101").querySelector<HTMLButtonElement>(".deferTask")!.click();
+          await wait(() => !!row("RM-101")?.querySelector(".jumpTask time") === !!minutes);
+          await deadline("RM-101", minutes, before);
+        }
+        await configure("RM-101", 45, true);
+        // A stale dialog must never overwrite another action on the same task.
+        row("RM-101").querySelector<HTMLButtonElement>(".customReminder")!.click();
+        await wait(() => !!dialog());
+        const changed = await call<Board>("action", {op: "snooze", id: "RM-101",
+          value: JSON.stringify((await readWorkspace()).cases["RM-101"].prompt)});
+        await wait(() => !!dialog()?.querySelector("[role=alert]") && !dialog()?.querySelector(".saveReminder"));
+        dialog()!.querySelector<HTMLButtonElement>(".cancelReminder")!.click();
+        await call("action", {op: "resume_prompt", id: "RM-101", value: JSON.stringify(changed.cases["RM-101"].prompt)});
+        await wait(() => !dialog() && !row("RM-101")?.querySelector(".jumpTask time"));
+        await configure("RM-101", 37);
+      } else {
+        if (at(row("RM-101").querySelector(".jumpTask")!) !== stored)
+          throw Error("Missing persisted reminder after restart");
+        await configure("RM-101", 15, true);
+      }
+      if (input.value !== draft || !scopeOf("RM-102") || sendButton().disabled)
+        throw Error("Reminder affected the other case's draft");
+      await leaveCase(general);
+      if (stored) {
+        const first = await command("提醒我 25 分鐘後看 RM-102", 25);
+        const receipt = () => document.querySelector(".msg .reminderReceipt")!;
+        await wait(() => !!receipt() && at(receipt()) === first);
+        const later = await configure("RM-102", 73);
+        await wait(() => at(receipt().querySelector("strong")!) === later);
+        await command("取消提醒 RM-102", 0);
+        await wait(() => !!receipt().textContent?.includes("目前沒有稍後提醒"));
+        if (at(receipt()) !== first || (await readWorkspace()).cases["RM-101"].prompt!.until !== stored)
+          throw Error("Rescheduling changed an earlier receipt or another reminder");
+        await selectCase("RM-102", draft, true);
+      }
       await call("smoke_done");
       return;
     }

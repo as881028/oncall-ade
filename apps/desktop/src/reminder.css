@@ -1,0 +1,61 @@
+.taskRow .reminderButtons {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  white-space: nowrap;
+}
+.reminderButtons .deferTask { border-radius: 8px 2px 2px 8px; }
+.reminderButtons .customReminder {
+  color: var(--accent);
+  background: #e7f2ee;
+  border-radius: 2px 8px 8px 2px;
+}
+.reminderButtons .customReminder:hover { background: #d8ebe5; }
+.reminderNotice, .reminderReceipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--accent);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.reminderReceipt { margin: 6px 0; color: #455f70; }
+.reminderReceipt strong { color: var(--accent); }
+.reminderDialog {
+  margin: auto;
+  padding: 0;
+  width: min(432px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  color: #203b4e;
+  border: 1px solid #c9dcd8;
+  border-radius: 16px;
+  box-shadow: 0 16px 58px #12334035;
+}
+.reminderDialog form { display: grid; gap: 14px; padding: 20px; font-size: 14px; }
+.reminderDialog::backdrop { background: #102c4059; }
+.reminderDialog h2, .reminderDialog p { margin: 0; }
+.reminderDialog h2 { font-size: 18px; }
+.reminderCase, .reminderPreview { overflow-wrap: anywhere; }
+.reminderCase strong { color: var(--accent); }
+.reminderDialog label, .reminderActions, .reminderOptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.reminderDialog input { width: 92px; text-align: center; font-size: 16px; padding: 6px; }
+.reminderDialog small { color: #526879; font-size: 13px; line-height: 1.55; }
+.reminderDialog button { padding: 6px 11px; font-size: 13px; }
+.reminderOptions button[aria-pressed=true] { border-color: #267b70; color: var(--accent); background: var(--soft); }
+.reminderPreview { background: var(--soft); padding: 10px; color: var(--accent); border-radius: 8px; }
+.reminderPreview[data-invalid], .reminderDialog [role=alert] { color: #853c12; background: #fff4de; padding: 10px; }
+.reminderActions { justify-content: end; }
+.reminderDialog .saveReminder { background: var(--accent); color: white; border-color: transparent; }
+.reminderDialog button:disabled { opacity: 0.55; }
+@media (max-width: 900px) {
+  .nextAction.compact { display: block; }
+  .nextAction.compact .nextSummary { border-right: none; }
+  .nextAction .jumpTask { min-width: min(100%, 235px); }
+}

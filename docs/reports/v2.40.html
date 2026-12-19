@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.40 自行指定待辦提醒時間｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.40.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.40</small><em>macOS arm64</em></div>
+<h1>自行指定待辦提醒時間</h1><p class="lead">保留 10 分鐘快捷操作，也能在待辦或一般對話設定 1 至 1440 分鐘後提醒。可改期、取消，重啟後保留原期限。</p><h2>本階段結果</h2><p>在待辦按「自訂」，或在一般對話輸入「提醒我 30 分鐘後看 CI-3142」。提前有空時，按「現在處理」或輸入「取消提醒 CI-3142」。查證期間也可以用本機指令。</p><p>指定時間只會提醒一次，沒有新增模型請求。已經登記的外部回覆跟進與助手觀察保留原有的操作方式。工單更新或告警升級時會提前提示。</p>
+<section class="metrics" aria-label="提醒測試">
+<div><strong>3 次</strong><span>以同一隔離工作區啟動桌面</span></div>
+<div><strong>1 次</strong><span>一分鐘實際到期後的站內提醒</span></div>
+<div><strong>0 次</strong><span>提醒引發的新派工或外部寫入</span></div>
+</section>
+<h2>兩張工單交錯操作</h2>
+<table>
+<tr><th>情境</th><th>實際結果</th></tr>
+<tr><td>第一張單 RM-101</td><td>先用 10 分鐘快捷操作，再按「現在處理」。改期視窗開著時由另一操作變更期限，舊視窗只能關閉。重新設定 37 分鐘後，重啟仍保留相同到期時間。</td></tr>
+<tr><td>第二張單 RM-102</td><td>一般對話設定 25 分鐘，從待辦改成 73 分鐘。原回覆同時顯示當時設定與目前期限。取消後原回覆保留當時時間，顯示目前沒有稍後提醒。第一張單不受影響。</td></tr>
+<tr><td>實際等候一分鐘</td><td>第三次啟動後重新設定 RM-102，沒有調整時鐘或資料庫期限。到期後 RM-102 回到待處理，站內只有一次到期通知，RM-101 仍在稍後提醒中。</td></tr>
+<tr><td>操作與資料保護</td><td>一般對話與另一張工單的草稿保留在原視窗。提醒流程沒有新增調查、模型問題或外送紀錄。額外測試涵蓋跨日日期、無效間隔、改派、寫入失敗、工單更新和告警升級。</td></tr>
+</table>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 183 項、獨立 OpenCode 測試 1 項、前端資料測試 46 項、一分鐘實際到期、桌面重啟與本機多來源驗證通過。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 與合成 Jira 介面共產生 5 筆紀錄、3 次調查、2 筆關聯和 2 次恢復，沒有對外寫入。另驗證查證期間操作、23 件工單分頁、42 件工單與 12 題追問、最近查證及來源中斷後重啟。測試程序已關閉。</p>
+<h2>限制與下一步</h2>
+<p>程式完全結束時無法即時提醒，重啟會核對仍有效的期限。已驗證站內通知，未實測作業系統通知橫幅。這輪未使用線上 ChatGPT，也未驗證 Ubuntu、公司 Skill 或 MCP。</p>
+<p>目前稍後提醒到期時會發出通知並回到待處理。<a href="../planning/ROADMAP.md">下一階段</a>將在未讀更新中標出到期的工單，讓錯過通知的人能直接回到該單。查證速度留待後續評估。</p>
+</main></body></html>

@@ -114,6 +114,7 @@ fn action(
                 "snooze" | "resume_prompt" => {
                     return attention::defer(b, &id, &value, op == "snooze", now())
                 }
+                "remind_prompt" => return attention::remind_prompt(b, &id, &value, now()),
                 "daily" => {
                     return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
                 }

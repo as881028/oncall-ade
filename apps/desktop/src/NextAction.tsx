@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
+import { Deadline, ReminderDialog } from "./ReminderDialog";
 
 export const labels = {
   alert: "查看未解除告警",
@@ -85,6 +86,13 @@ export function NextAction({b, act, jump, sources}: {
   sources: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState<{id: string; prompt: Prompt}>();
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    if (!saved) return;
+    const timeout = window.setTimeout(() => setSaved(""), 7000);
+    return () => window.clearTimeout(timeout);
+  }, [saved]);
   const items = Object.values(b.cases).filter(c => !c.closed && (c.alert || c.assignee === "demo"));
   const tasks = items.filter((c): c is Task => !!c.prompt).sort(taskOrder);
   const following = tasks.filter(c => c.prompt.kind === "follow_up" && c.prompt.until > 0).length;
@@ -93,12 +101,14 @@ export function NextAction({b, act, jump, sources}: {
   const active = tasks.length - waiting - watching - following;
   const gap = sourceGap(b);
   const checks = !gap && items.some(c => checkStates.some(([state]) => c.source_check === state));
-  if (!tasks.length && !gap && !checks) return null;
+  const reminder = tasks.find(c => c.id === saved && !c.observation.since &&
+    c.prompt.kind !== "follow_up" && c.prompt.until > 0);
+  if (!tasks.length && !gap && !checks && !editing) return null;
   const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
   const compact = !gap && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
-  return <section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
+  return <><section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦">
     <div className="nextSummary">
       {tasks.length > 1 ? (
         <button className="toggleTasks" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
@@ -108,6 +118,9 @@ export function NextAction({b, act, jump, sources}: {
         </button>
       ) : <span role="status">{counts}</span>}
       {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
+      {reminder && <span className="reminderNotice" role="status">
+        {reminder.id} · 已設定 <Deadline at={reminder.prompt.until}/> 提醒
+      </span>}
       {checks && <SourceChecks items={items} jump={jump}/>}
     </div>
     <div className="taskRows">
@@ -116,7 +129,7 @@ export function NextAction({b, act, jump, sources}: {
         const later = until > 0;
         const obs = c.observation;
         const label = obs.since ? "助手觀察中" : later
-          ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + (kind === "follow_up" ? " 跟進" : " 提醒")
+          ? <><Deadline at={until} compact/>{kind === "follow_up" ? " 跟進" : " 提醒"}</>
           : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + c.title}
@@ -130,14 +143,24 @@ export function NextAction({b, act, jump, sources}: {
           {obs.available && <button className="observeTask"
             title="沿用現有巡檢，升級、資料變更、失聯或恢復時回報。可隨時接回。"
             onClick={() => void act("observe", c.id, String(obs.version))}>有變化再提醒</button>}
-          <button className="deferTask" aria-label={c.id + (later ? " 取消稍後提醒" : " 10 分鐘後提醒")}
-            onClick={() => void act(later ? "resume_prompt" : "snooze", c.id, JSON.stringify(c.prompt))}>
-            <AlarmClock size={14}/>{later ? "現在處理" : "10 分鐘後"}
-          </button>
+          <div className="reminderButtons">
+            <button type="button" className="deferTask" aria-label={c.id + (later ? " 取消稍後提醒" : " 10 分鐘後提醒")}
+              onClick={() => void act(later ? "resume_prompt" : "snooze", c.id, JSON.stringify(c.prompt))}>
+              <AlarmClock size={14}/>{later ? "現在處理" : "10 分鐘後"}
+            </button>
+            <button type="button" className="customReminder" aria-haspopup="dialog"
+              aria-label={c.id + (later ? " 調整提醒時間" : " 自訂提醒時間")}
+              onClick={() => {setSaved(""); setEditing({id: c.id, prompt: c.prompt});}}>
+              {later ? "改期" : "自訂"}
+            </button>
+          </div>
           </>}
           {obs.reason && !obs.since && <small className="observationReason">上次停止觀察 · {obs.reason}</small>}
         </div>;
       })}
     </div>
-  </section>;
+  </section>
+    {editing && <ReminderDialog id={editing.id} shown={editing.prompt} item={b.cases[editing.id]}
+      act={act} finish={ok => {if (ok) setSaved(editing.id); setEditing(undefined);}}/>}
+  </>;
 }

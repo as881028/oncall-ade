@@ -117,12 +117,58 @@ pub(crate) fn cancel_standard(b: &mut Board, id: &str, input: &str, t: u64) -> R
     Ok(())
 }
 
+// Require an explicit case. In the case-first form, the space before
+// minutes prevents interpreting the last digits of a case ID as a delay.
+fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
+    let request = cmd.strip_prefix('請').unwrap_or(cmd).trim_start();
+    let request = request.strip_prefix("幫我").unwrap_or(request).trim_start();
+    let cancel = request.strip_prefix("取消");
+    let Some(args) = cancel.unwrap_or(request).trim_start().strip_prefix("提醒") else {
+        return Ok(false);
+    };
+    let syntax = "請指定一張待辦，例如「提醒我 30 分鐘後看 CI-3142」或「取消提醒 CI-3142」。時間為 1 至 1440 分鐘。";
+    let args = args.trim_end_matches(['!', '.']).trim();
+    let (token, minutes) = if cancel.is_some() {
+        if args.is_empty() || args.contains(char::is_whitespace) {
+            return Err(syntax.into());
+        }
+        (args, None)
+    } else {
+        static DELAY: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"(?x)^(?:我\s*)?(?:
+                ([0-9]{1,4})\s*分鐘\s*後\s*(?:查看|看)\s*([A-Za-z][A-Za-z0-9_-]*)
+                |([A-Za-z][A-Za-z0-9_-]*)\s+([0-9]{1,4})\s*分鐘\s*後
+            )$",
+            )
+            .unwrap()
+        });
+        let captures = DELAY.captures(args).ok_or(syntax)?;
+        let (id, duration) = if captures.get(1).is_some() {
+            (2, 1)
+        } else {
+            (3, 4)
+        };
+        let minutes = captures[duration].parse::<u64>().map_err(|_| syntax)?;
+        (captures.get(id).unwrap().as_str(), Some(minutes))
+    };
+    let id = case_id(b, token)?;
+    let until = crate::attention::remind(b, &id, minutes, t)?;
+    let message = match minutes {
+        Some(delay) => format!("已設定 {id} 的 {delay} 分鐘提醒。"),
+        None => format!("已取消 {id} 的稍後提醒。"),
+    };
+    b.agent.say(t, cmd, "待辦提醒", message, vec![id]);
+    b.agent.messages.last_mut().unwrap().reminder_at = Some(until);
+    Ok(true)
+}
+
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
     if crate::observation::command(b, cmd, t)? || follow::command(b, cmd, t)? {
         return Ok(true);
     }
-    if workspace::command(b, cmd, t)? {
+    if workspace::command(b, cmd, t)? || reminder(b, cmd, t)? {
         return Ok(true);
     }
     static ACTION: LazyLock<Regex> = LazyLock::new(|| {
@@ -194,6 +240,94 @@ mod tests {
         }
         dispatch::select_model(&mut b, "subscription").unwrap();
         b
+    }
+    fn reminder_board() -> Board {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.config.onboarded = true;
+        for id in ["JOB-1", "JOB-2", "HIDDEN-3"] {
+            let c = Case {
+                id: id.into(),
+                assignee: if id == "HIDDEN-3" { "other" } else { "demo" }.into(),
+                ..Default::default()
+            };
+            b.cases.insert(c.id.clone(), c);
+        }
+        crate::review::reconcile(&mut b, 100);
+        b.agent.recent = vec!["JOB-2".into()];
+        b
+    }
+    #[test]
+    fn reminder_commands_set_replace_and_cancel_without_touching_tracking() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            dispatch::submit(&mut b, "追蹤 JOB-1 每 5 分鐘 共 20 分鐘", 100).unwrap();
+            let model = b.model.clone();
+            for (at, q, minutes) in [
+                (101, "請 幫我 提醒我 30 分鐘後看 job-1！", 30),
+                (102, "提醒 JOB-1 17 分鐘後", 17),
+                (103, "提醒我1分鐘後查看JOB-1。", 1),
+                (104, "請幫我提醒 JOB-1 1440 分鐘後!", 1440),
+                (105, "取消提醒 JOB-1", 0),
+            ] {
+                dispatch::submit(&mut b, q, at).unwrap();
+                let m = b.agent.messages.last().unwrap();
+                let deadline = if minutes == 0 { 0 } else { at + minutes * 60 };
+                assert_eq!(m.title, "待辦提醒");
+                assert_eq!(m.topics, ["JOB-1"]);
+                assert_eq!(m.reminder_at, Some(deadline));
+                assert_eq!(b.cases["JOB-1"].prompt.as_ref().unwrap().until, deadline);
+                assert_eq!(b.cases["JOB-2"].prompt.as_ref().unwrap().until, 0);
+                assert_eq!(b.agent.recent, ["JOB-2"]);
+                assert!(
+                    b.model == model
+                        && b.cases["JOB-1"].sessions.is_empty()
+                        && b.pending.is_empty()
+                );
+            }
+            assert!(dispatch::submit(&mut b, "取消提醒 JOB-1", 106).is_err());
+        }
+    }
+    #[test]
+    fn reminder_errors_never_become_model_questions_or_partial_changes() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        let before = b.clone();
+        for q in [
+            "提醒我",
+            "請幫我提醒 JOB-1",
+            "提醒 JOB-130分鐘後",
+            "提醒我 0 分鐘後看 JOB-1",
+            "提醒我 -1 分鐘後看 JOB-1",
+            "提醒 JOB-1 1.5 分鐘後",
+            "提醒 JOB-1 1441 分鐘後",
+            "提醒我 30 分鐘後看 JOB-1、JOB-2",
+            "提醒 JOB-1 JOB-2 30 分鐘後",
+            "取消提醒 JOB-1 JOB-2",
+            "提醒我 30 分鐘後看第 1 張",
+            "提醒 HIDDEN-3 30 分鐘後",
+            "取消提醒 UNKNOWN-1",
+        ] {
+            assert!(dispatch::submit(&mut b, q, 101).is_err(), "{q}");
+            assert!(b == before, "{q}");
+        }
+    }
+    #[test]
+    fn reminder_commands_preserve_busy_chat_and_case_questions_never_schedule() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        let scoped = "提醒 JOB-1 30 分鐘後";
+        dispatch::submit_case(&mut b, "JOB-1", scoped, 101).unwrap();
+        assert_eq!(b.model.question, scoped);
+        assert_eq!(b.cases["JOB-1"].prompt.as_ref().unwrap().until, 0);
+        assert!(b.model.subscription && b.agent.messages.is_empty());
+        let active = b.model.clone();
+        dispatch::submit(&mut b, "提醒我 5 分鐘後看 JOB-2", 102).unwrap();
+        assert_eq!(b.cases["JOB-2"].prompt.as_ref().unwrap().until, 402);
+        local_command(&mut b, "取消提醒 JOB-2", 103).unwrap();
+        assert_eq!(b.cases["JOB-2"].prompt.as_ref().unwrap().until, 0);
+        assert!(b.model == active && b.pending.is_empty());
     }
     #[test]
     fn busy_management_preserves_the_claimed_case_and_its_result() {
