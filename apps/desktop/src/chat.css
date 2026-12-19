@@ -967,12 +967,16 @@
 .recoveryHold { margin-top: 5px; color: #865415; line-height: 1.7; }
 .msg .goToReview { margin: 10px 0; }
 
-.returnHint, .briefHead, .briefGroup {
+.briefHead, .briefGroup {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .returnHint {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
   padding: 3px 18px;
   border-bottom: 1px solid #d6e8e4;
   background: #edf7f4;
@@ -984,9 +988,34 @@
   padding: 4px 6px;
   font-size: 13px;
 }
-.returnHint button:first-child { flex: 1; text-align: left; }
+.returnHint .returnSummary { text-align: left; }
 .returnHint button b { margin-left: auto; white-space: nowrap; }
 .returnHint button:hover { background: #dff1ec; }
+.returnHint .returnPriority {
+  grid-column: 1 / -1;
+  color: #183f44;
+  text-align: left;
+  padding: 6px;
+  margin-bottom: 3px;
+  background: #fff;
+  border: 1px solid #c4dfd8;
+}
+.returnPriority strong { overflow-wrap: anywhere; }
+.returnPriority b, .returnPriority svg { color: var(--accent); flex: none; }
+.priorityReason {
+  font-size: 12px;
+  background: #fff1d6;
+  color: #85460b;
+  padding: 1px 6px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.priorityDetail { flex: 1; min-width: 0; color: #455f70; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (max-width: 780px) {
+  .returnHint { padding-inline: 8px; }
+  .returnHint .returnPriority { flex-wrap: wrap; row-gap: 2px; }
+  .priorityDetail { flex-basis: 100%; order: 1; }
+}
 .changePanel {
   padding: 0;
   width: min(660px, 74vw);

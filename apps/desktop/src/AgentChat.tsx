@@ -558,6 +558,9 @@ export function AgentChat({
     expand(n => Math.max(n, events.length - start));
     navigate(next);
   }
+  function visitChange(origin: BriefVisit) {
+    visitCase({id: origin.id, mode: "task", brief: origin});
+  }
   useLayoutEffect(() => {
     if (!destination || destination.restoring || !landing || !feed.current) return;
     const row = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
@@ -688,7 +691,7 @@ export function AgentChat({
           {requests.button}
           {b.model.enabled ? (
             <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act}
-              restore={restore} visit={origin => visitCase({id: origin.id, mode: "task", brief: origin})}
+              restore={restore} visit={visitChange}
               rows={schedule} now={now} openSchedule={origin => visitCase({id: origin.id, mode: "task", schedule: origin})}
               visible={visible} send={send} sources={sources} watch={watch}/>
           ) : (
@@ -700,7 +703,7 @@ export function AgentChat({
       </div>
       {requests.panel}
       {b.model.enabled && hint.show && !panel &&
-        <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss}/>}
+        <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}/>}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources}/>}
       <div
         ref={feed}

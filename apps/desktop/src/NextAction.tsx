@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
+import { taskOrder } from "./workPriority";
 
 export const labels = {
   alert: "查看未解除告警",
@@ -20,14 +21,6 @@ export type Prompt = {
   updated: number;
 };
 export type Task = Item & { prompt: Prompt };
-
-export function taskOrder(a: Task, b: Task) {
-  return Number(!!a.observation.since) - Number(!!b.observation.since) ||
-    a.prompt.until - b.prompt.until ||
-    b.severity - a.severity ||
-    Number(b.prompt.kind === "retry") - Number(a.prompt.kind === "retry") ||
-    a.opened - b.opened || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-}
 
 export function sourceGap(b: Board) {
   return b.unknown || b.monitor_error || b.jira_error ||

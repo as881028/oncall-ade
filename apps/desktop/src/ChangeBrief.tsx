@@ -1,63 +1,33 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Check, ChevronRight, X} from "lucide-react";
-import type {Action, Board, Item} from "./main";
-import {labels, sourceGap, taskOrder, type Task} from "./NextAction";
+import type {Action, Board} from "./main";
+import {labels, sourceGap} from "./NextAction";
+import {active, unreadGroups, type Unread} from "./workPriority";
 import {Deadline} from "./ReminderDialog";
 
-type Unread = Item & {update: NonNullable<Item["update"]>};
-type Group = {key: string; items: Unread[]; newest: number};
-
-function active(c: Item): c is Task {
-  return !c.closed && !!c.prompt && !c.prompt.until && !c.observation.since;
-}
-
-function priority(a: Unread, b: Unread) {
-  if (active(a) && active(b)) return taskOrder(a, b);
-  return Number(active(b)) - Number(active(a)) || b.update.seq - a.update.seq;
-}
-
-function visible(c?: Item) {
-  return !!c && (c.alert || c.assignee === "demo");
-}
-
-export function unreadCase(c: Item): c is Unread {
-  return !!c.update && visible(c);
-}
-
 export function groupUnread(b: Board) {
-  const rows = Object.values(b.cases).filter(unreadCase);
-  const groups = new Map<string, Group>();
-  let newest = 0;
-  for (const c of rows) {
-    const owner = b.unified && c.signal?.owner;
-    const key = owner && visible(b.cases[owner]) ? owner : c.id;
-    const group = groups.get(key) ?? {key, items: [] as Unread[], newest: 0};
-    group.items.push(c);
-    group.newest = Math.max(group.newest, c.update.seq);
-    newest = Math.max(newest, group.newest);
-    groups.set(key, group);
-  }
-  const sorted = Array.from(groups.values());
-  for (const group of sorted) group.items.sort(priority);
-  sorted.sort((a, b) => active(a.items[0]) || active(b.items[0])
-    ? priority(a.items[0], b.items[0]) : b.newest - a.newest);
-
+  const {rows, groups, newest, first} = unreadGroups(b);
   const needs = rows.filter(active);
   const review = needs.filter(c => c.prompt?.kind === "review").length;
   const recovered = rows.filter(c => c.alert && c.closed).length;
   const due = rows.filter(c => c.update.reminder_due_at).length;
   const counts = [
     "未讀 " + rows.length + " 筆",
-    groups.size < rows.length && groups.size + " 組",
+    groups.length < rows.length && groups.length + " 組",
     needs.length > review && needs.length + " 件待處理",
     review > 0 && (review < needs.length ? "其中 " : "") + review + " 件待覆核",
     recovered > 0 && recovered + " 件告警解除",
     sourceGap(b) && "來源不完整",
   ].filter(Boolean).join(" · ");
-  return {groups: sorted, newest, total: rows.length, counts, due};
+  return {groups, newest, total: rows.length, counts, due, first};
 }
 export type Brief = ReturnType<typeof groupUnread>;
 export type BriefVisit = {id: string; owner: string; seq: number; dueOnly: boolean; limit: number};
+const pageSize = 6;
+
+function briefVisit(item: Unread, owner: string, limit = pageSize, dueOnly = false): BriefVisit {
+  return {id: item.id, owner, seq: item.update.seq, limit, dueOnly};
+}
 
 type ReadSource = {source: "group"; owner: string; seq: number} |
   {source: "digest"; number: number; seq: number};
@@ -137,15 +107,25 @@ export function useReturnHint(visible: boolean, b: Board, newest: number) {
   return {show: show && newest > 0, dismiss: () => setShow(false)};
 }
 
-export function ReturnHint({brief, open, dismiss}: {
-  brief: Brief; open: () => void; dismiss: () => void;
+export function ReturnHint({brief, open, dismiss, visit}: {
+  brief: Brief; open: () => void; dismiss: () => void; visit: (origin: BriefVisit) => void;
 }) {
+  const first = brief.first;
   return <div className="returnHint">
-    <button onClick={open}>
+    <button type="button" className="returnSummary" onClick={open}>
       <span role="status">{brief.counts}{brief.due > 0 && " · 稍後提醒到期 " + brief.due + " 件"}</span>
       <b>查看異動</b><ChevronRight size={14}/>
     </button>
-    <button aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
+    <button type="button" aria-label="收起提示，保留未讀" onClick={dismiss}><X size={15}/></button>
+    {first && <button type="button" className="returnPriority"
+      key={JSON.stringify([first.owner, first.item.id, first.item.update.seq])}
+      data-target={first.item.id} data-owner={first.owner} title={first.item.title}
+      onClick={() => {dismiss(); visit(briefVisit(first.item, first.owner));}}>
+      <strong>未讀先看 {first.item.id}</strong>
+      <span className="priorityReason">{first.reason}</span>
+      <span className="priorityDetail">{unreadChanges(first.item)}{first.item.title}</span>
+      <b>{status(first.item)}</b><ChevronRight size={14} aria-hidden="true"/>
+    </button>}
   </div>;
 }
 
@@ -168,13 +148,20 @@ const changes: Record<string, string> = {
   Reviewable: "曾開放覆核", Recovered: "告警解除", Handback: "觀察有變", Closed: "工單結束",
 };
 
+// Unread events accumulate. Do not imply that any one of them is the latest state.
+function unreadChanges(c: Unread) {
+  const events = c.update.events.map(k => changes[k] ?? "狀態更新");
+  if (c.update.reminder_due_at) events.unshift("稍後提醒到期");
+  return events.length ? events.join("、") + " · " : "";
+}
+
 export function ChangePanel({brief, act, select, history, close, restore}: {
   brief: Brief; act: Action; select: (visit: BriefVisit) => void; history: () => void; close: () => void;
   restore?: BriefVisit;
 }) {
   const panel = useRef<HTMLElement>(null);
   const [limit, setLimit] = useState(() => {
-    if (!restore) return 6;
+    if (!restore) return pageSize;
     const index = brief.groups.findIndex(g => g.key === restore.owner || g.items.some(c => c.id === restore.id));
     return Math.max(restore.limit, index + 1);
   });
@@ -212,7 +199,7 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
     </div>
     {brief.due > 0 && <div className="dueFilter">
       <button className="filterDue" aria-pressed={filtered}
-        onClick={() => {setLimit(6); setDueOnly(!filtered);}}>
+        onClick={() => {setLimit(pageSize); setDueOnly(!filtered);}}>
         {filtered ? "顯示全部未讀" : "只看稍後提醒到期 · " + brief.due + " 件"}
       </button>
       {filtered && <span role="status">到期 {brief.due} 件{groups.some(g => g.items.length > 1) && "，含同組其他未讀"}</span>}
@@ -235,7 +222,7 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
           {group.items.map(c => (
             <div className="briefRow" key={c.id}>
               <button className="briefJump" data-target={c.id} data-owner={group.key}
-                onClick={() => select({id: c.id, owner: group.key, seq: c.update.seq, limit, dueOnly: filtered})}>
+                onClick={() => select(briefVisit(c, group.key, limit, filtered))}>
                 <span className="briefTitle"><b>{c.id}</b> {c.title}
                   {!multiple && group.key !== c.id && <small>關聯 {group.key}</small>}
                 </span>
@@ -258,6 +245,6 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
       </div>;
     })}
     {groups.length > limit &&
-      <button className="moreGroups" onClick={() => setLimit(limit+6)}>再看 {Math.min(6,groups.length-limit)} 組</button>}
+      <button className="moreGroups" onClick={() => setLimit(limit + pageSize)}>再看 {Math.min(pageSize, groups.length-limit)} 組</button>}
   </section>;
 }

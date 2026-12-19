@@ -91,7 +91,7 @@ try {
   assert.equal(db.prepare("select count(*) n from outbox").get().n, 0);
   db.close();
   console.log(
-    "PASS standalone platform, desktop case links, scoped evidence, drafts, inline tracking (7/29) and follow-up",
+    "PASS standalone platform, desktop case links, return to unread review and back, scoped evidence, drafts, inline tracking (7/29) and follow-up",
   );
 } finally {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

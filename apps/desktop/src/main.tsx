@@ -16,7 +16,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
-import { unreadCase } from "./ChangeBrief";
+import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
@@ -1499,6 +1499,12 @@ void call<boolean>("testing").then(async (enabled) => {
     if (initial.config.scenario === "schedule") {
       const { testSchedule } = await import("./testSchedule");
       await testSchedule(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
+    if (initial.config.scenario === "return-hint") {
+      const { testReturnHint } = await import("./testReturnHint");
+      await testReturnHint(initial, wait, readWorkspace, enterText);
       await call("smoke_done");
       return;
     }
@@ -3089,8 +3095,22 @@ void call<boolean>("testing").then(async (enabled) => {
       !!find("值班對話")?.innerText.includes("2 未讀"));
     find("值班對話")!.click();
     await wait(() => !!document.querySelector(".returnHint")?.textContent?.includes("未讀 2 筆"));
-    document.querySelector<HTMLButtonElement>(".returnHint button")!.click();
-    await wait(() => document.querySelectorAll(".briefGroup").length === 2);
+    const firstUnread = document.querySelector<HTMLButtonElement>('.returnPriority[data-target="REL-4827"]');
+    if (!firstUnread || !firstUnread.textContent?.includes("確認影響") ||
+        !firstUnread.textContent.includes("證據異動") || !firstUnread.textContent.includes("唯一待處理"))
+      throw Error("Recovered alert displaced the only ticket still needing review");
+    const unreadBefore = await readWorkspace();
+    firstUnread.click();
+    await wait(() => !document.querySelector(".returnHint") &&
+      !!document.activeElement?.matches('.msg[data-case="REL-4827"][data-current] .reviewPanel textarea') &&
+      !!document.querySelector('.ackViewedCase[data-case="REL-4827"]:enabled'));
+    const unreadAfter = await readWorkspace();
+    if (JSON.stringify(unreadBefore.cases) !== JSON.stringify(unreadAfter.cases) ||
+        unreadBefore.model.generation !== unreadAfter.model.generation || unreadAfter.pending.length)
+      throw Error("Direct return jump changed a case or launched work");
+    document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
+    await wait(() => document.querySelectorAll(".briefGroup").length === 2 &&
+      !!document.activeElement?.matches('.briefJump[data-target="REL-4827"]'));
     if (document.querySelector<HTMLInputElement>(".composer input")?.value !== "尚未送出的追問" || !document.querySelector(".changePanel")?.textContent?.includes("證據異動"))
       throw Error("Return summary lost draft or evidence");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));

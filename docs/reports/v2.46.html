@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.46 回到對話，先看哪張未讀工單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.46.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.46</small><em>macOS arm64</em></div>
+<h1>回到對話，先看哪張未讀工單</h1><p class="lead">返回提示會列出最需要先處理的未讀案件、原因和當前待辦。點一下即可前往工單。</p><h2>本階段結果</h2><p>回到對話後，點「未讀先看」就能前往對應工單，省去先開完整摘要、再找單號的操作。若只想掌握全貌，仍可按「查看異動」。只有等待中或已結束的未讀時，畫面保留統計。</p>
+<section class="metrics" aria-label="合成工單桌面驗證">
+<div><strong>5 筆</strong><span>混合情境中的未讀，另有一張已讀的高嚴重度工單</span></div>
+<div><strong>1 張</strong><span>提示一次只列出一件需要人處理的未讀案件</span></div>
+<div><strong>0 次</strong><span>查看優先提示引發的查證、已讀或外部寫入</span></div>
+</section>
+<h2>為什麼選這張</h2>
+<p>合成工作區中，RT-100 和 RT-101 屬於同一事件且嚴重度相同。RT-102 是最新派單，但嚴重度較低。另有已延後、已結束和已讀的案件。</p>
+<table>
+<tr><th>操作</th><th>優先未讀</th><th>桌面實測結果</th></tr>
+<tr><td>開啟工作區</td><td>RT-101</td><td>同級優先重查。提示顯示內容更新及目前需要重新查證。</td></tr>
+<tr><td>將 RT-101 延後</td><td>RT-100</td><td>剩下需要處理的未讀中，RT-100 嚴重度較高。</td></tr>
+<tr><td>取消延後</td><td>RT-101</td><td>恢復原排序。點選後焦點落在該單的重查按鈕，沒有執行查證。返回後定位到同一列，兩筆關聯工單都還在。</td></tr>
+<tr><td>另一工作區僅有已延後及已結束的未讀</td><td>無</td><td>顯示兩筆未讀統計。已讀的高嚴重度工單仍留在待辦，不出現在優先未讀。</td></tr>
+</table>
+<h2>切回對話，直接到覆核欄位</h2>
+<p>在設定頁期間，合成告警解除，REL-4827 的查證證據也有變化。回到對話時顯示兩筆未讀，只有 REL-4827 需要確認影響。開啟後直接定位覆核欄，返回時對準該筆異動。未送出的追問和原未讀保留，沒有新變化時再切回也不重複提示。</p>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置及簽章、Rust 200 項、隔離 OpenCode 契約 1 項、前端資料測試 61 項通過。另驗證逐筆與整組已讀、到期篩選、排程、每日總結分頁及主 Agent 忙碌時的本機操作。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 與合成工單共五筆紀錄，三次調查、兩筆關聯、兩次恢復，沒有外部寫入。測試服務已關閉。未使用線上 ChatGPT，未驗證公司 Skill、MCP 或 Ubuntu。</p>
+<h2>限制與下一步</h2>
+<p>提示沿用現有待辦排序，範圍僅限目前可見的未讀。實際節省的值班時間尚未量測。<a href="../planning/ROADMAP.md">下一階段</a>會讓值班人員讀完一張後，可以直接查看下一張待處理的未讀工單。查證速度留待後續評估。</p>
+</main></body></html>
