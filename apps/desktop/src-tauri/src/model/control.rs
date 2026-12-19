@@ -22,7 +22,11 @@ pub(super) fn status(c: &Case) -> &str {
         return "助手觀察中，異動時提醒";
     }
     if c.review.at > 0 {
-        return "建議轉回，尚未送出";
+        return if c.reply_base.is_some() {
+            "已看到本人公開留言，待確認是否為本次回覆"
+        } else {
+            "建議轉回，尚未送出"
+        };
     }
     match c.sessions.get("standard").map(|s| s.state.as_str()) {
         Some("running") => "待執行或調查中",

@@ -45,6 +45,8 @@ export type Item = {
   update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null};
+  source_version?: string;
+  reply_base?: string;
   unlisted: boolean;
   review?: {at:number;note:string;reason:string;draft:string;revision:number};
   signal?: {origin:string; symptom:string; owner:string} | null;
@@ -79,6 +81,7 @@ export type Board = {
   notice_times: number[];
   model: {
     enabled: boolean;
+    generation: number;
     subscription: boolean;
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
@@ -1432,9 +1435,9 @@ void call<boolean>("testing").then(async (enabled) => {
     value: "",
   });
   if (initial.model.enabled) {
-    const done = async (predicate: () => boolean) => {
+    const done = async (predicate: () => boolean | Promise<boolean>) => {
       for (let i = 0; i < 360; i++) {
-        if (predicate()) return;
+        if (await predicate()) return;
         await new Promise((r) => setTimeout(r, 500));
       }
       throw Error("platform timeout");
@@ -1537,15 +1540,63 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !!ticket().querySelector(".recordReply:disabled"));
       enterText(minutes,"15");
       await wait(() => !!ticket().querySelector(".recordReply:enabled"));
+      const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+      const prepared = (await readWorkspace()).cases["LAB-101"];
+      const draft = ticket().querySelector<HTMLTextAreaElement>(".proposal textarea")!;
+      const edited = draft.value + "（已核對）";
+      enterText(draft, edited);
+      await mark(30, () => draft.value===edited && minutes.value==="15");
+      await done(() => !!ticket().querySelector(".ownComment"));
+      const seen = (await readWorkspace()).cases["LAB-101"];
+      if (!prepared.source_version || seen.reply_base!==prepared.source_version ||
+          seen.contact || seen.prompt?.kind!=="draft" || seen.review?.revision!==prepared.review?.revision ||
+          seen.update?.seq!==prepared.update?.seq || !draft.isConnected || draft.value!==edited ||
+          !minutes.isConnected || minutes.value!=="15")
+        throw Error("Own comment was treated as confirmation or discarded pending input");
       ticket().querySelector<HTMLButtonElement>(".recordReply")!.click();
-      await mark(30, () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
-        !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件"));
-      const waiting = (await call<Board>("action",{op:"read",id:"",value:""})).cases["LAB-101"];
+      const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
+        !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
+      await done(waitingShown);
+      const baseline = await readWorkspace();
+      const waiting = baseline.cases["LAB-101"];
       if (!waiting.contact || !waiting.contact.next || waiting.contact.next-waiting.contact.at!==900 ||
-          waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next)
+          waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next ||
+          !waiting.source_version || !waiting.update || waiting.reply_base!==prepared.source_version)
         throw Error("Incorrect local follow-up deadline");
-      await mark(31, () => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
+      await mark(31, waitingShown);
+      const ownShown = () => waitingShown() && !!ticket().querySelector(".replyWait .ownComment");
+      const verifyWaiting = (board: Board) => {
+        const c = board.cases["LAB-101"];
+        if (!c.source_version || c.source_version===waiting.source_version || c.reply_base!==waiting.reply_base ||
+            c.changed || c.prompt?.kind!=="follow_up" || c.prompt.until!==waiting.prompt?.until ||
+            c.contact?.at!==waiting.contact?.at || c.contact?.next!==waiting.contact?.next ||
+            c.update?.seq!==waiting.update?.seq || c.review?.draft!==waiting.review?.draft ||
+            c.sessions.standard || board.model.generation!==baseline.model.generation || board.pending.length)
+          throw Error("Own comment changed the follow-up, draft, unread sequence or dispatch count");
+      };
+      await done(async () => ownShown() &&
+        (await readWorkspace()).cases["LAB-101"].source_version!==waiting.source_version);
+      const own = await readWorkspace();
+      verifyWaiting(own);
+      await mark(32, ownShown);
+      // jira_at advances only after a successful, committed poll.
+      await done(async () => {
+        const repeat = await readWorkspace();
+        if (repeat.jira_at<=own.jira_at) return false;
+        verifyWaiting(repeat);
+        if (repeat.cases["LAB-101"].source_version!==own.cases["LAB-101"].source_version)
+          throw Error("Expected an unchanged Jira revision");
+        return true;
+      });
+      await mark(33, ownShown);
+      await done(() => !!ticket().querySelector(".recoveryHold")?.textContent?.includes("工單已更新") &&
         !ticket().querySelector(".replyWait, .proposal") && !document.querySelector(".nextSummary")?.textContent?.includes("等待更新"));
+      const mixed = (await readWorkspace()).cases["LAB-101"];
+      if (!mixed.source_version || mixed.source_version===own.cases["LAB-101"].source_version || mixed.reply_base ||
+          mixed.prompt?.kind!=="retry" || mixed.contact?.at!==waiting.contact.at || mixed.contact?.next!==null ||
+          !mixed.update || mixed.update.seq<=waiting.update.seq || !mixed.update.events.includes("Edited"))
+        throw Error("An operator comment hid another user's update");
+      await call("rendered",{step:34});
       await call("smoke_done");
       return;
     }

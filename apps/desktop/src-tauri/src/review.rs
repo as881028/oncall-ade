@@ -157,6 +157,9 @@ pub fn reconcile(b: &mut Board, t: u64) {
                 contact.next = None;
             }
         }
+        if c.review.at == 0 && c.followup().is_none() {
+            c.reply_base = None;
+        }
         if crate::attention::refresh(c, state, t) {
             due.push(id)
         }

@@ -34,6 +34,7 @@ fn register(b: &mut Board, mut c: Case, origin: &str, symptom: &str, t: u64) {
                 || old.source_version != c.source_version)
         {
             old.unlisted = false;
+            old.reply_base = None;
             old.source_version = c.source_version;
             old.description = c.description;
             old.title = c.title;
@@ -105,6 +106,16 @@ pub fn monitor(b: &mut Board, c: Case, name: &str, t: u64) {
     );
 }
 
+#[derive(Default)]
+pub enum Activity {
+    #[default]
+    Absent,
+    OwnComment {
+        from: String,
+    },
+    Other,
+}
+
 #[derive(Deserialize)]
 pub struct Ticket {
     pub id: String,
@@ -114,6 +125,48 @@ pub struct Ticket {
     pub symptom: String,
     #[serde(default)]
     pub updated: String,
+    // Created only by the verified Jira adapter, never by a generic observation.
+    #[serde(skip)]
+    pub activity: Activity,
+}
+
+impl Ticket {
+    // Only called after key, service, environment and symptom validation.
+    fn apply_activity(&self, old: &mut Case, t: u64) -> bool {
+        // A later poll can correct an earlier activity report without advancing
+        // the timestamp. An ordinary snapshot with no activity is not a correction.
+        if old.reply_base.is_some()
+            && old.source_version == self.updated
+            && old.title == self.title
+            && matches!(self.activity, Activity::Other)
+        {
+            old.reply_base = None;
+            old.changed = true;
+            old.updated = t;
+            return true;
+        }
+        let Activity::OwnComment { from } = &self.activity else {
+            return false;
+        };
+        if *from != old.source_version
+            || old.source_version.is_empty()
+            || old.source_version == self.updated
+            || old.closed
+            || old.alert
+            || old.unlisted
+            || old.changed
+            || old.title != self.title
+            || !crate::model::control::visible(old)
+            || (old.followup().is_none() && (old.review.at == 0 || old.review.draft.is_empty()))
+        {
+            return false;
+        }
+        // Advance the poll cursor, but keep the evidence, local deadline and
+        // review revision stable even for back-to-back operator comments.
+        let prior = std::mem::replace(&mut old.source_version, self.updated.clone());
+        old.reply_base.get_or_insert(prior);
+        true
+    }
 }
 #[derive(Deserialize)]
 pub struct Observation {
@@ -235,6 +288,7 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
                     && !listed.contains(c.id.as_str())
             }) {
                 c.unlisted = true;
+                c.reply_base = None;
                 c.changed = true;
                 c.updated = t;
                 b.model.follows.remove(&c.id);
@@ -243,6 +297,12 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
                 }
             }
             for row in rows {
+                if b.cases
+                    .get_mut(&row.id)
+                    .is_some_and(|c| row.apply_activity(c, t))
+                {
+                    continue;
+                }
                 if !b.cases.contains_key(&row.id) {
                     b.notice(format!("本輪 1 件新派單 · {}", row.id));
                 }
@@ -302,7 +362,10 @@ pub fn evidence(b: &Board, c: &Case) -> (String, String) {
             if c.source_version.is_empty() {
                 String::new()
             } else {
-                format!(" 來源更新時間 {}", c.source_version)
+                format!(
+                    " 來源更新時間 {}",
+                    c.reply_base.as_ref().unwrap_or(&c.source_version)
+                )
             }
         ),
         _ if b.source_checks.contains_key("observations") => {
@@ -344,6 +407,7 @@ mod tests {
                     env: c.env.clone(),
                     symptom: sig.symptom.clone(),
                     updated: c.source_version.clone(),
+                    activity: Activity::Absent,
                 })
             })
             .collect();

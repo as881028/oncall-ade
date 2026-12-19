@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.22 本人留言與工單跟進｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.22.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.22</small><em>macOS arm64</em></div>
+<h1>本人留言與工單跟進</h1><p class="lead">確認只有自己的公開留言時，保留草稿與原跟進時間。</p><h2>本階段結果</h2><p>原先只要工單更新時間改變，系統就會取消 15 分鐘的跟進並新增一筆「內容更新」。在舊版重現後，改為分開記錄巡檢看到的版本和上次需要查證的版本。</p><p>桌面演練涵蓋兩種順序。登記前看到本人留言，編輯中的草稿和 15 分鐘設定都還在，值班人員仍須自行登記。登記後再看到本人留言，原期限、未讀序號和派工次數都沒變。</p><p>報單人和本人在同一輪留言，即使本人最後留言，工單仍會回到待辦。同版本後來補報他人的留言，也只提醒一次。另驗證跟進到期、失聯後恢復、重新開啟 SQLite 與不同時區格式。</p><p>本機 Uptime Kuma、Prometheus、Grafana 與合成工單等來源共產生 5 筆紀錄，完成 3 次調查、2 次關聯與 2 次恢復，外部寫入 0 次。調查採平台來源摘要，沒有呼叫個人 ChatGPT 訂閱。</p><p>辨識本人留言依賴本機 Jira 替身提供的完整活動資料。公司 Jira、Skill、MCP 與 Ubuntu 尚未驗證。實際值班能減少多少提醒仍待試用。下一步先讓人一眼看懂是否需要介入，查證速度留待後續。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、獨立桌面與多來源整合通過。Rust 112 項、獨立 OpenCode 測試 1 項、橋接替身 8 項通過。</p></main></body></html>

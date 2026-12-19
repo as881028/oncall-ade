@@ -102,7 +102,7 @@ fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
     if (!old.changed && c.changed)
         || old.title != c.title
         || old.description != c.description
-        || old.source_version != c.source_version
+        || (old.source_version != c.source_version && c.reply_base.is_none())
         || old.unlisted != c.unlisted
     {
         events.push(Event::Edited);

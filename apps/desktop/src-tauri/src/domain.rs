@@ -15,6 +15,9 @@ pub struct Case {
     pub contact: Option<crate::review::Contact>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_version: String,
+    // The last substantive revision before the operator's public replies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_base: Option<String>,
     pub unlisted: bool,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,

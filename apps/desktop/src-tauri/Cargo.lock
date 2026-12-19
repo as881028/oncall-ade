@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "oncall-ade"
-version = "2.21.0"
+version = "2.22.0"
 dependencies = [
  "cc",
  "ed25519-dalek",
@@ -2156,6 +2156,7 @@ dependencies = [
  "sha2 0.10.9",
  "tauri",
  "tauri-build",
+ "time",
  "unicode-normalization",
  "ureq",
 ]

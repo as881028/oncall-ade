@@ -71,7 +71,7 @@ export function NextAction({b, act, jump, sources}: {
         const obs = c.observation;
         const label = obs.since ? "助手觀察中" : later
           ? new Date(until * 1000).toLocaleTimeString("zh-TW", {hour:"2-digit", minute:"2-digit", hour12:false}) + (kind === "follow_up" ? " 跟進" : " 提醒")
-          : labels[kind];
+          : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + c.title}
             onClick={() => {setExpanded(false); jump(c.id);}}>

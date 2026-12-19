@@ -114,6 +114,7 @@ function status(c: Unread) {
   if (c.observation.since) return "助手觀察中";
   if (c.prompt?.until) return new Date(c.prompt.until * 1000).toLocaleTimeString("zh-TW",
     {hour: "2-digit", minute: "2-digit", hour12: false}) + (c.prompt.kind === "follow_up" ? " 跟進" : " 提醒");
+  if (c.prompt?.kind === "draft" && c.reply_base) return "確認是否已回覆";
   if (c.prompt) return labels[c.prompt.kind];
   if (c.sessions.standard?.state === "running") return "調查中";
   return c.review?.reason || "查看現況";

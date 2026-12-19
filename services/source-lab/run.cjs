@@ -26,12 +26,23 @@ let last429 = 0,
   socket,
   down = false,
   assigned = false,
-  revision = "2026-12-19T08:00:00Z",
+  revision = "2026-12-19T08:00:00.000Z",
+  oncallActivity,
   jiraPolls = 0,
   queue = 2,
   limited = false,
   wrong = 0,
   checks = 0;
+// Expose only the changes since the immediately preceding revision. A skipped
+// poll cannot safely treat this as a complete history back to an older version.
+function updateTicket(...actors) {
+  const from = revision;
+  revision = new Date(Math.max(Date.now(), Date.parse(from) + 1)).toISOString();
+  oncallActivity = actors.length ? {
+    from, through: revision, complete: true,
+    events: actors.map(actor => ({kind: "comment_added", actor, public: true})),
+  } : undefined;
+}
 const service = http.createServer((req, res) => {
   const u = new URL(req.url, "http://localhost");
   if (req.method !== "GET") {
@@ -79,6 +90,7 @@ const service = http.createServer((req, res) => {
               {
                 id: "101",
                 key: "LAB-101",
+                oncallActivity: u.searchParams.get("expand") === "oncallActivity" ? oncallActivity : undefined,
                 fields: {
                   summary: "付款 API 回報服務異常",
                   updated: u.searchParams.get("fields")?.split(",").includes("updated") ? revision : undefined,
@@ -335,17 +347,20 @@ async function run() {
     );
   }
   if (interactive) {
-    console.log("共用工作區已啟動。依個人設定巡檢，輸入 down、jira、queue、gitlab、up、update 控制本機測試來源。完全結束桌面程式後停止服務。");
+    console.log("共用工作區已啟動。依個人設定巡檢，輸入 down、jira、queue、gitlab、up 控制本機測試來源。完全結束桌面程式後停止服務。");
+    console.log("Jira 更新可用 update（僅時間）、self-comment（本人留言）、mixed-comment（報單人與本人先後留言）。");
     const commands = require("node:readline").createInterface({input:process.stdin});
     commands.on("line",line=>{
       switch(line.trim()){
         case "down": down=true; break;
         case "jira": assigned=true; break;
-        case "update": revision=new Date().toISOString(); break;
+        case "update": updateTicket(); break;
+        case "self-comment": updateTicket("lab-user"); break;
+        case "mixed-comment": updateTicket("lab-reporter", "lab-user"); break;
         case "queue": queue=42; break;
         case "gitlab": runnerReport=true; break;
         case "up": down=false;queue=3; break;
-        default: console.log("down / jira / queue / gitlab / up / update"); return;
+        default: console.log("down / jira / queue / gitlab / up / update / self-comment / mixed-comment"); return;
       }
       console.log("來源已更新，請等待下一次巡檢。");
     });
@@ -386,11 +401,17 @@ async function run() {
     limited=false;
     await rendered(28, "Sources restored, fresh confirmation required");
     await rendered(29, "Explicit Jira follow-up via correlation worker");
-    await rendered(30, "Operator recorded external reply, waiting 15 minutes");
+    await rendered(30, "Editable draft, operator has not recorded a reply");
+    updateTicket("lab-user");
+    await rendered(31, "Own comment preserved draft edits, manual 15 minute follow-up recorded");
     const previous=jiraPolls;
     await wait("unchanged Jira refresh",()=>jiraPolls>previous);
-    revision="2026-12-19T08:01:00Z";
-    await rendered(31, "Same title, new update time returns Jira to attention");
+    updateTicket("lab-user");
+    await rendered(32, "Own public comment keeps the deadline, unread state and draft unchanged");
+    await rendered(33, "Repeated Jira poll keeps the same follow-up without redispatch");
+    // A check based only on the last actor would miss the reporter's comment.
+    updateTicket("lab-reporter", "lab-user");
+    await rendered(34, "Mixed comments with same title and operator last return Jira to attention");
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     const {DatabaseSync}=require("node:sqlite");
@@ -431,6 +452,7 @@ async function run() {
     }
     const edited=bySource("Jira");
     assert.equal(edited.source_version,revision);
+    assert.ok(!edited.reply_base);
     assert.ok(edited.contact.at>0 && edited.contact.next===null && edited.changed);
     assert.ok(edited.update.events.includes("Edited") && !edited.update.events.includes("FollowupDue"));
     assert.ok(edited.update.events.includes("Invalidated"));

@@ -78,7 +78,7 @@ function FollowupControls({c, act}: {c: Item; act: Action}) {
     {active && !!c.contact?.next && <button onClick={() => change("now")}>提前跟進</button>}
     {active && <button className="undoReply" onClick={() => change("undo")}>撤銷回覆紀錄</button>}
     {!valid && <small role="alert">請填 1 至 1440 的整數</small>}
-    <small>{active ? "工單有更新會提早提醒，撤銷只影響本機紀錄。" :
+    <small>{active ? "有其他更新會提早提醒，撤銷只影響本機紀錄。" :
       "請在外部實際回覆後再記錄。系統不會送出、改派或結案。"}</small>
   </div>;
 }
@@ -91,6 +91,7 @@ export function ReviewPanel({c, act}: {c: Item; act: Action}) {
   if (c.prompt?.kind === "follow_up" && c.contact) return <div className="reviewPanel replyWait">
     <strong>{c.contact.next ? "等待更新 · " + when(c.contact.next) + " 跟進" : "跟進時間已到，請查看工單現況"}</strong>
     <small>{when(c.contact.at)} 記錄已在外部回覆</small>
+    {c.reply_base && <small className="ownComment">Jira 最近一次更新只有你的公開留言，已保留原跟進時間。</small>}
     {review.reason && <small role="status">{review.reason}</small>}
     <FollowupControls c={c} act={act}/>
   </div>;
@@ -98,7 +99,9 @@ export function ReviewPanel({c, act}: {c: Item; act: Action}) {
   if (!canReview(c)) return null;
   if (review.at) return <div className="reviewPanel">
     <strong>可轉回給報單人</strong>
-    <small>已確認影響解除 · 尚未轉單</small>
+    {c.reply_base
+      ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
+      : <small>已確認影響解除 · 尚未轉單</small>}
     <Reply c={c} draft={draft} edit={edit}/>
     <FollowupControls c={c} act={act}/>
   </div>;
@@ -179,6 +182,7 @@ export function RecoveryTicket({ c, act, inspect }: {
         }}>
           <summary>
             {following ? (until ? "已在外部回覆 · 等待更新" : "已在外部回覆 · 待跟進") :
+              c.reply_base ? "已看到你的公開留言 · 確認是否已回覆" :
               c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
             {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
           </summary>

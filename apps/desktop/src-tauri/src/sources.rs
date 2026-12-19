@@ -353,6 +353,53 @@ pub struct Workspace {
     jira_auth: String,
     grafana_auth: String,
 }
+// Normalized metadata from the local read-only adapter. Never infer the
+// author from timing, or trust a last-comment view as a complete change set.
+const LAB_PRINCIPAL: &str = "lab-user";
+fn own_comment_from(metadata: &Value, updated: &str) -> Option<String> {
+    use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Activity<'a> {
+        from: &'a str,
+        through: &'a str,
+        complete: bool,
+        #[serde(borrow)]
+        events: [Change<'a>; 1],
+    }
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Change<'a> {
+        kind: &'a str,
+        actor: &'a str,
+        public: bool,
+    }
+    let activity = Activity::deserialize(metadata).ok()?;
+    let [change] = activity.events;
+    if !activity.complete
+        || activity.through != updated
+        || change.kind != "comment_added"
+        || change.actor != LAB_PRINCIPAL
+        || !change.public
+    {
+        return None;
+    }
+    // Jira also emits compact offsets (+0800). Compare instants, retaining
+    // the exact original revision strings when checking interval coverage.
+    fn instant(stamp: &str) -> Option<OffsetDateTime> {
+        let offset = stamp.get(stamp.len().checked_sub(5)?..)?;
+        if offset.starts_with(['+', '-']) && offset.as_bytes()[1..].iter().all(u8::is_ascii_digit) {
+            let mut normalized = stamp.to_owned();
+            normalized.insert(stamp.len() - 2, ':');
+            OffsetDateTime::parse(&normalized, &Rfc3339).ok()
+        } else {
+            OffsetDateTime::parse(stamp, &Rfc3339).ok()
+        }
+    }
+    let start = instant(activity.from)?;
+    let end = instant(updated)?;
+    (start < end).then(|| activity.from.to_owned())
+}
 fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
     let page: Value = serde_json::from_str(text).ok()?;
     if page["isLast"] != true || !page["nextPageToken"].is_null() {
@@ -362,7 +409,7 @@ fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
     let mut keys = std::collections::BTreeSet::new();
     for v in page["issues"].as_array()? {
         let f = &v["fields"];
-        if f["assignee"]["accountId"] != "lab-user" || f["status"]["name"] != "Open" {
+        if f["assignee"]["accountId"] != LAB_PRINCIPAL || f["status"]["name"] != "Open" {
             return None;
         }
         let key = v["key"].as_str()?;
@@ -392,6 +439,13 @@ fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
         };
         out.push(crate::unified::Ticket {
             id: key.into(),
+            activity: match v.get("oncallActivity") {
+                None => crate::unified::Activity::Absent,
+                Some(metadata) => match own_comment_from(metadata, &updated) {
+                    Some(from) => crate::unified::Activity::OwnComment { from },
+                    None => crate::unified::Activity::Other,
+                },
+            },
             updated,
             title: field("summary")?,
             service: field("service")?,
@@ -413,7 +467,7 @@ impl Workspace {
             match fetch(
                 http,
                 self.service,
-                &format!("{JQL},service,environment,symptom,updated"),
+                &format!("{JQL},service,environment,symptom,updated&expand=oncallActivity"),
                 &self.jira_auth,
             ) {
                 Ok(s) => issues(&s).ok_or("Jira 資料不完整"),
@@ -536,5 +590,257 @@ mod ticket_activity {
         let c = &b.cases["LAB-9"];
         assert!(c.changed && c.updated == 102 && c.update.is_some());
         assert!(b.model.generation == 0 && b.pending.is_empty());
+    }
+
+    use crate::{
+        domain::{Board, Case},
+        review, unified,
+    };
+    use serde_json::json;
+    const ID: &str = "LAB-17";
+    const START: &str = "2026-12-19T11:00:00Z";
+    const AFTER: &str = "2026-12-19T11:01:00Z";
+    fn page(updated: &str) -> Value {
+        json!({"isLast":true,"issues":[{"key":ID,"fields":{
+            "assignee":{"accountId":"lab-user"},"status":{"name":"Open"},
+            "summary":"下載失敗","service":"download","environment":"lab",
+            "symptom":"availability","updated":updated}}]})
+    }
+    fn own() -> Value {
+        let mut p = page(AFTER);
+        p["issues"][0]["oncallActivity"] = json!({
+            "from":START,"through":AFTER,"complete":true,
+            "events":[{"kind":"comment_added","actor":"lab-user","public":true}]
+        });
+        p
+    }
+    fn ingest(b: &mut Board, p: &Value, t: u64) -> String {
+        let before = b.clone();
+        let tickets = issues(&p.to_string()).ok_or("Jira 資料不完整");
+        unified::update(
+            b,
+            unified::Sample {
+                tickets,
+                queue: Some(1),
+                observations: Some(vec![]),
+            },
+            t,
+        );
+        let brief = crate::reconcile_board(&before, b, t, false);
+        crate::notify::take(b, brief)
+    }
+    fn draft() -> Board {
+        let mut b = Board::default();
+        b.unified = true;
+        b.model.enabled = true;
+        b.config.auto = false;
+        b.unknown = false;
+        unified::monitor(
+            &mut b,
+            Case {
+                id: "KUMA-17".into(),
+                alert: true,
+                opened: 10,
+                ..Default::default()
+            },
+            "download",
+            10,
+        );
+        ingest(&mut b, &page(START), 11);
+        b.cases.get_mut("KUMA-17").unwrap().closed = true;
+        review::reconcile(&mut b, 12);
+        let confirm = json!({"revision":b.cases[ID].review.revision,"note":"已確認下載正常"});
+        review::confirm(&mut b, ID, &confirm.to_string(), 13).unwrap();
+        review::reconcile(&mut b, 13);
+        b
+    }
+    fn record(b: &mut Board) {
+        let input = json!({"revision":b.cases[ID].review.revision,"action":"record","minutes":15});
+        review::track_reply(b, ID, &input.to_string(), 14).unwrap();
+        review::reconcile(b, 14);
+    }
+    #[test]
+    fn operator_comment_preserves_deadline() {
+        let mut b = draft();
+        record(&mut b);
+        assert!(ingest(&mut b, &page(START), 15).is_empty());
+        assert_eq!(b.cases[ID].followup(), Some(914));
+        let notification = ingest(&mut b, &own(), 16);
+        let c = &b.cases[ID];
+        assert_eq!(
+            c.followup(),
+            Some(914),
+            "changed={} notification={notification}",
+            c.changed
+        );
+        assert!(!c.changed && notification.is_empty());
+    }
+    #[test]
+    fn operator_comment_does_not_create_unread() {
+        let mut b = draft();
+        record(&mut b);
+        let seq = b.model.update_seq;
+        ingest(&mut b, &own(), 16);
+        assert_eq!(b.model.update_seq, seq);
+    }
+    #[test]
+    fn gap_and_unchanged_page_keep_wait() {
+        let mut b = draft();
+        record(&mut b);
+        let seq = b.model.update_seq;
+        ingest(&mut b, &json!({"isLast":false,"issues":[]}), 15);
+        assert!(!b.jira_error.is_empty());
+        assert!(ingest(&mut b, &page(START), 16).is_empty());
+        assert_eq!(b.cases[ID].followup(), Some(914));
+        assert_eq!(b.model.update_seq, seq);
+    }
+    fn assert_reopened_once(b: &mut Board, p: &Value) {
+        let seq = b.model.update_seq;
+        let notice = ingest(b, p, 21);
+        let c = &b.cases[ID];
+        assert!(
+            c.changed
+                && c.followup().is_none()
+                && c.review.draft.is_empty()
+                && c.reply_base.is_none(),
+            "{p}"
+        );
+        assert_eq!(
+            c.prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Retry
+        );
+        assert!(notice.contains("內容更新") && b.model.update_seq > seq);
+        let seq = b.model.update_seq;
+        assert!(ingest(b, p, 22).is_empty());
+        assert_eq!(b.model.update_seq, seq);
+    }
+    #[test]
+    fn incomplete_or_mixed_activity_never_hides_updates() {
+        let me = json!({"kind":"comment_added","actor":"lab-user","public":true});
+        let other = json!({"kind":"comment_added","actor":"lab-reporter","public":true});
+        let mut cases = vec![page(AFTER)];
+        for (key, value) in [
+            ("complete", json!(false)),
+            ("complete", json!("true")),
+            ("unknown", json!(true)),
+            ("through", json!(START)),
+            ("from", json!("2026-12-19T10:00:00Z")),
+            ("events", json!([])),
+            ("events", json!([other])),
+            ("events", json!([me, other])),
+            ("events", json!([other, me])),
+            ("events", json!([me, me])),
+            (
+                "events",
+                json!([{"kind":"comment_added","actor":"lab-user","public":false}]),
+            ),
+            (
+                "events",
+                json!([{"kind":"edit","actor":"lab-user","public":true}]),
+            ),
+            (
+                "events",
+                json!([{"kind":"comment_added","actor":"lab-user","public":true,"field":"priority"}]),
+            ),
+        ] {
+            let mut p = own();
+            p["issues"][0]["oncallActivity"][key] = value;
+            cases.push(p);
+        }
+        let mut backwards = own();
+        let before = "2026-12-19T18:59:59+0800";
+        backwards["issues"][0]["fields"]["updated"] = json!(before);
+        backwards["issues"][0]["oncallActivity"]["through"] = json!(before);
+        cases.push(backwards);
+        let mut title = own();
+        title["issues"][0]["fields"]["summary"] = json!("下載失敗範圍擴大");
+        cases.push(title);
+        for p in cases {
+            let mut b = draft();
+            record(&mut b);
+            assert_reopened_once(&mut b, &p);
+        }
+    }
+    #[test]
+    fn correction_to_already_seen_revision_revokes_suppression() {
+        let mut b = draft();
+        record(&mut b);
+        assert!(ingest(&mut b, &own(), 16).is_empty());
+        assert!(ingest(&mut b, &page(AFTER), 17).is_empty());
+        let mut mixed = own();
+        mixed["issues"][0]["oncallActivity"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .insert(
+                0,
+                json!({"kind":"comment_added","actor":"lab-reporter","public":true}),
+            );
+        assert_reopened_once(&mut b, &mixed);
+    }
+    #[test]
+    fn own_comment_at_deadline_still_reminds_once() {
+        let mut b = draft();
+        record(&mut b);
+        assert_eq!(ingest(&mut b, &own(), 914), "待辦提醒 1 件");
+        assert_eq!(b.cases[ID].followup(), Some(0));
+        assert!(ingest(&mut b, &own(), 915).is_empty());
+        assert!(b.pending.is_empty() && b.model.generation == 0);
+    }
+    #[test]
+    fn resumed_poll_requires_full_coverage() {
+        for full in [true, false] {
+            let mut b = draft();
+            record(&mut b);
+            ingest(&mut b, &json!({"isLast":false,"issues":[]}), 15);
+            assert!(b.cases[ID].review.draft.is_empty());
+            if full {
+                assert!(ingest(&mut b, &own(), 16).is_empty());
+                assert_eq!(b.cases[ID].followup(), Some(914));
+                assert!(b.cases[ID].review.draft.is_empty());
+            } else {
+                assert_reopened_once(&mut b, &page(AFTER));
+            }
+        }
+    }
+    #[test]
+    fn consecutive_own_comments_before_and_after_record_survive_restart() {
+        let mut b = draft();
+        let revision = b.cases[ID].review.revision;
+        let seq = b.model.update_seq;
+        let evidence = unified::evidence(&b, &b.cases[ID]);
+        assert!(evidence.1.ends_with(&format!(" 來源更新時間 {START}")));
+        assert!(ingest(&mut b, &own(), 13).is_empty());
+        assert_eq!(b.cases[ID].review.revision, revision);
+        assert!(b.cases[ID].contact.is_none() && !b.cases[ID].review.draft.is_empty());
+        record(&mut b);
+        let dir = std::env::temp_dir().join(format!(
+            "ade-comment-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("case.sqlite");
+        crate::storage::load(&file).unwrap();
+        crate::storage::save(&file, &mut b, None).unwrap();
+        let mut b = crate::storage::load(&file).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut p = own();
+        let third = "2026-12-19T19:02:00.000+0800";
+        p["issues"][0]["fields"]["updated"] = json!(third);
+        p["issues"][0]["oncallActivity"]["from"] = json!(AFTER);
+        p["issues"][0]["oncallActivity"]["through"] = json!(third);
+        assert!(ingest(&mut b, &p, 16).is_empty());
+        assert_eq!(b.model.update_seq, seq);
+        let c = &b.cases[ID];
+        assert_eq!(c.source_version, third);
+        assert_eq!(c.reply_base.as_deref(), Some(START));
+        assert_eq!(c.followup(), Some(914));
+        assert_eq!(unified::evidence(&b, c), evidence);
+    }
+    #[test]
+    fn own_comment_outside_draft_or_wait_is_material() {
+        let mut b = draft();
+        b.cases.get_mut(ID).unwrap().review = Default::default();
+        assert_reopened_once(&mut b, &own());
     }
 }
