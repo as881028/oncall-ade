@@ -162,6 +162,22 @@ test("asking for a single priority cannot name a winner or order work via the co
   await assert.rejects(simulate(job, JSON.stringify({query:"do_first_task"})), /invalid answer template/);
 });
 
+test("editor and return views keep only a read query even with invented actions and ticket contents", async () => {
+  const job = {kind:"chat", coordinator:true, required:["Jira"], sources:{Jira:"sample"},
+    question:"我的工單寫到哪裡？"};
+  for (const query of ["unfinished_edits", "return_view"]) {
+    const result = await simulate(job, JSON.stringify({query, answer:"fake", topics:["FAKE-1"],
+      evidence:["fake"], draft:"fake", delegate:true, action:"send"}));
+    assert.equal(result.usage.calls, 1);
+    assert.equal(result.query, query);
+    assert.equal(result.answer, "工作總覽");
+    assert.equal(result.draft, "");
+    assert.equal(result.evidence.length, 0);
+    assert.doesNotMatch(JSON.stringify(result), /fake|send|sample/i);
+  }
+  await assert.rejects(simulate(job, JSON.stringify({query:"resume_edit"})), /invalid answer template/);
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

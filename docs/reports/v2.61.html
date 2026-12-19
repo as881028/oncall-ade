@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.61 從對話找回寫到一半的工單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.61.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.61</small><em>macOS arm64</em></div>
+<h1>從對話找回寫到一半的工單</h1><p class="lead">問「我剛才有哪些單寫到一半？」就能找回這個視窗內的覆核筆記和改寫中的回覆。若 Jira 已有你的公開留言，會先帶你核對是否已回覆。</p><h2>本階段結果</h2><p>在四張合成工單中，清單列出三張實際編輯中的工單。未動過的第四張只出現在工作總覽。另以 14 張覆核工單檢查長清單，12 張有效編輯均列出，排除空白及版本失效各一張。</p>
+<table>
+<tr><th scope="col">工單</th><th scope="col">目前狀態</th><th scope="col">按下單號後</th></tr>
+<tr><td>EDT-100</td><td>覆核還沒寫完</td><td>回到原筆記</td></tr>
+<tr><td>EDT-101</td><td>改寫中的轉回草稿</td><td>展開正確工單，回到改寫欄位</td></tr>
+<tr><td>EDT-102</td><td>已有本人公開留言</td><td>先核對外部回覆，聚焦跟進時間</td></tr>
+</table>
+<p>EDT-101 和 EDT-102 位於同一則已解除的告警下。按「回到未完成編輯」可回原列，保留尚未送出的一般提問。還原 EDT-101 原文後，該列消失，再次改寫時重新出現。登記 EDT-102 已回覆並設定 25 分鐘後跟進，只有這張單離開清單。從原總覽查「第 4 張」仍指向 EDT-103。</p>
+<h2>實際 ChatGPT 查詢</h2>
+<p>以現有訂閱經 OpenCode 使用 <code>gpt-6.1-sol</code>。下列三個問句各通過主機派工流程，沒有被本機指令攔截。每題只呼叫主 Agent 一次，沒有子 Agent 事件。三個回應逐一交回主機驗證，均開啟預期的查詢。</p>
+<table>
+<tr><th scope="col">送出的合成問題</th><th scope="col">預期與實際選擇</th></tr>
+<tr><td>剛被一通電話打斷，我有哪些工單的覆核筆記或回覆稿還沒寫完？想接著編輯。</td><td>未完成編輯 <code>unfinished_edits</code></td></tr>
+<tr><td>請按輕重緩急列出目前所有需要我手動處理的待辦。</td><td>全部人工待辦 <code>attention</code></td></tr>
+<tr><td>哪些工單已經覆核好，可以交回報單人了？請列出完整清單。</td><td>轉回清單 <code>return_view</code></td></tr>
+</table>
+<p>模型測試使用空白工作區，沒有可派工來源、對話歷史或未送出的編輯。這三題僅驗證查詢選擇，無法推估日常答題準確率。清單內容、導覽和重啟另以合成資料在桌面程式驗證。「我剛才有哪些單寫到一半？」本身是本機捷徑，不消耗訂閱額度。</p>
+<h2>測試中發現及修正的問題</h2>
+<p>在一般對話問「JOB-1 有哪些草稿？」並刻意注入模型錯選的「全部人工待辦」，重現了開出全域清單的問題。舊版範圍檢查略過分頁清單。修正後，選定案件、指定單號、已解析序號及其他來源的全形單號，在五種錯誤清單選擇下都能保留範圍與既有查證。這是故障注入，線上三題沒有發生這項錯誤。</p>
+<p>來源中斷會清除未完成編輯。原提示容易讓人誤以為恢復後仍能找回，現已明示不保留。另修復初次建置時遺漏的草稿判斷函式匯入。</p>
+<h2>來源、資料保存與驗證範圍</h2>
+<p>本機啟動 Uptime Kuma、Grafana 和 Prometheus，搭配模擬 Jira、GitLab 與 Harbor。中斷後，LAB-101 的改寫和 CI-3142 的筆記都從清單移除，恢復後不會重現。重新覆核並改寫後，Jira 本人留言讓該列改為核對回覆，登記 15 分鐘跟進後移除。整段演練有 5 筆來源紀錄、3 次調查、2 組關聯、2 次恢復和 0 次外部寫入。</p>
+<p>重啟後保留已登記的跟進，清單為空。檢查 SQLite 工作區與工單資料，未發現測試用未送出文字。單純查看與返回沒有變更未讀序號、觸發調查或寫入外部系統。</p>
+<p>macOS arm64 建置與本機簽章、TypeScript、介面文字、125 項 Node 測試、231 項 Rust 測試通過。另行執行 OpenCode 隔離測試與查詢回放。桌面回歸涵蓋操作中斷、工作總覽、優先建議、轉回清單、案件狀態、跨日跟進、忙碌指令及無模型平台。</p>
+<p>執行 <code>node tests/subscription-queries.cjs</code> 只做離線驗證。另加 <code>--live</code> 才會使用訂閱。測試程序已關閉。本次沒有驗證 Ubuntu、公司模型、正式 Jira、Skill 或 MCP，亦未在日常工作區進行實單操作。</p>
+<p><a href="../planning/ROADMAP.md">查看下一步開發順序</a></p>
+</main></body></html>

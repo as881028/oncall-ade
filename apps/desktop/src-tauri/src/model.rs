@@ -19,6 +19,8 @@ pub(crate) mod company;
 pub(crate) mod control;
 pub(crate) mod daily;
 pub mod dispatch;
+#[cfg(test)]
+mod live_queries;
 mod platform;
 pub(crate) mod progress;
 pub(crate) mod recovery;
@@ -125,7 +127,13 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
         .agent
         .messages
         .iter()
-        .rfind(|m| !m.return_status && !m.case_status && !m.first_task)
+        .rfind(|m| {
+            !m.return_status
+                && !m.case_status
+                && !m.first_task
+                && !m.unfinished_edits
+                && !m.return_view
+        })
         .is_some_and(|m| {
             m.sop
                 && m.number > b.model.reset_at
@@ -747,11 +755,13 @@ pub struct Advice {
     pub next: String,
 }
 
-// A live suggestion is not a page and cannot become a numbered reference.
+// Live views cannot become numbered references.
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ReadQuery {
     FirstTask,
+    UnfinishedEdits,
+    ReturnView,
     #[serde(untagged)]
     List(workspace::Query),
 }
@@ -838,16 +848,17 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
                 let scoped = b.model.scope.is_some();
                 let (q, sent) = b.model.end_chat(t, false);
-                // Explicit IDs and resolved page numbers also restrict a recommendation,
-                // even if submitted in general chat rather than from a case.
-                let named = matches!(query, ReadQuery::FirstTask)
-                    && sent.as_ref().is_some_and(|s| !s.cases.is_empty());
+                // All workspace queries span visible work. A model must not expand
+                // a scoped question, explicit ID or resolved ordinal into it.
+                let named = sent.as_ref().is_some_and(|s| !s.cases.is_empty())
+                    || crate::agent::mentions_ticket(&q);
                 if scoped || named {
                     b.model.status = "未取得案件查證".into();
-                    let text = if named {
-                        "這次提問已指定案件。若要從全部待辦選出一件，請在一般對話輸入「優先建議」。"
-                    } else {
-                        "目前只追問所選案件。如需列出工作清單，請回一般對話。"
+                    let text = match query {
+                        ReadQuery::FirstTask => "這次提問已指定案件。若要從全部待辦選出一件，請在一般對話輸入「優先建議」。",
+                        ReadQuery::UnfinishedEdits => "這次提問已指定案件。若要查看目前視窗的所有編輯，請在一般對話輸入「未完成編輯」。",
+                        ReadQuery::ReturnView => "這次提問已指定案件。若要查看全部可轉回的工單，請在一般對話輸入「轉回清單」。",
+                        ReadQuery::List(_) => "這次提問已指定案件。如需列出全部工作，請在一般對話輸入「工作總覽」。",
                     };
                     b.agent.say(t, &q, "未取得案件查證", text.into(), vec![]);
                 } else {
@@ -855,6 +866,14 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                         ReadQuery::FirstTask => {
                             b.model.status = "已更新優先建議".into();
                             control::first_task(b, &q, t);
+                        }
+                        ReadQuery::UnfinishedEdits => {
+                            b.model.status = "已開啟未完成編輯".into();
+                            control::unfinished_edits(b, &q, t);
+                        }
+                        ReadQuery::ReturnView => {
+                            b.model.status = "已更新轉回清單".into();
+                            control::return_view(b, &q, t);
                         }
                         ReadQuery::List(list) => {
                             b.model.status = "已更新工作清單".into();

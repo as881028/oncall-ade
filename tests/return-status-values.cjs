@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {returnStatus, statusQueries} = require("../apps/desktop/src/returnStatus.ts");
 const {returnCases} = require("../apps/desktop/src/returnCases.ts");
-const {currentReviewEdits, editReviewText, resumeKind} = require("../apps/desktop/src/reviewEdits.ts");
+const {currentReviewEdits, editReviewText, resumeKind, unfinishedEdits} = require("../apps/desktop/src/reviewEdits.ts");
 
 function ticket() {
   return {
@@ -22,6 +22,21 @@ function pending(id) {
   c.review = {revision:9, at:0, reason:"", note:"", draft:""};
   return c;
 }
+
+test("edit navigation includes every current edit without carrying private text", () => {
+  const b = board(ticket());
+  let edits = new Map();
+  for (let i = 1; i <= 14; i++) {
+    const c = b.cases["E-" + i] = pending("E-" + i);
+    edits = editReviewText(edits, c, i === 13 ? "   " : "未送出的內容 " + i);
+  }
+  b.cases["E-14"].review.revision++;
+  edits = editReviewText(edits, b.cases["OPS-1"], "尚在修改的回覆");
+  const groups = unfinishedEdits(b, currentReviewEdits(b, edits, 100));
+  assert.deepEqual(groups.map(([k, rows]) => [k, rows.length]), [["review",12],["draft",1]]);
+  assert.deepEqual(groups[0][1].map(row => row.id), Array.from({length:12}, (_, i) => "E-" + (i+1)));
+  assert.doesNotMatch(JSON.stringify(groups), /未送出的內容|尚在修改的回覆|覆核後草稿|未公開備註/);
+});
 
 test("unfinished reviews belong to each ticket even when they move to a shared alert", () => {
   const a = pending("A"), other = pending("B"), b = board(a);

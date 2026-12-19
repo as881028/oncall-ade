@@ -343,6 +343,39 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+.unfinishedEdits {
+  max-height: min(42vh, 410px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: white;
+  color: #425f69;
+  font-size: 13px;
+  margin-top: 6px;
+  border: 1px solid #d4e4df;
+  border-radius: 9px;
+}
+.unfinishedEdits [role="status"] { padding: 8px 12px; background: #f4f8f7; }
+.unfinishedEdits [data-group] { padding: 6px; border-top: 1px solid #dce7e4; }
+.unfinishedEdits strong { margin: 0 6px; color: var(--accent); }
+.unfinishedEdits [data-group="check"] :is(strong, small) { color: #824310; }
+.chat .unfinishedEdits .unfinishedJump {
+  display: grid;
+  width: 100%;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr) 14px;
+  gap: 8px;
+  background: transparent;
+  color: #263f53;
+  font-size: 13px;
+  padding: 7px 6px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.unfinishedJump b { color: var(--accent); }
+.chat .unfinishedEdits .unfinishedJump:hover { background: #eaf5f1; }
+.unfinishedEdits:focus-visible, .unfinishedEdits button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .composer .resolve {
   max-height: 105px;
   overflow: auto;

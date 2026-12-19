@@ -20,7 +20,7 @@ import { statusQueries } from "./returnStatus";
 import { CaseStatusCard } from "./CaseStatusCard";
 import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
-import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, recoveryGroups, reviewFacts } from "./Review";
+import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
 import { FirstTaskActions, FirstTaskCard } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
@@ -87,6 +87,7 @@ type Line = {
   scheduleView?: "live" | "earlier";
   returnView?: "live" | "earlier";
   firstTask?: "live" | "earlier";
+  unfinished?: "live" | "earlier";
   returnTicket?: Item;
   statusId?: string;
   overview?: Board["agent"]["messages"][number];
@@ -108,7 +109,7 @@ type Jump = {
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
-  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first";
+  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first" | "edits";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -314,6 +315,8 @@ function lines(b: Board): Line[] {
     .find(m => m.number > b.model.reset_at && m.return_view);
   const latestFirst = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.first_task);
+  const latestEdits = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.unfinished_edits);
   const statuses = statusQueries(b);
   const lookups = statusQueries(b, "case_status");
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
@@ -369,6 +372,8 @@ function lines(b: Board): Line[] {
         ? (m === latestReturns ? "live" : "earlier") : undefined,
       firstTask: latestFirst && m.first_task && m.number > b.model.reset_at
         ? (m === latestFirst ? "live" : "earlier") : undefined,
+      unfinished: latestEdits && m.unfinished_edits && m.number > b.model.reset_at
+        ? (m === latestEdits ? "live" : "earlier") : undefined,
       returnTicket: currentQuery ? ticket : undefined,
       statusId: lookup && lookups.latest.get(lookup.id) === m.number ? lookup.id : undefined,
       overview: overview ? m : undefined,
@@ -564,7 +569,7 @@ export function AgentChat({
     if (stick.current) {
       end();
       // A full page can be taller than the conversation window.
-      if (tail?.page || tail?.overview || tail?.returnView === "live") list.current?.scrollIntoView({block: "start"});
+      if (list.current) list.current.scrollIntoView({block: "start"});
     } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [destination, navigate] = useState<Jump>();
@@ -613,6 +618,8 @@ export function AgentChat({
       .find(el => el.dataset.line === destination.from);
     const recommended = destination.returnFrom === "first" && source?.querySelector<HTMLButtonElement>(".firstTaskJump");
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
+      : destination.returnFrom === "edits" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".unfinishedJump") ?? [])
+          .find(el => el.dataset.editId === destination.id) ?? source?.querySelector<HTMLElement>(".unfinishedEdits, .askEditsAgain")
       : destination.returnFrom === "first" ? (recommended && recommended.dataset.firstId === destination.id
           ? recommended : source?.querySelector<HTMLElement>(".firstTask, .askFirstAgain"))
       : destination.returnFrom === "list" && source ? returnAnchor(source, destination.id)
@@ -895,6 +902,8 @@ export function AgentChat({
               ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
               : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
               ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
+              : destination?.returnFrom === "edits" && events[sourceIndex]?.unfinished
+              ? <button type="button" className="backToEdits backToList" onClick={returnToList}>回到未完成編輯</button>
               : destination?.returnFrom === "first" && events[sourceIndex]?.firstTask === "earlier"
               ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
@@ -910,7 +919,7 @@ export function AgentChat({
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={row === tail && (page || row.overview || row.returnView === "live") ? list : undefined}
+                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -941,7 +950,13 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.firstTask === "live"
+                  {row.unfinished === "live"
+                    ? <UnfinishedEdits b={b} gap={!sourcesReady} sources={sources}
+                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"edits"}, true)}/>
+                    : row.unfinished === "earlier"
+                    ? <button type="button" className="askEditsAgain openSchedule" disabled={sending}
+                        onClick={() => void send("未完成編輯", {localOnly:true})}>查看目前未完成編輯</button>
+                    : row.firstTask === "live"
                     ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
                         target={item => currentTarget(item, sourcesReady).kind}
                         visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"first"}, true)}/>
@@ -1120,7 +1135,7 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
-          <ResumeReviews b={b} visit={resumeReview}/>
+          <ResumeReviews visit={resumeReview}/>
           {resumes.length > 0 && (
             <div className="resumeDrafts" role="group" aria-label="未送出的追問">
               草稿

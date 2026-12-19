@@ -10,6 +10,11 @@ static KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i-u)\b(?:[a-z][a-z0-9]*-[0-9]+|api-(?:down|latency)|gap-(?:api|pipeline))(?:-[0-9]+)?\b").unwrap()
 });
 
+// An explicit ticket can be outside the currently loaded workspace.
+pub(crate) fn mentions_ticket(text: &str) -> bool {
+    KEY.is_match(&text.nfkc().collect::<String>())
+}
+
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Agent {
@@ -58,6 +63,9 @@ pub struct Message {
     // Re-evaluate the highest-priority action on the current visible board.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) first_task: bool,
+    // Only the requesting window knows which reviews and replies are being edited.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unfinished_edits: bool,
     // A single live lookup. Only topics[0] identifies the ticket.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_status: bool,
@@ -160,6 +168,7 @@ impl Agent {
             schedule_view: false,
             return_view: false,
             first_task: false,
+            unfinished_edits: false,
             return_status: false,
             case_status: false,
             reminder_at: None,

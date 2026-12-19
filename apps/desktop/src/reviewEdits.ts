@@ -55,3 +55,17 @@ export function resumeKind(c: Item, edit: Edit) {
   if (edit.text.trim() === edit.original.trim()) return;
   return c.reply_base != null ? "check" : "draft";
 }
+
+// Both entry points use the same version-checked list. Never copy editor
+// values, original drafts or approval notes into the navigation data.
+export function unfinishedEdits(b: Board, current: ReviewEdits) {
+  const groups = new Map<NonNullable<ReturnType<typeof resumeKind>>, {id: string; key: string}[]>();
+  for (const [id, entry] of current) {
+    const kind = resumeKind(b.cases[id], entry);
+    if (!kind) continue;
+    const rows = groups.get(kind) ?? [];
+    rows.push({id, key:JSON.stringify([id, entry.opened, entry.revision, kind])});
+    groups.set(kind, rows);
+  }
+  return Array.from(groups);
+}

@@ -1,15 +1,16 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronRight, Copy } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Evidence } from "./Activity";
 import { sourceGap } from "./NextAction";
 import { hasReturnDraft } from "./returnCases";
 import { followupTime, sameFollowup, type FollowupTime } from "./reminderTime";
 import { linkedAlerts, reviewHistory, type ReviewHistory } from "./reviewFacts";
-import { currentReviewEdits, editReviewText, resumeKind, type ReviewEdits } from "./reviewEdits";
+import { currentReviewEdits, editReviewText, resumeKind, unfinishedEdits, type ReviewEdits } from "./reviewEdits";
 
 const Editors = React.createContext<{
   edits: ReviewEdits;
+  groups: ReturnType<typeof unfinishedEdits>;
   edit: (c: Item, text: string) => void;
 } | null>(null);
 
@@ -22,29 +23,47 @@ export function ReviewEditors({b, now, children}: {b: Board; now: number; childr
   function edit(c: Item, text: string) {
     setSaved(previous => editReviewText(previous, c, text));
   }
-  return <Editors.Provider value={{edits, edit}}>{children}</Editors.Provider>;
+  return <Editors.Provider value={{edits, edit, groups:unfinishedEdits(b, edits)}}>{children}</Editors.Provider>;
 }
 
 const resumeLabels = {review:"繼續覆核", draft:"已改寫的轉回草稿", check:"確認是否已回覆"};
 
-export function ResumeReviews({b, visit}: {b: Board; visit: (id: string) => void}) {
-  const {edits} = React.useContext(Editors)!;
-  const groups = new Map<keyof typeof resumeLabels, React.ReactNode[]>();
-  for (const [id, entry] of edits) {
-    const kind = resumeKind(b.cases[id], entry);
-    if (!kind) continue;
-    const buttons = groups.get(kind) ?? [];
-    buttons.push(<button type="button" key={JSON.stringify([id, entry.opened, entry.revision])}
-      className={kind === "review" ? "resumeReview" : "resumeReply"} data-kind={kind}
-      data-review-id={kind === "review" ? id : undefined} data-reply-id={kind !== "review" ? id : undefined}
-      aria-label={resumeLabels[kind] + " " + id} onClick={() => visit(id)}>{id}</button>);
-    groups.set(kind, buttons);
-  }
-  if (!groups.size) return null;
+export function ResumeReviews({visit}: {visit: (id: string) => void}) {
+  const {groups} = React.useContext(Editors)!;
+  if (!groups.length) return null;
   return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核與轉回草稿">
-    {Array.from(groups, ([kind, buttons]) =>
-      <React.Fragment key={kind}><span>{resumeLabels[kind]}</span>{buttons}</React.Fragment>)}
+    {groups.map(([kind, rows]) => <React.Fragment key={kind}>
+      <span>{resumeLabels[kind]}</span>
+      {rows.map(({id, key}) => <button type="button" key={key}
+        className={kind === "review" ? "resumeReview" : "resumeReply"} data-kind={kind}
+        data-review-id={kind === "review" ? id : undefined} data-reply-id={kind !== "review" ? id : undefined}
+        aria-label={resumeLabels[kind] + " " + id} onClick={() => visit(id)}>{id}</button>)}
+    </React.Fragment>)}
   </div>;
+}
+
+export function UnfinishedEdits({b, gap, sources, visit}: {
+  b: Board; gap: boolean; sources: () => void; visit: (id: string) => void;
+}) {
+  const {groups} = React.useContext(Editors)!;
+  const count = groups.reduce((n, [, rows]) => n + rows.length, 0);
+  return <section className="unfinishedEdits" tabIndex={-1} aria-label="目前視窗的未完成編輯">
+    <div role="status" className={count ? "editCount" : "unfinishedEmpty"}>
+      {gap ? <>來源待確認，未完成編輯不會保留。請先核對最新資料。<button type="button" onClick={sources}>查看來源</button></>
+        : count ? <>共 {count} 件 · 關閉視窗或來源失效後不保留未送出的文字</>
+        : "這個視窗目前沒有寫到一半的筆記或改寫中的草稿。"}
+    </div>
+    {!gap && groups.map(([kind, rows]) =>
+      <div key={kind} data-group={kind}>
+        <strong>{resumeLabels[kind]} · {rows.length} 件</strong>
+        {kind === "check" && <small>Jira 已有你的公開留言，請先核對，避免重貼。</small>}
+        {rows.map(({id, key}) =>
+          <button type="button" className="unfinishedJump" data-edit-id={id} data-kind={kind} key={key}
+            aria-label={resumeLabels[kind] + " " + id + " " + b.cases[id].title} onClick={() => visit(id)}>
+            <b>{id}</b><span>{b.cases[id].title}</span><ChevronRight size={14} aria-hidden="true"/>
+          </button>)}
+      </div>)}
+  </section>;
 }
 
 export function Reply({

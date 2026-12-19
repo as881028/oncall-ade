@@ -131,6 +131,7 @@ export type Board = {
       reminder_at?: number;
       schedule_view?: boolean;
       first_task?: boolean;
+      unfinished_edits?: boolean;
       return_view?: boolean;
       return_status?: boolean;
       case_status?: boolean;
@@ -1558,6 +1559,16 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       return;
     }
+    if (initial.config.scenario === "unfinished-edits") {
+      const {testUnfinishedEdits} = await import("./testUnfinishedEdits");
+      try {
+        await testUnfinishedEdits(initial, wait, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2694,6 +2705,13 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => !!queueResume() && resumeReply()?.dataset.kind === "draft");
       if (document.querySelector('.resumeReview[data-review-id="LAB-101"]'))
         throw Error("An approved ticket still has a review note shortcut");
+      document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+      await wait(() => !!document.querySelector(".askUnfinished"));
+      document.querySelector<HTMLButtonElement>(".askUnfinished")!.click();
+      const editKind = (id: string) => document.querySelector<HTMLButtonElement>(
+        '.unfinishedEdits .unfinishedJump[data-edit-id="' + id + '"]')?.dataset.kind;
+      const editNotice = () => document.querySelector(".unfinishedEdits .unfinishedEmpty")?.textContent;
+      await wait(() => editKind("LAB-101") === "draft" && editKind("CI-3142") === "review");
       document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
       const liveEntry = () => document.querySelector<HTMLButtonElement>('.workOverview [data-topic="LAB-101"]');
       await wait(() => liveEntry()?.dataset.targetKind === "draft");
@@ -2734,6 +2752,8 @@ void call<boolean>("testing").then(async (enabled) => {
       if (firstPick() || !document.querySelector(".firstTask .statusGap"))
         throw Error("Priority recommendation kept a stale ticket while Jira was down");
       if (queueResume() || queueNote() || resumeReply()) throw Error("Source gap left an invalid review or draft accessible");
+      if (!editNotice()?.includes("不會保留") || document.querySelector(".unfinishedJump"))
+        throw Error("Missing edit invalidation notice during outage");
       if (!overview.querySelector(".overviewGap") || liveEntry()?.dataset.updated !== "true" ||
           !liveEntry()?.textContent?.includes("來源待確認") || overview.textContent?.includes("轉回草稿"))
         throw Error("Work overview kept a stale draft or missed the unavailable source");
@@ -2748,6 +2768,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await reviewUpdate(true);
       if (queueResume() || queueNote()?.value !== "" || resumeReply())
         throw Error("A replacement review restored a note from before the outage");
+      if (!editNotice()?.includes("目前沒有") || document.querySelector(".unfinishedJump"))
+        throw Error("Outage recovery restored stale entries in the live edit list");
       if (firstPick()?.dataset.targetKind !== "review" || document.querySelector(".firstTask .statusGap"))
         throw Error("Priority suggestion did not return to a review after the outage");
       if (returns() || statusState() !== "review") throw Error("Unconfirmed tickets were offered for return");
@@ -2836,7 +2858,8 @@ void call<boolean>("testing").then(async (enabled) => {
       enterText(draft, edited);
       await visitFromAnswer(answer, "LAB-101", "draft", draft);
       const beforeComment = resumeReply();
-      if (beforeComment?.dataset.kind !== "draft") throw Error("An edited approval has no resume link");
+      if (beforeComment?.dataset.kind !== "draft" || editKind("LAB-101") !== "draft")
+        throw Error("An edited approval has no resume link");
       returns()!.click();
       await mark(30, () => draft.value===edited && minutes.value==="15" && !!returnRow("ready"));
       await done(() => !!ticket().querySelector(".ownComment"));
@@ -2850,7 +2873,7 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!ticketStatus().textContent?.includes("確認是否已回覆")) throw Error("Case status missed the public comment");
       await visitAndReturn(ticketStatus(), "LAB-101", minutes);
       const checkEdited = resumeReply();
-      if (beforeComment.isConnected || checkEdited?.dataset.kind !== "check" ||
+      if (beforeComment.isConnected || checkEdited?.dataset.kind !== "check" || editKind("LAB-101") !== "check" ||
           !checkEdited.ariaLabel?.includes("確認是否已回覆") ||
           ticket().querySelector(".reviewPanel .proposal")!.textContent?.includes("未送出"))
         throw Error("The modified reply still suggested posting after an operator comment");
@@ -2870,7 +2893,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const waitingShown = () => !!ticket().querySelector(".replyWait") && !ticket().querySelector(".proposal") &&
         !!document.querySelector(".nextSummary")?.textContent?.includes("等待更新 1 件");
       await done(waitingShown);
-      if (resumeReply()) throw Error("A recorded reply was still offered as an edited draft");
+      if (resumeReply() || editKind("LAB-101")) throw Error("A recorded reply was still offered as an edited draft");
       if (!firstPick() || firstPick()!.dataset.firstId === "LAB-101")
         throw Error("Priority suggestion kept a pending follow-up instead of actionable work");
       if (returns() || statusState() !== "waiting") throw Error("Recorded reply stayed on the return list");

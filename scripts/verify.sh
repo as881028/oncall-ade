@@ -28,6 +28,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/first-task.cjs
  node tests/resume-review.cjs
  node tests/resume-reply.cjs
+ node tests/unfinished-edits.cjs
  node tests/daily-questions.cjs
  node tests/recent-check.cjs
  node tests/reminder-time.cjs

@@ -209,21 +209,41 @@ fn worker_answer(raw: String) -> Option<(String, Option<Advice>)> {
     Some((report.finding.trim().into(), Some(advice)))
 }
 
+// Only a query name crosses this boundary, even if the model supplies
+// a draft, evidence, a tool call or an answer alongside it.
+fn query_reply(name: &Value) -> Option<Reply> {
+    if !name.is_string() {
+        return None;
+    }
+    Some(Reply {
+        advice: None,
+        query: Some(serde_json::from_value(name.clone()).ok()?),
+        answer: "工作總覽".into(),
+        draft: String::new(),
+        evidence: vec![],
+    })
+}
+
 impl platform::Worker for Gateway<'_> {
     fn run(&self, input: &Value) -> Option<Reply> {
         let q = input["question"].as_str()?;
         let mut data = input["sources"].as_object()?.clone();
         if input["kind"] == "chat" {
-            let response=self.complete("你是值班主 Agent。只輸出 JSON。一般對話用 {\"answer\":\"回答\"}，工作區清單用 {\"query\":\"open\"}，可選 open、tickets、alerts、attention（優先處理清單）、first_task（從所有可處理的待辦選最優先的一件並解釋理由，包含已讀案件）、review、changes（未讀異動）、observing（助手觀察中的告警）、waiting（已在外部回覆並等待跟進的工單）、reply_tasks（已在外部回覆且目前需要人處理的工單，不限登記日期）。案件查證請用 {\"delegate\":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。",json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}))?;
+            let response = self.complete(
+                concat!(
+                    r#"你是值班主 Agent。只輸出 JSON。一般對話用 {"answer":"回答"}，工作區唯讀查詢用 {"query":"open"}。"#,
+                    "open 全部未結，tickets 工單，alerts 告警，attention 所有待處理項目，first_task 從全部待辦選最優先的一件並解釋理由，包含已讀案件。",
+                    "review 待覆核，changes 未讀異動，observing 助手觀察中的告警。",
+                    "unfinished_edits 找回目前視窗寫到一半的覆核筆記或改寫中的轉回草稿。由視窗顯示，不要猜測內容或數量。",
+                    "return_view 查詢全部已覆核可轉回或需確認是否已回覆的工單，不限有無修改草稿。",
+                    "waiting 已在外部回覆並等待跟進的工單，reply_tasks 已在外部回覆且目前需要人處理的工單，不限登記日期。",
+                    r#"指定案件、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。"#,
+                ),
+                json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}),
+            )?;
             let plan: Value = serde_json::from_str(&response).ok()?;
             if let Some(v) = plan.get("query") {
-                return Some(Reply {
-                    advice: None,
-                    query: Some(serde_json::from_value(v.clone()).ok()?),
-                    answer: "工作總覽".into(),
-                    draft: String::new(),
-                    evidence: vec![],
-                });
+                return query_reply(v);
             }
             if plan["delegate"] != true {
                 return Some(Reply {
@@ -321,6 +341,23 @@ mod tests {
         )
         .is_none());
         assert!(worker_answer(r#"{"結論":"部分"}"#.into()).is_none());
+    }
+
+    #[test]
+    fn accepts_only_known_query_names_for_live_views() {
+        for name in [
+            "unfinished_edits",
+            "return_view",
+            "first_task",
+            "reply_tasks",
+        ] {
+            let reply = query_reply(&json!(name)).unwrap();
+            assert!(reply.query.is_some() && reply.advice.is_none());
+            assert!(reply.draft.is_empty() && reply.evidence.is_empty());
+        }
+        assert!(query_reply(&json!("send_reply")).is_none());
+        assert!(query_reply(&json!({"unfinished_edits":null})).is_none());
+        assert!(query_reply(&json!(["return_view"])).is_none());
     }
 
     #[test]
