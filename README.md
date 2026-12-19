@@ -1,5 +1,5 @@
 # Oncall ADE 值班工作平台
-[V2.8 個人環境與安裝步驟](docs/specs/Oncall-ADE-Spec-v2.8.md) · [V2.8 階段報告](docs/reports/v2.8.html)
+[V2.8 個人環境與安裝步驟](docs/specs/Oncall-ADE-Spec-v2.8.md) · [V2.8 / V2.8.1 階段報告](docs/reports/v2.8.html)
 
 升級前請完全結束舊版。使用 --init-profile 建立個人設定，--doctor 檢查本機模型環境。同一應用資料目錄只能開啟一個 V2.8 實例。
 
