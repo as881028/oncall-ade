@@ -13,11 +13,11 @@ export function OverviewActions({page, next, gap, back, advance, sources}: {
   advance: (id: string) => void;
   sources: () => void;
 }) {
-  return <div className="overviewActions" role="group" aria-label="原頁待辦">
+  return <div className="overviewActions taskNavigation" role="group" aria-label="原頁待辦">
     <button type="button" className="backToList" onClick={back}>回到原清單第 {page} 頁</button>
-    {gap && <button type="button" className="overviewGap" onClick={sources}>來源待確認</button>}
+    {gap && <button type="button" className="overviewGap taskGap" onClick={sources}>來源待確認</button>}
     {next
-      ? <button type="button" className="nextOverviewTask" key={next.key} data-next-id={next.id}
+      ? <button type="button" className="nextOverviewTask nextTask" key={next.key} data-next-id={next.id}
           onClick={() => advance(next.id)}>
           <span>下一件 <b>{next.id}</b> · {next.reopened && "有新異動 · "}{next.label}</span>
           <ChevronRight size={15} aria-hidden="true"/>

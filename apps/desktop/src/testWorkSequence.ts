@@ -38,32 +38,54 @@ export async function testWorkSequence(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement | HTMLTextAreaElement, text: string) => void,
 ) {
-  const baseline = initial.config.scenario === "work-sequence-baseline";
+  const baseline = initial.config.scenario.endsWith("-baseline");
+  const priority = initial.config.scenario.startsWith("work-sequence-priority");
   const input = document.querySelector<HTMLInputElement>(".composer input")!;
   const draft = "保留在一般對話的問題";
-  const link = (id: string) => document.querySelector<HTMLButtonElement>(`.workOverview [data-topic="${id}"]`);
+  const link = (id: string) => document.querySelector<HTMLButtonElement>(priority
+    ? `.firstTaskJump[data-first-id="${id}"]` : `.workOverview [data-topic="${id}"]`);
+  const next = priority ? ".nextFirstTask" : ".nextOverviewTask";
+  const previousList = priority ? ".backToFirstTask" : ".backToList";
   const current = (id: string) => `.msg[data-current][data-case="${id}"] `;
   const button = (id: string, selector: string) =>
     document.querySelector<HTMLButtonElement>(current(id) + selector);
   const note = (id: string) =>
     document.querySelector<HTMLTextAreaElement>(current(id) + ".reviewPanel label textarea");
+  const checkCurrent = (id: string) => {
+    if (priority && (!link(id) || document.querySelector(".nextFirstTask, .nextOverviewTask")))
+      throw Error("Offered another task while " + id + " should still be first");
+  };
   const visit = async (id: string, previous?: string) => {
-    const action = previous ? button(previous, `.nextOverviewTask[data-next-id="${id}"]`) : link(id);
-    if (!action || action.disabled || !action.textContent?.includes(id))
+    const action = previous ? button(previous, `${next}[data-next-id="${id}"]`) : link(id);
+    if (!action || action.disabled || !action.getClientRects().length || !action.textContent?.includes(id))
       throw Error("Missing navigation to " + id);
     action.click();
     await wait(() => !!note(id) && document.activeElement === note(id));
-    if (!button(id, ".backToList") || input.value !== draft) throw Error("Lost return or draft at " + id);
+    if (!button(id, previousList) || !input.isConnected || input.value !== draft)
+      throw Error("Lost return or draft at " + id);
+    checkCurrent(id);
   };
   const back = async (id: string) => {
-    button(id, ".backToList")!.click();
-    await wait(() => !!link(id) && document.activeElement === link(id));
-    if (input.value !== draft) throw Error("Lost question while returning from " + id);
+    const anchor = link(id) ?? (priority && document.querySelector(".firstTask"));
+    if (!anchor) throw Error("Missing return target for " + id);
+    button(id, previousList)!.click();
+    await wait(() => document.activeElement === anchor);
+    if (!input.isConnected || input.value !== draft) throw Error("Lost question while returning from " + id);
   };
 
-  document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
-  await wait(() => document.querySelectorAll(".workOverview [data-topic]").length === 3);
-  const ids = (await read()).agent.messages[0].topics;
+  let ids: string[];
+  if (priority) {
+    document.querySelector<HTMLButtonElement>(".moreTools")!.click();
+    await wait(() => !!document.querySelector(".askFirstTask:enabled"));
+    document.querySelector<HTMLButtonElement>(".askFirstTask")!.click();
+    await wait(() => !!document.querySelector(".firstTaskJump"));
+    // All three reviews have equal severity and are due now, oldest first.
+    ids = Object.values(initial.cases).sort((a, b) => a.opened - b.opened).map(c => c.id);
+  } else {
+    document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
+    await wait(() => document.querySelectorAll(".workOverview [data-topic]").length === 3);
+    ids = (await read()).agent.messages[0].topics;
+  }
   enterText(input, draft);
   await wait(() => input.value === draft);
 
@@ -74,9 +96,13 @@ export async function testWorkSequence(
     await visit(ids[0]);
     enterText(note(ids[0])!, temporary);
     await wait(() => note(ids[0])?.value === temporary);
-    await visit(ids[1], ids[0]);
-    if (note(ids[1])!.value) throw Error("Review note leaked to another ticket");
-    await back(ids[1]);
+    if (priority) {
+      await back(ids[0]);
+    } else {
+      await visit(ids[1], ids[0]);
+      if (note(ids[1])!.value) throw Error("Review note leaked to another ticket");
+      await back(ids[1]);
+    }
     await visit(ids[0]);
     if (note(ids[0])!.value !== temporary) throw Error("Lost unsaved review note");
     enterText(note(ids[0])!, "");
@@ -85,26 +111,33 @@ export async function testWorkSequence(
       throw Error("Visiting another item changed the workspace");
   }
 
-  // Count actual button clicks from the open overview until focus returns
-  // to the last row. Text entry and the initial overview query are excluded.
+  // Count clicks from the open overview or recommendation through the final
+  // return. Text entry and opening the entry point are excluded.
   let clicks = 0;
   const count = () => { clicks++; };
   document.addEventListener("click", count, true);
   try {
     for (const [i, id] of ids.entries()) {
       await visit(id, baseline ? undefined : ids[i - 1]);
+      if (note(id)!.value) throw Error("Unexpected review note at " + id);
       enterText(note(id)!, "確認建置已恢復 " + id);
       const confirm = () => button(id, ".reviewPanel > button:enabled");
       await wait(() => !!confirm());
       confirm()!.click();
       await wait(() => !!button(id, ".recordReply:enabled"));
+      checkCurrent(id);
       button(id, ".recordReply")!.click();
-      await wait(() => link(id)?.dataset.targetKind === "follow_up" && !!button(id, ".extendReply"));
-      if (!button(id, ".backToList") || input.value !== draft)
+      await wait(() => !!button(id, ".extendReply") &&
+        (priority ? !link(id) : link(id)?.dataset.targetKind === "follow_up"));
+      if (!button(id, previousList) || !input.isConnected || input.value !== draft)
         throw Error("Recording the reply moved away from " + id);
-      if (i === ids.length - 1 && button(id, ".nextOverviewTask"))
+      const following = ids[i + 1];
+      if (priority && following && (!link(following) || button(id, next)?.dataset.nextId !== following))
+        throw Error("Next task should match the current recommendation " + following);
+      if (!following && (document.querySelector(".nextOverviewTask, .nextFirstTask") ||
+          (priority && !document.querySelector(".firstTaskEmpty"))))
         throw Error("No remaining work should be offered");
-      if (baseline || i === ids.length - 1) await back(id);
+      if (baseline || !following) await back(id);
     }
   } finally {
     document.removeEventListener("click", count, true);

@@ -124,6 +124,32 @@ test("stale approvals, hidden aliases, observation and in-flight checks never wi
   assert.deepEqual(live, before);
 });
 
+test("live priority follows new work and running checks without changing the original page", () => {
+  const a = ticket("A"), b = ticket("B");
+  a.opened = 30;
+  b.opened = 40;
+  const live = board(a, b);
+  const page = snapshot(["A", "B"]);
+  const first = () => taskPriority(live, 100).pick?.item.id;
+  assert.equal(first(), "A");
+  const urgent = live.cases.NEW = ticket("NEW", "retry");
+  urgent.severity = urgent.prompt.severity = 4;
+  urgent.opened = 90;
+  assert.equal(first(), "NEW");
+  assert.equal(nextOverviewTask(live, page, "A", new Map(), 100).id, "B");
+  urgent.sessions.standard = {state:"running"};
+  assert.equal(first(), "A");
+  a.prompt.until = 150;
+  assert.equal(first(), "B");
+  live.jira_error = "unavailable";
+  assert.equal(first(), undefined);
+  live.jira_error = "";
+  b.assignee = "other";
+  assert.equal(first(), undefined);
+  urgent.sessions.standard.state = "done";
+  assert.equal(first(), "NEW");
+});
+
 test("a missed heartbeat suspends priority except for a local due follow-up", () => {
   const a = ticket("A","alert"), due = ticket("B","follow_up");
   const live = {...board(a),kuma:{interval:10},sample:70};

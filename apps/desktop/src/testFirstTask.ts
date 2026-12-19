@@ -4,7 +4,7 @@ export async function testFirstTask(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement | HTMLTextAreaElement, text: string) => void,
 ) {
-  const urgent = "TOP-100", edited = "TOP-101";
+  const urgent = "TOP-100", edited = "TOP-101", restored = "TOP-102";
   const input = document.querySelector<HTMLInputElement>(".composer input")!;
   const draft = "優先建議未送出的問題";
   const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector);
@@ -35,8 +35,21 @@ export async function testFirstTask(
     if (jump()?.dataset.firstId !== id) throw Error("Expected first task " + id);
     jump()!.click();
     await wait(() => !!document.activeElement?.matches('.msg[data-current][data-case="' + id + '"] ' + control));
-    if (!button(".backToFirstTask") || button(".nextOverviewTask"))
+    if (!button(".firstTaskActions .backToFirstTask") || button(".nextOverviewTask, .nextFirstTask"))
       throw Error("Recommendation navigation lost its origin");
+  };
+  const advance = async (id: string, target: string) => {
+    const next = button(".nextFirstTask");
+    if (!next || next.dataset.nextId !== id || jump()?.dataset.firstId !== id ||
+        !next.getClientRects().length || !next.innerText.includes(id) ||
+        !next.innerText.includes(card()!.querySelector("b")!.innerText))
+      throw Error("Continuation disagreed with priority " + id);
+    next.click();
+    await wait(() => !!document.activeElement?.matches(target));
+    if (button(".nextFirstTask") || document.querySelectorAll(".firstTaskActions").length !== 1 ||
+        !document.activeElement!.closest(".recoveryTicket, .msg")!.querySelector(".backToFirstTask") ||
+        input.value !== draft)
+      throw Error("Continuation lost the selected ticket, draft or return");
   };
   const back = async (anchor: HTMLElement) => {
     button(".backToFirstTask")!.click();
@@ -73,22 +86,45 @@ export async function testFirstTask(
   button(".askFirstTask")!.click();
   await latest(4);
   await wait(() => !!button(message(2) + " .askFirstAgain:enabled"));
+  await visit(urgent, ".reviewPanel label textarea");
   button(message(2) + " .askFirstAgain")!.click();
   await latest(5);
   if (!selected(urgent, "review") || !button(message(4) + " .askFirstAgain") || input.value !== draft)
     throw Error("Refreshing priority changed the recommendation or the draft");
+  if (button(".firstTaskActions")) throw Error("Superseded recommendation still offered live actions");
+  await back(button(message(4) + " .askFirstAgain")!);
 
   const original = jump()!;
   await visit(urgent, ".reviewPanel label textarea");
   await back(original);
   await unchanged();
   await visit(urgent, ".reviewPanel label textarea");
+  const note = document.activeElement as HTMLTextAreaElement;
+  const pending = "原工單尚未送出的覆核筆記";
+  enterText(note, pending);
+  await wait(() => note.value === pending);
+  note.setSelectionRange(2, 5);
+  // Restore a more urgent task in the host. Let normal polling refresh the editor.
+  await window.__TAURI__.core.invoke("action", {op:"resume_prompt", id:restored,
+    value:JSON.stringify(initial.cases[restored].prompt)});
+  await wait(() => selected(restored, "review"));
+  if (document.activeElement !== note || note.value !== pending || note.selectionStart !== 2 ||
+      note.selectionEnd !== 5 || !button(".nextFirstTask")?.textContent?.includes("嚴重度較高"))
+    throw Error("Priority update moved focus, lost a selection or did not explain the new task");
+  await advance(restored, '.recoveryTicket[data-ticket="' + restored + '"] .reviewPanel label textarea');
+  if ((document.activeElement as HTMLTextAreaElement).value) throw Error("Review note leaked to linked ticket");
+  await deferOrResume(restored);
+  await wait(() => selected(urgent, "review"));
+  await advance(urgent, '.msg[data-current][data-case="' + urgent + '"] .reviewPanel label textarea');
+  if (document.activeElement !== note || note.value !== pending) throw Error("Lost the first review note");
   await deferOrResume(urgent);
   await wait(() => selected(edited, "retry"));
   await back(card()!);
   await visit(edited, ".recheckCase");
   await deferOrResume(edited);
   await wait(() => !!card() && !jump());
+  if (button(".nextFirstTask") || !document.querySelector(".firstTaskActions small"))
+    throw Error("Empty recommendation still offered work");
   await back(card()!);
   await deferOrResume(urgent);
   await wait(() => selected(urgent, "review"));

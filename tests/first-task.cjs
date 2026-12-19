@@ -25,8 +25,10 @@ try {
   // startup reconciliation to issue a *new* review invitation.
   add("TOP-100", 3, {prompt:{kind:"review", revision:2, updated, severity:3, until:0}});
   add("TOP-101", 2, {changed:true, updated:now, update:{seq:1, at:now, events:["Edited"]}});
-  add("TOP-102", 4, {prompt:{kind:"review", revision:2, updated, severity:4, until:now + 1800}});
-  add("TOP-103", 4, {closed:true});
+  const incident = {symptom:"build", owner:"TOP-103"};
+  add("TOP-102", 4, {signal:{...incident,origin:"Jira"},
+    prompt:{kind:"review", revision:2, updated, severity:4, until:now + 1800}});
+  add("TOP-103", 4, {closed:true, alert:true, signal:{...incident,origin:"Uptime Kuma"}});
   add("TOP-104", 4, {contact:{at:now - 60, next:now + 3600},
     review:{revision:2, at:now - 120, draft:"未送出的草稿"}});
   const seed = new DatabaseSync(file);
@@ -35,7 +37,7 @@ try {
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
       config:{ai:true, logs:true, auto:false, scenario:"first-task", jira:"preview",
         skill:"oncall", onboarded:true, team:"平台", feedback:false},
-      cases, model:{restored:true, update_seq:1},
+      cases, unified:true, model:{restored:true, update_seq:1},
     }));
   } finally {
     seed.close();
@@ -64,7 +66,9 @@ try {
       assert.equal(rows[0].prompt?.until, restarted ? undefined : 0);
       assert.equal(rows[1].prompt.kind, "retry");
       assert.ok(rows[1].prompt.until >= now + 600 && rows[1].prompt.until <= Math.floor(Date.now() / 1000) + 600);
-      assert.deepEqual(rows[2].prompt, cases["TOP-102"].prompt);
+      const {until} = rows[2].prompt;
+      assert.ok(until >= now + 600 && until <= Math.floor(Date.now() / 1000) + 600);
+      assert.deepEqual(rows[2].prompt, {...cases["TOP-102"].prompt, until});
       assert.deepEqual(rows[4].contact, cases["TOP-104"].contact);
       const messages = b.agent.messages;
       assert.equal(messages.length, 5);
@@ -82,7 +86,7 @@ try {
       }
       saved ??= messages;
       assert.deepEqual(messages, saved);
-      assert.doesNotMatch(JSON.stringify([b, rows]), /優先建議未送出的問題/);
+      assert.doesNotMatch(JSON.stringify([b, rows]), /優先建議未送出的問題|原工單尚未送出的覆核筆記/);
       assert.equal(b.model.generation, 0);
       assert.equal(b.model.question, "");
       assert.deepEqual(b.model.queued, []);
@@ -94,7 +98,7 @@ try {
       db.close();
     }
   }
-  console.log("PASS read urgent review beats unread retry, numbered overview, refresh, defer, empty, resume, focus, draft, restart and reassignment without dispatch, unread changes or outbox");
+  console.log("PASS priority refresh, numbered overview, urgent linked review during edit, manual continuation, preserved focus, selection and draft, defer, empty, restart and reassignment without dispatch, unread changes or outbox");
 } finally {
   fs.rmSync(home, {recursive:true, force:true, maxRetries:5});
 }

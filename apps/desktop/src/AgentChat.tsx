@@ -22,7 +22,7 @@ import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
-import { FirstTaskCard } from "./FirstTaskCard";
+import { FirstTaskActions, FirstTaskCard } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
 import { lastInvestigation } from "./reviewFacts";
@@ -597,6 +597,10 @@ export function AgentChat({
           visitCase({id, mode:"task", from:destination.from, overviewSeen:seen}, true);
         }}/>
     : null;
+  const firstActions = destination?.returnFrom === "first" && landing && events[sourceIndex]?.firstTask === "live"
+    ? <FirstTaskActions priority={priority} current={destination.id} back={returnToList} sources={sources}
+        advance={id => visitCase({id, mode:"task", from:destination.from, returnFrom:"first"}, true)}/>
+    : null;
   // Keep both ends mounted when a poll adds more messages during an edit.
   const first = Math.max(0, Math.min(events.length - limit,
     targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex,
@@ -863,7 +867,7 @@ export function AgentChat({
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
-            const controls = row === landing ? overviewActions : null;
+            const controls = row === landing ? overviewActions ?? firstActions : null;
             const back = row !== landing || controls ? null : destination?.brief
               ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
                   back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
@@ -881,7 +885,7 @@ export function AgentChat({
               ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
               : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
               ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
-              : destination?.returnFrom === "first" && sourceIndex >= 0
+              : destination?.returnFrom === "first" && events[sourceIndex]?.firstTask === "earlier"
               ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.58 從工單接續優先建議｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.58.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.58</small><em>macOS arm64</em></div>
+<h1>從工單接續優先建議</h1><p class="lead">三張工單從 12 次點擊減為 10 次。更急的案件出現時，先更新提示，等你點選再切換。</p><h2>本階段結果</h2><p>從最新優先建議打開工單。若仍要核對這張單的轉回草稿，畫面保留目前工作。登記外部回覆後，若另一張單成為第一優先，直接按工單下方的「下一件」即可前往。</p><p>測量從入口已開啟開始，含最後一次返回。四個獨立的 macOS 桌面工作區使用相同三張合成工單，逐張填寫覆核結果並登記外部回覆。計算應用程式內的點擊，未計開啟入口、文字輸入或在外部系統回覆的操作。</p>
+<table>
+<tr><th>入口</th><th>每張都返回</th><th>直接接續</th><th>逐單比對</th></tr>
+<tr><td>優先建議</td><td>12 次</td><td>10 次</td><td>三張覆核、草稿與一小時後跟進均一致</td></tr>
+<tr><td>工作總覽</td><td>12 次</td><td>10 次</td><td>維持原頁順序，結果與優先建議一致</td></tr>
+</table>
+<p>節省的是前兩張處理完後返回入口的兩次點擊。三張工單都完成本機登記，保留原查證和未讀紀錄，額外派工及外部寫入均為零。這次只量操作次數，沒有測量實際值班耗時。</p>
+<h2>急件插入時</h2>
+<p>編輯 TOP-100 的覆核筆記並選取一段文字，從主機恢復較急的 TOP-102 提醒。桌面收到更新後，在原案下方顯示 TOP-102 和「嚴重度較高」。焦點、文字、選取範圍都留在 TOP-100。</p>
+<p>按「下一件」進入告警解除後的關聯工單 TOP-102，編輯欄空白。按「10 分鐘後」延後提醒，可直接回到 TOP-100 並繼續原筆記。這次桌面測試使用恢復提醒，另以排序測試涵蓋新工單加入及查證開始和結束。改派後重啟，建議不再顯示原工單。未送出的筆記和問題沒有寫入資料庫。</p>
+<h2>來源中斷與恢復</h2>
+<p>在本機啟動 Uptime Kuma、Grafana、Prometheus，搭配模擬 Jira、GitLab、Harbor。Jira 中斷時優先建議撤下待確認的案件，恢復後重新提供覆核。LAB-101 等待外部更新時退出首選，有新留言需要補查時再次成為首選。五筆來源紀錄共三次調查、兩組關聯、兩次告警恢復，對外寫入零次。</p>
+<h2>驗證範圍</h2>
+<p>macOS arm64 桌面建置、簽章、TypeScript、介面文字、118 項 Node 測試、226 項 Rust 測試及另跑的 OpenCode 本機合約測試通過。桌面另驗證回覆後待辦、工作總覽、未讀、轉回清單、單件狀態、忙碌指令和獨立平台。測試服務已關閉。</p>
+<p>此版使用既有工作區資料和本機排序，未呼叫線上 ChatGPT。尚未驗證 Ubuntu、正式公司來源、Skill 或 MCP。外部回覆由人員自行送出並在本機登記。</p>
+<h2>下一步</h2>
+<p>急件處理完，原案可能仍排在其他案件後面。下一版優先處理如何找回寫到一半的覆核筆記，查證速度排在後面。<a href="../planning/ROADMAP.md">查看開發順序</a></p>
+</main></body></html>

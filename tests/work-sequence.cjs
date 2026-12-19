@@ -1,4 +1,4 @@
-// Compare both routes on the same three simulated tickets, each in a fresh desktop.
+// Compare both routes from each entry point on the same three simulated tickets, each in a fresh desktop.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -19,6 +19,7 @@ const cases = Object.fromEntries(ids.map((id, i) => [id, {
 }]));
 
 function run(scenario) {
+  const priority = scenario.startsWith("work-sequence-priority");
   const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ade-work-sequence-"));
   const file = path.join(home, "investigations.sqlite");
   try {
@@ -47,7 +48,15 @@ function run(scenario) {
     const db = new DatabaseSync(file, {readOnly:true});
     try {
       const b = JSON.parse(db.prepare("SELECT data FROM workspace").get().data);
-      assert.deepEqual(b.agent.messages.map(m => [m.title, m.topics]), [["工作總覽", ids]]);
+      assert.deepEqual(b.agent.messages.map(m => [m.title, m.topics]), priority
+        ? [["優先建議", []]] : [["工作總覽", ids]]);
+      if (priority) {
+        const [message] = b.agent.messages;
+        assert.equal(message.first_task, true);
+        assert.equal(message.page, undefined);
+        assert.doesNotMatch(JSON.stringify(message), /SEQ-\d+/);
+      }
+      assert.equal(b.model.update_seq, ids.length);
       assert.equal(b.model.generation, 0);
       assert.equal(b.model.question, "");
       assert.deepEqual(b.model.queued, []);
@@ -57,9 +66,13 @@ function run(scenario) {
       assert.deepEqual(rows.map(c => c.id), ids.slice().sort());
       assert.doesNotMatch(JSON.stringify([b, rows]), /保留在一般對話的問題|尚未確認的覆核筆記/);
       const outcome = rows.map(c => {
+        assert.deepEqual(Object.keys(c.sessions), ["standard"]);
+        assert.equal(c.sessions.standard.state, "done");
+        assert.equal(c.sessions.standard.generation, 0);
         assert.deepEqual(c.sessions.standard.turns, cases[c.id].sessions.standard.turns);
         assert.deepEqual(c.update, cases[c.id].update);
         assert.equal(c.review.note, "確認建置已恢復 " + c.id);
+        assert.ok(c.review.draft.includes(c.review.note));
         assert.equal(c.prompt.kind, "follow_up");
         assert.equal(c.prompt.until, c.contact.next);
         assert.equal(c.contact.next - c.contact.at, 60 * 60);
@@ -82,4 +95,12 @@ if (process.argv[3] !== "baseline") {
   assert.deepEqual(direct.outcome, baseline.outcome);
   assert.equal(direct.clicks, baseline.clicks - 2);
   console.log("PASS direct route,", direct.clicks, "clicks, same 3 reviews and follow-ups, preserved drafts, no dispatch or outbox");
+  const priorityBaseline = run("work-sequence-priority-baseline");
+  assert.deepEqual(priorityBaseline.outcome, baseline.outcome);
+  assert.equal(priorityBaseline.clicks, 12);
+  console.log("PASS priority route with returns,", priorityBaseline.clicks, "clicks from the open recommendation");
+  const priorityDirect = run("work-sequence-priority");
+  assert.deepEqual(priorityDirect.outcome, priorityBaseline.outcome);
+  assert.equal(priorityDirect.clicks, priorityBaseline.clicks - 2);
+  console.log("PASS direct priority route,", priorityDirect.clicks, "clicks, same 3 reviews and follow-ups, preserved drafts and unread updates, no dispatch or outbox");
 }

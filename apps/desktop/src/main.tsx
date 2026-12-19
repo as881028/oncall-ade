@@ -1514,7 +1514,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
-    if (["work-sequence", "work-sequence-baseline"].includes(initial.config.scenario)) {
+    if (["work-sequence", "work-sequence-baseline",
+      "work-sequence-priority", "work-sequence-priority-baseline"].includes(initial.config.scenario)) {
       const {testWorkSequence} = await import("./testWorkSequence");
       const step = await testWorkSequence(initial, wait, readWorkspace, enterText);
       await call("rendered", {step});

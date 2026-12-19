@@ -6,8 +6,39 @@ import type { ScheduleRow } from "./schedule";
 import { Deadline } from "./ReminderDialog";
 import "./firstTask.css";
 
+type Priority = ReturnType<typeof taskPriority>;
+
+// A background refresh must not repurpose a pressed button for another task.
+function pickKey({item, label}: NonNullable<Priority["pick"]>) {
+  const {revision, updated, severity} = item.prompt;
+  return JSON.stringify([item.id, revision, updated, severity, item.update?.seq, label]);
+}
+
+export function FirstTaskActions({priority, current, back, advance, sources}: {
+  priority: Priority;
+  current: string;
+  back: () => void;
+  advance: (id: string) => void;
+  sources: () => void;
+}) {
+  const {pick, gap} = priority;
+  // Reuse the live recommendation. A review that still needs a reply stays first.
+  const next = pick && pick.item.id !== current ? pick : undefined;
+  return <div className="firstTaskActions taskNavigation" role="group" aria-label="接續優先建議">
+    <button type="button" className="backToFirstTask backToList" onClick={back}>回到優先建議</button>
+    {gap && <button type="button" className="taskGap" onClick={sources}>來源待確認</button>}
+    {next
+      ? <button type="button" className="nextFirstTask nextTask" key={pickKey(next)}
+          data-next-id={next.item.id} onClick={() => advance(next.item.id)}>
+          <span>下一件 <b>{next.item.id}</b> · {next.label} · {gap ? "本機跟進到期" : next.reason}</span>
+          <ChevronRight size={15} aria-hidden="true"/>
+        </button>
+      : !pick && !gap && <small>目前沒有需要你立即處理的案件</small>}
+  </div>;
+}
+
 export function FirstTaskCard({priority, schedule, target, visit, sources}: {
-  priority: ReturnType<typeof taskPriority>;
+  priority: Priority;
   schedule: ScheduleRow[];
   target: (item: Item) => string;
   visit: (id: string) => void;
@@ -22,7 +53,7 @@ export function FirstTaskCard({priority, schedule, target, visit, sources}: {
     </button>}
     {pick ? <>
       <button type="button" className="firstTaskJump" data-first-id={pick.item.id}
-        key={JSON.stringify([pick.item.id, pick.item.prompt.revision, pick.item.update?.seq, pick.label])}
+        key={pickKey(pick)}
         data-target-kind={target(pick.item)} onClick={() => visit(pick.item.id)}>
         <span><strong>{pick.item.id}</strong> {pick.item.title}</span>
         <b>{pick.label}</b>
