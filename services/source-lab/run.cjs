@@ -397,9 +397,9 @@ async function run() {
     limited=false;
     await rendered(26, "Two correlated tickets, operator confirmation and draft in recovery");
     limited=true;
-    await rendered(27, "New source gap withdraws draft and live return advice");
+    await rendered(27, "New source gap withdraws draft, operator views invalidation without clearing unread");
     limited=false;
-    await rendered(28, "Sources restored, fresh confirmation required");
+    await rendered(28, "Sources restored, second inline update returns to linked review, fresh confirmation required");
     await rendered(29, "Explicit Jira follow-up via correlation worker");
     await rendered(30, "Editable draft with scheduled checks, operator has not recorded a reply");
     updateTicket("lab-user");

@@ -2566,16 +2566,25 @@ void call<boolean>("testing").then(async (enabled) => {
           afterProof.model.question || afterProof.model.queued.length || afterProof.pending.length)
         throw Error("Reading evidence altered the note, confirmed the ticket or dispatched work");
       jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
-      await mark(26, () => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
+      await done(() => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
         document.activeElement === jira.querySelector(".proposal textarea") &&
         jira.innerText.includes("可轉回給報單人") &&
         !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核") && !sourceToggle());
-      await mark(27, () => blocked() && !log().includes("可轉回給報單人") &&
-        !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal") && !sourceToggle());
-      await mark(28, () => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
-        !sourceToggle());
       changes().click();
-      await wait(() => !!row("CI-3142"));
+      await wait(() => !!row("LAB-101"));
+      row("LAB-101")!.click();
+      const { watchUnreadReview } = await import("./testReturnHint");
+      const reviewUpdate = await watchUnreadReview(wait, readWorkspace);
+      await call("rendered", {step: 26});
+      await done(() => blocked() && !log().includes("可轉回給報單人") &&
+        !log().includes("可以轉回給報單人") && !jira.querySelector(".proposal") && !sourceToggle());
+      await reviewUpdate(false);
+      await call("rendered", {step: 27});
+      await done(() => ready() && jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")?.value === "" &&
+        !sourceToggle());
+      await reviewUpdate(true);
+      document.querySelector<HTMLButtonElement>(".backToBrief")!.click();
+      await mark(28, () => !!row("CI-3142") && !!row("LAB-101") && document.activeElement === row("LAB-101"));
       const beforeRead = await call<Board>("action", {op:"read", id:"", value:""});
       for (const id of ["LAB-101","CI-3142"]) {
         const c=beforeRead.cases[id];

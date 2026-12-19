@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Check, ChevronRight, X} from "lucide-react";
 import type {Action, Board} from "./main";
 import {labels, sourceGap} from "./NextAction";
-import {active, firstAction, matchingGroups, unreadGroups, type Unread} from "./workPriority";
+import {active, firstAction, matchingGroups, unreadAtVisit, unreadGroups, type BriefVisit, type Unread} from "./workPriority";
 import {Deadline} from "./ReminderDialog";
 
 export function groupUnread(b: Board) {
@@ -22,7 +22,7 @@ export function groupUnread(b: Board) {
   return {groups, newest, total: rows.length, counts, due, first};
 }
 export type Brief = ReturnType<typeof groupUnread>;
-export type BriefVisit = {id: string; owner: string; seq: number; dueOnly: boolean; limit: number};
+export type {BriefVisit} from "./workPriority";
 const pageSize = 6;
 
 function briefVisit(item: Unread, owner: string, limit = pageSize, dueOnly = false): BriefVisit {
@@ -58,18 +58,26 @@ export function ViewedChange({visit, brief, act, back, advance}: {
 }) {
   const [confirmed, setConfirmed] = useState<BriefVisit>();
   const {id, owner, seq} = visit;
-  const group = brief.groups.find(g => g.items.some(c => c.id === id));
-  const same = group?.key === owner && group.items.some(c => c.id === id && c.update.seq === seq);
+  const current = unreadAtVisit(brief.groups, visit);
+  const refresh = current?.refresh;
   // Require both a successful action on this visit and the live removal of its unread
   // version. A new update (including a regrouping) takes precedence over navigation.
-  const done = confirmed === visit && !group;
+  const done = confirmed === visit && !current;
   const next = done ? firstAction(matchingGroups(brief.groups, visit.dueOnly)) : undefined;
   return <span className="viewedChange">
-    {same ? <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}
+    {refresh ? <>
+      <small role="status">已有新異動，請重新確認</small>
+      <button type="button" className="refreshUnread" key={JSON.stringify([id, refresh.owner, refresh.seq])}
+        onClick={() => advance(refresh)}>查看最新異動</button>
+    </> : current ? <>
+      {visit.refreshed && <span className="latestUnread" tabIndex={-1} role="group" aria-label={id + " 最新未讀異動"}>
+        <UnreadDetails item={current.item} owner={owner}/>
+      </span>}
+      <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}
         onRead={() => setConfirmed(visit)}/>
-      : <small role="status">{group ? "已有新異動，請重新確認"
-        : done && !next ? (visit.dueOnly ? "已讀 · 此篩選沒有其他待處理的未讀" : "已讀 · 沒有其他待處理的未讀")
-        : "已讀"}</small>}
+    </> : <small role="status">{done && !next
+      ? (visit.dueOnly ? "已讀 · 此篩選沒有其他待處理的未讀" : "已讀 · 沒有其他待處理的未讀")
+      : "已讀"}</small>}
     {next && <button type="button" className="nextUnread" data-target={next.item.id} data-owner={next.owner}
       key={JSON.stringify([next.owner, next.item.id, next.item.update.seq, next.item.prompt.kind])}
       title={next.item.title}
@@ -169,6 +177,23 @@ function unreadChanges(c: Unread) {
   return events.length ? events.join("、") + " · " : "";
 }
 
+function UnreadDetails({item: c, owner}: {item: Unread; owner?: string}) {
+  return <>
+    <span className="briefTitle"><b>{c.id}</b> {c.title}
+      {owner && owner !== c.id && <small>關聯 {owner}</small>}
+    </span>
+    <span className="briefEvents">
+      {c.update.reminder_due_at && <span className="dueReason">
+        稍後提醒到期 · <Deadline at={c.update.reminder_due_at}/>
+      </span>}
+      {c.update.events.length > 0 && <>{c.update.reminder_due_at ? "其他未讀" : <Deadline at={c.update.at}/>}
+        {" · "}{c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
+      </>}
+    </span>
+    <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
+  </>;
+}
+
 export function ChangePanel({brief, act, select, history, close, restore}: {
   brief: Brief; act: Action; select: (visit: BriefVisit) => void; history: () => void; close: () => void;
   restore?: BriefVisit;
@@ -238,18 +263,7 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
             <div className="briefRow" key={c.id}>
               <button className="briefJump" data-target={c.id} data-owner={group.key}
                 onClick={() => select(briefVisit(c, group.key, limit, filtered))}>
-                <span className="briefTitle"><b>{c.id}</b> {c.title}
-                  {!multiple && group.key !== c.id && <small>關聯 {group.key}</small>}
-                </span>
-                <span className="briefEvents">
-                  {c.update.reminder_due_at && <span className="dueReason">
-                    稍後提醒到期 · <Deadline at={c.update.reminder_due_at}/>
-                  </span>}
-                  {c.update.events.length > 0 && <>{c.update.reminder_due_at ? "其他未讀" : <Deadline at={c.update.at}/>}
-                    {" · "}{c.update.events.map(k => changes[k] ?? "狀態更新").join("、")}
-                  </>}
-                </span>
-                <span className={active(c) ? "briefNext" : "briefState"}>{status(c)}</span>
+                <UnreadDetails item={c} owner={multiple ? undefined : group.key}/>
               </button>
               {multiple && <ReadOne act={act} disabled={pending} id={c.id} className="ackCase"
                 shown={{source: "group", owner: group.key, seq: c.update.seq}}/>}

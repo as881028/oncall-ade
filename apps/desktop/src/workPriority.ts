@@ -20,6 +20,21 @@ export function taskOrder(a: Task, b: Task) {
 
 export type Unread = Item & {update: NonNullable<Item["update"]>};
 type Group = {key: string; items: Unread[]; newest: number};
+export type BriefVisit = {
+  id: string; owner: string; seq: number; dueOnly: boolean; limit: number; refreshed?: boolean;
+};
+
+// A refresh is an offer. Only an explicit click replaces the version being read.
+export function unreadAtVisit(groups: Group[], visit: BriefVisit) {
+  for (const {key, items} of groups) {
+    const item = items.find(c => c.id === visit.id);
+    if (!item) continue;
+    const seq = item.update.seq;
+    const refresh = key === visit.owner && seq === visit.seq ? undefined
+      : {...visit, owner: key, seq, refreshed: true};
+    return {item, refresh};
+  }
+}
 
 export function active(c: Item): c is Task {
   return !c.closed && !!c.prompt && !c.prompt.until && !c.observation.since;

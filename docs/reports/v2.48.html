@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.48 在工單旁查看最新異動｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.48.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.48</small><em>macOS arm64</em></div>
+<h1>在工單旁查看最新異動</h1><p class="lead">閱讀途中或剛讀完又有更新時，直接在原案查看。每次更新都要重新確認，避免漏讀。</p><h2>本階段結果</h2><p>閱讀工單時，若案件又有更新，按「查看最新異動」就能核對單號、關聯事件、累積的未讀內容和目前待辦。原本要先返回摘要再找單號。現在只需按一次，查看後可保留未讀或明確標為已讀。</p>
+<section class="metrics" aria-label="合成情境中的操作與結果">
+<div><strong>1 次</strong><span>按下查看即可在工單旁核對新異動</span></div>
+<div><strong>2 次</strong><span>同一張 Jira 工單連續更新，兩次均撤下舊版已讀操作</span></div>
+<div><strong>0 次</strong><span>因查看最新異動而派工或對外寫入</span></div>
+</section>
+<h2>同一張單連續更新</h2>
+<p>本機 Uptime Kuma 已回報恢復。值班人員確認影響解除並準備 LAB-101 的轉回草稿後，模擬 Jira 來源中斷，稍後再恢復。兩次查看前後的未讀版本都保持一致，直到有新的來源異動。</p>
+<table>
+<tr><th>時點</th><th>畫面與操作</th><th>核對結果</th></tr>
+<tr><td>來源中斷</td><td>原工單撤下已讀按鈕，按「查看最新異動」。</td><td>看到轉回建議曾失效、資料不完整及關聯 KUMA-1。舊草稿失效，未讀保留。</td></tr>
+<tr><td>來源恢復</td><td>第一次查看時的已讀按鈕再次撤下。重新查看後定位到 KUMA-1 下方的 LAB-101。</td><td>目前待辦為確認影響。舊覆核沒有沿用，返回摘要仍定位到該單，另一組案件未受影響。</td></tr>
+<tr><td>另一個工作區的提醒到期</td><td>RT-103 讀完後又有提醒到期。值班人員留在原案查看原訂時間及關聯 RT-105。</td><td>未讀仍有五筆。明確確認後剩四筆，可前往 RT-101。只有一次到期通知，未送出的草稿仍在。</td></tr>
+</table>
+<h2>修正已結束工單的定位</h2>
+<p>已結束且沒有查證紀錄的 RT-104 仍在未讀清單。原本對話中缺少對應訊息，定位失敗會切換到值班首頁。修正後，桌面實測能在對話內查看「工單已結束」並返回原列。未讀和草稿保留，沒有新增重查、覆核或告警恢復操作。</p>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置、簽章、Rust 200 項、隔離 OpenCode 契約 1 項和前端資料測試 65 項通過。另驗證兩輪實際倒數、單筆及整組已讀、篩選、排程、每日總結、跨案定位與主 Agent 忙碌時的操作。</p>
+<p>本機 Uptime Kuma、Grafana、Prometheus 搭配合成工單，共五筆紀錄、三次調查、兩筆關聯、兩次恢復，外部寫入零次。所有測試程序已關閉。未呼叫線上 ChatGPT，未驗證 Ubuntu、公司 Skill 或 MCP。尚未量測真實輪值節省的時間。</p>
+<h2>下一階段</h2>
+<p>現有「待覆核」清單只列尚待人工確認影響的工單。<a href="../planning/ROADMAP.md">下一階段</a>預計集中列出已覆核且草稿仍有效的案件，另行提示可能已回覆的工單，降低漏轉回和重複回覆的機會。查證速度留待後續評估。</p>
+</main></body></html>

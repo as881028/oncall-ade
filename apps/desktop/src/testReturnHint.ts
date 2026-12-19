@@ -1,5 +1,40 @@
 import type { Board } from "./main";
 
+// The lab holds the source in each state until the webview has checked it.
+// The same ticket moves between its own message and the recovered alert.
+export async function watchUnreadReview(wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>) {
+  const ack = () => document.querySelector<HTMLButtonElement>('.ackViewedCase[data-case="LAB-101"]:enabled');
+  const refresh = () => document.querySelector<HTMLButtonElement>(".refreshUnread");
+  await wait(() => !!ack() && !document.querySelector(".changePanel"));
+  let previous = ack()!;
+  let sequence = (await read()).cases["LAB-101"].update!.seq;
+  return async (restored: boolean) => {
+    await wait(() => !!refresh());
+    if (previous.isConnected || document.querySelector(".ackViewedCase, .latestUnread, .nextUnread"))
+      throw Error("A previous version is still actionable after the source changed");
+    const before = await read();
+    const item = before.cases["LAB-101"];
+    if (!item.update || item.update.seq <= sequence || item.signal?.owner !== "KUMA-1")
+      throw Error("Expected a newer version of the same linked ticket");
+    refresh()!.click();
+    await wait(() => !!ack() && !!document.querySelector(".latestUnread"));
+    const details = document.querySelector(".latestUnread")!;
+    const body = details.textContent ?? "";
+    const state = details.querySelector(".briefState, .briefNext")?.textContent ?? "";
+    if (document.activeElement !== details || document.querySelector(".changePanel, .nextUnread, .refreshUnread") ||
+        !body.includes("LAB-101") || !body.includes("關聯 KUMA-1") || !body.includes("轉回建議曾失效") ||
+        body.includes("曾開放覆核") !== restored || !state.includes(restored ? "確認影響" : "資料不完整") ||
+        !details.closest(restored ? '.recoveryTicket[data-ticket="LAB-101"]' : '.msg[data-case="LAB-101"]'))
+      throw Error("Unexpected inline change or current action " + body);
+    const after = await read();
+    if (JSON.stringify(after.cases["LAB-101"].update) !== JSON.stringify(item.update) ||
+        after.model.generation !== before.model.generation || after.cases["LAB-101"].review?.at !== 0)
+      throw Error("Reviewing the change acknowledged, investigated or approved the ticket");
+    sequence = item.update.seq;
+    previous = ack()!;
+  };
+}
+
 export async function testReturnHint(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement, text: string) => void,
@@ -41,12 +76,38 @@ export async function testReturnHint(
     await wait(() => !!document.querySelector(".viewedChange")?.textContent?.includes("已有新異動"));
     if (offered.isConnected || next() || button(".ackViewedCase"))
       throw Error("Stale navigation survived a new unread version");
-    button(".backToBrief")!.click();
-    await wait(() => !!target(id)?.querySelector(".dueReason") && document.activeElement === target(id));
     const changed = (await read()).cases[id];
-    if (changed.update?.reminder_due_at !== initial.cases[id].prompt?.until || changed.prompt?.until !== 0)
-      throw Error("New deadline was lost when returning to the unread list");
+    if (changed.update?.seq !== 6 || changed.update.events.length ||
+        changed.update.reminder_due_at !== initial.cases[id].prompt?.until || changed.prompt?.until !== 0)
+      throw Error("The new unread should contain only the expired reminder");
     expected[id] = changed;
+    if (initial.cases[id].signal?.owner === "RT-105") {
+      const refresh = button(".viewedChange .refreshUnread:enabled");
+      if (!refresh || document.querySelector(".viewedChange .latestUnread"))
+        throw Error("A new version must offer an explicit review");
+      refresh.click();
+      await wait(() => !!button('.ackViewedCase[data-case="RT-103"]:enabled'));
+      const latest = document.querySelector(".viewedChange .latestUnread");
+      const due = latest?.querySelector<HTMLTimeElement>(".dueReason time[datetime]");
+      if (!latest?.closest('.msg[data-current][data-case="RT-103"]') || document.activeElement !== latest ||
+          !latest.textContent?.includes(id) || !latest.textContent.includes("關聯 RT-105") || !latest.textContent.includes("稍後提醒到期") ||
+          !due?.textContent || Date.parse(due.dateTime) / 1000 !== changed.update.reminder_due_at ||
+          next() || document.querySelector(".changePanel") || button(".changesButton b")?.textContent !== "5")
+        throw Error("Reviewing the new deadline lost the current ticket, time or unread state");
+      await checkState();
+      button(".ackViewedCase")!.click();
+      await wait(() => next()?.dataset.target === "RT-101" && button(".changesButton b")?.textContent === "4");
+      delete expected[id].update;
+      await checkState();
+      next()!.click();
+      await wait(() => !!button('.ackViewedCase[data-case="RT-101"]:enabled'));
+      button(".backToBrief")!.click();
+      await wait(() => !!target("RT-101") && document.activeElement === target("RT-101"));
+      if (target(id)) throw Error("The confirmed reminder returned to the unread list");
+    } else {
+      button(".backToBrief")!.click();
+      await wait(() => !!target(id)?.querySelector(".dueReason") && document.activeElement === target(id));
+    }
     await checkState();
     return;
   }
@@ -128,6 +189,18 @@ export async function testReturnHint(
     if (priority()) throw Error("A deferred, closed or already-read case was recommended");
     summary()!.click();
     await wait(() => !!target("RT-103") && !!target("RT-104"));
+    target("RT-104")!.click();
+    await wait(() => !document.querySelector(".changePanel"));
+    if (!document.querySelector(".chatPane")?.getClientRects().length)
+      throw Error("Opening the closed unread RT-104 left the conversation");
+    const closed = document.querySelector('.msg[data-case="RT-104"][data-line="RT-104-closed"]');
+    if (!closed || document.activeElement !== closed || !closed.textContent?.includes("工單已結束") ||
+        !closed.querySelector('.ackViewedCase[data-case="RT-104"]') ||
+        closed.querySelector(".contextActions, .reviewPanel, .nextUnread, .recoveryList"))
+      throw Error("Missing read-only location for a closed, still unread ticket");
+    await checkState();
+    button(".backToBrief")!.click();
+    await wait(() => !!target("RT-104") && document.activeElement === target("RT-104"));
   }
   if (document.querySelectorAll(".briefJump").length !== (successive ? 2 : count) || target("RT-105"))
     throw Error("Return navigation hid unread cases or included a read ticket");

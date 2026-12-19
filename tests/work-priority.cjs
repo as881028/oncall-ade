@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {firstAction, matchingGroups, taskOrder, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
+const {firstAction, matchingGroups, taskOrder, unreadAtVisit, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
 
 function ticket(id, extra = {}) {
   return {id, assignee: "demo", severity: 1, opened: 100, prompt: {kind: "start", until: 0},
@@ -103,4 +103,33 @@ test("replacing or deferring a candidate changes the next action without widenin
     {closed: true}, {assignee: "other"}, {observation: {since: 200}}, {prompt: undefined},
     {prompt: {kind: "start", until: 500}}, {update: {seq: 15, events: ["FollowupDue"]}},
   ]) assert.equal(next({...due, ...change}), undefined);
+});
+
+test("review the selected member only, preserving the filter and expanded list through repeated updates", () => {
+  const visit = {id: "B", owner: "A", seq: 2, dueOnly: true, limit: 18};
+  const owner = ticket("A", {update: {seq: 9, reminder_due_at: 500}});
+  const member = ticket("B", {signal: {owner: "A"}});
+  const view = (origin, item) => unreadAtVisit(group(owner, item).groups, origin);
+  assert.equal(view(visit, member).refresh, undefined);
+  const version = seq => ({...member, update: {seq, at: 510, events: ["Edited"]}});
+  const first = view(visit, version(10));
+  assert.deepEqual(first.refresh, {...visit, seq: 10, refreshed: true});
+  assert.equal(visit.seq, 2);
+  assert.equal(view(first.refresh, version(10)).refresh, undefined);
+  const again = view(first.refresh, version(11));
+  assert.deepEqual(again.refresh, {...first.refresh, seq: 11});
+  assert.equal(again.item.id, "B");
+  assert.equal(view(again.refresh, {...member, update: undefined}), undefined);
+  assert.equal(view(again.refresh, {...member, assignee: "other"}), undefined);
+});
+
+test("relinking the same unread version requires another look under the visible owner", () => {
+  const visit = {id: "B", owner: "A", seq: 2, dueOnly: false, limit: 6, refreshed: true};
+  const item = ticket("B", {signal: {owner: "C"}});
+  const visible = group(ticket("C", {update: undefined}), item);
+  const moved = unreadAtVisit(visible.groups, visit);
+  assert.deepEqual(moved.refresh, {...visit, owner: "C"});
+  assert.equal(unreadAtVisit(visible.groups, moved.refresh).refresh, undefined);
+  const hidden = group(ticket("C", {assignee: "other"}), item);
+  assert.deepEqual(unreadAtVisit(hidden.groups, moved.refresh).refresh, {...visit, owner: "B"});
 });

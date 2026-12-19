@@ -6,10 +6,10 @@ const {execFileSync} = require("node:child_process");
 const {DatabaseSync} = require("node:sqlite");
 
 const modes = ["mixed", "summary", "successive"];
-if (process.env.ADE_REMINDER_CLOCK === "1") modes.push("expiry");
+if (process.env.ADE_REMINDER_CLOCK === "1") modes.push("expiry", "refresh");
 for (const mode of modes) {
   const mixed = mode !== "summary", successive = mode === "successive";
-  const expiry = mode === "expiry";
+  const refresh = mode === "refresh", expiry = mode === "expiry" || refresh;
   const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ade-return-hint-"));
   try {
     const file = path.join(dir, "investigations.sqlite");
@@ -33,8 +33,10 @@ for (const mode of modes) {
       if (successive) cases["RT-102"].signal = {origin: "Jira", owner: "RT-105", symptom: "build"};
     }
     add("RT-103", 3, 3, "Assigned", {
-      prompt: {kind: "start", until: now + (expiry ? 60 : 600), severity: 3, revision: 1, updated},
+      prompt: {kind: "start", until: now + (expiry ? 30 : 600), severity: 3, revision: 1, updated},
     });
+    // The fresh version must be acknowledged against the linked incident's owner.
+    if (refresh) cases["RT-103"].signal = {origin: "Jira", owner: "RT-105", symptom: "build"};
     add("RT-104", 3, 4, "Closed", {closed: true});
     add("RT-105", 3); // Already read, but still an active task.
     const seed = new DatabaseSync(file);
@@ -65,9 +67,12 @@ for (const mode of modes) {
       for (const c of rows) {
         assert.deepEqual(c.sessions, {});
         if (expiry && c.id === "RT-103") {
-          assert.equal(c.update.seq, 6);
-          assert.equal(c.update.reminder_due_at, cases[c.id].prompt.until);
-          assert.deepEqual(c.update.events, []);
+          if (refresh) assert.equal(c.update, undefined);
+          else {
+            assert.equal(c.update.seq, 6);
+            assert.equal(c.update.reminder_due_at, cases[c.id].prompt.until);
+            assert.deepEqual(c.update.events, []);
+          }
           assert.equal(c.prompt.until, 0);
           assert.deepEqual(b.notices.filter(n => n.startsWith("提醒到期")), ["提醒到期 · RT-103"]);
           continue;
@@ -87,10 +92,11 @@ for (const mode of modes) {
     } finally {
       db.close();
     }
-    console.log(expiry ? "PASS fresh expiry after read withdraws next action, new unread intact, one notice, no dispatch"
+    console.log(refresh ? "PASS linked expiry viewed in place, explicit read and next, draft intact, one notice, no dispatch"
+      : expiry ? "PASS fresh expiry after read withdraws next action, new unread intact, one notice, no dispatch"
       : successive ? "PASS explicit read RT-101 → RT-100 → RT-102, owner and focus, two untouched unread, draft intact, no dispatch"
       : mixed ? "PASS priority linked retry, live deferral and resume, targeted return, unread and draft intact, no dispatch"
-      : "PASS summary only for deferred and closed unread, read task excluded, no dispatch");
+      : "PASS summary only, closed unread stays in chat and returns to the same row, no dispatch");
   } finally {
     fs.rmSync(dir, {recursive: true, force: true, maxRetries: 5});
   }

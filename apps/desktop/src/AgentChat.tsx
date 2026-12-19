@@ -244,6 +244,17 @@ function lines(b: Board): Line[] {
         current: true,
       });
     }
+    // A closed ticket still needs a stable place for its unread version, even
+    // when there was no investigation. Keep it separate from alert recovery.
+    if (c.closed && !c.alert && b.model.enabled)
+      rows.push({
+        id: c.id + "-closed",
+        title: c.title,
+        time: c.updated || c.opened,
+        order: c.closed_after_message * 2 + 1,
+        text: "工單已結束",
+        item: c,
+      });
     if (c.closed && c.alert)
       rows.push({
         id: c.id + "-closed",
@@ -568,7 +579,9 @@ export function AgentChat({
     if (!row) return;
     const {id, mode} = destination;
     let target = row;
-    if (mode === "proof") {
+    if (destination.brief?.refreshed) {
+      target = row.querySelector(".latestUnread") ?? row;
+    } else if (mode === "proof") {
       // A current turn can display its one copy of the evidence in the review panel.
       const proof = row.querySelector<HTMLDetailsElement>(":scope > .proofList, :scope > .reviewPanel .reviewFacts .proofList");
       if (proof) {
@@ -597,7 +610,7 @@ export function AgentChat({
       }
     }
     target.focus({preventScroll:true});
-    target.scrollIntoView({block:target === row ? "start" : "center"});
+    target.scrollIntoView({block:destination.brief?.refreshed ? "nearest" : target === row ? "start" : "center"});
     more(true);
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
@@ -768,7 +781,7 @@ export function AgentChat({
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
                   ref={page ? list : undefined}
-                  data-recovery={c && row.id === c.id+"-closed" || undefined}
+                  data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>

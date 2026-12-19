@@ -373,6 +373,27 @@
 }
 .viewedChange .nextUnread:hover { background: #0e514a; }
 .viewedChange .nextUnread svg { flex-shrink: 0; }
+.viewedChange .refreshUnread {
+  background: #fff1d7;
+  color: #80440c;
+  font-weight: 600;
+}
+.viewedChange .refreshUnread:hover { background: #ffe7ba; }
+.viewedChange:has(.latestUnread) {
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 6px;
+}
+.viewedChange .latestUnread {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  align-items: center;
+  background: #f4f9f8;
+  border-left: 3px solid #459488;
+  border-radius: 3px 8px 8px 3px;
+  font-size: 13px;
+}
+.latestUnread:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .topicLinks [data-target-kind] {
   font-size: 13px;
   padding: 6px 10px;
@@ -916,8 +937,8 @@
 .jumpTask b {max-width: 25%; overflow:hidden; text-overflow:ellipsis}
 .jumpTask span {flex: 1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#3f505f}
 .nextAction .deferTask {color: #4b636e; border: 1px solid #d6e4df; background: white}
-.msg[data-current]:focus-within, .msg[data-recovery]:focus-within {outline: 2px solid #68b6a9; outline-offset: 5px; border-radius: 6px}
-.msg[data-current], .msg[data-recovery] {scroll-margin-top: 12px}
+.msg[data-current]:focus-within, .msg[data-closed]:focus-within {outline: 2px solid #68b6a9; outline-offset: 5px; border-radius: 6px}
+.msg[data-current], .msg[data-closed] {scroll-margin-top: 12px}
 
 .changesButton b {
   min-width: 20px;
@@ -1087,7 +1108,7 @@
   border-left: 3px solid #91c4ba;
   padding-left: 3px;
 }
-.briefRows .briefJump {
+.briefRows .briefJump, .latestUnread {
   flex: 1;
   min-width: 0;
   display: grid;
@@ -1112,8 +1133,8 @@
 }
 .briefRows .ackCase { border-color: transparent; color: #425e70; }
 @media (max-width: 760px) {
-  .briefRows .briefJump { grid-template-columns: minmax(0, 1fr); }
-  .briefRow .briefState, .briefRow .briefNext { grid-area: auto; text-align: left; justify-self: start; }
+  .briefRows .briefJump, .latestUnread { grid-template-columns: minmax(0, 1fr); }
+  .briefState, .briefNext { grid-area: auto; text-align: left; justify-self: start; }
 }
 .changePanel .moreGroups { margin: 8px auto 14px; }
 
