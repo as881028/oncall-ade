@@ -338,10 +338,12 @@ export function AgentChat({
         <div className="workStrip">
           {b.kuma && <button onClick={watch}>{b.unified ? "多來源" : "Uptime Kuma"} · {b.unknown ? "狀態未知" : "巡檢中"}</button>}
           <button onClick={() => send("工作總覽")}>工作總覽</button>
+          <button onClick={() => send("優先處理")}>優先處理</button>
+          <button onClick={() => send("待覆核")}>待覆核</button>
           <button onClick={() => send("每日總結")}>每日總結</button>
           <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
-          <small>輸入「重查 單號」或「取消調查 單號」</small>
+
         </div>
       )}
       {b.model.enabled && Object.keys(b.model.follows).length > 0 && (

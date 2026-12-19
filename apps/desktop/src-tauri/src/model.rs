@@ -16,6 +16,7 @@ use std::{
 mod control;
 pub mod dispatch;
 mod platform;
+pub(crate) mod workspace;
 use dispatch::next;
 pub mod follow;
 
@@ -121,6 +122,8 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if control::dispatch(b, q.trim(), t)? {
         return Ok(());
     }
+    let resolved = workspace::resolve(b, q)?;
+    let q = resolved.as_str();
     dispatch::check_scope(b, q)?;
     if !b.model.question.is_empty() {
         if b.model.queued.len() >= 8 {
@@ -426,6 +429,7 @@ impl Job {
             Manual::Lookup => "本機只收錄一筆 stage 延遲查證範例。未收錄其他服務的專用 SOP。",
         };
         Some(Reply {
+            query: None,
             answer: format!(
                 "回答：{answer}\n依據：{entry}\n範圍：僅查詢本機範例，未連接公司文件庫。"
             ),
@@ -601,6 +605,8 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
 }
 #[derive(Deserialize)]
 struct Reply {
+    #[serde(default)]
+    query: Option<workspace::Query>,
     answer: String,
     draft: String,
     evidence: Vec<String>,
@@ -654,6 +660,19 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             return;
         }
     }
+    // Read-only query decisions never reuse a stale model snapshot or invoke actions.
+    if let Target::Chat(at) = &j.target {
+        if b.model.since == *at && b.model.subscription {
+            if let Some(query) = result.as_ref().and_then(|v| v.query) {
+                b.model.claimed = false;
+                b.model.subscription = false;
+                b.model.status = "已更新工作清單".into();
+                let q = std::mem::take(&mut b.model.question);
+                workspace::show(b, &q, query, 0, t);
+                return;
+            }
+        }
+    }
     // A recovery or data gap can occur while a worker is running.
     let result = if j.manual.is_some() {
         result
@@ -679,6 +698,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 return;
             }
             Some(Reply {
+                query: None,
                 answer: "查證期間監控狀態已更新，已捨棄先前結果。請查看主動巡檢的最新資料。".into(),
                 draft: String::new(),
                 evidence: vec![],
@@ -713,6 +733,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     }
     .into();
     let r = result.unwrap_or_else(|| Reply {
+        query: None,
         answer: ERROR.into(),
         draft: String::new(),
         evidence: vec![],
@@ -982,6 +1003,7 @@ mod tests {
             &mut b,
             &j,
             Some(Reply {
+                query: None,
                 answer: "你好".into(),
                 draft: String::new(),
                 evidence: vec![],
@@ -1038,6 +1060,7 @@ mod tests {
             &mut b,
             &j,
             Some(Reply {
+                query: None,
                 answer: "下載失敗".into(),
                 draft: "發布待確認".into(),
                 evidence: vec!["Harbor 403".into()],

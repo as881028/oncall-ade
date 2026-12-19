@@ -25,6 +25,8 @@ pub struct Agent {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) page: Option<(crate::model::workspace::Query, usize)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sop: bool,
     #[serde(default)]
@@ -74,6 +76,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            page: None,
             sop: false,
             evidence: vec![],
             number: self.serial,

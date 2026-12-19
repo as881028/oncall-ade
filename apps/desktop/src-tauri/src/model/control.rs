@@ -29,28 +29,7 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     if follow::command(b, cmd, t)? {
         return Ok(true);
     }
-    if matches!(
-        cmd,
-        "工作總覽" | "列出工作" | "目前有哪些工作" | "有什麼事要處理"
-    ) {
-        let open: Vec<_> = b
-            .cases
-            .values()
-            .filter(|c| visible(c) && !c.closed)
-            .collect();
-        let mut lines = vec![format!("共 {} 件未結束，最多顯示前 20 件。", open.len())];
-        lines.extend(
-            open.iter()
-                .take(20)
-                .map(|c| format!("{} · {} · {}", c.id, status(c), short(&c.title, 40))),
-        );
-        b.agent.say(
-            t,
-            q,
-            "工作總覽",
-            lines.join("\n"),
-            open.iter().take(20).map(|c| c.id.clone()).collect(),
-        );
+    if workspace::command(b, cmd, t)? {
         return Ok(true);
     }
     static ACTION: LazyLock<Regex> = LazyLock::new(|| {

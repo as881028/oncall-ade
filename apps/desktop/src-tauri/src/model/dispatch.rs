@@ -140,6 +140,7 @@ mod tests {
             &mut b,
             &pair,
             Some(Reply {
+                query: None,
                 answer: "跨案私有摘要".into(),
                 draft: String::new(),
                 evidence: vec![],
@@ -158,6 +159,7 @@ mod tests {
             &mut b,
             &single,
             Some(Reply {
+                query: None,
                 answer: "已回報".into(),
                 draft: String::new(),
                 evidence: vec![],
@@ -232,6 +234,7 @@ mod tests {
                 &mut b,
                 &job,
                 Some(Reply {
+                    query: None,
                     answer: "過時結果".into(),
                     draft: String::new(),
                     evidence: vec![],

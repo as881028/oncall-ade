@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.11 完整工作清單與接續追問｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.11.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.11</small><em>macOS arm64</em></div>
+<h1>完整工作清單與接續追問</h1><p class="lead">主 Agent 可查詢整個工作區，深入調查只取指定案件。</p><h2>本階段結果</h2><p>查詢工作總量時不再受三件調查脈絡的限制。未結清單區分告警、工單、需要處理和等待人員覆核的項目。資料不完整時標示範圍。</p><p>25 筆範例排除一筆已結案及一筆不可見後，顯示 23 筆。排序變更後追問不會誤選其他案件。另驗證唯讀路由只接受指定查詢，拒絕取消操作。</p>
+<h2>驗證範圍</h2><p>兩項本機查詢測試、橋接語法與前端建置通過。自然語言路由用替身驗證。</p></main></body></html>

@@ -64,6 +64,7 @@ impl Worker for Platform {
             String::new()
         };
         Some(Reply {
+            query: None,
             answer,
             draft,
             evidence,
@@ -190,6 +191,7 @@ mod tests {
     impl Skill for Connector {
         fn lookup(&self, _: &Job) -> Option<Reply> {
             Some(Reply {
+                query: None,
                 answer: "handbook".into(),
                 draft: String::new(),
                 evidence: vec![],
