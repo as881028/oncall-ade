@@ -131,6 +131,7 @@ export type Board = {
       schedule_view?: boolean;
       return_view?: boolean;
       return_status?: boolean;
+      case_status?: boolean;
       sent?: QuestionPosition;
       retry?: {scope: string | null; prefixed: boolean; company: boolean};
       through?: number;
@@ -1499,6 +1500,12 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "case-status") {
+      const {testCaseStatus} = await import("./testCaseStatus");
+      await testCaseStatus(initial, wait, readWorkspace, enterText);
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "work-overview") {
       const {testWorkOverview} = await import("./testWorkOverview");
       await testWorkOverview(initial, wait, readWorkspace, enterText);
@@ -1929,6 +1936,10 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => document.querySelectorAll(".messages .mine .msg > p").length === 5);
       checkOrder();
       await checkBusy(4);
+      const status = document.querySelector<HTMLElement>('.caseStatus[data-case="BUSY-102"]');
+      if (!status?.textContent?.includes("查證已取消") ||
+          !status.querySelector('[data-status-id="BUSY-102"][data-target-kind="retry"]'))
+        throw Error("Status lookup missed the cancelled investigation during a pending model reply");
       await call("rendered", {step: 4});
       await wait(() => !document.querySelector(".messages .checking") &&
         !!document.querySelector(".messages")?.textContent?.includes("訂閱查詢未取得有效回答"));
@@ -2523,6 +2534,19 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(21,()=>!!document.querySelector(".nextSummary")?.textContent?.includes("觀察中 1 件"));
       await mark(22,()=>log().includes("LAB-101 與 KUMA-1") &&
         !!payment()?.textContent?.includes("關聯案件已變更") && !payment()?.querySelector(".takeBack"));
+      const caseCard = (id:string) => document.querySelector<HTMLElement>('.caseStatus[data-case="' + id + '"]');
+      const statusLink = (from:string, id:string) =>
+        caseCard(from)?.querySelector<HTMLButtonElement>('[data-status-id="' + id + '"]');
+      const ticketStatus = () => statusLink("LAB-101", "LAB-101")!;
+      const sharedStatus = () => statusLink("LAB-101", "KUMA-1")!;
+      for (const id of ["LAB-101", "KUMA-1"]) {
+        document.querySelector<HTMLButtonElement>('.checkStatus[data-case="' + id + '"]')!.click();
+        await wait(() => !!caseCard(id));
+      }
+      if (!sharedStatus()?.textContent?.includes("共用調查") || !sharedStatus().textContent?.includes("查證完成") ||
+          ticketStatus().textContent?.includes("查證完成") || !statusLink("KUMA-1", "LAB-101"))
+        throw Error("Ticket and shared alert investigations were conflated");
+      await visitAndReturn(sharedStatus(), "KUMA-1", document.querySelector('.msg[data-case="KUMA-1"][data-current]')!);
       const returnStatus = () => document.querySelector<HTMLElement>('.returnStatus[data-case="LAB-101"]');
       const statusState = () => returnStatus()?.dataset.state;
       document.querySelector<HTMLButtonElement>('.checkReturn[data-case="LAB-101"]')!.click();
@@ -2573,6 +2597,12 @@ void call<boolean>("testing").then(async (enabled) => {
       task()!.click();
       const note = jira.querySelector<HTMLTextAreaElement>(".reviewPanel textarea")!;
       await wait(() => document.activeElement === note && !!note.getClientRects().length);
+      if (sharedStatus().dataset.targetKind !== "recovery" || !sharedStatus().textContent?.includes("告警已解除") ||
+          ticketStatus().dataset.targetKind !== "review" || !ticketStatus().textContent?.includes("待人工覆核") ||
+          caseCard("LAB-101")?.textContent?.includes("CI-3142"))
+        throw Error("An alert recovery appeared to resolve the ticket or exposed an unrelated incident");
+      await visitAndReturn(sharedStatus(), "KUMA-1", jira.closest(".msg")!);
+      await visitAndReturn(statusLink("KUMA-1","LAB-101")!, "LAB-101", note);
       if (!jira.querySelector<HTMLButtonElement>(".reviewPanel button")!.disabled)
         throw Error("Empty impact confirmation allowed");
       await wait(() => statusState() === "review" && !returnStatus()?.querySelector('[data-return-id="KUMA-1"]'));
@@ -2633,6 +2663,9 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!overview.querySelector(".overviewGap") || liveEntry()?.dataset.updated !== "true" ||
           !liveEntry()?.textContent?.includes("來源待確認") || overview.textContent?.includes("轉回草稿"))
         throw Error("Work overview kept a stale draft or missed the unavailable source");
+      if (!caseCard("LAB-101")?.querySelector(".statusGap") || !ticketStatus().textContent?.includes("來源待確認") ||
+          caseCard("KUMA-1")?.textContent?.includes("轉回草稿"))
+        throw Error("Case status retained a draft during an outage");
       returns()!.click();
       await reviewUpdate(false);
       await call("rendered", {step: 27});
@@ -2710,6 +2743,8 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!liveEntry()?.textContent?.includes("確認是否已回覆") || overview.textContent?.includes("核對轉回草稿"))
         throw Error("Own comment did not withdraw the old overview's return offer");
       await visitFromAnswer(overview, "LAB-101", "draft", minutes);
+      if (!ticketStatus().textContent?.includes("確認是否已回覆")) throw Error("Case status missed the public comment");
+      await visitAndReturn(ticketStatus(), "LAB-101", minutes);
       const beforeSwitch = await readWorkspace();
       const seen = beforeSwitch.cases["LAB-101"];
       if (!prepared.source_version || seen.reply_base!==prepared.source_version ||
@@ -2728,6 +2763,9 @@ void call<boolean>("testing").then(async (enabled) => {
       const waiting = baseline.cases["LAB-101"];
       if (liveEntry()?.querySelector("time")?.dateTime !== new Date(waiting.contact!.next! * 1000).toISOString())
         throw Error("Work overview missed the new follow-up deadline");
+      if (ticketStatus().querySelector("time")?.dateTime !== liveEntry()?.querySelector("time")?.dateTime ||
+          !ticketStatus().textContent?.includes("等待更新"))
+        throw Error("Case status did not follow the ticket deadline");
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
           waiting.contact?.stopped_follow !== true || baseline.model.follows["LAB-101"] ||
           !document.querySelector('.scheduleToggle[data-tracking="0"]') || baseline.model.generation !== beforeSwitch.model.generation ||
@@ -2831,6 +2869,10 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitUpdate(answer, "LAB-101", "updated", retry);
       await visitFromAnswer(answer, "LAB-101", "retry", retry);
       await visitFromAnswer(overview, "LAB-101", "retry", retry);
+      await visitAndReturn(ticketStatus(), "LAB-101", retry);
+      if (ticketStatus().querySelector("time") || ticketStatus().dataset.targetKind !== "retry" ||
+          sharedStatus().dataset.targetKind !== "recovery")
+        throw Error("A new ticket update confused the follow-up with the recovered alert");
       if (liveEntry()?.querySelector("time")) throw Error("Stale deadline after the Jira update");
       const prompt = sourceToggle();
       if (prompt?.textContent?.trim() !== "來源已恢復 · 待補查 1 件" ||

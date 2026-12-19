@@ -9,13 +9,13 @@ type Status = {state: State; label: string; reason: string; action: string; unti
 
 // Resolve only the most recent request per visible ticket. A query is a
 // pointer, never evidence or a stored decision about the ticket.
-export function statusQueries(b: Board) {
+export function statusQueries(b: Board, type: "return_status" | "case_status" = "return_status") {
   const latest = new Map<string, number>();
   const visible = new Map<number, Item>();
   for (const m of b.agent.messages) {
-    if (!m.return_status || m.topics.length !== 1) continue;
+    if (!m[type] || m.topics.length !== 1 || (m.return_status && m.case_status)) continue;
     const c = b.cases[m.topics[0]];
-    if (!visibleCase(c) || c.alert) continue;
+    if (!visibleCase(c) || (type === "return_status" && c.alert)) continue;
     visible.set(m.number, c);
     if (b.model.enabled && m.number > b.model.reset_at) latest.set(c.id, m.number);
   }

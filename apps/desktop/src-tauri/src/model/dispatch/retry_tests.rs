@@ -51,9 +51,14 @@ fn identical_questions_keep_their_different_submission_routes() {
 }
 
 #[test]
-fn return_status_text_in_a_retry_stays_on_the_original_model_route() {
+fn status_text_in_a_retry_stays_on_the_original_model_route() {
     let t = now();
-    for scoped in [true, false] {
+    for (scoped, q) in [
+        (true, "這張單可以轉回嗎？"),
+        (false, "CI-3142 可以轉回嗎？"),
+        (true, "查狀態"),
+        (false, "查狀態 CI-3142"),
+    ] {
         let mut b = board(t, false);
         if scoped {
             submit_case(&mut b, "CI-3142", "最新進度", t).unwrap();
@@ -61,11 +66,6 @@ fn return_status_text_in_a_retry_stays_on_the_original_model_route() {
             submit(&mut b, "CI-3142 最新進度", t).unwrap();
         }
         let number = fail(&mut b, t);
-        let q = if scoped {
-            "這張單可以轉回嗎？"
-        } else {
-            "CI-3142 可以轉回嗎？"
-        };
         submit_retry(&mut b, &number, q, t + 2).unwrap();
         assert!(b.model.subscription && b.model.scope.is_some() == scoped);
         assert_eq!(next(&b, t + 2).unwrap().topics, ["CI-3142"]);
@@ -73,7 +73,7 @@ fn return_status_text_in_a_retry_stays_on_the_original_model_route() {
             .agent
             .messages
             .iter()
-            .all(|m| !m.return_status && m.retry.is_none()));
+            .all(|m| !m.return_status && !m.case_status && m.retry.is_none()));
     }
 }
 

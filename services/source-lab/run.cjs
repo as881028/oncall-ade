@@ -449,6 +449,10 @@ async function run() {
     assert.equal(release.sessions.standard.turns.length,1);
     assert.equal(board.model.generation,3);
     assert.deepEqual(board.model.follows,{});
+    const lookups = board.agent.messages.filter(m=>m.case_status);
+    assert.deepEqual(lookups.map(m=>m.topics),[["LAB-101"],["KUMA-1"]]);
+    assert.ok(lookups.every(m=>!m.evidence.length && !/共用調查|KUMA-1|LAB-101|查證完成|已解除/.test(m.text)));
+    console.log("PASS live ticket and alert status, separate shared investigation, focus, gap, follow-up and retry");
     const pages = board.agent.messages.filter(m=>m.title==="工作總覽");
     assert.equal(pages.length,1);
     assert.equal(pages[0].page_state.rows.find(r=>r.id==="LAB-101").kind,"draft");

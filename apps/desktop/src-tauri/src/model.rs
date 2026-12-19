@@ -125,7 +125,7 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
         .agent
         .messages
         .iter()
-        .rfind(|m| !m.return_status)
+        .rfind(|m| !m.return_status && !m.case_status)
         .is_some_and(|m| {
             m.sop
                 && m.number > b.model.reset_at

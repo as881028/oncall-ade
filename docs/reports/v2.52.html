@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.52 分開查看共用調查與工單待辦｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.52.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.52</small><em>macOS arm64</em></div>
+<h1>分開查看共用調查與工單待辦</h1><p class="lead">告警恢復後，從原對話查看哪些工單仍需覆核。新的留言或來源中斷也會反映在原查詢。</p><h2>本階段結果</h2><p>查狀態 LAB-101 會列出工單自己的待辦和它共用的調查。查狀態 KUMA-1 則能從告警找到仍需處理的工單。原查詢跟著工作區更新，值班人員可按單號前往目前要處理的欄位，再按「回到案件狀態」。</p><p>本機查詢在主 Agent 忙碌時仍可使用。重複查詢只保留最新一張狀態卡。改派後隱藏不可見的案件，原本的取消或重查紀錄保留。這次將可核對單號的舊查詢一併轉換，避免沿用過期的轉回建議。</p>
+<h2>沿著同一張工單查看處理進度</h2>
+<p>本機實際執行 Uptime Kuma、Grafana 與 Prometheus，搭配模擬的 Jira 工單和其他測試來源。下表記錄同一組查詢在不同時點的結果。</p>
+<table>
+<tr><th>發生的事</th><th>原查詢顯示的結果</th><th>值班人員可做的事</th></tr>
+<tr><td>共用調查完成</td><td>KUMA-1 仍在告警，LAB-101 列出共用調查進度。</td><td>從工單開啟告警核對現況。</td></tr>
+<tr><td>告警解除，來源恢復完整</td><td>告警已解除，工單仍待人工覆核。</td><td>從告警前往 LAB-101 確認使用者影響。</td></tr>
+<tr><td>覆核後 Jira 再次中斷</td><td>原查詢撤下轉回建議，顯示來源待確認。</td><td>核對來源，恢復後重新確認。</td></tr>
+<tr><td>登記已在外部回覆</td><td>顯示 15 分鐘後的跟進時間。</td><td>回到跟進欄查看期限。</td></tr>
+<tr><td>工單出現其他人的新留言</td><td>待辦改為重新查證。</td><td>核對更新，再自行決定是否重查。</td></tr>
+</table>
+<p>五筆來源紀錄共三次調查、兩組關聯及兩次告警恢復。查看狀態沒有額外派工，整輪對外寫入零次。草稿、待送問題與未讀狀態都保留。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置及本機簽章通過。Rust 214 項、另跑的隔離 OpenCode 契約 1 項和前端資料測試 86 項通過。桌面驗證涵蓋案件狀態、工作總覽、轉回清單、歷史追問、每日總結、提醒、排程、重啟及忙碌時的操作。測試程序已關閉。</p>
+<p>本輪未呼叫線上 ChatGPT，未驗證 Ubuntu、正式 Jira 或公司 Skill 與 MCP。狀態反映工作區最近一次取得的資料，尚未量測實際值班工時。</p>
+<h2>下一階段</h2>
+<p><a href="../planning/ROADMAP.md">開發順序</a>優先讓值班人員沿用工作總覽的編號查詢單張狀態，省去重打完整單號。查證速度留待後續評估。</p>
+</main></body></html>

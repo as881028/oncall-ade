@@ -30,7 +30,7 @@ pub(super) fn available(b: &Board, id: &str) -> bool {
         .is_some_and(|c| control::visible(c) && !c.closed && !c.unlisted)
 }
 
-// A case question is never a management command or an ordinal on the last list.
+// A scoped lookup is read-only. Never run management actions or resolve list ordinals here.
 pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), String> {
     case_input(b, id, text, t, true)
 }
@@ -47,6 +47,15 @@ fn case_input(
     }
     check_text(text)?;
     let text = text.trim();
+    // Resolve a single explicit lookup before check_scope folds every token
+    // to uppercase. Two sources may have distinct IDs such as Ab-1 and AB-1.
+    if allow_lookup
+        && b.model.enabled
+        && text.chars().count() <= 900
+        && control::case_status(b, text, Some(id), t)?
+    {
+        return Ok(());
+    }
     let ids = check_scope(b, text)?;
     if ids.iter().any(|other| other != id) {
         return Err("問題包含其他單號。要比對多件，請回一般對話並指定單號。".into());
@@ -728,13 +737,10 @@ mod tests {
         );
         assert_eq!(b.model.generation, 2);
         submit(&mut b, "查狀態 LAB-804", t + 1).unwrap();
-        assert!(b
-            .agent
-            .messages
-            .last()
-            .unwrap()
-            .text
-            .contains("共用 KUMA-1"));
+        let status = b.agent.messages.last().unwrap();
+        assert!(status.case_status && status.topics == ["LAB-804"]);
+        assert_eq!(crate::unified::root(&b.cases["LAB-804"]), "KUMA-1");
+        assert!(!json!(status).to_string().contains("KUMA-1"));
         submit(&mut b, "LAB-804 調查現況", t + 2).unwrap();
         let j = next(&b, t + 2).unwrap();
         assert_eq!(j.input["worker"], "correlation");

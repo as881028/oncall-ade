@@ -17,6 +17,8 @@ import { returnCases, returnSummary } from "./returnCases";
 import { ReturnList, returnAnchor } from "./ReturnList";
 import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
+import { CaseStatusCard } from "./CaseStatusCard";
+import { sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
@@ -83,6 +85,7 @@ type Line = {
   scheduleView?: "live" | "earlier";
   returnView?: "live" | "earlier";
   returnTicket?: Item;
+  statusId?: string;
   overview?: Board["agent"]["messages"][number];
   latestOverview?: boolean;
   page?: {number:number; index:number; pages:number};
@@ -100,7 +103,7 @@ type Jump = {
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
   schedule?: ScheduleVisit;
-  returnFrom?: "list" | "status";
+  returnFrom?: "list" | "status" | "case";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -306,10 +309,15 @@ function lines(b: Board): Line[] {
   const latestReturns = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.return_view);
   const statuses = statusQueries(b);
+  const lookups = statusQueries(b, "case_status");
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
   for (const m of b.agent.messages) {
     const ticket = statuses.visible.get(m.number);
     if (m.return_status && !ticket) continue;
+    const lookup = lookups.visible.get(m.number);
+    if (m.case_status && !lookup) continue;
+    if (m.title === "跨來源關聯" && !sameIncident(b, m.topics)) continue;
+    if (m.title === "工作管理" && m.topics.some(id => !visibleCase(b.cases[id]))) continue;
     const currentQuery = ticket && statuses.latest.get(ticket.id) === m.number;
     // Old workspaces stored these two invitations permanently. The live panels
     // replace them, including after a new outage invalidates a prior approval.
@@ -354,12 +362,14 @@ function lines(b: Board): Line[] {
       returnView: latestReturns && m.return_view && m.number > b.model.reset_at
         ? (m === latestReturns ? "live" : "earlier") : undefined,
       returnTicket: currentQuery ? ticket : undefined,
+      statusId: lookup && lookups.latest.get(lookup.id) === m.number ? lookup.id : undefined,
       overview: overview ? m : undefined,
       latestOverview: m === latestList,
       order: m.number * 2,
       time: m.time,
       title: m.title,
       text: overview ? (day ? tw(m.text.split("\n", 1)[0]) : "")
+        : lookup ? lookup.id + " · 歷史查詢，請以最新案件狀態為準。"
         : ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
         : m.advice ? m.text : tw(m.text),
       advice: m.advice,
@@ -372,7 +382,7 @@ function lines(b: Board): Line[] {
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
-      topics: m.return_status || overview ? undefined : m.topics,
+      topics: m.case_status || m.return_status || overview ? undefined : m.topics,
     });
   }
   if (b.model.question && !hidden(b.model.sent)) {
@@ -575,6 +585,8 @@ export function AgentChat({
       : destination.returnFrom === "list" && source ? returnAnchor(source, destination.id)
       : destination.returnFrom === "status" ? Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-return-id]") ?? [])
           .find(el => el.dataset.returnId === destination.id) ?? source?.querySelector<HTMLButtonElement>(".returnStatusJump")
+      : destination.returnFrom === "case" ? Array.from(source?.querySelectorAll<HTMLButtonElement>("[data-status-id]") ?? [])
+          .find(el => el.dataset.statusId === destination.id) ?? source?.querySelector<HTMLButtonElement>(".caseStatusJump")
       : destination.mode === "question" ? source?.querySelector<HTMLButtonElement>(".originalQuestion")
       : Array.from(source?.querySelectorAll<HTMLButtonElement>(
       destination.update ? "[data-later]" : "[data-topic]") ?? [])
@@ -833,6 +845,8 @@ export function AgentChat({
                 }}>回到轉回清單</button>
               : destination?.returnFrom === "status" && sourceIndex >= 0
               ? <button className="backToReturnStatus backToList" onClick={returnToList}>回到轉回狀態</button>
+              : destination?.returnFrom === "case" && sourceIndex >= 0
+              ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
                   {destination?.mode === "answer" ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
@@ -848,7 +862,7 @@ export function AgentChat({
                   data-follow-result={row.followResult && row.topics?.[0]}
                   ref={row === tail && (page || row.overview || row.returnView === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
-                  tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+                  tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
@@ -877,7 +891,11 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.returnTicket
+                  {row.statusId
+                    ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources}
+                        target={item => currentTarget(item, sourcesReady).kind}
+                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"case"}, true)}/>
+                    : row.returnTicket
                     ? <ReturnStatus b={b} c={row.returnTicket} now={now} sources={sources} visit={id => visitReturn(id, row)}/>
                     : row.returnView === "live"
                     ? <ReturnList list={returns} visit={id => visitReturn(id, row)}/>
@@ -1005,6 +1023,8 @@ export function AgentChat({
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
                       )}
+                      {b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
+                        disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
                       {b.model.enabled && !c.alert && checkReturn(c.id)}
                       {!c.unlisted && c.contact?.next == null &&
                         (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&

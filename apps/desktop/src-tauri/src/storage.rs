@@ -29,6 +29,7 @@ fn read(path: &Path) -> ResultDb<Board> {
     tx.execute_batch(SCHEMA)?;
     let raw: String = tx.query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))?;
     let mut b: Board = serde_json::from_str(&raw)?;
+    crate::model::control::restore_case_status(&mut b.agent);
     if version < 3 {
         // The old snapshot is replaced only if ALL migrations commit together.
         write(&tx, &mut b, None)?;

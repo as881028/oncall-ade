@@ -55,6 +55,9 @@ pub struct Message {
     // A single live lookup. Only topics[0] identifies the ticket.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_status: bool,
+    // Live ticket or alert lookup. Never save its current owner or verdict here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) case_status: bool,
     // Deadline from the local command receipt, never a scheduler input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reminder_at: Option<u64>,
@@ -147,6 +150,7 @@ impl Agent {
             schedule_view: false,
             return_view: false,
             return_status: false,
+            case_status: false,
             reminder_at: None,
             retry: None,
             sent: None,

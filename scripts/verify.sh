@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 node tests/core.test.cjs
 node tests/ui-copy.cjs
-node --test tests/daily-details.cjs tests/daily-answers.cjs tests/later-updates.cjs tests/recent-checks.cjs tests/reminder-values.cjs tests/schedule.cjs tests/work-priority.cjs tests/return-cases.cjs tests/return-status-values.cjs tests/work-overview-values.cjs
+node --test tests/daily-details.cjs tests/daily-answers.cjs tests/later-updates.cjs tests/recent-checks.cjs tests/reminder-values.cjs tests/schedule.cjs tests/work-priority.cjs tests/return-cases.cjs tests/return-status-values.cjs tests/work-overview-values.cjs tests/case-status-values.cjs
 node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.test.mjs
 (
  cd apps/desktop
@@ -31,6 +31,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/return-list.cjs
  node tests/return-status.cjs
  node tests/work-overview.cjs
+ node tests/case-status.cjs
  node tests/schedule-desk.cjs
  node tests/clean-workspace.cjs
  node tests/desktop-smoke.cjs

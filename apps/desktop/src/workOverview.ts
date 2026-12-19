@@ -59,7 +59,7 @@ function differs(old: PageRow, c: Item, owner?: string) {
 
 // Use the same live eligibility as the single-ticket card. The old text can
 // include a return recommendation or a countdown and is never a fallback.
-function stage(b: Board, c: Item, now: number) {
+export function workStage(b: Board, c: Item, now: number) {
   if (c.closed) return {label:c.alert ? "告警已解除" : "工單已結束"};
   if (c.alert) return {label:c.observation.since ? "助手觀察中" :
     c.sessions.standard?.state === "running" ? "查證中" : c.severity ? "告警未解除" : "監控資料中斷"};
@@ -93,7 +93,7 @@ export function overviewPage(b: Board, m: Message, now: number, totals = overvie
     const changed = original && differs(original.rows[i], c, owner);
     const until = c.closed || c.observation.since ? 0 : c.prompt?.until ?? 0;
     const follow = c.prompt?.kind === "follow_up";
-    return {c, ...stage(b, c, now), owner, changed, until, follow};
+    return {c, ...workStage(b, c, now), owner, changed, until, follow};
   });
   return {
     label, command:m.daily_start !== undefined ? "每日總結" : command,

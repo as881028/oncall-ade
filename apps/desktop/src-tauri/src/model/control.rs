@@ -174,6 +174,72 @@ fn query_body(cmd: &str) -> &str {
         .trim_end()
 }
 
+const STATUS_TITLE: &str = "案件狀態";
+const STATUS_TEXT: &str = "依目前工作區顯示案件與查證進度。";
+
+// Keep read-only lookups separate from the parser for recheck and cancel.
+fn status_token(request: &str) -> Option<&str> {
+    static QUERY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:查狀態\s*([A-Za-z][A-Za-z0-9_-]*)|([A-Za-z][A-Za-z0-9_-]*)\s*查狀態)$")
+            .unwrap()
+    });
+    let captures = QUERY.captures(request)?;
+    captures.get(1).or(captures.get(2)).map(|v| v.as_str())
+}
+
+// Older receipts may contain a stale approval or a no-longer-visible owner.
+// Keep the original link even if today's case list is different. Never
+// resolve a historical ID again or run the stored question as a command.
+pub(crate) fn restore_case_status(agent: &mut crate::agent::Agent) {
+    for m in &mut agent.messages {
+        if m.title != "工作管理"
+            || m.sent.is_some()
+            || m.sop
+            || m.retry.is_some()
+            || m.page.is_some()
+            || !m.evidence.is_empty()
+            || m.advice.is_some()
+        {
+            continue;
+        }
+        let [id] = m.topics.as_slice() else { continue };
+        if status_token(query_body(m.question.trim()))
+            .is_some_and(|key| id.eq_ignore_ascii_case(key))
+        {
+            m.case_status = true;
+            m.title = STATUS_TITLE.into();
+            m.text = STATUS_TEXT.into();
+        }
+    }
+}
+
+pub(super) fn case_status(
+    b: &mut Board,
+    q: &str,
+    scope: Option<&str>,
+    t: u64,
+) -> Result<bool, String> {
+    if !q.contains("查狀態") {
+        return Ok(false);
+    }
+    let request = query_body(q);
+    let token = if request == "查狀態" {
+        scope.ok_or("請先選擇「追問這件事」或輸入完整單號，例如「查狀態 CI-3142」。")?
+    } else if let Some(token) = status_token(request) {
+        token
+    } else {
+        return Ok(false);
+    };
+    let id = case_id(b, token)?;
+    if scope.is_some_and(|selected| selected != id) {
+        return Err("問題包含其他單號，請重新確認追問對象".into());
+    }
+    b.agent
+        .say(t, q, STATUS_TITLE, STATUS_TEXT.into(), vec![id]);
+    b.agent.messages.last_mut().unwrap().case_status = true;
+    Ok(true)
+}
+
 // Only the scoped composer may supply an implicit ticket. Never infer a
 // transfer target from chat history, a numbered list or a related incident.
 pub(super) fn return_status(
@@ -258,7 +324,7 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         b.agent.messages.last_mut().unwrap().return_view = true;
         return Ok(true);
     }
-    if return_status(b, q, None, t)? {
+    if case_status(b, q, None, t)? || return_status(b, q, None, t)? {
         return Ok(true);
     }
     if matches!(
@@ -283,7 +349,7 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     }
     static ACTION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)^(?:請)?(?:幫我)?(?:(重新查證|重新調查|重查|取消調查|取消查證|查狀態)\s*([a-z][a-z0-9_-]*)|([a-z][a-z0-9_-]*)\s*(重新查證|重新調查|重查|取消調查|取消查證|查狀態))$"
+        r"(?i)^(?:請)?(?:幫我)?(?:(重新查證|重新調查|重查|取消調查|取消查證)\s*([a-z][a-z0-9_-]*)|([a-z][a-z0-9_-]*)\s*(重新查證|重新調查|重查|取消調查|取消查證))$"
     ).unwrap()
     });
     let Some(cap) = ACTION.captures(cmd) else {
@@ -307,20 +373,6 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let op = cap.get(1).or(cap.get(4)).unwrap().as_str();
     let c = &b.cases[&id];
     let text = match op {
-        "查狀態" if c.unlisted || c.followup().is_some() || c.review.at > 0 || c.changed => {
-            format!("{id} · {}", status(c))
-        }
-        "查狀態" if crate::unified::root(c) != id && !c.sessions.contains_key("standard") => {
-            let key = crate::unified::root(c);
-            match b.cases.get(key).filter(|peer| visible(peer)) {
-                Some(owner) => format!(
-                    "{id} · 共用 {key} 的調查 · {}。本單仍需獨立覆核。",
-                    status(owner)
-                ),
-                None => format!("{id} · 無法查看原調查，請核對本案。"),
-            }
-        }
-        "查狀態" => format!("{id} · {}", status(c)),
         "取消調查" | "取消查證" => cancel(b, &id, None, t)?,
         _ => {
             if c.followup().is_some() {
@@ -505,6 +557,139 @@ mod tests {
             }
             assert!(b == original);
         }
+    }
+
+    #[test]
+    fn case_status_is_a_live_reference_even_during_a_claimed_question() {
+        for cloud in [false, true] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = cloud;
+            changes::record(&Board::default(), &mut b, 100);
+            dispatch::submit(&mut b, "追蹤 JOB-1 每 5 分鐘 共 20 分鐘", 101).unwrap();
+            dispatch::submit(&mut b, "工作總覽", 102).unwrap();
+            let first = workspace::resolve(&b, "第一張").unwrap();
+            dispatch::submit(&mut b, "JOB-2 有何進展？", 103).unwrap();
+            let job = next(&b, 103).unwrap();
+            assert_eq!(claim(&mut b, &job).unwrap(), cloud);
+            let before = b.clone();
+            dispatch::submit(&mut b, "請幫我查狀態 job-1？", 104).unwrap();
+            local_command(&mut b, "JOB-1 查狀態", 105).unwrap();
+            dispatch::submit_case(&mut b, "JOB-1", "查狀態", 106).unwrap();
+            let replies = &b.agent.messages[before.agent.messages.len()..];
+            assert_eq!(replies.len(), 3);
+            assert_eq!(replies[0].question, "請幫我查狀態 job-1？");
+            assert_eq!(replies[2].question, "查狀態");
+            for m in replies {
+                assert!(m.case_status && m.topics == ["JOB-1"]);
+                assert_eq!(m.title, STATUS_TITLE);
+                assert_eq!(m.text, STATUS_TEXT);
+                assert!(m.sent.is_none() && m.evidence.is_empty() && m.advice.is_none());
+            }
+            assert!(before.model == b.model && before.cases == b.cases && b.pending.is_empty());
+            assert_eq!(b.agent.recent, before.agent.recent);
+            assert_eq!(workspace::resolve(&b, "第一張").unwrap(), first);
+            assert_eq!(next(&b, 106).unwrap().input, job.input);
+        }
+    }
+
+    #[test]
+    fn case_status_checks_visibility_scope_and_explicit_ids() {
+        let mut b = reminder_board();
+        for id in ["Two-1", "TWO-1", "KUMA-1"] {
+            let c = Case {
+                id: id.into(),
+                assignee: "demo".into(),
+                alert: id == "KUMA-1",
+                ..Default::default()
+            };
+            b.cases.insert(c.id.clone(), c);
+        }
+        let before = b.clone();
+        for q in [
+            "查狀態",
+            "查狀態 JOB-1 JOB-2",
+            "查狀態 two-1",
+            "HIDDEN-3 查狀態",
+            "查狀態 MISSING-1",
+        ] {
+            assert!(local_command(&mut b, q, 102).is_err(), "{q}");
+        }
+        for q in ["JOB-2 查狀態", "查狀態 HIDDEN-3", "查狀態 MISSING-1"] {
+            assert!(
+                dispatch::submit_case(&mut b, "JOB-1", q, 102).is_err(),
+                "{q}"
+            );
+        }
+        assert!(b == before);
+        for q in ["查狀態", "查狀態 KUMA-1", "kuma-1 查狀態？"] {
+            dispatch::submit_case(&mut b, "KUMA-1", q, 103).unwrap();
+            let m = b.agent.messages.last().unwrap();
+            assert!(m.case_status && m.topics == ["KUMA-1"]);
+        }
+        dispatch::submit_case(&mut b, "Two-1", "查狀態 Two-1", 103).unwrap();
+        assert_eq!(b.agent.messages.last().unwrap().topics, ["Two-1"]);
+        assert!(dispatch::submit_case(&mut b, "Two-1", "查狀態 TWO-1", 103).is_err());
+        assert!(dispatch::submit_case(&mut b, "Two-1", "查狀態 two-1", 103).is_err());
+        let too_long = format!("查狀態{}JOB-1", " ".repeat(900));
+        assert!(dispatch::submit_case(&mut b, "JOB-1", &too_long, 103).is_err());
+        for id in ["JOB-1", "JOB-2"] {
+            let c = b.cases.get_mut(id).unwrap();
+            c.unlisted = id == "JOB-1";
+            c.closed = id == "JOB-2";
+            dispatch::submit(&mut b, &format!("查狀態 {id}"), 104).unwrap();
+            assert!(dispatch::submit_case(&mut b, id, "查狀態", 104).is_err());
+        }
+        assert!(next(&b, 104).is_none());
+        dispatch::submit_case(&mut b, "KUMA-1", "如何查狀態異常的原因？", 105).unwrap();
+        assert_eq!(b.model.question, "KUMA-1 如何查狀態異常的原因？");
+    }
+
+    #[test]
+    fn restart_converts_only_legacy_lookup_receipts_without_rebinding_them() {
+        let mut b = reminder_board();
+        for (q, text, id) in [
+            ("請幫我查狀態 job-1？", "JOB-1 · 共用 OLD-4 的調查", "JOB-1"),
+            ("JOB-2 查狀態", "JOB-2 · 建議轉回，尚未送出", "JOB-2"),
+            ("重查 JOB-1", "JOB-1 已排入重新查證。", "JOB-1"),
+            ("取消調查 JOB-1", "JOB-1 已取消。", "JOB-1"),
+            ("查狀態 JOB-2", "不同單號", "JOB-1"),
+            ("查狀態 JOB-1", "查證回答", "JOB-1"),
+        ] {
+            b.agent
+                .say(100, q, "工作管理", text.into(), vec![id.into()]);
+        }
+        b.agent
+            .messages
+            .last_mut()
+            .unwrap()
+            .evidence
+            .push("證據".into());
+        let history = b.agent.messages[2..].to_vec();
+        b.cases.get_mut("JOB-2").unwrap().assignee = "other".into();
+        let dir =
+            std::env::temp_dir().join(format!("ade-case-query-{}-{}", std::process::id(), now()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("test.sqlite");
+        crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let mut loaded = crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut loaded, None).unwrap();
+        let restored = crate::storage::load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert!(restored.agent == loaded.agent);
+        for (m, original) in loaded.agent.messages[..2].iter().zip(&b.agent.messages) {
+            assert!(m.case_status && m.title == STATUS_TITLE && m.text == STATUS_TEXT);
+            assert_eq!(m.topics, original.topics);
+            assert_eq!(m.question, original.question);
+            assert_eq!((m.number, m.time), (original.number, original.time));
+        }
+        assert!(loaded.agent.messages[2..] == history);
+        let saved = json!(loaded.agent);
+        assert!(saved["messages"][2].get("case_status").is_none());
+        assert!(!saved.to_string().contains("OLD-4"));
+        assert!(local_command(&mut loaded, "查狀態 JOB-2", 101).is_err());
+        assert!(next(&loaded, 101).is_none());
     }
 
     #[test]
@@ -824,6 +1009,7 @@ mod tests {
         let sop = next(&b, t).unwrap();
         finish(&mut b, &sop, sop.sop_reply(), t);
         dispatch::submit(&mut b, "CI-3142 可以轉回嗎？", t).unwrap();
+        dispatch::submit(&mut b, "查狀態 REL-4827", t).unwrap();
         dispatch::submit(&mut b, "還有嗎？", t + 1).unwrap();
         let expected = next(&b, t + 1).unwrap().manual;
         assert!(expected.is_some());
@@ -896,8 +1082,13 @@ mod tests {
             ask(&mut b, &format!("問題{i}"), t).unwrap()
         }
         assert!(ask(&mut b, "額外一題", t).is_err());
+        let busy = b.model.clone();
         ask(&mut b, "查狀態 ci-3142", t).unwrap();
-        assert!(b.agent.messages.last().unwrap().text.contains("調查中"));
+        let status = b.agent.messages.last().unwrap();
+        assert!(status.case_status && status.topics == ["CI-3142"]);
+        assert_eq!(status.text, STATUS_TEXT);
+        assert_eq!(b.cases["CI-3142"].sessions["standard"].state, "running");
+        assert!(b.model == busy);
         prepare(&mut b, t);
         assert!(b.model.question.is_empty() && b.model.queued.is_empty());
     }

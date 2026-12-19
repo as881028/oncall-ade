@@ -72,7 +72,9 @@ async function run(dir) {
     for (const m of held.agent.messages) assert.equal(m.sent, undefined);
     assert.deepEqual([...held.agent.messages[0].topics].sort(), ids);
     for (const m of held.agent.messages.slice(1)) assert.deepEqual(m.topics, ["BUSY-102"]);
-    assert.match(held.agent.messages.at(-1).text, /已取消/);
+    assert.match(held.agent.messages.at(-2).text, /已取消/);
+    assert.equal(held.agent.messages.at(-1).case_status, true);
+    assert.doesNotMatch(held.agent.messages.at(-1).text, /已取消|BUSY-102/);
     fs.writeFileSync(path.join(dir, "release-chat"), "", { flag: "wx" });
     const [code, signal] = await closed;
     assert.equal(code, 0, "Desktop failed to finish after release: " + (signal || code));
