@@ -9,7 +9,8 @@ import {
 import type { Action, Advice, Board, FollowResult, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
-import { groupUnread, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
+import { groupUnread, PriorityUpdate, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
+import { selectedUnread, type UnreadVersion } from "./workPriority";
 import { WorkTools, type Panel } from "./WorkTools";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
@@ -106,6 +107,7 @@ type Jump = {
   id: string;
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
+  priorityVersion?: UnreadVersion;
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
@@ -606,7 +608,10 @@ export function AgentChat({
   const fromPriority = destination?.returnFrom === "first" || destination?.returnFrom === "related";
   const firstActions = fromPriority && landing && events[sourceIndex]?.firstTask === "live"
     ? <FirstTaskActions priority={priority} current={destination.id} back={returnToList} sources={sources}
-        advance={id => visitCase({id, mode:"task", from:destination.from, returnFrom:"first"}, true)}/>
+        advance={id => visitPriority(id, destination.from)}>
+        <PriorityUpdate id={destination.id} shown={destination.priorityVersion} brief={brief} act={act}
+          refresh={priorityVersion => visitCase({...destination, priorityVersion, focusTarget:"unread"}, true)}/>
+      </FirstTaskActions>
     : null;
   // Keep both ends mounted when a poll adds more messages during an edit.
   const first = Math.max(0, Math.min(events.length - limit,
@@ -668,6 +673,10 @@ export function AgentChat({
   function visitChange(origin: BriefVisit) {
     visitCase({id: origin.id, mode: "task", brief: origin, focusTarget:origin.refreshed ? "unread" : undefined});
   }
+  function visitPriority(id: string, from?: string, related = false) {
+    visitCase({id, mode:"task", from, returnFrom:related ? "related" : "first",
+      priorityVersion:selectedUnread(brief.groups, id)?.version}, true);
+  }
   function visitReturn(id: string, from?: Line) {
     showPanel(null);
     visitCase({id, mode: "task", returnFrom: from?.returnTicket ? "status" : "list", from: from?.id}, true);
@@ -689,7 +698,7 @@ export function AgentChat({
     const {id, mode} = destination;
     let target = row;
     if (destination.focusTarget === "unread") {
-      target = row.querySelector(".latestUnread") ?? row;
+      target = row.querySelector(".latestUnread, .priorityDetails") ?? row;
     } else if (mode === "proof") {
       // A current turn can display its one copy of the evidence in the review panel.
       const proof = row.querySelector<HTMLDetailsElement>(":scope > .proofList, :scope > .reviewPanel .reviewFacts .proofList");
@@ -962,7 +971,7 @@ export function AgentChat({
                     : row.firstTask === "live"
                     ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
                         target={item => currentTarget(item, sourcesReady).kind}
-                        visit={(id, related) => visitCase({id, mode:"task", from:row.id, returnFrom:related ? "related" : "first"}, true)}/>
+                        visit={(id, related) => visitPriority(id, row.id, related)}/>
                     : row.firstTask === "earlier"
                     ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
                         onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>

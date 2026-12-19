@@ -30,20 +30,27 @@ export function taskOrder(a: Task, b: Task) {
 
 export type Unread = Item & {update: NonNullable<Item["update"]>};
 type Group = {key: string; items: Unread[]; newest: number};
-export type BriefVisit = {
-  id: string; owner: string; seq: number; dueOnly: boolean; limit: number; refreshed?: boolean;
-};
+export type UnreadVersion = {id: string; owner: string; seq: number};
+export type BriefVisit = UnreadVersion & {dueOnly: boolean; limit: number; refreshed?: boolean};
+
+// Match the host's single-case acknowledgement. A new version of another
+// member of the same incident does not invalidate the selected ticket.
+export function selectedUnread(groups: Group[], id: string, shown?: UnreadVersion) {
+  for (const {key, items} of groups) {
+    const item = items.find(c => c.id === id);
+    if (!item) continue;
+    const seq = item.update.seq;
+    const changed = shown?.id !== id || shown.owner !== key || shown.seq !== seq;
+    return {item, version:{id, owner:key, seq}, changed};
+  }
+}
 
 // A refresh is an offer. Only an explicit click replaces the version being read.
 export function unreadAtVisit(groups: Group[], visit: BriefVisit) {
-  for (const {key, items} of groups) {
-    const item = items.find(c => c.id === visit.id);
-    if (!item) continue;
-    const seq = item.update.seq;
-    const refresh = key === visit.owner && seq === visit.seq ? undefined
-      : {...visit, owner: key, seq, refreshed: true};
-    return {item, refresh};
-  }
+  const current = selectedUnread(groups, visit.id, visit);
+  if (!current) return;
+  const refresh = current.changed ? {...visit, ...current.version, refreshed:true} : undefined;
+  return {item:current.item, refresh};
 }
 
 export function active(c: Item): c is Task {

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {firstAction, matchingGroups, taskOrder, unreadAtVisit, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
+const {firstAction, matchingGroups, selectedUnread, taskOrder, unreadAtVisit, unreadGroups} = require("../apps/desktop/src/workPriority.ts");
 
 function ticket(id, extra = {}) {
   return {id, assignee: "demo", severity: 1, opened: 100, prompt: {kind: "start", until: 0},
@@ -103,6 +103,31 @@ test("replacing or deferring a candidate changes the next action without widenin
     {closed: true}, {assignee: "other"}, {observation: {since: 200}}, {prompt: undefined},
     {prompt: {kind: "start", until: 500}}, {update: {seq: 15, events: ["FollowupDue"]}},
   ]) assert.equal(next({...due, ...change}), undefined);
+});
+
+test("a priority visit pins one ticket, its incident and the update actually shown", () => {
+  const a = ticket("A"), b = ticket("B", {signal:{owner:"A"}, update:{seq:12,events:["Edited"]}});
+  const view = (version, id="B") => selectedUnread(group(a,b).groups, id, version);
+  const original = view().version;
+  assert.deepEqual(original, {id:"B", owner:"A", seq:12});
+  assert.equal(view(original).changed, false);
+  a.update = {seq:13, events:["Escalated"]};
+  assert.equal(view(original).changed, false);
+  assert.equal(view({...original, id:"A"}).changed, true);
+  b.signal.owner = "B";
+  const moved = view(original);
+  assert.equal(moved.changed, true);
+  assert.equal(view(moved.version).changed, false);
+  b.update = undefined;
+  assert.equal(view(moved.version), undefined);
+  b.update = {seq:14, reminder_due_at:400, events:[]};
+  assert.equal(view().changed, true);
+  assert.equal(view(moved.version).changed, true);
+  const refreshed = view().version;
+  assert.equal(view(refreshed).changed, false);
+  b.assignee = "other";
+  assert.equal(view(refreshed), undefined);
+  assert.deepEqual(original, {id:"B", owner:"A", seq:12});
 });
 
 test("review the selected member only, preserving the filter and expanded list through repeated updates", () => {

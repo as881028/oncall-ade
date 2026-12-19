@@ -34,9 +34,10 @@ function TaskTitle({item, edit, unread}: {item: Item; edit: EditKind; unread: bo
   </span>;
 }
 
-export function FirstTaskActions({priority, current, back, advance, sources}: {
+export function FirstTaskActions({priority, current, back, advance, sources, children}: {
   priority: Priority;
   current: string;
+  children: React.ReactNode;
   back: () => void;
   advance: (id: string) => void;
   sources: () => void;
@@ -45,6 +46,7 @@ export function FirstTaskActions({priority, current, back, advance, sources}: {
   // Reuse the live recommendation. A review that still needs a reply stays first.
   const next = pick && pick.item.id !== current ? pick : undefined;
   return <div className="firstTaskActions taskNavigation" role="group" aria-label="接續優先建議">
+    {children}
     <button type="button" className="backToFirstTask backToList" onClick={back}>回到優先建議</button>
     {gap && <button type="button" className="taskGap" onClick={sources}>來源待確認</button>}
     {next

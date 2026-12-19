@@ -2,7 +2,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {Check, ChevronRight, X} from "lucide-react";
 import type {Action, Board} from "./main";
 import {labels, sourceGap} from "./NextAction";
-import {active, firstAction, matchingGroups, unreadAtVisit, unreadGroups, type BriefVisit, type Unread} from "./workPriority";
+import {active, firstAction, matchingGroups, selectedUnread, unreadAtVisit, unreadGroups, type BriefVisit, type Unread, type UnreadVersion} from "./workPriority";
 import {Deadline} from "./ReminderDialog";
 
 export function groupUnread(b: Board) {
@@ -51,6 +51,30 @@ export function ReadOne({act, id, shown, className, disabled, onRead}: {
     aria-label={label} title={label} disabled={disabled || pending} onClick={() => void mark()}>
     <Check size={13} aria-hidden="true"/>標為已讀
   </button>;
+}
+
+// The destination owns the version, including when an editor moves between
+// the ticket and a recovered alert. A poll never consents to a newer update.
+export function PriorityUpdate({id, shown, brief, act, refresh}: {
+  id: string; shown?: UnreadVersion; brief: Brief; act: Action;
+  refresh: (version: UnreadVersion) => void;
+}) {
+  const current = selectedUnread(brief.groups, id, shown);
+  if (!current && shown?.id !== id) return null;
+  return <div className="priorityUpdate" data-case={id}>
+    {!current ? <span className="priorityReadDone" role="status">{id} 的異動已讀</span>
+      : current.changed ? <>
+        <span role="status">{id} 有新異動或關聯變更，請重新核對。</span>
+        <button type="button" className="refreshPriority" key={JSON.stringify(current.version)}
+          onClick={() => refresh(current.version)}>查看最新異動</button>
+      </> : <>
+        <div className="priorityDetails" tabIndex={-1} role="group" aria-label={id + " 未讀異動"}>
+          <UnreadDetails item={current.item} owner={current.version.owner}/>
+        </div>
+        <ReadOne className="ackPriority" id={id} act={act} key={JSON.stringify(current.version)}
+          shown={{source:"group", owner:current.version.owner, seq:current.version.seq}}/>
+      </>}
+  </div>;
 }
 
 export function ViewedChange({visit, brief, act, back, advance}: {

@@ -1170,7 +1170,7 @@
   border-left: 3px solid #91c4ba;
   padding-left: 3px;
 }
-.briefRows .briefJump, .latestUnread {
+.briefRows .briefJump, .latestUnread, .priorityDetails {
   flex: 1;
   min-width: 0;
   display: grid;
@@ -1195,7 +1195,7 @@
 }
 .briefRows .ackCase { border-color: transparent; color: #425e70; }
 @media (max-width: 760px) {
-  .briefRows .briefJump, .latestUnread { grid-template-columns: minmax(0, 1fr); }
+  .briefRows .briefJump, .latestUnread, .priorityDetails { grid-template-columns: minmax(0, 1fr); }
   .briefState, .briefNext { grid-area: auto; text-align: left; justify-self: start; }
 }
 .changePanel .moreGroups { margin: 8px auto 14px; }

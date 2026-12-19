@@ -1535,6 +1535,17 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (["priority-read", "priority-read-baseline", "priority-read-expiry", "priority-read-expiry-after-read"].includes(initial.config.scenario)) {
+      const {testPriorityRead} = await import("./testPriorityRead");
+      try {
+        const steps = await testPriorityRead(initial, wait, readWorkspace, enterText, done);
+        for (const step of steps) await call("rendered", {step});
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (["priority-resume", "priority-resume-baseline"].includes(initial.config.scenario)) {
       const {testPriorityResume} = await import("./testPriorityResume");
       try {

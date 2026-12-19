@@ -130,6 +130,20 @@ export async function testPriorityResume(
     await wait("secondary draft", () => document.activeElement === reply() && !!button(item(edited) + ".backToFirstTask"));
     click(item(edited) + ".backToFirstTask");
     await wait("return to original row", () => document.activeElement === button(link(edited)));
+    // Moving directly between two unread tickets must pin the next ticket's
+    // update, even though the source card and return action stay the same.
+    click(link(edited));
+    await wait("unread draft", () => !!button(item(edited) + '.ackPriority[data-case="' + edited + '"]'));
+    const oldRead = button(".ackPriority")!;
+    click(item(edited) + '.nextFirstTask[data-next-id="' + unread + '"]');
+    await wait("next unread review", () => document.activeElement === review(unread) &&
+      !!button(item(unread) + '.ackPriority[data-case="' + unread + '"]'));
+    if (oldRead.isConnected || document.querySelectorAll(".priorityUpdate").length !== 1 ||
+        document.querySelector(".refreshPriority") || !document.querySelector(".priorityDetails")?.textContent?.includes(unread))
+      throw Error("Continuing to the next task reused an unrelated acknowledgement");
+    click(item(unread) + ".backToFirstTask");
+    await wait("return to next recommendation", () => document.activeElement === button(link(unread)));
+    checkCard([unread, edited]);
     enterText(reply()!, initial.cases[edited].review!.draft);
     await wait("remove only edit badge", () => !button(shortcut));
     checkCard([unread, edited], false);

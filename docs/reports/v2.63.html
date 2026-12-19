@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.63 在優先工單旁核對未讀異動｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.63.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.63</small><em>macOS arm64</em></div>
+<h1>在優先工單旁核對未讀異動</h1><p class="lead">從優先建議進入工單後，可以在原處確認這張單的異動。遇到新提醒或關聯改變，必須先看最新內容。</p><h2>本階段結果</h2><p>PRD-100、PRD-101、PRD-102 都有未讀異動，三張單關聯同一則已解除的告警 PRD-103。從已開啟的優先建議出發，進入 PRD-100，開始寫覆核筆記，核對新派單異動，標記這一筆已讀，再回到原本的優先建議。兩種路徑都只清除 PRD-100 的未讀。</p>
+<h2>同一筆異動的操作比較</h2>
+<table>
+<tr><th scope="col">操作</th><th scope="col">經異動摘要</th><th scope="col">在原工單核對</th></tr>
+<tr><td>從優先建議開啟工單</td><td>1 次</td><td>1 次</td></tr>
+<tr><td>核對並標記單筆已讀</td><td>3 次，開摘要、確認單筆、收起摘要</td><td>1 次，按「標為已讀」</td></tr>
+<tr><td>回到優先建議</td><td>1 次</td><td>1 次</td></tr>
+<tr><th scope="row">合計點擊</th><td>5 次</td><td>3 次</td></tr>
+</table>
+<p>兩個隔離工作區使用同一版 macOS 桌面程式，計數從開啟工單開始，到回到同一列為止。省下的是開關異動摘要的兩次操作。此次未計入閱讀、打字、捲動或完成工單的時間。首次執行時測試環境漏設步驟輸出開關，未取得計數。補上後重新量測，保留原斷言。</p>
+<h2>已讀與待辦分開處理</h2>
+<p>標記後，PRD-100 仍是第一順位，未送出的提問和筆記留在原處。就地確認時覆核欄位與選取範圍保持不變。另從其他列進入 PRD-101，確認這次只清除該單的未讀，PRD-102 保留。從一張未讀工單按「下一件」後，確認按鈕與異動內容會切換到新單。</p>
+<p>兩種路徑都另行重啟並比對 SQLite。已確認的狀態保留，未確認文字沒有寫入。其餘工單的異動、原始查證、覆核版本與待辦維持不變。這項操作沒有新增查證、外部寫入或聊天紀錄。</p>
+<h2>提醒剛好到期時</h2>
+<p>實際倒數測試使用一張已延後且仍在寫筆記的工單。第一次保留原未讀直到到期，第二次先標已讀再等到期。兩次都看到新提醒，舊的確認按鈕或已讀提示隨即撤下。按「查看最新異動」可以核對關聯告警與到期時間，原本已確認的新派單不會再出現。再次按「標為已讀」才清除新版本。</p>
+<p>主機另行重現提醒先到期、已讀先受理且同一筆變更內到期兩種次序。過期操作遭拒，已受理的操作不會吃掉接著出現的新提醒。改派與關聯變動另由主機及前端資料測試驗證。</p>
+<h2>驗證範圍</h2>
+<p>macOS arm64 建置及本機簽章、TypeScript、介面文字、128 項 Node 測試和 232 項 Rust 測試通過。分開執行 OpenCode 本機隔離檢查與四種查詢的離線回放。桌面回歸涵蓋優先建議、異動摘要、連續處理、未完成編輯、轉回草稿、重啟及忙碌中的本機指令。</p>
+<p>本機啟動 Uptime Kuma、Grafana 與 Prometheus，搭配模擬 Jira、GitLab 與 Harbor，驗證共用的異動核對機制在來源中斷和恢復後正常運作。完整演練有 5 筆來源紀錄、3 次調查、2 組關聯、2 次恢復與 0 次外部寫入。測試程序已關閉。</p>
+<p>本次沒有呼叫線上 ChatGPT，未驗證 Ubuntu、正式 Jira、公司模型、Skill 或 MCP。重現桌面比較及兩個倒數情境可執行 <code>ADE_REMINDER_CLOCK=1 node tests/priority-read.cjs &lt;桌面執行檔&gt;</code>。</p>
+<p><a href="../planning/ROADMAP.md">查看下一步開發順序</a></p>
+</main></body></html>

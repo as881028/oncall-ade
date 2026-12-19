@@ -290,7 +290,7 @@ enum ReadCase {
 // Check the displayed case version inside App::change. Other members can
 // receive updates independently while the operator is reading this case.
 pub fn acknowledge_case(b: &mut Board, id: &str, input: &str) -> Result<(), String> {
-    const STALE: &str = "此筆異動已更新或已讀，請重新查看異動摘要";
+    const STALE: &str = "此筆異動已更新或已讀，請重新核對最新異動";
     // Serde's internally tagged enums also accept positional arrays.
     if !input.trim_start().starts_with('{') {
         return Err("無效的異動版本".into());
@@ -548,6 +548,38 @@ mod tests {
             assert_eq!(b.cases[id].prompt.as_ref().unwrap().until, 0);
             let text = b.cases[id].update.as_ref().unwrap().summary(70);
             assert!(text.contains(label) && !text.contains("提醒到期"), "{text}");
+        }
+    }
+
+    #[test]
+    fn case_read_cannot_consume_a_reminder_expiring_before_or_during_the_commit() {
+        let id = "ALERT-01";
+        let mut shown = alerts(2);
+        join(&mut shown, id);
+        crate::review::reconcile(&mut shown, 10);
+        ask(&mut shown, "優先建議", 10).unwrap();
+        let read = r#"{"source":"group","owner":"ALERT-00","seq":2}"#;
+        let at = crate::attention::remind(&mut shown, id, Some(1), 11).unwrap();
+        for expiry_first in [false, true] {
+            let mut b = shown.clone();
+            // App::change applies an accepted read before it reconciles deadlines.
+            if !expiry_first {
+                acknowledge_case(&mut b, id, read).unwrap();
+            }
+            crate::reconcile_board(&shown, &mut b, at, false);
+            let due = b.cases[id].update.as_ref().unwrap();
+            assert_eq!(due.reminder_due_at, Some(at));
+            assert_eq!(due.seq, shown.model.update_seq + 1);
+            assert_eq!(due.events.contains(&Event::Alert), expiry_first);
+            let latest = json!({"source":"group","owner":"ALERT-00","seq":due.seq}).to_string();
+            let mut expected = b.clone();
+            assert!(acknowledge_case(&mut b, id, read).is_err());
+            assert!(b == expected);
+            expected.cases.get_mut(id).unwrap().update = None;
+            acknowledge_case(&mut b, id, &latest).unwrap();
+            assert!(b == expected);
+            assert!(b.cases["ALERT-00"].update == shown.cases["ALERT-00"].update);
+            assert!(b.agent == shown.agent && b.pending.is_empty());
         }
     }
 
