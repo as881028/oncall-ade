@@ -16,9 +16,10 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { tw, ActivityFeed, Evidence } from "./Activity";
 import { useRequests } from "./Requests";
-import { AgentChat } from "./AgentChat";
+import { AgentChat, lastInvestigation } from "./AgentChat";
 
 export type Turn = {
+  sop?: boolean;
   answer: string;
   question: string;
   time: number;
@@ -268,7 +269,8 @@ function Details({
                     <p>{tw(t.answer)}</p>
                     {b.model.enabled &&
                       s.draft &&
-                      i === s.turns.length - 1 &&
+                      t === lastInvestigation(s.turns) &&
+                      !c.changed &&
                       s.state === "done" && (
                         <div className="proposal">
                           <b>建議回覆</b>
@@ -1372,12 +1374,34 @@ void call<boolean>("testing").then(async (enabled) => {
       () =>
         !!document.querySelector(".composer input")?.getClientRects().length,
     );
+    const draftBox = () =>
+      document.querySelector<HTMLTextAreaElement>('[data-case="REL-4827"] .proposal textarea');
+    const originalDraft = draftBox()?.value;
+    await call("action", { op: "standard", id: "REL-4827", value: "Harbor SOP" });
+    await done(() => !!document.querySelector(".messages")?.textContent?.includes("專用手冊"));
+    const proposal = draftBox();
+    if (!originalDraft || proposal?.value !== originalDraft ||
+        !proposal.closest(".msg")?.querySelector("p")?.textContent?.includes("403"))
+      throw Error("SOP displaced the investigation draft");
+    for (const [value, expected] of [
+      ["幫我查sop", "本機只收錄一筆"],
+      ["還有嗎？", "沒有收錄其他手冊"],
+    ]) {
+      await call("action", { op: "agent", id: "", value });
+      await done(() => !!document.querySelector(".messages")?.textContent?.includes(expected));
+    }
     await call("action", {
       op: "agent",
       id: "",
-      value: "REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？",
+      value: "不用查 SOP，REL-4827 的 Harbor 回傳哪一個 HTTP 狀態碼？",
     });
-    await done(() => !!document.querySelector(".messages .topicLinks"));
+    await done(() =>
+      Array.from(document.querySelectorAll(".messages .topicLinks")).some(
+        (links) =>
+          links.textContent?.includes("REL-4827") &&
+          links.previousElementSibling?.textContent?.includes("403"),
+      ),
+    );
     await call("smoke_done");
     return;
   }

@@ -1,4 +1,5 @@
 # Oncall ADE 值班工作平台
+[值班助手規格與開發順序](docs/specs/Oncall-ADE-Spec-v2.1.md) · [階段報告](docs/reports/assistant.md)
 
 ## V2.0 本機值班 Agent
 

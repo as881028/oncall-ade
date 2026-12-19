@@ -3,6 +3,7 @@
 set -eu
 cd "$(dirname "$0")/../apps/desktop/src-tauri"
 app="target/release/Oncall ADE Demo.app"
+sh ../../../scripts/oncall-scenarios.sh
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/oncall-ade "$app/Contents/MacOS/oncall-ade"
 cat > "$app/Contents/Info.plist" <<'PLIST'

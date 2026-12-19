@@ -45,7 +45,11 @@ try {
     assert.equal(s.runtime, "OpenCode 1.3.0");
     assert.equal(s.model, "Qwen 2.5 7B");
     assert.equal(s.state, "done");
+    const turn = s.turns[0];
+    assert.match(turn.answer, /^現況：.+\n依據：.+\n影響：.+\n下一步：.+$/);
+    assert.equal(turn.answer.split("\n")[1], "依據：" + turn.evidence.join(" "));
     if (!c.alert) assert.ok(s.draft.trim());
+    else assert.equal(s.draft, "");
     const evidence = s.turns[0].evidence.join(" ");
     if (c.id === "CI-3142") {
       assert.match(evidence, /GitLab/);
@@ -55,7 +59,13 @@ try {
       assert.doesNotMatch(evidence, /GitLab|DevVM/);
     }
   }
-  const reply = b.agent.messages.at(-1);
+  const [manual, more, reply] = b.agent.messages.slice(-3);
+  assert.ok(manual.sop && more.sop && !reply.sop);
+  assert.match(manual.text, /SOP-STAGE-7/);
+  assert.deepEqual(manual.topics, []);
+  assert.match(manual.evidence.join(" "), /sop.read · SOP-STAGE-7/);
+  assert.match(more.text, /沒有收錄其他手冊/);
+  assert.match(reply.text, /^回答：.+\n依據：.+\n下一步：.+$/);
   assert.match(reply.text, /403/);
   assert.ok(reply.topics.includes("REL-4827"));
   assert.match(reply.evidence.join(" "), /403/);

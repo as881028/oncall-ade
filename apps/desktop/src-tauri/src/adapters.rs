@@ -1,4 +1,5 @@
 use crate::domain::{Board, Case, Turn};
+pub const STAGE_SOP: &str = "SOP-STAGE-7 現行版 · 核對延遲與樣本時間";
 pub struct Demo;
 pub trait Jira {
     fn page(
@@ -69,6 +70,12 @@ impl Jira for Demo {
     }
 }
 pub trait Monitor {
+    fn environment(&self) -> &str {
+        "stage"
+    }
+    fn sampled_at(&self, now: u64) -> u64 {
+        now
+    }
     fn snapshot(&self, name: &str, mode: &str, now: u64) -> Result<Vec<(String, u8)>, ()>;
 }
 impl Monitor for Demo {
@@ -138,7 +145,7 @@ impl Investigator for Demo {
             }
             let detail = match tool {
                 "config.read" => "stage · 設定 v2".into(),
-                "sop.read" => "SOP-STAGE-7 現行版 · 核對延遲與樣本時間".to_string(),
+                "sop.read" => STAGE_SOP.to_string(),
                 "jira.search" => "OLD-42 · 版本不同且無解決證據，採現行 SOP".into(),
                 "monitor.read" if r.sample == 0 || now.saturating_sub(r.sample) > 900 => {
                     "樣本過期或缺失，無法確認".into()
@@ -203,6 +210,7 @@ impl Investigator for Demo {
                     text.push_str(" 日誌權限不足，這部分尚未查證。");
                 }
                 return Ok(Turn {
+                    sop: false,
                     question: r.question.clone(),
                     time: now,
                     evidence,
@@ -217,7 +225,7 @@ impl Investigator for Demo {
         } else {
             "先核對同時段延遲分布與取樣時間"
         };
-        Ok(Turn{question:r.question.clone(),time:now,evidence,answer:format!("{}{}。假設為上游延遲或取樣中斷，缺少請求追蹤，無法排除其他原因。{}，以同期追蹤驗證。風險是把過期資料當成故障。",r.title,if r.closed{"（已恢復）"}else{""},recommendation)})
+        Ok(Turn{sop:false,question:r.question.clone(),time:now,evidence,answer:format!("{}{}。假設為上游延遲或取樣中斷，缺少請求追蹤，無法排除其他原因。{}，以同期追蹤驗證。風險是把過期資料當成故障。",r.title,if r.closed{"（已恢復）"}else{""},recommendation)})
     }
 }
 impl Board {

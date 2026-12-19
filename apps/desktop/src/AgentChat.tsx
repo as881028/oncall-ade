@@ -13,6 +13,12 @@ import type { useRequests } from "./Requests";
 import "./chat.css";
 import { tw, Evidence } from "./Activity";
 
+export function lastInvestigation(turns: Turn[]) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (!turns[i].sop) return turns[i];
+  }
+}
+
 function suggested(c: Item) {
   const action =
     c.id === "DEMO-101" || c.id === "PAY-4827"
@@ -95,6 +101,7 @@ function lines(b: Board): Line[] {
       ? (c.severity ? "監控告警 · " : "監控資料中斷 · ") + c.title
       : "已派給你 · " + c.title;
     const turns = s?.turns || [];
+    const draftTurn = lastInvestigation(turns);
     turns.forEach((t, i) => {
       if (!["首次唯讀查證", "重新查證"].includes(t.question))
         rows.push({
@@ -112,7 +119,9 @@ function lines(b: Board): Line[] {
         turn: t,
         title: i ? "追問結果 · " + c.title : title,
         text: tw(t.answer),
-        reply: current && !c.alert && !c.changed,
+        reply:
+          t === draftTurn && !c.closed && s.state === "done" &&
+          !c.alert && !c.changed && (!b.model.enabled || !!s.draft),
         current,
       });
     });

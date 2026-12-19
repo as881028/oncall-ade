@@ -20,6 +20,7 @@ revision=$(git rev-list --count HEAD)
 cd apps/desktop
 npm ci --no-audit --no-fund --ignore-scripts
 npm run build
+sh ../../scripts/oncall-scenarios.sh
 cd src-tauri
 cargo build --release --locked
 out="${CARGO_TARGET_DIR:-target}/release"

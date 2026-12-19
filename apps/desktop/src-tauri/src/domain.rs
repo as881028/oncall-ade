@@ -53,6 +53,8 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sop: bool,
     pub time: u64,
     pub question: String,
     pub answer: String,
@@ -201,8 +203,28 @@ impl Board {
         let mut updates = vec![];
         let mut recovered = vec![];
         let mut valid = 0;
+        let env = source.environment();
+        let sampled = source.sampled_at(now);
+        // Keep existing stage case IDs and stored source keys compatible.
+        let scoped = |key: &str| {
+            if env == "stage" {
+                key.to_owned()
+            } else {
+                format!("{env}:{key}")
+            }
+        };
         for name in ["Grafana", "Prometheus"] {
-            let rows = match source.snapshot(name, &self.config.scenario, now) {
+            let key = scoped(name);
+            let stale = self
+                .source_times
+                .get(&key)
+                .is_some_and(|last| sampled < *last);
+            let result = if stale {
+                Err(())
+            } else {
+                source.snapshot(name, &self.config.scenario, now)
+            };
+            let rows = match result {
                 Ok(mut rows) => {
                     if self.model.enabled {
                         rows = if self.demo_outage {
@@ -216,33 +238,38 @@ impl Board {
                         rows.push(("API-DOWN".into(), 3));
                     }
                     self.source_checks.insert(
-                        name.into(),
+                        key.clone(),
                         format!(
-                            "stage · api / pipeline · 完整 · {} 筆正式告警 · {now}",
+                            "{env} · api / pipeline · 完整 · {} 筆正式告警 · {now}",
                             rows.len()
                         ),
                     );
                     rows
                 }
                 Err(()) => {
-                    let reason = match self.config.scenario.as_str() {
+                    let reason = match if stale {
+                        "stale"
+                    } else {
+                        self.config.scenario.as_str()
+                    } {
                         "stale" => "過期",
                         "denied" => "權限不足",
                         "missing" => "缺頁",
                         _ => "來源失聯",
                     };
                     self.source_checks.insert(
-                        name.into(),
-                        format!("stage · api / pipeline · {reason} · {now}"),
+                        key.clone(),
+                        format!("{env} · api / pipeline · {reason} · {now}"),
                     );
                     continue;
                 }
             };
             valid += 1;
-            self.source_times.insert(name.into(), now);
+            self.source_times.insert(key, sampled);
             let rows: Vec<_> = rows
                 .into_iter()
                 .map(|(rule, level)| {
+                    let rule = scoped(&rule);
                     let prev = self.occurrence.get(&rule).cloned().unwrap_or_default();
                     let id = if prev.is_empty() {
                         rule.clone()
@@ -255,11 +282,12 @@ impl Board {
                     (id, level, prev)
                 })
                 .collect();
-            for case in self
-                .cases
-                .values_mut()
-                .filter(|c| c.alert && matches!(c.service.as_str(), "api" | "Harbor") && !c.closed)
-            {
+            for case in self.cases.values_mut().filter(|c| {
+                c.env == env
+                    && c.alert
+                    && matches!(c.service.as_str(), "api" | "Harbor")
+                    && !c.closed
+            }) {
                 if !rows.iter().any(|(id, _, _)| *id == case.id) {
                     case.sources.retain(|v| v != name)
                 }
@@ -276,7 +304,7 @@ impl Board {
                             "Harbor 健康檢查失敗"
                         } else if rule.starts_with("HARBOR-403") {
                             "Harbor 拒絕讀取 release-42"
-                        } else if rule == "API-DOWN" || rule.starts_with("API-DOWN-") {
+                        } else if rule.ends_with("API-DOWN") || rule.starts_with("API-DOWN-") {
                             "付款 API 健康檢查失敗"
                         } else if preview {
                             "付款 API 延遲超過門檻"
@@ -287,9 +315,9 @@ impl Board {
                         description: "請查看這次告警的監控結果。".into(),
                         alert: true,
                         service: if self.model.enabled { "Harbor" } else { "api" }.into(),
-                        env: "stage".into(),
+                        env: env.into(),
                         team: "平台".into(),
-                        opened: now.saturating_sub(30),
+                        opened: sampled,
                         severity: level,
                         ..Default::default()
                     }
@@ -322,11 +350,9 @@ impl Board {
         }
         if self.unknown {
             for svc in ["api", "pipeline"] {
-                if self
-                    .cases
-                    .values()
-                    .any(|c| c.id.starts_with("GAP-") && !c.closed && c.service == svc)
-                {
+                if self.cases.values().any(|c| {
+                    c.env == env && c.id.starts_with("GAP-") && !c.closed && c.service == svc
+                }) {
                     continue;
                 }
                 let key = format!("GAP-{svc}-{now}-{}", self.cases.len());
@@ -340,7 +366,7 @@ impl Board {
                             alert: true,
                             service: svc.into(),
                             team: if svc == "api" { "平台" } else { "交付" }.into(),
-                            env: "stage".into(),
+                            env: env.into(),
                             opened: now,
                             updated: now,
                             sources: vec!["資料中斷".into()],
@@ -350,7 +376,11 @@ impl Board {
                 }
             }
         }
-        for c in self.cases.values_mut().filter(|c| c.alert && !c.closed) {
+        for c in self
+            .cases
+            .values_mut()
+            .filter(|c| c.env == env && c.alert && !c.closed)
+        {
             if c.id.starts_with("GAP-") && valid > 0 {
                 c.sources.clear()
             }
@@ -403,10 +433,12 @@ impl Board {
         if session.state == "running" {
             return Err("查證中".into());
         }
-        if self.model.enabled {
+        let manual = if self.model.enabled {
             self.model.generation += 1;
-            crate::model::configure(session, self.model.generation)
-        }
+            crate::model::configure(session, self.model.generation, q)
+        } else {
+            false
+        };
         session.partial.clear();
         session.events.clear();
         session.stream = None;
@@ -416,7 +448,9 @@ impl Board {
         session.question = q.into();
         session.tries = 0;
         session.state = "running".into();
-        case.changed = false;
+        if !manual {
+            case.changed = false;
+        }
         Ok(())
     }
     pub fn interrupt(&mut self) {

@@ -252,6 +252,7 @@ fn check_nested_payload_and_unsafe_adapter() {
     impl Investigator for Unsafe {
         fn ask(&self, _: &Request, now: u64, _: bool) -> Result<Turn, Failure> {
             Ok(Turn {
+                sop: false,
                 time: now,
                 question: "ok".into(),
                 answer: "test".into(),
@@ -571,4 +572,76 @@ fn recovery_orders_between_two_same_second_comparisons() {
     assert_eq!(id, b.agent.messages[0].number);
     assert!(b.agent.messages[1].number > id);
     assert!(b.agent.messages[1].text.contains("已結束"));
+}
+
+mod oncall_version {
+    use super::*;
+    const START: u64 = 9 * 3600;
+    struct Feed(&'static str, u64, bool);
+    impl Monitor for Feed {
+        fn environment(&self) -> &str {
+            self.0
+        }
+        fn sampled_at(&self, _: u64) -> u64 {
+            self.1
+        }
+        fn snapshot(&self, _: &str, mode: &str, _: u64) -> Result<Vec<(String, u8)>, ()> {
+            match mode {
+                "offline" | "missing" => Err(()),
+                _ if self.2 => Ok(vec![("API-DOWN".into(), 3)]),
+                _ => Ok(vec![]),
+            }
+        }
+    }
+    fn outages() -> Board {
+        let mut b = Board::default();
+        for minute in 0..3 {
+            let t = START + minute * 60;
+            b.monitor(&Feed("stage", t, true), t);
+            assert_eq!(b.cases.len(), 1);
+            assert_eq!(b.notices.len(), 1);
+            let c = &b.cases["API-DOWN"];
+            assert!(c.alert && !c.closed);
+            assert_eq!(c.sources, ["Grafana", "Prometheus"]);
+            assert_eq!(c.opened, START);
+        }
+        b.monitor(&Feed("prod", START + 180, true), START + 180);
+        assert_eq!(b.cases.len(), 2);
+        assert_eq!(b.notices.len(), 2);
+        assert!(b.cases.values().all(|c| c.alert && !c.closed));
+        assert_eq!(b.cases["API-DOWN"].env, "stage");
+        assert!(b
+            .cases
+            .values()
+            .any(|c| c.env == "prod" && c.opened == START + 180));
+        b
+    }
+    #[test]
+    fn oc_07() {
+        outages();
+        println!("\nOC-07 PASS");
+    }
+    #[test]
+    fn oc_08() {
+        let mut b = outages();
+        for (min, mode, sample) in [
+            (4, "offline", START + 240),
+            (5, "missing", START + 300),
+            (6, "recover", START - 60),
+        ] {
+            b.config.scenario = mode.into();
+            b.monitor(&Feed("stage", sample, false), START + min * 60);
+            assert!(!b.monitor_error.is_empty());
+            assert_eq!(b.notices.len(), 2);
+            assert!(b.cases.values().all(|c| !c.closed));
+        }
+        b.monitor(&Feed("stage", START + 420, false), START + 420);
+        assert!(b.monitor_error.is_empty());
+        assert_eq!(b.cases.len(), 2);
+        assert!(b.cases["API-DOWN"].closed);
+        assert!(b.cases.values().any(|c| c.env == "prod" && !c.closed));
+        assert_eq!(b.notices.len(), 3);
+        assert_eq!(b.notices[0], "API-DOWN 已恢復");
+        println!("\nOC-08 PASS");
+    }
 }

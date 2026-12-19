@@ -3,11 +3,12 @@ set -eu
 cd "$(dirname "$0")/.."
 node tests/core.test.cjs
 node tests/ui-copy.cjs
-node --test tests/phase0.test.cjs tests/feedback.test.mjs
+node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.test.mjs
 (
  cd apps/desktop
  npm ci --ignore-scripts --no-audit --no-fund
  npm run build
+ sh ../../scripts/oncall-scenarios.sh
  cd src-tauri
  cargo fmt --check
  cargo test --locked

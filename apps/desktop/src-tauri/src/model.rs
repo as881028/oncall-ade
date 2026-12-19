@@ -1,4 +1,5 @@
 use crate::{
+    adapters::STAGE_SOP,
     domain::{Board, Case, Turn},
     now,
     privacy::{check_text, validate},
@@ -58,6 +59,15 @@ pub fn tickets(t: u64) -> Vec<Case> {
         })
         .collect()
 }
+pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
+    b.schedule("REL-4827", "standard", "重新查證", t)?;
+    b.model.restored = !b.model.restored;
+    b.demo_outage = false;
+    b.next_monitor = 0;
+    b.tick(t);
+    Ok(())
+}
+
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.status = "等待調查".into();
@@ -131,7 +141,7 @@ fn required(c: &Case) -> Vec<&'static str> {
     } else if c.alert {
         vec!["Harbor"]
     } else {
-        vec!["PromoteWorkflow", "Harbor"]
+        vec!["PromoteWorkflow", "Harbor", "Azure DevOps"]
     }
 }
 // Search case records, not the finite chat buffer. Rank exact IDs above service matches.
@@ -199,6 +209,7 @@ fn card(c: &Case, t: u64) -> String {
             s.turns
                 .iter()
                 .rev()
+                .filter(|v| !v.sop)
                 .take(2)
                 .map(|v| {
                     format!(
@@ -231,10 +242,151 @@ enum Target {
     Runner(u64),
 }
 struct Job {
+    manual: Option<Manual>,
     target: Target,
     topics: Vec<String>,
     input: Value,
 }
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Manual {
+    Lookup,
+    More,
+    Steps,
+    Details,
+}
+
+fn manual_intent(question: &str, following: bool) -> Option<Manual> {
+    use Manual::*;
+    let lower = question.to_ascii_lowercase();
+    let q = lower.trim().trim_end_matches(['？', '?', '。']);
+    let mentions = |words: &[&str]| words.iter().any(|word| q.contains(word));
+    let explicit = mentions(&[
+        "sop",
+        "標準作業程序",
+        "標準作業流程",
+        "處理手冊",
+        "操作手冊",
+        "runbook",
+    ]);
+    if explicit
+        && mentions(&[
+            "不用查",
+            "別查",
+            "不要查",
+            "不必查",
+            "不需要查",
+            "不用看",
+            "不要看",
+            "先不查",
+            "不要再查",
+            "不用 sop",
+            "不用sop",
+            "先不看",
+            "部署成功了嗎",
+            "目前狀態",
+            "現在狀態",
+            "現在的狀態",
+        ])
+    {
+        return None;
+    }
+    if !explicit && !following {
+        return None;
+    }
+    // Only short standalone follow-ups inherit the preceding lookup.
+    for (intent, words) in [
+        (
+            More,
+            &[
+                "還有嗎",
+                "還有其他的嗎",
+                "其他呢",
+                "還有其他嗎",
+                "還有哪些",
+                "其他",
+                "還有",
+            ][..],
+        ),
+        (
+            Steps,
+            &[
+                "步驟",
+                "有哪些步驟",
+                "怎麼做",
+                "下一步",
+                "怎麼查",
+                "詳細步驟",
+                "怎麼操作",
+            ],
+        ),
+        (
+            Details,
+            &[
+                "詳細內容",
+                "全文",
+                "給我全文",
+                "有連結嗎",
+                "連結",
+                "給我連結",
+                "詳細一點",
+                "詳細",
+                "內容",
+                "完整內容",
+            ],
+        ),
+    ] {
+        if words.contains(&q) || (explicit && mentions(words)) {
+            return Some(intent);
+        }
+    }
+    explicit.then_some(Lookup)
+}
+
+fn sop_job(target: Target, topics: Vec<String>, q: &str, intent: Manual) -> Job {
+    Job {
+        target,
+        topics,
+        manual: Some(intent),
+        input: json!({"kind":"sop","question":q,"required":["SOP"],"sources":{"SOP":STAGE_SOP}}),
+    }
+}
+
+impl Job {
+    fn sop_reply(&self) -> Option<Reply> {
+        let intent = self.manual?;
+        let entry = self.input["sources"]["SOP"].as_str()?;
+        let lower = self.input["question"].as_str()?.to_ascii_lowercase();
+        let specific = !self.topics.is_empty()
+            || [
+                "gitlab",
+                "runner",
+                "harbor",
+                "promoteworkflow",
+                "azure devops",
+                "oss",
+                "nexus",
+                "devvm",
+            ]
+            .iter()
+            .any(|name| lower.contains(name))
+            || (lower.contains("sop-") && !lower.contains("sop-stage-7"));
+        let answer = match intent {
+            Manual::More => "本機範例庫只有這一筆，沒有收錄其他手冊。",
+            Manual::Details => "本機只有下方這段摘要，沒有收錄完整操作步驟、文件連結或其他版本。",
+            _ if specific => "本機沒有這個案件或服務的專用手冊。下方僅是 stage 延遲範例，無法確認適用於本案。",
+            Manual::Steps => "手冊只列出兩個核對項目。建議先確認樣本時間是否涵蓋事件，再比對該時段的延遲值。這是查證建議，手冊未列門檻或修復步驟。",
+            Manual::Lookup => "本機只收錄一筆 stage 延遲查證範例。未收錄其他服務的專用 SOP。",
+        };
+        Some(Reply {
+            answer: format!(
+                "回答：{answer}\n依據：{entry}\n範圍：僅查詢本機範例，未連接公司文件庫。"
+            ),
+            draft: String::new(),
+            evidence: vec![format!("sop.read · {entry}")],
+        })
+    }
+}
+
 fn next(b: &Board, t: u64) -> Option<Job> {
     let q = &b.model.question;
     if b.model.question.is_empty()
@@ -248,6 +400,21 @@ fn next(b: &Board, t: u64) -> Option<Job> {
     }
     let data = sources(b);
     if !q.is_empty() {
+        let previous = b
+            .agent
+            .messages
+            .last()
+            .filter(|m| m.number > b.model.reset_at);
+        let following = previous.is_some_and(|m| m.sop);
+        if let Some(intent) = manual_intent(q, following) {
+            let topics = b
+                .cases
+                .keys()
+                .filter(|id| q.to_ascii_uppercase().contains(id.as_str()))
+                .cloned()
+                .collect();
+            return Some(sop_job(Target::Chat(b.model.since), topics, q, intent));
+        }
         let mut topics = recall(b, q);
         let named: Vec<_> = data
             .as_object()?
@@ -272,7 +439,9 @@ fn next(b: &Board, t: u64) -> Option<Job> {
             .messages
             .iter()
             .rev()
-            .filter(|m| m.number > b.model.reset_at && m.topics.iter().any(|k| topics.contains(k)))
+            .filter(|m| {
+                !m.sop && m.number > b.model.reset_at && m.topics.iter().any(|k| topics.contains(k))
+            })
             .take(2)
         {
             context.push(format!(
@@ -288,6 +457,7 @@ fn next(b: &Board, t: u64) -> Option<Job> {
         keys.sort_unstable();
         keys.dedup();
         return Some(Job {
+            manual: None,
             target: Target::Chat(b.model.since),
             topics,
             input: json!({"kind":"chat","context":short(&context.join("\n"),1200),"question":q,"sources":data,"required":keys}),
@@ -295,6 +465,7 @@ fn next(b: &Board, t: u64) -> Option<Job> {
     }
     if b.model.runner {
         return Some(Job {
+            manual: None,
             target: Target::Runner(b.watch.samples.first()?.at),
             topics: vec![],
             input: json!({"kind":"runner","context":"GitLab Runner 排隊超標","question":"依目前的排隊、可用和離線數量，說明狀態及下一步。","sources":data,"required":["GitLab"]}),
@@ -306,12 +477,24 @@ fn next(b: &Board, t: u64) -> Option<Job> {
         .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
         .filter(|(_, _, s)| s.state == "running")
         .min_by_key(|(c, _, s)| (s.started, c.opened))?;
+    let following = s.turns.last().is_some_and(|v| v.sop);
+    if let Some(intent) = manual_intent(&s.question, following) {
+        return Some(sop_job(
+            Target::Case(c.id.clone(), round.clone(), s.generation),
+            vec![c.id.clone()],
+            &s.question,
+            intent,
+        ));
+    }
     let previous = s
         .turns
-        .last()
+        .iter()
+        .rev()
+        .find(|v| !v.sop)
         .map(|v| short(&v.answer, 160))
         .unwrap_or_default();
     Some(Job {
+        manual: None,
         target: Target::Case(c.id.clone(), round.clone(), s.generation),
         topics: vec![c.id.clone()],
         input: json!({"kind":if c.alert{"alert"}else{"ticket"},"context":format!("{} {} {}。前次回答（可能已過期）：{}",c.id,c.title,c.description,previous),"question":s.question,"required":required(c),"sources":data}),
@@ -370,6 +553,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 && c.sessions
                     .get(round)
                     .is_some_and(|s| s.generation == *generation && s.state == "running")
+                && j.manual.is_none()
                 && j.input["sources"]["Harbor"] != sources(b)["Harbor"]
             {
                 return;
@@ -397,8 +581,14 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 b.agent.recent.clear();
             }
             b.agent.comparing = j.topics.len() > 1;
-            b.agent.say(t, &q, "OpenCode", r.answer, j.topics.clone());
+            let title = if j.manual.is_some() {
+                "本機 SOP"
+            } else {
+                "OpenCode"
+            };
+            b.agent.say(t, &q, title, r.answer, j.topics.clone());
             if let Some(m) = b.agent.messages.last_mut() {
+                m.sop = j.manual.is_some();
                 m.evidence = r.evidence
             }
         }
@@ -416,8 +606,11 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             }
             if ok {
                 s.state = "done".into();
-                s.draft = r.draft;
+                if j.manual.is_none() {
+                    s.draft = r.draft;
+                }
                 s.turns.push(Turn {
+                    sop: j.manual.is_some(),
                     time: t,
                     question: s.question.clone(),
                     answer: r.answer,
@@ -453,6 +646,13 @@ pub fn start(app: Arc<App>) {
                 b.model.status = "正在查詢".into();
                 Ok(())
             });
+            if let Some(reply) = job.sop_reply() {
+                let _ = app.change(|b| {
+                    finish(b, &job, Some(reply), now());
+                    Ok(())
+                });
+                continue;
+            }
             if runtime.is_none() {
                 runtime = Runtime::start()
             }
@@ -467,12 +667,16 @@ pub fn start(app: Arc<App>) {
         }
     });
 }
-pub fn configure(s: &mut crate::domain::Session, generation: u64) {
+pub fn configure(s: &mut crate::domain::Session, generation: u64, q: &str) -> bool {
     s.generation = generation;
     s.actor = "值班 Agent".into();
     s.model = MODEL.into();
     s.runtime = "OpenCode 1.3.0".into();
-    s.draft.clear()
+    let manual = manual_intent(q, s.turns.last().is_some_and(|v| v.sop)).is_some();
+    if !manual {
+        s.draft.clear();
+    }
+    manual
 }
 #[cfg(test)]
 mod tests {
@@ -482,6 +686,76 @@ mod tests {
         b.config.onboarded = true;
         prepare(&mut b, now());
         b
+    }
+    #[test]
+    fn sop_lookup() {
+        let mut b = setup();
+        let t = now();
+        for q in ["幫我查sop", "請查 SOP"] {
+            ask(&mut b, q, t).unwrap();
+            let j = next(&b, t).unwrap();
+            assert_eq!(j.input["required"], json!(["SOP"]));
+            assert!(j.input["sources"]["SOP"]
+                .as_str()
+                .unwrap()
+                .contains("SOP-STAGE-7"));
+            let reply = j.sop_reply().unwrap();
+            assert!(reply.answer.contains(STAGE_SOP));
+            finish(&mut b, &j, Some(reply), t);
+        }
+        ask(&mut b, "還有嗎？", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let reply = j.sop_reply().unwrap();
+        assert!(reply.answer.contains("沒有收錄其他手冊"));
+        finish(&mut b, &j, Some(reply), t);
+        ask(&mut b, "Harbor 現況", t).unwrap();
+        assert_eq!(next(&b, t).unwrap().input["kind"], "chat");
+    }
+    #[test]
+    fn event_overrides_manual() {
+        let mut b = setup();
+        let t = now();
+        ask(&mut b, "不用查 SOP，REL-4827 現在部署成功了嗎？", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert_eq!(j.input["kind"], "chat");
+        assert_eq!(j.topics, ["REL-4827"]);
+    }
+    #[test]
+    fn case_sop_lookup() {
+        let mut b = setup();
+        let t = now();
+        for c in b.cases.values_mut() {
+            c.sessions.clear();
+        }
+        b.model.runner = false;
+        b.schedule("REL-4827", "standard", "重新查證", t).unwrap();
+        let j = next(&b, t).unwrap();
+        finish(
+            &mut b,
+            &j,
+            Some(Reply {
+                answer: "下載失敗".into(),
+                draft: "發布待確認".into(),
+                evidence: vec!["Harbor 403".into()],
+            }),
+            t,
+        );
+        b.schedule("REL-4827", "standard", "Harbor SOP", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let reply = j.sop_reply().unwrap();
+        assert!(reply.answer.contains("沒有這個案件或服務的專用手冊"));
+        finish(&mut b, &j, Some(reply), t);
+        let s = &b.cases["REL-4827"].sessions["standard"];
+        assert_eq!(s.state, "done");
+        assert!(s.turns.last().unwrap().evidence[0].contains(STAGE_SOP));
+        assert_eq!(s.draft, "發布待確認");
+        b.schedule("REL-4827", "standard", "還有嗎？", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let reply = j.sop_reply().unwrap();
+        assert!(reply.answer.contains("沒有收錄其他手冊"));
+        finish(&mut b, &j, Some(reply), t);
+        b.schedule("REL-4827", "standard", "重新查證", t).unwrap();
+        assert_eq!(next(&b, t).unwrap().input["kind"], "ticket");
     }
     #[test]
     fn bounded_memory_and_stale_jobs() {
@@ -575,3 +849,6 @@ mod tests {
         assert!(r.answer.contains("403") && r.answer.contains("200"));
     }
 }
+
+#[cfg(test)]
+mod scenarios;

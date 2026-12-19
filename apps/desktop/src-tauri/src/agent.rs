@@ -25,6 +25,8 @@ pub struct Agent {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Message {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sop: bool,
     #[serde(default)]
     pub evidence: Vec<String>,
     pub number: u64,
@@ -72,6 +74,7 @@ impl Agent {
     ) {
         self.serial += 1;
         self.messages.push(Message {
+            sop: false,
             evidence: vec![],
             number: self.serial,
             time: now,

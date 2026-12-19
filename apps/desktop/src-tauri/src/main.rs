@@ -131,14 +131,7 @@ fn send_preview(state: tauri::State<Arc<App>>, event: String) -> Result<(), Stri
         return Err("此工作區無法發送預覽事件".into());
     }
     state.change(|b| match event.as_str() {
-        "recheck" if b.model.enabled => {
-            b.model.restored = !b.model.restored;
-            b.demo_outage = false;
-            b.next_monitor = 0;
-            b.schedule("REL-4827", "standard", "重新查證", now())?;
-            b.tick(now());
-            Ok(())
-        }
+        "recheck" if b.model.enabled => model::recheck(b, now()),
         "assignment" => b.apply("demo_assign", "", "", now()),
         "outage" => b.apply("demo_outage", "", "", now()),
         "queue" => b.start_watch("30", "10", now()),
