@@ -66,6 +66,7 @@ export type Board = {
   model: {
     enabled: boolean;
     queued: string[];
+    follows: Record<string, {interval: number; next: number; until: number}>;
     question: string;
     since: number;
     status: string;
@@ -1368,6 +1369,14 @@ void call<boolean>("testing").then(async (enabled) => {
     );
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
+    find("每日總結")!.click();
+    await wait(() => !!document.querySelector(".messages")?.textContent?.includes("完成調查 3 輪"));
+    document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();
+    await wait(() => !!document.querySelector<HTMLInputElement>(".composer input")?.value.includes("追蹤 CI-3142"));
+    document.querySelector<HTMLFormElement>(".composer form")!.requestSubmit();
+    await wait(() => !!document.querySelector(".followList button"));
+    document.querySelector<HTMLButtonElement>(".followList button")!.click();
+    await wait(() => !document.querySelector(".followList") && !!document.querySelector(".messages")?.textContent?.includes("已停止後續追蹤"));
     find("通知與來源")!.click();
     await wait(() => !!document.querySelector(".activityItem"));
     document.querySelector<HTMLButtonElement>(".activityItem")!.click();

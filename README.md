@@ -1,13 +1,13 @@
 # Oncall ADE 值班工作平台
 [值班助手規格與開發順序](docs/specs/Oncall-ADE-Spec-v2.1.md) · [階段報告](docs/reports/assistant.md)
 
-## V2.0 本機值班 Agent
+## V2.3 本機值班助手
 
 第一次開啟會自動調查 GitLab Runner 排隊、PromoteWorkflow 發布與 Harbor 讀取失敗。資料是本機範例，調查、回覆建議與追問由 OpenCode 1.3.0 搭配 Ollama 的 Qwen 2.5 7B 產生。請勿輸入公司資料、個資或憑證。
 
 新機請先完成[模型環境設定](docs/specs/Oncall-ADE-Spec-v2.0.md)。可在「設定 → 事件工具」恢復 Harbor 讀取並重查同一張單，再追問「REL-4827 前後的 HTTP 狀態碼有什麼不同？」。通知可以直接開啟相關案件。外部 [OpenCode 待回覆介面](docs/contracts/opencode-v1.6.md) 獨立運作。
 
-[畫面及驗證報告](docs/reports/v2.0.html) · [版本紀錄](CHANGELOG.md) · [開發總覽](docs/reports/index.html) · [Ubuntu 驗收](docs/validation/ubuntu.md)
+[V2.0 歷史畫面](docs/reports/v2.0.html) · [版本紀錄](CHANGELOG.md) · [開發總覽](docs/reports/index.html) · [Ubuntu 驗收](docs/validation/ubuntu.md)
 
 ### macOS 啟動
 
@@ -62,3 +62,10 @@ Session 與草稿只在本頁記憶體保存，重整即清除。日期以 ISO U
 ## 值班助手 v2.2
 
 在本機模型演練的「值班對話」按「工作總覽」或直接輸入指令。使用「查狀態 CI-3142」「重查 CI-3142」「取消調查 CI-3142」，也可先打單號。管理指令只處理指定案件的標準調查，不呼叫模型。取消會捨棄這輪結果，不能立即終止已經送出的推理。一般問題循序執行，除了目前的問題可多排 8 題，重啟會提示未完成。未支援的自然語言問題只作諮詢，請以工作管理回執確認是否執行。
+
+## v2.3 定時追蹤與每日總結
+
+- 在案件訊息按「定時追蹤」，編輯預填指令後送出。例如「追蹤 CI-3142 每 10 分鐘 共 60 分鐘」。第一次於 10 分鐘後，截止前最多 5 次。追蹤列顯示下次與截止時間。可按「停止追蹤」或輸入「停止追蹤 CI-3142」。
+- 每案一筆排程，間隔至少一分鐘，期限最長一天，每筆最多 24 次。已在調查時跳過。重開後仍在期限內最多補一次。取消某一輪與停止未來追蹤是不同操作。
+- 按「每日總結」或輸入「今日總結」。按電腦當地午夜至目前統計工作區保留的案件建立時間與調查完成輪次，排除 SOP、聊天和未完成的調查。未結清單包含以前的案件，最多列 20 件。這是當下的統計快照，重新產生才會更新。
+- 僅本機合成演練。未接公司 Skill、MCP、正式 Jira 寫入，請勿輸入公司資料。驗收與限制見 [階段報告](docs/reports/assistant.md)。

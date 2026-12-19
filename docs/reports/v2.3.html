@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>值班助手階段報告｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="#boundary">調查邊界</a><a href="#controls">工作控制</a><a href="#review">追蹤與日結</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.1 – V2.3</small><em>合成資料 · macOS arm64</em></div>
+<h1>對話式值班助手</h1>
+<p class="lead">模型查單時，工程師可以在同一個視窗查進度、取消工作或安排下一次重查。平台六項流程通過，四項模型回答檢查中有兩項仍需改善。</p>
+<h2 id="boundary">v2.1　保留模型原始建議</h2>
+<p>從 v2.0-baseline 保存的工作樹移除 Runner 與 Harbor 的代答規則。測試分開核對傳給案件的證據和模型寫出的建議。</p>
+<h2 id="controls">v2.2　模型忙碌時也能管理工作</h2>
+<p>輸入「工作總覽」查看未結案件。用「重查 CI-3142」或「取消調查 CI-3142」管理一輪標準調查。一般追問最多另排八題，控制指令不排隊。取消後捨棄遲到結果，現有推理可能仍在執行。</p>
+<h2 id="review">v2.3　限制追蹤期限，保留未結工作</h2>
+<p>按「定時追蹤」編輯間隔和期限。按「每日總結」查看今天的工單、告警和已完成調查，未結項目可點回原案。停止排程和取消本輪分開操作。</p>
+<h2>打包前驗收</h2>
+<ul>
+<li>Rust 49 項通過，3 項預設忽略。另跑真模型情境與 Tauri 視窗，驗證排程、日結、草稿和追問。</li>
+<li>OC-01、02、03、05、07、08 平台流程均通過。OC-01 未明確答覆是否重跑，OC-03 對因果關係過度肯定。OC-02、05 通過語意關鍵詞檢查。</li>
+<li>本機簽章通過。尚未驗證 Ubuntu、正式公司工具與 Jira 寫入。下一步為內網唯讀試點。</li>
+</ul>
+<p><a href="assistant.md">各階段測試與限制</a>　<a href="../specs/Oncall-ADE-Spec-v2.1.md">規格與開發順序</a></p>
+</main></body></html>

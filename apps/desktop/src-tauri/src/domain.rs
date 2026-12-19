@@ -508,6 +508,8 @@ impl Board {
         }
         if !self.model.enabled {
             self.run_jobs(&Demo, now);
+        } else {
+            crate::model::follow::tick(self, now);
         }
     }
 }

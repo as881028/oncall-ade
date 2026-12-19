@@ -526,3 +526,20 @@
 .workStrip small { margin-left: auto; }
 .workStrip button { color: var(--accent); border: 1px solid #c6dfd9; background: white; }
 .workStrip button:hover { background: var(--soft); }
+.followList {
+  max-height: 112px;
+  overflow: auto;
+  flex-shrink: 0;
+  padding: 0 24px;
+  border-bottom: 1px solid #dfece9;
+}
+.followList > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+  color: #425765;
+}
+.followList button { margin-left: auto; color: #814130; background: #fff5f1; }
+.contextActions { flex-wrap: wrap; }

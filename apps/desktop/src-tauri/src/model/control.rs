@@ -4,7 +4,7 @@ use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
 
-fn status(c: &Case) -> &'static str {
+pub(super) fn status(c: &Case) -> &'static str {
     if c.closed {
         return "已結束";
     }
@@ -19,12 +19,15 @@ fn status(c: &Case) -> &'static str {
     }
 }
 
-fn visible(c: &Case) -> bool {
+pub(super) fn visible(c: &Case) -> bool {
     c.alert || c.assignee == "demo"
 }
 
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
+    if follow::command(b, cmd, t)? {
+        return Ok(true);
+    }
     if matches!(
         cmd,
         "工作總覽" | "列出工作" | "目前有哪些工作" | "有什麼事要處理"

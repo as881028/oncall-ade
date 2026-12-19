@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 mod control;
+pub mod follow;
 const MODEL: &str = "Qwen 2.5 7B";
 pub fn enabled() -> bool {
     crate::preview::enabled() && (!crate::testing() || std::env::var_os("ADE_MODEL_TEST").is_some())
@@ -24,6 +25,7 @@ pub struct State {
     pub enabled: bool,
     pub question: String,
     pub queued: std::collections::VecDeque<String>,
+    pub follows: std::collections::BTreeMap<String, follow::Follow>,
     pub since: u64,
     pub runner: bool,
     pub restored: bool,

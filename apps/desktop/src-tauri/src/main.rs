@@ -74,6 +74,9 @@ fn action(
     state.change(|b| {
         if b.model.enabled {
             match op.as_str() {
+                "daily" => {
+                    return model::follow::daily(b, value.parse().map_err(|_| "無效日期")?, now())
+                }
                 "agent" => return model::ask(b, &value, now()),
                 "agent_reset" => {
                     b.model.reset_at = b.agent.serial;
@@ -191,6 +194,7 @@ fn schedule(state: Arc<App>) {
         let due = state.board.lock().is_ok_and(|b| {
             b.config.onboarded
                 && (t >= b.next_jira
+                    || model::follow::due(&b, t)
                     || (b.watch.next != 0 && t >= b.watch.next)
                     || t >= b.next_monitor
                     || b.cases.values().any(|c| {

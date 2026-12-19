@@ -287,7 +287,11 @@ export function AgentChat({
     if (!text.trim() || sending) return;
     lock(true);
     try {
-      if (await act("agent", choice, text.trim())) {
+      const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
+      const ok = daily
+        ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
+        : await act("agent", choice, text.trim());
+      if (ok) {
         if (!choice) save((old) => (old === text ? "" : old));
         end();
       }
@@ -324,9 +328,24 @@ export function AgentChat({
       {b.model.enabled && (
         <div className="workStrip">
           <button onClick={() => send("工作總覽")}>工作總覽</button>
+          <button onClick={() => send("每日總結")}>每日總結</button>
           <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
           <small>輸入「重查 單號」或「取消調查 單號」</small>
+        </div>
+      )}
+      {b.model.enabled && Object.keys(b.model.follows).length > 0 && (
+        <div className="followList">
+          {Object.entries(b.model.follows).map(([id, w]) => (
+            <div key={id}>
+              <strong>{id}</strong>
+              <span>每 {w.interval / 60} 分鐘
+                {w.next < w.until ? " · 下次 " + time(w.next) : " · 等待到期"}
+                {" · 截止 " + time(w.until)}
+              </span>
+              <button onClick={() => send("停止追蹤 " + id)}>停止追蹤</button>
+            </div>
+          ))}
         </div>
       )}
       <div
@@ -431,6 +450,12 @@ export function AgentChat({
                         )}
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
                         <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
+                      )}
+                      {b.model.enabled && !b.model.follows[c.id] && (
+                        <button className="trackCase" disabled={!!q.trim()} onClick={() => {
+                          save("追蹤 " + c.id + " 每 10 分鐘 共 60 分鐘");
+                          prompt.current?.focus();
+                        }}>定時追蹤</button>
                       )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
                     </div>
