@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.54 在同一頁接續處理下一件待辦｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.54.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.54</small><em>macOS arm64</em></div>
+<h1>在同一頁接續處理下一件待辦</h1><p class="lead">連續處理三張模擬工單的按鈕點擊從 12 次減為 10 次。三張單都保留人工覆核與回覆登記。</p><h2>本階段結果</h2><p>從工作總覽打開一張單後，工單下方會顯示下一件的單號與待辦原因。按下才前往，不會替值班人員送出、確認或改派。若目前正在處理的工單隸屬已恢復的告警，入口就放在該工單下方。</p>
+<h2>兩次點擊省在哪裡</h2>
+<p>以 V2.53 加入計數測試量得原流程 12 次。再以 V2.54 的兩個獨立工作區，按相同順序處理 SEQ-103、SEQ-101、SEQ-102。桌面測試從已開啟的總覽開始計算實際點擊事件，直到完成第三件的回覆登記並回到原列。</p>
+<table>
+<tr><th>操作</th><th>逐張返回總覽</th><th>直接前往下一件</th></tr>
+<tr><td>從總覽開啟第一張</td><td>1 次</td><td>1 次</td></tr>
+<tr><td>確認三張單的影響</td><td>3 次</td><td>3 次</td></tr>
+<tr><td>登記三張已在外部回覆</td><td>3 次</td><td>3 次</td></tr>
+<tr><td>兩次換單</td><td>4 次</td><td>2 次</td></tr>
+<tr><td>返回最後一張原列</td><td>1 次</td><td>1 次</td></tr>
+<tr><th>總計</th><th>12 次</th><th>10 次</th></tr>
+</table>
+<p>兩條路徑各輸入三段覆核筆記，三張單的筆記、草稿、覆核版本及 60 分鐘跟進均一致。另在送出前直接切至另一張再返回，原筆記和一般對話草稿仍在。既有未讀及調查紀錄不變。點擊數不含開啟總覽、文字輸入、閱讀、捲動或實際在外部回覆，尚未量測值班工時。</p>
+<h2>清單更新時的行為</h2>
+<p>本機執行 Uptime Kuma、Grafana、Prometheus，搭配模擬 Jira 工單和其他測試來源。從同頁前一件直接前往 KUMA-1 恢復訊息下的 LAB-101 覆核欄。登記後尚未到跟進時間，下一件略過該單。Jira 中斷時顯示來源待確認。恢復後收到其他人的新留言，按「下一件」前往 LAB-101 待補查按鈕，沒有自動重查。五筆紀錄共三次調查、兩組關聯、兩次告警恢復，對外寫入零次。</p>
+<p>第一輪整合測試在覆核後停住。工單已產生草稿，但焦點仍留在先前的按鈕。修正後，若使用者仍在原位置，確認結果會帶到草稿。若已切到對話輸入框，會保留新位置。兩種情境均已重測通過。</p>
+<h2>驗證與限制</h2>
+<p>macOS arm64 建置和本機簽章通過。Rust 218 項、另跑的隔離 OpenCode 契約 1 項及前端資料測試 92 項通過。桌面另驗證跨頁、重啟、未讀、每日總結和長對話。測試程序已關閉。未使用線上 ChatGPT，未驗證 Ubuntu、正式 Jira 或公司 Skill 與 MCP。</p>
+<p>連續處理限於原頁。來源或版本改變時仍會撤下失效的覆核與草稿。再次出現新異動的工單可重新列入，導覽不代替標記已讀。清單若因改派或對話紀錄淘汰而無法顯示，請重新開啟總覽。</p>
+<h2>下一階段</h2>
+<p><a href="../planning/ROADMAP.md">下一步</a>在每日總結列出今天已登記外部回覆的工單，方便核對後續是否仍需跟進。查證速度留待後續評估。</p>
+</main></body></html>

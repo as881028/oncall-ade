@@ -11,11 +11,14 @@ export function numberedPage(b: Board) {
   if (!b.model.enabled) return;
   const after = Math.max(b.model.reset_at, b.agent.removed_page ?? 0);
   const m = [...b.agent.messages].reverse().find(row => row.page && row.number > after);
-  if (!m || m.topics.length > 10 || [...m.topics, ...m.page_owners ?? [], ...m.sent?.cases ?? []]
-    .some(id => !visibleCase(b.cases[id]) || b.cases[id].id !== id)) return;
+  return m && validRows(b, m) ? m : undefined;
+}
+
+function validRows(b: Board, m: Message) {
+  if (m.topics.length > 10 || [...m.topics, ...m.page_owners ?? [], ...m.sent?.cases ?? []]
+    .some(id => !visibleCase(b.cases[id]) || b.cases[id].id !== id)) return false;
   const rows = m.page_state?.rows;
-  if (rows && (rows.length !== m.topics.length || rows.some((r, i) => r.id !== m.topics[i]))) return;
-  return m;
+  return !rows || (rows.length === m.topics.length && rows.every((r, i) => r.id === m.topics[i]));
 }
 
 const ordinal = /第\s*([0-9]+|[一二兩三四五六七八九十]+)\s*[張件筆]/g;
@@ -99,14 +102,48 @@ export function workStage(b: Board, c: Item, now: number) {
     c.sessions.standard?.state === "running" ? "查證中" : c.severity ? "告警未解除" : "監控資料中斷"};
   const status = returnStatus(b, c, now);
   if (!status) return {label:"查看工單"};
+  return {label:ticketStage(status, c)};
+}
+
+function ticketStage(status: NonNullable<ReturnType<typeof returnStatus>>, c: Item) {
   switch (status.state) {
-    case "ready": return {label:"核對轉回草稿"};
-    case "later": return {label:c.reply_base != null ? "確認是否已回覆" : "核對轉回草稿"};
-    case "review": return {label:"待人工覆核"};
-    case "waiting": return {label:"等待更新"};
-    case "blocked": return {label:status.reason};
-    case "gap": return {label:"來源待確認"};
-    default: return {label:status.label};
+    case "ready": return "核對轉回草稿";
+    case "later": return c.reply_base != null ? "確認是否已回覆" : "核對轉回草稿";
+    case "review": return "待人工覆核";
+    case "waiting": return "等待更新";
+    case "blocked": return status.reason;
+    case "gap": return "來源待確認";
+    default: return status.label;
+  }
+}
+
+// Visit each row on this particular page once, starting after the current
+// row. A later unread event can bring a visited case back into this pass.
+// These sequence numbers are local to navigation and never mark work read.
+export function nextOverviewTask(b: Board, m: Message, current: string, seen: ReadonlyMap<string,number>, now: number) {
+  const start = m.topics.indexOf(current);
+  if (!b.model.enabled || start < 0 || !isOverview(m) || !validRows(b,m)) return;
+  const gap = sourceGap(b, now);
+  for (let step = 1; step < m.topics.length; step++) {
+    const id = m.topics[(start + step) % m.topics.length];
+    const c = b.cases[id];
+    if (id === current || !active(c) || c.sessions.standard?.state === "running" ||
+        c.source_check === "running" || c.source_check === "tracked") continue;
+    const earlier = seen.get(id);
+    if (earlier !== undefined && (c.update?.seq ?? 0) <= earlier) continue;
+    // Only an already recorded, due follow-up survives a source gap.
+    if (gap && c.prompt.kind !== "follow_up") continue;
+    let label: string;
+    if (c.alert) {
+      label = workStage(b, c, now).label;
+    } else {
+      const status = returnStatus(b, c, now);
+      if (!status || !["review","ready","check","due","retry","start","unlisted"].includes(status.state)) continue;
+      label = ticketStage(status, c);
+    }
+    if (c.source_check === "retry") label = "待補查";
+    return {id, label, reopened:earlier !== undefined,
+      key:JSON.stringify([id, c.update?.seq, c.prompt.revision, c.prompt.updated, label])};
   }
 }
 

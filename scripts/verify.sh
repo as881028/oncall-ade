@@ -31,6 +31,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/return-list.cjs
  node tests/return-status.cjs
  node tests/work-overview.cjs
+ node tests/work-sequence.cjs
  node tests/case-status.cjs
  node tests/schedule-desk.cjs
  node tests/clean-workspace.cjs

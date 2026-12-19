@@ -28,8 +28,8 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
-import { OverviewCard } from "./OverviewCard";
-import { isOverview, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, type ChatDraft } from "./workOverview";
+import { OverviewActions, OverviewCard } from "./OverviewCard";
+import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
 import type { Day } from "./dailyActivity";
@@ -103,6 +103,7 @@ type Jump = {
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
   schedule?: ScheduleVisit;
+  overviewSeen?: ReadonlyMap<string, number>;
   returnFrom?: "list" | "status" | "case";
   from?: string;
   update?: LaterUpdate;
@@ -575,6 +576,18 @@ export function AgentChat({
   const targetIndex = destination ? locate(events, destination) : -1;
   const landing = events[targetIndex];
   const sourceIndex = destination?.from ? events.findIndex(row => row.id === destination.from) : -1;
+  // Only a click on an overview row starts a pass. Daily activity, answers
+  // and change digests on the same message keep their own return targets.
+  const origin = events[sourceIndex]?.overview;
+  const overviewActions = destination?.overviewSeen && origin?.page && landing
+    ? <OverviewActions page={origin.page[1] + 1} gap={!sourcesReady} back={returnToList} sources={sources}
+        next={nextOverviewTask(b, origin, destination.id, destination.overviewSeen, now)}
+        advance={id => {
+          const seen = new Map(destination.overviewSeen);
+          seen.set(destination.id, b.cases[destination.id].update?.seq ?? 0);
+          visitCase({id, mode:"task", from:destination.from, overviewSeen:seen}, true);
+        }}/>
+    : null;
   // Keep both ends mounted when a poll adds more messages during an edit.
   const first = Math.max(0, Math.min(events.length - limit,
     targetIndex < 0 ? Infinity : targetIndex, sourceIndex < 0 ? Infinity : sourceIndex,
@@ -836,7 +849,8 @@ export function AgentChat({
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
-            const back = row !== landing ? null : destination?.brief
+            const controls = row === landing ? overviewActions : null;
+            const back = row !== landing || controls ? null : destination?.brief
               ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
                   back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
               : destination?.schedule ? <button className="backToSchedule backToList" onClick={() => {
@@ -926,7 +940,8 @@ export function AgentChat({
                   {work && <OverviewCard page={work} latest={!!row.latestOverview} sending={sending}
                     target={ticket => currentTarget(ticket, sourcesReady).kind}
                     refresh={command => void send(command, {localOnly:true})}
-                    visit={id => jump(id, row, undefined, true)} sources={sources}/>}
+                    visit={id => visitCase({id, mode:"task", from:row.id, overviewSeen:new Map()}, true)}
+                    sources={sources}/>}
                   {row.revision && (row.revision.reason
                     ? <small className="revisionNotice">{row.revision.reason}</small>
                     : <button type="button" className="editFailure" disabled={sending}
@@ -941,6 +956,7 @@ export function AgentChat({
                         <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act} onEdit={keepReview}
                           checkReturn={checkReturn(ticket.id)}
                           back={destination?.id === ticket.id ? back : null}
+                          footer={destination?.id === ticket.id ? controls : null}
                           inspect={() => jump(ticket.id, row)} />
                       ))}
                     </section>
@@ -1046,6 +1062,7 @@ export function AgentChat({
                       <FollowControl c={c} b={b} act={act}/>
                     </div>
                   )}
+                  {c && c.id === destination?.id && controls}
                 </div>
               </div>
             );

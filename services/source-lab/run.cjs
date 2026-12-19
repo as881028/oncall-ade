@@ -458,6 +458,7 @@ async function run() {
     assert.equal(pages[0].page_state.rows.find(r=>r.id==="LAB-101").kind,"draft");
     assert.equal(bySource("Jira").prompt.kind,"retry");
     console.log("PASS original overview reflects linked review, Jira outage, comment, deadline and retry without redispatch");
+    console.log("PASS next task navigates to linked review, skips pending follow-up, pauses on outage and resumes at the updated ticket");
     const statuses = board.agent.messages.filter(m=>m.return_status);
     assert.deepEqual(statuses.map(m=>m.topics), [["LAB-101"], ["LAB-101"]]);
     assert.equal(statuses[1].question,"第 "+(pages[0].topics.indexOf("LAB-101")+1)+" 張可以轉回嗎？");

@@ -1,9 +1,30 @@
 import React from "react";
 import {ChevronRight, RefreshCw} from "lucide-react";
 import type {Item} from "./main";
-import type {overviewPage} from "./workOverview";
+import type {nextOverviewTask, overviewPage} from "./workOverview";
 import {Deadline} from "./ReminderDialog";
 import "./overview.css";
+
+export function OverviewActions({page, next, gap, back, advance, sources}: {
+  page: number;
+  next: ReturnType<typeof nextOverviewTask>;
+  gap: boolean;
+  back: () => void;
+  advance: (id: string) => void;
+  sources: () => void;
+}) {
+  return <div className="overviewActions" role="group" aria-label="原頁待辦">
+    <button type="button" className="backToList" onClick={back}>回到原清單第 {page} 頁</button>
+    {gap && <button type="button" className="overviewGap" onClick={sources}>來源待確認</button>}
+    {next
+      ? <button type="button" className="nextOverviewTask" key={next.key} data-next-id={next.id}
+          onClick={() => advance(next.id)}>
+          <span>下一件 <b>{next.id}</b> · {next.reopened && "有新異動 · "}{next.label}</span>
+          <ChevronRight size={15} aria-hidden="true"/>
+        </button>
+      : !gap && <small>本頁暫無下一件待辦</small>}
+  </div>;
+}
 
 export function OverviewCard({page, latest, sending, target, visit, refresh, sources}: {
   page: NonNullable<ReturnType<typeof overviewPage>>;

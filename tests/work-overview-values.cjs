@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview} = require("../apps/desktop/src/workOverview.ts");
+const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask} = require("../apps/desktop/src/workOverview.ts");
 
 const ticket = (id, kind="review", until=0) => ({
   id, title:"服務回報", assignee:"demo", closed:false, changed:false, unlisted:false, alert:kind==="alert",
@@ -16,6 +16,83 @@ const snapshot = (ids, kind="review") => ({
     id, kind, revision:3, updated:kind==="alert" ? 0 : 80, state:"", severity:2, until:0,
     observing:false, own:false, unlisted:false, changed:false,
   }))},
+});
+
+test("continue in the original page order, wrap once and skip work already visited until a new event", () => {
+  const b = board(ticket("B"), ticket("A"), ticket("C"), ticket("NEW","retry"));
+  const m = snapshot(["C","B","A"]);
+  b.cases.A.severity = 5;
+  b.cases.A.prompt.severity = 5;
+  b.cases.B.update = {seq:7};
+  const original = structuredClone({b,m});
+  const seen = new Map();
+  const next = id => nextOverviewTask(b,m,id,seen,90);
+  assert.equal(next("C").id, "B");
+  assert.equal(next("B").id, "A");
+  seen.set("B", 7);
+  assert.equal(next("A").id, "C");
+  seen.set("A", 0);
+  assert.equal(next("C"), undefined);
+  assert.deepEqual({b,m}, original);
+  delete b.cases.B.update;
+  assert.equal(next("C"), undefined);
+  b.cases.B.update = {seq:8};
+  b.cases.B.changed = true;
+  b.cases.B.prompt.kind = "retry";
+  assert.equal(next("C").id, "B");
+  assert.equal(next("C").label, "需要重新查證");
+  assert.ok(next("C").reopened);
+  assert.deepEqual([...seen], [["B",7],["A",0]]);
+});
+
+test("only active work on a visible overview can be offered", () => {
+  const b = board(ticket("A"), ticket("B"), ticket("C"), ticket("D"));
+  const m = snapshot(["A","B","C"]);
+  const next = (msg=m, id="A") => nextOverviewTask(b,msg,id,new Map(),90);
+  assert.equal(next({...m,page_state:undefined}).id, "B");
+  assert.equal(next({...m,daily_start:8}).id, "B");
+  assert.equal(next({...m,page:["changes",0],through:3}), undefined);
+  assert.equal(next({...m,topics:["C","B","A"]}), undefined);
+  assert.equal(next({...m,page_owners:["X"]}), undefined);
+  assert.equal(next({...m,sent:{cases:["X"]}}), undefined);
+  assert.equal(next(m,"D"), undefined);
+  b.cases.C.assignee = "other";
+  assert.equal(next(), undefined);
+  b.cases.C.assignee = "demo";
+  for (const change of [
+    {closed:true}, {prompt:undefined}, {observation:{since:1}}, {sessions:{standard:{state:"running"}}},
+    {source_check:"tracked"}, {source_check:"running"}, {changed:true},
+    {prompt:{...b.cases.B.prompt,revision:4}}, {prompt:{...b.cases.B.prompt,until:900}},
+  ]) {
+    b.cases.B = {...ticket("B"), ...change};
+    assert.equal(next().id, "C", JSON.stringify(change));
+  }
+  b.cases.C = ticket("C","follow_up",500);
+  assert.equal(next(), undefined);
+  b.cases.B = ticket("B","alert");
+  assert.equal(next().id, "B");
+  b.cases.B.source_check = "retry";
+  assert.equal(next().label, "待補查");
+});
+
+test("approval, own comment, missing source and follow-up follow the host's live work", () => {
+  const b = board(ticket("A"), ticket("B","draft"), ticket("C","follow_up",500));
+  const m = snapshot(["A","B","C"]);
+  const next = () => nextOverviewTask(b,m,"A",new Map(),90);
+  assert.equal(next().label, "核對轉回草稿");
+  b.cases.B.reply_base = "before";
+  assert.equal(next().label, "請先確認是否已回覆");
+  b.jira_error = true;
+  assert.equal(next(), undefined);
+  b.cases.C = ticket("C","follow_up");
+  assert.equal(next().id, "C");
+  assert.equal(next().label, "跟進時間已到");
+  b.jira_error = false;
+  b.cases.B = ticket("B","review");
+  assert.equal(next().label, "待人工覆核");
+  b.cases.B = ticket("B","check");
+  b.cases.B.unlisted = true;
+  assert.equal(next().label, "請先核對工單狀態");
 });
 
 test("an incomplete, hidden or removed latest page never falls back to an older list", () => {

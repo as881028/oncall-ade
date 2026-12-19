@@ -173,8 +173,8 @@ function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
   );
 }
 
-export function ReviewPanel({b, c, act, facts, onEdit}: {
-  b: Board; c: Item; act: Action; facts?: Facts; onEdit?: (item: Item) => void;
+export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
+  b: Board; c: Item; act: Action; facts?: Facts; onEdit?: (item: Item) => void; onConfirm?: () => void;
 }) {
   const [note, setNote] = useState("");
   const [draft, edit] = useState(c.review?.draft || "");
@@ -207,8 +207,10 @@ export function ReviewPanel({b, c, act, facts, onEdit}: {
       <textarea rows={2} maxLength={240} value={note}
         onChange={e=>setNote(e.target.value)} placeholder="填入實際確認結果，勿包含敏感資訊"/>
     </label>
-    <button disabled={!note.trim()} onClick={()=>void act("confirm_review",c.id,
-        JSON.stringify({revision:review.revision,note}))}>確認影響解除並準備草稿</button>
+    <button disabled={!note.trim()} onClick={() => {
+      onConfirm?.();
+      void act("confirm_review", c.id, JSON.stringify({revision:review.revision,note}));
+    }}>確認影響解除並準備草稿</button>
     <small>只記錄在本機，不會自動轉單</small>
   </div>;
 }
@@ -245,23 +247,30 @@ export function recoveryGroups(visible: Item[]) {
   return { byAlert, hosted };
 }
 
-export function RecoveryTicket({ b, c, act, inspect, back, onEdit, checkReturn }: {
+export function RecoveryTicket({ b, c, act, inspect, back, footer, onEdit, checkReturn }: {
   b: Board;
   onEdit: (item: Item) => void;
   back: React.ReactNode;
+  footer: React.ReactNode;
   checkReturn: React.ReactNode;
   c: Item;
   act: Action;
   inspect: () => void;
 }) {
   const previousApproval = useRef(c.review?.at);
+  const focusAtConfirmation = useRef<Element | null>(null);
   const editor = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
-    if (c.review?.at && !previousApproval.current && editor.current?.open) {
+    // The confirmation can replace its own focused button, or complete
+    // after the operator has already moved to another ticket or draft.
+    const unchanged = document.activeElement === focusAtConfirmation.current;
+    if (c.review?.at && !previousApproval.current && editor.current?.open &&
+        (unchanged || document.activeElement === document.body)) {
       const draft = editor.current.querySelector("textarea");
       draft?.focus({ preventScroll: true });
       draft?.scrollIntoView({ block: "nearest" });
     }
+    focusAtConfirmation.current = null;
     previousApproval.current = c.review?.at;
   }, [c.review?.at]);
   const following = c.prompt?.kind === "follow_up";
@@ -288,7 +297,8 @@ export function RecoveryTicket({ b, c, act, inspect, back, onEdit, checkReturn }
               c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
             {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
           </summary>
-          <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)} onEdit={onEdit}/>
+          <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)} onEdit={onEdit}
+            onConfirm={() => {focusAtConfirmation.current = document.activeElement;}}/>
         </details>
       ) : (
         <div className="recoveryHold">
@@ -299,6 +309,7 @@ export function RecoveryTicket({ b, c, act, inspect, back, onEdit, checkReturn }
             <button onClick={inspect}>查看查證內容</button>}
         </div>
       )}
+      {footer}
     </div>
   );
 }

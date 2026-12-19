@@ -1513,6 +1513,13 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("smoke_done");
       return;
     }
+    if (["work-sequence", "work-sequence-baseline"].includes(initial.config.scenario)) {
+      const {testWorkSequence} = await import("./testWorkSequence");
+      const step = await testWorkSequence(initial, wait, readWorkspace, enterText);
+      await call("rendered", {step});
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "return-status") {
       const {testReturnStatus} = await import("./testReturnStatus");
       await testReturnStatus(initial, wait, readWorkspace, enterText);
@@ -2717,6 +2724,10 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitFromAnswer(overview, "LAB-101", "review", editor.querySelector(".reviewPanel textarea")!);
       if (!editor.open || linked("CI-3142")?.querySelector("details[open]"))
         throw Error("Wrong recovery editor opened");
+      const {linkedSequence} = await import("./testWorkSequence");
+      const sequence = linkedSequence(overview, "LAB-101", wait);
+      await sequence.start();
+      await sequence.advance("待人工覆核", editor.querySelector(".reviewPanel textarea")!);
       const correlation = (await readWorkspace()).agent.messages.at(-1)!;
       const linkedProof = reviewFacts(ticket(), "linked", "LAB-101", correlation.evidence);
       if (!linkedProof.rows.includes("Jira LAB-101") || !linkedProof.rows.includes("Uptime Kuma KUMA-1") ||
@@ -2731,7 +2742,9 @@ void call<boolean>("testing").then(async (enabled) => {
       enterText(editor.querySelector("textarea")!, "已再次核對服務現況");
       await wait(() => !!editor.querySelector(".reviewPanel button:enabled"));
       editor.querySelector<HTMLButtonElement>(".reviewPanel button")!.click();
+      lookup.focus();
       await wait(() => !!ticket().querySelector(".proposal textarea") && !!ticket().querySelector(".recordReply"));
+      if (document.activeElement !== lookup) throw Error("A delayed confirmation stole composer focus");
       switchButton(ticket(), 10);
       const minutes = ticket().querySelector<HTMLInputElement>('.followupControls input[type="number"]')!;
       enterText(minutes,"0");
@@ -2839,6 +2852,8 @@ void call<boolean>("testing").then(async (enabled) => {
       const unsent = "付款服務還需要核對哪些紀錄？";
       enterText(question(), unsent);
       await wait(() => question().value === unsent);
+      await sequence.start();
+      sequence.waiting();
       const scoped = await selectCase("LAB-101");
       const followUp = "這張單還有哪些資料需要確認？";
       enterText(scoped, followUp);
@@ -2853,6 +2868,7 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Prior recovery or own comments presented as a new change");
       await mark(33, () => ownShown() && scoped.value === followUp);
       await done(() => !!document.querySelector(".nextSummary .gap") && waitingShown());
+      sequence.gap();
       if (!notice().includes("來源待確認") || !originalProof())
         throw Error("Source outage displaced the open investigation or missed its warning");
       const interrupted = await readWorkspace();
@@ -2872,6 +2888,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await leaveCase(unsent);
       const retry = document.querySelector('.msg[data-current][data-case="LAB-101"] .recheckCase')!;
       if (statusState() !== "retry") throw Error("Updated Jira ticket still appeared to be waiting for a reply");
+      await sequence.advance("待補查", retry);
+      if (question().value !== unsent) throw Error("Advancing to the updated ticket lost the draft");
       returnStatus()!.querySelector<HTMLButtonElement>(".returnStatusJump")!.click();
       await wait(() => document.activeElement === retry);
       document.querySelector<HTMLButtonElement>(".backToReturnStatus")!.click();
