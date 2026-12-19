@@ -17,7 +17,7 @@ mod control;
 pub mod dispatch;
 use dispatch::next;
 pub mod follow;
-const MODEL: &str = "Qwen 2.5 7B";
+
 pub fn enabled() -> bool {
     crate::preview::enabled() && (!crate::testing() || std::env::var_os("ADE_MODEL_TEST").is_some())
 }
@@ -25,6 +25,7 @@ pub fn enabled() -> bool {
 #[serde(default)]
 pub struct State {
     pub enabled: bool,
+    pub local_label: String,
     pub question: String,
     // Consent belongs only to the active manual question. Never restore it from disk.
     #[serde(skip_deserializing)]
@@ -83,6 +84,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.local_label = crate::profile::current().label().into();
     b.model.subscription = false;
     b.model.cloud_chat = false;
     b.model.claimed = false;
@@ -588,11 +590,11 @@ impl Runtime {
         Self::launch(false)
     }
     fn launch(subscription: bool) -> Option<Self> {
-        let root = std::path::PathBuf::from(std::env::var_os("HOME")?)
-            .join(".local/share/oncall-ade/runtime");
+        let root = crate::profile::current().root();
         let mut child = Command::new(root.join("node"))
             .current_dir(root)
             .env_clear()
+            .env("ADE_LOCAL_MODEL", &crate::profile::current().local_model)
             .args(["-e", include_str!("model.cjs")])
             .arg(if subscription { "subscription" } else { "qwen" })
             .stdin(Stdio::piped())
@@ -849,7 +851,7 @@ pub fn start(app: Arc<App>) {
 pub fn configure(s: &mut crate::domain::Session, generation: u64, q: &str) -> bool {
     s.generation = generation;
     s.actor = "值班 Agent".into();
-    s.model = MODEL.into();
+    s.model = crate::profile::current().label().into();
     s.runtime = "OpenCode 1.3.0".into();
     let manual = manual_intent(q, s.turns.last().is_some_and(|v| v.sop)).is_some();
     if !manual {

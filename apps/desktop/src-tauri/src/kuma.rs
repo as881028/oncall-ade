@@ -19,7 +19,8 @@ pub struct Config {
 }
 impl Config {
     pub fn read() -> Result<Option<Self>, String> {
-        let Some(port) = std::env::var_os("ADE_KUMA_PORT") else {
+        let Some(port) = std::env::var_os("ADE_KUMA_PORT").or_else(crate::profile::kuma_port)
+        else {
             return Ok(None);
         };
         if !crate::model::enabled() {
@@ -31,7 +32,7 @@ impl Config {
             .filter(|n| *n != 0)
             .ok_or("Kuma 連接埠無效")?;
         let interval = std::env::var("ADE_KUMA_INTERVAL")
-            .unwrap_or_else(|_| "30".into())
+            .unwrap_or_else(|_| crate::profile::interval())
             .parse::<u64>()
             .map_err(|_| "Kuma 間隔無效")?;
         if !(30..=60).contains(&interval) && !(crate::testing() && interval == 1) {

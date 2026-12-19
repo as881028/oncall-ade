@@ -1,0 +1,54 @@
+// Isolated launches only. Suspend the first desktop before its smoke flow can exit.
+const fs = require("node:fs");
+const { join, resolve } = require("node:path");
+const { spawn, spawnSync } = require("node:child_process");
+const assert = require("node:assert/strict");
+const root = fs.mkdtempSync(join(require("node:os").tmpdir(), "ade personal "));
+const exe = resolve(process.argv[2] || "apps/desktop/src-tauri/target/debug/oncall-ade");
+const profile = join(root, "my settings.json");
+const env = {...process.env, ADE_PROFILE:profile, ADE_TEST_HOME:root,
+  ADE_EMPTY_WORKSPACE:"1", ADE_KUMA_PORT:undefined, ADE_SOURCE_LAB:undefined,
+  ADE_MODEL_TEST:undefined, ADE_TEST_VISIBLE:undefined, ADE_OC_ROOTS:undefined};
+function run(args, extra = {}) {
+  const res = spawnSync(exe, args, {env:{...env,...extra}, encoding:"utf8", timeout:30000,killSignal:"SIGKILL"});
+  assert.ifError(res.error);
+  return res;
+}
+let child;
+try {
+  assert.equal(run(["--init-profile"]).status,0);
+  assert.equal(fs.statSync(profile).mode & 0o777,0o600);
+  fs.writeFileSync(profile, JSON.stringify({runtime_dir:root,local_model:"personal:7b",kuma_interval:45}));
+  assert.equal(run(["--init-profile"]).status,2);
+  const check=run(["--doctor"]);
+  assert.equal(check.status,2);
+  assert.match(check.stdout,/45 秒/);
+  assert.match(check.stdout,/FAIL personal:7b/);
+  fs.writeFileSync(profile,'{"password":"never-print-this"}');
+  const bad=run([]);
+  assert.equal(bad.status,2);
+  assert.doesNotMatch(bad.stderr,/never-print-this/);
+  assert.ok(!fs.existsSync(join(root,"instance.lock")));
+  fs.writeFileSync(profile,"{}");
+  child=spawn(exe,[],{env,stdio:"ignore"});
+  const deadline=Date.now()+20000;
+  while (!fs.existsSync(join(root,"workspace.sqlite"))) {
+    assert.ok(Date.now()<deadline,"first desktop failed to start");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10);
+  }
+  assert.ok(child.kill("SIGSTOP"));
+  const second=run([], {ADE_EMPTY_WORKSPACE:undefined});
+  assert.equal(second.status,0,second.stderr);
+  assert.match(second.stderr,/已在執行/);
+  assert.ok(!fs.existsSync(join(root,"demo.sqlite")));
+  const other=run([],{ADE_TEST_HOME:join(root,"other")});
+  assert.match(other.stdout,/ADE smoke passed/,other.stderr);
+  child.kill("SIGKILL");
+  child=undefined;
+  const restart=run([]);
+  assert.match(restart.stdout,/ADE smoke passed/,restart.stderr);
+  console.log("PASS private profile, validation, duplicate exclusion, independent workspace and crash recovery");
+} finally {
+  child?.kill("SIGKILL");
+  fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
+}

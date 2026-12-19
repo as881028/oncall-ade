@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.8 個人值班環境｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.8.md">規格與安裝</a><a href="#checks">驗收</a><a href="#limits">限制</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.8</small><em>macOS arm64 · 本機實測</em></div>
+<h1>每位值班者一份設定，同一資料目錄只執行一次</h1>
+<p class="lead">桌面套件可獨立建置。值班者可以沿用現有工具，指定自己的模型與 Kuma 巡檢頻率。第二次開啟會在讀寫工作區與派工前退出。</p>
+<h2 id="checks">驗收結果</h2>
+<ul>
+<li><b>環境與設定</b>　前端型別檢查、release 建置與 macOS 本機簽章驗證通過。重複連結相同工具未覆寫。健檢能辨識缺少的模型。設定檔權限 0600，拒絕不明欄位及無效參數。</li>
+<li><b>程序互斥</b>　暫停第一個程序，第二個程序無法建立另一份工作區。不同資料目錄仍可啟動。強制結束原程序後可重新取得鎖。乾淨啟動與重啟測試通過。</li>
+<li><b>平台</b>　Rust 一般測試 65 項通過，3 項另由情境腳本執行。核心、介面文字及 13 項 Node 測試通過。六項值班情境的平台檢查全部通過。</li>
+<li><b>本機推論</b>　OpenCode 搭配 Qwen 的桌面調查、草稿、證據與追問流程通過。四項回答品質檢查中 OC-02、OC-05 通過。OC-01 缺重跑建議與離線原因，OC-03 漏掉 GitLab Runner 證據，未完成跨案比較。保留原評分條件。</li>
+<li><b>共用工作區</b>　實際執行 Kuma、Grafana 與 Prometheus，搭配測試工單。五筆紀錄、三次調查、兩次關聯、兩次恢復，外送零筆。</li>
+</ul>
+<h2 id="limits">使用邊界</h2>
+<p>關閉視窗仍會巡檢，完全結束才停止。升級前請先結束舊版。不同主機或資料目錄可同時工作，對同一來源仍可能重複派工。未連接公司正式資料，未測其他模型，未啟用訂閱推論。</p>
+<p>Ubuntu 24.04 平台工作由標籤觸發，結果見 <a href="https://github.com/as881028/oncall-ade/actions/workflows/oncall.yml">GitHub Actions</a>。模型工作另需自管 runner。本次模型數據來自本機。Ubuntu 實體桌面與通知仍待驗收。</p>
+</main></body></html>

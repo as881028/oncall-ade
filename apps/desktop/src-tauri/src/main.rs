@@ -8,6 +8,7 @@ mod model;
 mod notify;
 mod preview;
 mod privacy;
+mod profile;
 mod requests;
 mod skills;
 mod sources;
@@ -272,6 +273,14 @@ fn upload(state: Arc<App>) {
     });
 }
 fn main() {
+    match profile::startup() {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(2)
+        }
+    }
     let hidden = testing() && !visible_test();
     let mut context = tauri::generate_context!();
     if visible_test() {
@@ -300,6 +309,11 @@ fn main() {
                 app.path().app_data_dir()?
             };
             std::fs::create_dir_all(&dir)?;
+            let Some(lock) = profile::lock(&dir)? else {
+                eprintln!("值班系統已在執行，請開啟原視窗");
+                std::process::exit(0)
+            };
+            app.manage(lock);
             let kuma = kuma::Config::read()?;
             let path = if let Some(cfg) = &kuma {
                 if cfg.workspace.is_some() {

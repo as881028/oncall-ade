@@ -2,7 +2,7 @@
 # Keep ADE subscription sign-in separate from personal OpenCode and Codex profiles.
 set -eu
 umask 077
-root="$HOME/.local/share/oncall-ade/runtime"
+root="${ADE_RUNTIME_DIR:-$HOME/.local/share/oncall-ade/runtime}"
 profile="$root/subscription"
 mkdir -p "$profile"
 cd "$profile"

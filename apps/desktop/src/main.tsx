@@ -70,6 +70,7 @@ export type Board = {
   demo_outage: boolean;
   notice_times: number[];
   model: {
+    local_label: string;
     enabled: boolean;
     subscription: boolean;
     cloud_chat: boolean;
@@ -937,7 +938,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>OpenCode · {b.model.cloud_chat ? "ChatGPT 訂閱" : "Qwen 2.5 7B"}</b>
+          <b>OpenCode · {b.model.cloud_chat ? "ChatGPT 訂閱" : b.model.local_label}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1182,7 +1183,7 @@ function App() {
                           disabled={!!b.model.question || !!b.model.queued.length}
                           value={b.model.cloud_chat ? "subscription" : "qwen"}
                           onChange={e => void act("chat_model", "", e.target.value)}>
-                          <option value="qwen">本機 Qwen 2.5 7B</option>
+                          <option value="qwen">本機 {b.model.local_label}</option>
                           <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>
                         </select>
                       </label>
@@ -1196,7 +1197,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 本機 Qwen</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 本機 {b.model.local_label}</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>

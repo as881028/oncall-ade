@@ -1,4 +1,8 @@
 # Oncall ADE 值班工作平台
+[V2.8 個人環境與安裝步驟](docs/specs/Oncall-ADE-Spec-v2.8.md) · [V2.8 階段報告](docs/reports/v2.8.html)
+
+升級前請完全結束舊版。使用 --init-profile 建立個人設定，--doctor 檢查本機模型環境。同一應用資料目錄只能開啟一個 V2.8 實例。
+
 [V2.7 共用工作區與跨來源事件關聯](docs/specs/Oncall-ADE-Spec-v2.7.md) · [V2.7 階段報告](docs/reports/v2.7.html)
 
 本機已有 Qwen 和 release 建置時，開啟 [shared-workspace.command](scripts/shared-workspace.command) 或執行 `sh scripts/shared-workspace.command`。同一個聊天和案件中心接收 Kuma、Grafana / Prometheus、Jira、GitLab、Harbor 的測試訊號。操作終端機可切換測試端點的狀態。自動驗收執行 `ADE_SHARED_LAB=1 sh scripts/source-lab.sh`。

@@ -302,6 +302,7 @@ async function run() {
     {
       ...Object.fromEntries(
         [
+          ...(interactive ? ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "ADE_PROFILE"] : []),
           "DISPLAY",
           "WAYLAND_DISPLAY",
           "XDG_RUNTIME_DIR",
@@ -315,7 +316,7 @@ async function run() {
       ...(kumaOnly || shared ? {
         ...(shared ? {ADE_WORKSPACE_SOURCES: JSON.stringify({service:p, grafana:g, jira_auth:cfg.jira_auth, grafana_auth:cfg.grafana_auth})} : {}),
         HOME: process.env.HOME, ADE_PREVIEW_TEST:"1", ADE_MODEL_TEST:"1",
-        ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ADE_KUMA_INTERVAL:interactive ? "30" : "1",
+        ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ...(interactive ? {} : {ADE_KUMA_INTERVAL:"1"}),
       } : { ADE_SOURCE_LAB: JSON.stringify(cfg) }),
       ADE_TEST_VISIBLE: process.env.ADE_TEST_VISIBLE === "1" ? "1" : "0",
     },
@@ -330,7 +331,7 @@ async function run() {
     );
   }
   if (interactive) {
-    console.log("共用工作區已啟動。每 30 秒巡檢，輸入 down、jira、queue、gitlab、up 控制本機測試來源。完全結束桌面程式後停止服務。");
+    console.log("共用工作區已啟動。依個人設定巡檢，輸入 down、jira、queue、gitlab、up 控制本機測試來源。完全結束桌面程式後停止服務。");
     const commands = require("node:readline").createInterface({input:process.stdin});
     commands.on("line",line=>{
       switch(line.trim()){

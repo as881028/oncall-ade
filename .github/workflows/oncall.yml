@@ -6,7 +6,27 @@ on:
 permissions:
   contents: read
 jobs:
+  platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential dpkg-dev pkg-config libwebkit2gtk-4.1-dev libssl-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev libsqlite3-dev libnotify-bin fonts-noto-cjk xvfb xauth
+          rustup default stable
+          rustup component add rustfmt
+      - run: ADE_PLATFORM_ONLY=1 sh scripts/verify.sh
+      - run: xvfb-run -a node tests/profile-instance.cjs
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
   scenarios:
+    if: vars.ONCALL_MODEL_RUNNER == 'enabled'
     runs-on: [self-hosted, oncall-model]
     timeout-minutes: 30
     steps:

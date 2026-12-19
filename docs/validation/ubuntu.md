@@ -29,3 +29,7 @@ oncall-ade
 - 內部整合另驗證 GitLab、Jira、OpenCode、Skill、MCP 與個人 AI Proxy 權限，確認不會以共用主機代為連線。
 
 外部環境為 Mac。已檢查 Linux x86_64 Cargo 相依樹包含 GTK、WebKitGTK，未引入 security-framework。尚未在 Linux 編譯、安裝或驗證桌面通知。
+
+## V2.8 自動驗證
+
+每次推送 tag，GitHub Actions 會在 Ubuntu 24.04 使用 Node 24 與 Rust stable 執行 ADE_PLATFORM_ONLY=1 sh scripts/verify.sh，並透過 Xvfb 驗證雙程序互斥與重啟。打包與平台驗證均無需模型。模型工作獨立執行，需預先配置有 oncall-model 標籤的自管 runner，並將儲存庫變數 ONCALL_MODEL_RUNNER 設為 enabled。未配置時顯示跳過。模型工作沿用六案平台門檻與獨立品質輸出。

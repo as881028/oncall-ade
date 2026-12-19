@@ -12,7 +12,7 @@ fs.mkdirSync(work);
 const env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: home },
   children = [];
 const pass = randomBytes(24).toString("hex"),
-  model = subscription ? "gpt-6.1-sol" : "qwen2.5:7b";
+  model = subscription ? "gpt-6.1-sol" : process.env.ADE_LOCAL_MODEL || "qwen2.5:7b";
 const provider = subscription ? "openai" : "local";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function port() {
@@ -112,7 +112,7 @@ async function init() {
         name: "local",
         options: { baseURL: url + "/v1", apiKey: "local" },
         models: {
-          [model]: { name: "Qwen", limit: { context: 8192, output: 768 } },
+          [model]: { name: model, limit: { context: 8192, output: 768 } },
         },
       },
     },

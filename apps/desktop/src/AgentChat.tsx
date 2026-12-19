@@ -321,7 +321,7 @@ export function AgentChat({
         <div>
           <b>值班 Agent</b>
           <small>
-            {b.model.enabled ? (cloud ? "ChatGPT 訂閱 · 手動提問會使用額度　" : "OpenCode · 本機 Qwen 2.5 7B　") : ""}
+            {b.model.enabled ? (cloud ? "ChatGPT 訂閱 · 手動提問會使用額度　" : `OpenCode · 本機 ${b.model.local_label}　`) : ""}
             {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
           </small>
         </div>

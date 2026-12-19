@@ -2,8 +2,9 @@
 # Build a local, ad-hoc signed arm64 app. Does not install, notarize or distribute it.
 set -eu
 cd "$(dirname "$0")/../apps/desktop/src-tauri"
-app="target/release/Oncall ADE Demo.app"
-sh ../../../scripts/oncall-scenarios.sh
+app="${ADE_APP_OUT:-target/release/Oncall ADE Demo.app}"
+(cd .. && npm run build)
+cargo build --release --locked
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/oncall-ade "$app/Contents/MacOS/oncall-ade"
 cat > "$app/Contents/Info.plist" <<'PLIST'
@@ -13,7 +14,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>oncall-ade</string>
 <key>CFBundleName</key><string>Oncall ADE</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>2.7.0</string>
+<key>CFBundleShortVersionString</key><string>2.8.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
