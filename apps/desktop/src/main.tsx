@@ -70,7 +70,6 @@ export type Board = {
   demo_outage: boolean;
   notice_times: number[];
   model: {
-    local_label: string;
     enabled: boolean;
     subscription: boolean;
     cloud_chat: boolean;
@@ -259,7 +258,7 @@ function Details({
                   <small>
                     {s
                       ? b.model.enabled
-                        ? "OpenCode · " + states[s.state]
+                        ? "平台 · " + states[s.state]
                         : s.id + " · " + s.skill + " · " + states[s.state]
                       : "尚未建立對話"}
                     　
@@ -299,7 +298,7 @@ function Details({
                     <small>
                       {active
                         ? b.model.enabled
-                          ? "OpenCode 正在查詢資料…"
+                          ? "平台正在彙整來源…"
                           : "串流回覆 · " + s.budget + " 秒預算"
                         : "未完成 · 以下為部分結果"}
                       　{s.question}
@@ -930,7 +929,7 @@ function App() {
           {monitor.active && <button onClick={() => open(monitor.active!)}>{monitor.active} ↗</button>}
         </div>
       ))}
-      <p>資料來自本機監控指標，無法確認每次心跳的時間。調查只使用本機模型。</p>
+      <p>資料來自本機監控指標，無法確認每次心跳的時間。巡檢只讀取來源資料，不使用模型。</p>
     </section>
   );
   const status = (
@@ -938,7 +937,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>OpenCode · {b.model.cloud_chat ? "ChatGPT 訂閱" : b.model.local_label}</b>
+          <b>{b.model.cloud_chat ? "OpenCode · ChatGPT 訂閱" : "平台 · 來源摘要"}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1178,16 +1177,16 @@ function App() {
                   <h2>工作區設定</h2>
                   {b.model.enabled && !b.kuma && (
                     <div className="setting">
-                      <label>主要對話模型
-                        <select className="chatModel" aria-label="主要對話模型"
+                      <label>對話模式
+                        <select className="chatModel" aria-label="對話模式"
                           disabled={!!b.model.question || !!b.model.queued.length}
-                          value={b.model.cloud_chat ? "subscription" : "qwen"}
+                          value={b.model.cloud_chat ? "subscription" : "platform"}
                           onChange={e => void act("chat_model", "", e.target.value)}>
-                          <option value="qwen">本機 {b.model.local_label}</option>
+                          <option value="platform">來源摘要（無模型）</option>
                           <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>
                         </select>
                       </label>
-                      <small>選擇訂閱後，每次模型提問都會把問題、案件摘要與證據傳至 OpenAI 並使用訂閱額度。限範例資料。背景調查與重啟後均使用本機。</small>
+                      <small>選擇訂閱後，每次模型提問都會把問題、案件摘要與證據傳至 OpenAI 並使用訂閱額度。限範例資料。背景調查與重啟後只彙整來源資料。</small>
                     </div>
                   )}
                   {!isMac && (
@@ -1197,7 +1196,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 本機 {b.model.local_label}</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 來源摘要（無模型）</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>
@@ -1409,7 +1408,7 @@ void call<boolean>("testing").then(async (enabled) => {
         if (predicate()) return;
         await new Promise((r) => setTimeout(r, 500));
       }
-      throw Error("model timeout");
+      throw Error("platform timeout");
     };
     if (initial.unified) {
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
@@ -1424,7 +1423,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(24,()=>log().includes("CI-3142 與 QUEUE-"));
       await mark(25,()=>log().split("關聯工單待覆核").length===3 && log().split("告警解除").length===3);
       await call("action", {op:"agent",id:"",value:"LAB-101 和哪一個事件有關？目前還需要做什麼？"});
-      await mark(26,()=>log().includes("OpenCode · 跨案研判") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
+      await mark(26,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       await call("smoke_done");
       return;
     }
@@ -1453,7 +1452,7 @@ void call<boolean>("testing").then(async (enabled) => {
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));
     const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
-    if (selector.value !== "qwen") throw Error("Unexpected cloud default");
+    if (selector.value !== "platform") throw Error("Unexpected cloud default");
     selector.value = "subscription";
     selector.dispatchEvent(new Event("change", { bubbles: true }));
     await wait(() => document.body.innerText.includes("OpenCode · ChatGPT 訂閱"));
@@ -1463,11 +1462,11 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => !!document.querySelector(".chatModel"));
     const saved = document.querySelector<HTMLSelectElement>(".chatModel")!;
     if (saved.value !== "subscription") throw Error("Lost workspace selection");
-    saved.value = "qwen";
+    saved.value = "platform";
     saved.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(() => document.body.innerText.includes("OpenCode · Qwen 2.5 7B"));
+    await wait(() => document.body.innerText.includes("平台 · 來源摘要"));
     find("值班對話")!.click();
-    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("本機 Qwen"));
+    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("來源摘要"));
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
     find("每日總結")!.click();
@@ -1511,7 +1510,7 @@ void call<boolean>("testing").then(async (enabled) => {
     await done(() =>
       Array.from(document.querySelectorAll(".messages .topicLinks")).some(
         (links) =>
-          links.closest(".msg")?.querySelector("h3")?.textContent === "OpenCode · 案件查證" &&
+          links.closest(".msg")?.querySelector("h3")?.textContent === "平台 · 案件查證" &&
           links.textContent?.includes("REL-4827") &&
           links.previousElementSibling?.textContent?.includes("403"),
       ),

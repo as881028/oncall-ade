@@ -8,7 +8,7 @@ const exe = resolve(process.argv[2] || "apps/desktop/src-tauri/target/debug/onca
 const profile = join(root, "my settings.json");
 const env = {...process.env, ADE_PROFILE:profile, ADE_TEST_HOME:root,
   ADE_EMPTY_WORKSPACE:"1", ADE_KUMA_PORT:undefined, ADE_SOURCE_LAB:undefined,
-  ADE_MODEL_TEST:undefined, ADE_TEST_VISIBLE:process.env.ADE_TEST_VISIBLE, ADE_OC_ROOTS:undefined};
+  ADE_PLATFORM_TEST:undefined, ADE_TEST_VISIBLE:process.env.ADE_TEST_VISIBLE, ADE_OC_ROOTS:undefined};
 function run(args, extra = {}) {
   const res = spawnSync(exe, args, {env:{...env,...extra}, encoding:"utf8", timeout:30000,killSignal:"SIGKILL"});
   assert.ifError(res.error);
@@ -18,12 +18,14 @@ let child;
 try {
   assert.equal(run(["--init-profile"]).status,0);
   assert.equal(fs.statSync(profile).mode & 0o777,0o600);
+  assert.ok(!("local_model" in JSON.parse(fs.readFileSync(profile))));
   fs.writeFileSync(profile, JSON.stringify({runtime_dir:root,local_model:"personal:7b",kuma_interval:45}));
   assert.equal(run(["--init-profile"]).status,2);
   const check=run(["--doctor"]);
-  assert.equal(check.status,2);
+  assert.equal(check.status,0,check.stderr);
   assert.match(check.stdout,/45 秒/);
-  assert.match(check.stdout,/FAIL personal:7b/);
+  assert.match(check.stdout,/OK 平台.*SQLite [0-9]+/);
+  assert.doesNotMatch(check.stdout,/personal:7b/);
   fs.writeFileSync(profile,'{"password":"never-print-this"}');
   const bad=run([]);
   assert.equal(bad.status,2);

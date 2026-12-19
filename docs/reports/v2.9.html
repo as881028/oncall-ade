@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.9 獨立值班平台｜Oncall ADE</title>
+<link rel="stylesheet" href="report.css">
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.9.md">規格與安裝</a><a href="#checks">驗收</a><a href="#limits">限制</a></nav></div></header>
+<main>
+<div class="heading"><small>2026.12.19　 /　V2.9</small><em>macOS arm64 · 隔離工作區</em></div>
+<h1>不安裝模型也能值班</h1>
+<p class="lead">預設開啟「平台 · 來源摘要」。工單和告警仍由主 Agent 分派，查證紀錄保留來源與待覆核草稿。平台不推測根因，也不自動發送回覆。</p>
+<h2>這次移除了什麼</h2>
+<p>移除 Qwen、Ollama 啟動流程、本機模型連結腳本、模型評分和 A/B 工具。舊設定檔仍可讀取，舊的模型選項不再生效。保留既有資料庫及手動訂閱入口，重啟後回到來源摘要。未刪除作業系統上的工具或權重。</p>
+<h2 id="checks">本機驗收</h2>
+<ul>
+<li><b>平台回歸</b>　六項值班情境全部通過。檢查跨案來源、草稿隔離、首次與重查證據、缺樣及恢復。已修正首個通過標記與測試名稱同列造成的誤判。沒有針對題目新增回答規則。</li>
+<li><b>桌面</b>　空白使用者環境啟動、手冊查詢、追問、定時追蹤、每日總結、重啟、程序互斥、回饋補傳及 macOS 套件簽章驗證通過。</li>
+<li><b>自動測試</b>　Rust 70 項通過，1 項需獨立 OpenCode 服務的外部契約測試未執行。Node 13 項、核心與介面文字檢查通過。未啟動推論或使用訂閱額度。</li>
+<li><b>Kuma 專用工作區</b>　六次探測，產生一次事件、一次查證與一次恢復。連線逾時未提前解除事件。</li>
+<li><b>共用工作區</b>　實際執行 Uptime Kuma、Grafana 和 Prometheus，搭配測試工單。五筆紀錄、三次調查、兩次關聯、兩次恢復，外送零筆。恢復後關聯工單仍待人員覆核。</li>
+</ul>
+<p>每次推送 tag 自動在 Ubuntu 24.04 執行平台與桌面測試。<a href="https://github.com/as881028/oncall-ade/actions/workflows/oncall.yml?query=branch%3Av2.9">查看 v2.9 執行紀錄</a></p>
+<h2 id="limits">正式接入前</h2>
+<p>SourceReader、Skill 與 Worker 已用替身驗證可替換性，正式公司 MCP、Skill 和模型尚未接入。接下來需確認權限與資料範圍，先接一個唯讀來源，再驗證公司模型引用來源的正確性。Ubuntu 實體桌面通知與跨主機重複派工不在本次驗收範圍。</p>
+</main></body></html>

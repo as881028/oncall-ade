@@ -1,5 +1,6 @@
 // Launch mode comes from the host process, never from a prompt or model output.
 const subscription = process.argv[1] === "subscription";
+if (!subscription) throw Error("manual chat only");
 const fs = require("node:fs"),
   path = require("node:path"),
   net = require("node:net");
@@ -12,8 +13,8 @@ fs.mkdirSync(work);
 const env = { HOME: home, PATH: "/usr/bin:/bin", TMPDIR: home },
   children = [];
 const pass = randomBytes(24).toString("hex"),
-  model = subscription ? "gpt-6.1-sol" : process.env.ADE_LOCAL_MODEL || "qwen2.5:7b";
-const provider = subscription ? "openai" : "local";
+  model = "gpt-6.1-sol";
+const provider = "openai";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function port() {
   const s = net.createServer();
@@ -71,28 +72,6 @@ async function oc(route, body) {
   if (!r.ok) throw Error("OpenCode");
   return r.json();
 }
-async function startLocal() {
-  const host = "127.0.0.1:" + (await port()),
-    url = "http://" + host;
-  start("engine/ollama", ["serve"], {
-    OLLAMA_HOST: host,
-    OLLAMA_MODELS: path.join(root, "models"),
-    OLLAMA_NO_CLOUD: "1",
-    OLLAMA_CONTEXT_LENGTH: "8192",
-    OLLAMA_KEEP_ALIVE: "2m",
-  });
-  await ready(async () =>
-    (
-      await (
-        await fetch(url + "/api/tags", {
-          redirect: "error",
-          signal: AbortSignal.timeout(1200),
-        })
-      ).json()
-    ).models.some((x) => x.name === model),
-  );
-  return url;
-}
 async function init() {
   const data = path.join(root, "subscription", ".local", "share");
   // Fail closed. Never use API billing, login data from Codex CLI, or an inherited key.
@@ -101,21 +80,10 @@ async function init() {
     if (JSON.parse(fs.readFileSync(file, "utf8")).openai?.type !== "oauth")
       throw Error("subscription login required");
   }
-  const url = subscription ? null : await startLocal();
   const p = await port();
   base = "http://127.0.0.1:" + p + "/";
   const config = {
     enabled_providers: [provider],
-    provider: subscription ? {} : {
-      local: {
-        npm: "@ai-sdk/openai-compatible",
-        name: "local",
-        options: { baseURL: url + "/v1", apiKey: "local" },
-        models: {
-          [model]: { name: model, limit: { context: 8192, output: 768 } },
-        },
-      },
-    },
     model: provider + "/" + model,
     small_model: provider + "/" + model,
     permission: { "*": "deny" },
@@ -140,15 +108,13 @@ async function init() {
     config.agent[name] = { ...baseAgent, prompt: baseAgent.prompt + role };
   }
   fs.writeFileSync(path.join(work, "opencode.json"), JSON.stringify(config));
-  start(subscription ? "opencode-1.19.6" : "opencode", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
-    ...(subscription ? { XDG_DATA_HOME: data } : {}),
+  start("opencode-1.19.6", ["serve", "--hostname", "127.0.0.1", "--port", String(p)], {
+    XDG_DATA_HOME: data,
     OPENCODE_SERVER_PASSWORD: pass,
     OPENCODE_DISABLE_AUTOUPDATE: "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
-    // Subscription auth is provided by the OpenCode plugin. Local jobs stay isolated.
-    ...(subscription ? {} : { OPENCODE_DISABLE_DEFAULT_PLUGINS: "1" }),
   });
-  await ready(async () => (await oc("global/health")).version === (subscription ? "1.19.6" : "1.3.0"));
+  await ready(async () => (await oc("global/health")).version === "1.19.6");
 }
 async function run(job) {
   if (subscription && (job.kind !== "chat" || !job.single)) throw Error("manual chat only");

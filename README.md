@@ -1,30 +1,25 @@
 # Oncall ADE 值班工作平台
-[V2.8 個人環境與安裝步驟](docs/specs/Oncall-ADE-Spec-v2.8.md) · [V2.8 / V2.8.1 階段報告](docs/reports/v2.8.html)
 
-升級前請完全結束舊版。使用 --init-profile 建立個人設定，--doctor 檢查本機模型環境。同一應用資料目錄只能開啟一個 V2.8 實例。
+[V2.9 規格書](docs/specs/Oncall-ADE-Spec-v2.9.md) · [階段報告](docs/reports/v2.9.html) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
-[V2.7 共用工作區與跨來源事件關聯](docs/specs/Oncall-ADE-Spec-v2.7.md) · [V2.7 階段報告](docs/reports/v2.7.html)
+開啟桌面程式即可在「值班對話」查看工單、監控與關聯事件。預設的「平台 · 來源摘要」不需要模型、OpenCode 或登入。它會彙整取得的來源資料，保留證據、追蹤、草稿和每日總結。根因與處置需由值班人員確認。範例工作區使用本機測試資料，請勿輸入公司原文或憑證。
 
-本機已有 Qwen 和 release 建置時，開啟 [shared-workspace.command](scripts/shared-workspace.command) 或執行 `sh scripts/shared-workspace.command`。同一個聊天和案件中心接收 Kuma、Grafana / Prometheus、Jira、GitLab、Harbor 的測試訊號。操作終端機可切換測試端點的狀態。自動驗收執行 `ADE_SHARED_LAB=1 sh scripts/source-lab.sh`。
+## 建置與驗證
 
-[V2.6 Uptime Kuma 主動巡檢](docs/specs/Oncall-ADE-Spec-v2.6.md) · [V2.6 階段報告](docs/reports/v2.6.html)
+在專案根目錄使用 Node 24、npm、Rust stable 與平台建置工具。首次建置需要下載套件。已打包的桌面平台不需要額外安裝 Node 或推論服務。
 
-指定 ADE_KUMA_PORT 可啟動專用巡檢工作區。透過「主動巡檢」查看各監控項目，告警和恢復會出現在值班對話。此模式只用本機 Qwen。已完成本機模型安裝與 release 建置時，可用 `ADE_KUMA_LAB=1 sh scripts/source-lab.sh` 跑真實 Kuma 端到端測試。
+```sh
+sh scripts/verify.sh
+apps/desktop/src-tauri/target/debug/oncall-ade --doctor
+# macOS
+sh scripts/package-demo.sh
+# Ubuntu
+# sh scripts/package-ubuntu.sh
+```
 
-[V2.5 主 Agent 派工與上下文管理](docs/specs/Oncall-ADE-Spec-v2.5.md) · [V2.5 階段報告](docs/reports/v2.5.html)
-
-主要對話模型在設定頁選擇，這次啟動期間沿用。預設與背景工作使用本機 Qwen。訂閱環境安裝方式參考前版規格。
-
-[歷史 V2.4.1 單次 ChatGPT 訂閱提問與 Qwen 切換](docs/specs/Oncall-ADE-Spec-v2.4.md) · [V2.4.1 測試報告](docs/reports/v2.4.md)
-[值班助手規格與開發順序](docs/specs/Oncall-ADE-Spec-v2.1.md) · [階段報告](docs/reports/assistant.md)
-
-## V2.3 本機值班助手
-
-第一次開啟會自動調查 GitLab Runner 排隊、PromoteWorkflow 發布與 Harbor 讀取失敗。資料是本機範例，調查、回覆建議與追問由 OpenCode 1.3.0 搭配 Ollama 的 Qwen 2.5 7B 產生。請勿輸入公司資料、個資或憑證。
-
-新機請先完成[模型環境設定](docs/specs/Oncall-ADE-Spec-v2.0.md)。可在「設定 → 事件工具」恢復 Harbor 讀取並重查同一張單，再追問「REL-4827 前後的 HTTP 狀態碼有什麼不同？」。通知可以直接開啟相關案件。外部 [OpenCode 待回覆介面](docs/contracts/opencode-v1.6.md) 獨立運作。
-
-[V2.0 歷史畫面](docs/reports/v2.0.html) · [版本紀錄](CHANGELOG.md) · [開發總覽](docs/reports/index.html) · [Ubuntu 驗收](docs/validation/ubuntu.md)
+- 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.9.md)。
+- 已有 release 建置時，執行 sh scripts/shared-workspace.command 啟動共用工作區。使用 down、jira、queue、gitlab、up 控制測試來源。完全結束程式才會停止服務。自動回歸使用 ADE_SHARED_LAB=1 sh scripts/source-lab.sh。
+- 設定頁保留手動 ChatGPT 訂閱模式，需額外設定 OpenCode。手動提問會傳送問題、案件摘要與證據並使用訂閱額度。每次重啟預設回到來源摘要。巡檢工作區只提供來源摘要。
 
 ### macOS 啟動
 
@@ -76,11 +71,11 @@ Session 與草稿只在本頁記憶體保存，重整即清除。日期以 ISO U
 
 僅推送至核准的內部 repository。請勿把憑證、真實案件、內網日誌提交到 repo。
 
-## 值班助手 v2.2
+## 值班助手指令
 
-在本機模型演練的「值班對話」按「工作總覽」或直接輸入指令。使用「查狀態 CI-3142」「重查 CI-3142」「取消調查 CI-3142」，也可先打單號。管理指令只處理指定案件的標準調查，不呼叫模型。取消會捨棄這輪結果，不能立即終止已經送出的推理。一般問題循序執行，除了目前的問題可多排 8 題，重啟會提示未完成。未支援的自然語言問題只作諮詢，請以工作管理回執確認是否執行。
+在範例工作區的「值班對話」按「工作總覽」或直接輸入指令。使用「查狀態 CI-3142」「重查 CI-3142」「取消調查 CI-3142」，也可先打單號。管理指令只處理指定案件的標準調查，不呼叫模型。取消會捨棄這輪結果，不能立即終止已經送出的推理。一般問題循序執行，除了目前的問題可多排 8 題，重啟會提示未完成。無模型時一般問題僅彙整可取得的來源，請以工作管理回執確認是否執行。
 
-## v2.3 定時追蹤與每日總結
+## 定時追蹤與每日總結
 
 - 在案件訊息按「定時追蹤」，編輯預填指令後送出。例如「追蹤 CI-3142 每 10 分鐘 共 60 分鐘」。第一次於 10 分鐘後，截止前最多 5 次。追蹤列顯示下次與截止時間。可按「停止追蹤」或輸入「停止追蹤 CI-3142」。
 - 每案一筆排程，間隔至少一分鐘，期限最長一天，每筆最多 24 次。已在調查時跳過。重開後仍在期限內最多補一次。取消某一輪與停止未來追蹤是不同操作。

@@ -2,16 +2,16 @@
 use super::*;
 
 pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
-    if b.kuma.is_some() && value != "qwen" {
-        return Err("Kuma 工作區僅使用本機模型".into());
+    if b.kuma.is_some() && value != "platform" {
+        return Err("Kuma 工作區僅使用平台來源摘要".into());
     }
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
-        return Err("請等目前問題與佇列完成後再切換模型".into());
+        return Err("請等目前問題與佇列完成後再切換對話模式".into());
     }
     b.model.cloud_chat = match value {
-        "qwen" => false,
+        "platform" => false,
         "subscription" => true,
-        _ => return Err("未知的對話模型".into()),
+        _ => return Err("未知的對話模式".into()),
     };
     Ok(())
 }
@@ -58,7 +58,7 @@ pub(super) fn check_scope(b: &Board, q: &str) -> Result<(), String> {
 impl Job {
     pub(super) fn role(&self) -> &'static str {
         match self.input["worker"].as_str() {
-            Some("correlation") => "跨案研判",
+            Some("correlation") => "跨案關聯",
             Some("monitor") => "監控查證",
             _ => "案件查證",
         }
@@ -113,7 +113,7 @@ mod tests {
         select_model(&mut b, "subscription").unwrap();
         for n in 1..=2 {
             submit(&mut b, "CI-3142 現況", t + n).unwrap();
-            assert!(select_model(&mut b, "qwen").is_err());
+            assert!(select_model(&mut b, "platform").is_err());
             let job = next(&b, t + n).unwrap();
             assert!(claim(&mut b, &job).unwrap());
             assert!(submit(&mut b, "排隊", t + n).is_err());

@@ -135,7 +135,7 @@ function lines(b: Board): Line[] {
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
-            ? "已排入 OpenCode 調查，完成後會在這裡回報。"
+            ? "已排入平台查證，完成後會在這裡回報。"
             : s.partial ||
               "正在核對 " +
                 (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
@@ -211,7 +211,7 @@ function lines(b: Board): Line[] {
       title: m.title,
       text: tw(m.text),
       evidence: m.evidence,
-      linked: b.unified && m.title.startsWith("OpenCode") && m.topics.length > 1 &&
+      linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
       topics: m.topics,
     });
@@ -228,7 +228,7 @@ function lines(b: Board): Line[] {
       {
         id: "waiting",
         time: b.model.since,
-        title: b.model.subscription ? "ChatGPT 訂閱" : "OpenCode",
+        title: b.model.subscription ? "ChatGPT 訂閱" : "平台",
         text: "正在比對案件和最新資料…",
       },
     );
@@ -321,7 +321,7 @@ export function AgentChat({
         <div>
           <b>值班 Agent</b>
           <small>
-            {b.model.enabled ? (cloud ? "ChatGPT 訂閱 · 手動提問會使用額度　" : `OpenCode · 本機 ${b.model.local_label}　`) : ""}
+            {b.model.enabled ? (cloud ? "ChatGPT 訂閱 · 手動提問會使用額度　" : "平台 · 來源摘要（無模型）　") : ""}
             {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
           </small>
         </div>

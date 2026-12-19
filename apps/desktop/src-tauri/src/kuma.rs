@@ -24,7 +24,7 @@ impl Config {
             return Ok(None);
         };
         if !crate::model::enabled() {
-            return Err("Kuma 需要本機模型工作區".into());
+            return Err("Kuma 需要值班平台工作區".into());
         }
         let port = port
             .to_str()

@@ -25,17 +25,10 @@ jobs:
         with:
           path: apps/desktop/src-tauri/target
           key: ubuntu-24-tauri-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock') }}
-      - run: ADE_PLATFORM_ONLY=1 sh scripts/verify.sh
-      - run: xvfb-run -a dbus-run-session -- node tests/profile-instance.cjs
+      - run: sh scripts/verify.sh
+      - run: |
+          xvfb-run -a dbus-run-session -- node tests/profile-instance.cjs
+          xvfb-run -a dbus-run-session -- node tests/platform-smoke.cjs
         env:
           ADE_TEST_VISIBLE: '1'
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
-  scenarios:
-    if: vars.ONCALL_MODEL_RUNNER == 'enabled'
-    runs-on: [self-hosted, oncall-model]
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: sh scripts/verify.sh

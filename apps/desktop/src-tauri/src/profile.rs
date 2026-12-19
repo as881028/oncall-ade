@@ -3,7 +3,7 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::OnceLock,
 };
@@ -12,7 +12,9 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     runtime_dir: Option<PathBuf>,
-    pub local_model: String,
+    // Accepted only for V2.8 compatibility. Never select or start a provider from disk.
+    #[serde(rename = "local_model", skip_serializing)]
+    _legacy_model: Option<String>,
     kuma_port: Option<u16>,
     kuma_interval: u64,
 }
@@ -20,7 +22,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             runtime_dir: None,
-            local_model: "qwen2.5:7b".into(),
+            _legacy_model: None,
             kuma_port: None,
             kuma_interval: 30,
         }
@@ -39,66 +41,16 @@ impl Profile {
             .clone()
             .unwrap_or_else(|| home().join(".local/share/oncall-ade/runtime"))
     }
-    pub fn label(&self) -> &str {
-        if self.local_model == "qwen2.5:7b" {
-            "Qwen 2.5 7B"
-        } else {
-            &self.local_model
-        }
-    }
     fn parse(data: &str) -> Result<Self, String> {
         let p: Self = serde_json::from_str(data)
             .map_err(|e| format!("設定格式或欄位錯誤，行 {} 欄 {}", e.line(), e.column()))?;
         if p.runtime_dir.as_ref().is_some_and(|d| !d.is_absolute()) {
             return Err("runtime_dir 需要絕對路徑".into());
         }
-        if !regex::Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}:[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
-            .unwrap()
-            .is_match(&p.local_model)
-        {
-            return Err("local_model 需要名稱與標籤，例如 qwen2.5:7b".into());
-        }
         if p.kuma_port == Some(0) || !(30..=60).contains(&p.kuma_interval) {
             return Err("Kuma 連接埠或間隔無效，間隔應為 30 到 60 秒".into());
         }
         Ok(p)
-    }
-    fn doctor(&self) -> io::Result<()> {
-        let root = self.root();
-        println!("runtime {}", root.display());
-        let mut ok = true;
-        for name in ["node", "opencode", "engine/ollama"] {
-            let path = root.join(name);
-            let executable = path
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-            let pass = executable
-                && (name != "node"
-                    || std::process::Command::new(&path)
-                        .args([
-                            "-e",
-                            "process.exit(+process.versions.node.split('.')[0]>=22?0:1)",
-                        ])
-                        .env_clear()
-                        .status()
-                        .is_ok_and(|s| s.success()));
-            println!("{} {name}", if pass { "OK" } else { "FAIL" });
-            ok &= pass;
-        }
-        let manifest = root
-            .join("models/manifests/registry.ollama.ai/library")
-            .join(self.local_model.replace(':', "/"));
-        println!(
-            "{} {}",
-            if manifest.is_file() { "OK" } else { "FAIL" },
-            self.local_model
-        );
-        if !ok || !manifest.is_file() {
-            return Err(io::Error::other(
-                "請確認 Node 22+、OpenCode、Ollama 與本機模型",
-            ));
-        }
-        Ok(())
     }
 }
 pub fn startup() -> Result<bool, String> {
@@ -155,7 +107,12 @@ pub fn startup() -> Result<bool, String> {
                 .unwrap_or_else(|| "未設定".into()),
             profile.kuma_interval
         );
-        profile.doctor().map_err(|e| e.to_string())?;
+        let version: String = rusqlite::Connection::open_in_memory()
+            .and_then(|db| db.query_row("SELECT sqlite_version()", [], |row| row.get(0)))
+            .map_err(|_| "SQLite 記憶體自檢失敗")?;
+        println!("OK 平台 · 來源摘要（無需模型） · SQLite {version}");
+
+        println!("ChatGPT 訂閱為選配，未測試連線");
         return Ok(true);
     }
     PROFILE.set(profile).unwrap();
@@ -188,13 +145,15 @@ mod tests {
     #[test]
     fn validate() {
         let p=Profile::parse(r#"{"local_model":"another:8b","kuma_port":3001,"kuma_interval":60,"runtime_dir":"/tmp/my tools"}"#).unwrap();
-        assert_eq!(p.label(), "another:8b");
+        assert!(serde_json::to_value(&p)
+            .unwrap()
+            .get("local_model")
+            .is_none());
         assert_eq!(p.root(), Path::new("/tmp/my tools"));
         for bad in [
             r#"{"kuma_port":0}"#,
             r#"{"kuma_interval":61}"#,
             r#"{"runtime_dir":"."}"#,
-            r#"{"local_model":"../foo:x"}"#,
             r#"{"token":"secret"}"#,
         ] {
             assert!(Profile::parse(bad).is_err())

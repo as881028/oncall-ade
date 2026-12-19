@@ -104,7 +104,7 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
                 return Err("沒有進行中的標準調查".into());
             }
             b.apply("cancel", &id, "standard", t)?;
-            format!("{id} 已取消。執行中的模型可能稍後才停止，結果將捨棄。")
+            format!("{id} 已取消。執行中的工作可能稍後才停止，結果將捨棄。")
         }
         _ => {
             b.schedule(&id, "standard", "重新查證", t)?;

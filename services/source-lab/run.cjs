@@ -315,7 +315,7 @@ async function run() {
       ...(interactive ? {} : {ADE_TEST_HOME: home + "/desktop"}),
       ...(kumaOnly || shared ? {
         ...(shared ? {ADE_WORKSPACE_SOURCES: JSON.stringify({service:p, grafana:g, jira_auth:cfg.jira_auth, grafana_auth:cfg.grafana_auth})} : {}),
-        HOME: process.env.HOME, ADE_PREVIEW_TEST:"1", ADE_MODEL_TEST:"1",
+        HOME: interactive ? process.env.HOME : home, ADE_PREVIEW_TEST:"1", ADE_PLATFORM_TEST:"1",
         ADE_KUMA_PORT: String(k), ADE_KUMA_AUTH: cfg.kuma_auth, ...(interactive ? {} : {ADE_KUMA_INTERVAL:"1"}),
       } : { ADE_SOURCE_LAB: JSON.stringify(cfg) }),
       ADE_TEST_VISIBLE: process.env.ADE_TEST_VISIBLE === "1" ? "1" : "0",
@@ -437,7 +437,8 @@ async function run() {
     assert.equal(s.state, "done");
     assert.equal(s.generation, 1);
     assert.equal(s.turns.length, 1);
-    assert.equal(s.model,"Qwen 2.5 7B");
+    assert.equal(s.model,"");
+    assert.equal(s.runtime,"平台 · 來源摘要");
     assert.match(s.turns[0].evidence.join(" "), /Uptime Kuma.*ade-payment.*異常/);
     assert.doesNotMatch(rows[0].body, /GitLab|Harbor|127\.0\.0\.1/);
     const raw = db.prepare("SELECT data FROM workspace").get().data;

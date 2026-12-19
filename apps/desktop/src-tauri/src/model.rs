@@ -15,17 +15,18 @@ use std::{
 };
 mod control;
 pub mod dispatch;
+mod platform;
 use dispatch::next;
 pub mod follow;
 
 pub fn enabled() -> bool {
-    crate::preview::enabled() && (!crate::testing() || std::env::var_os("ADE_MODEL_TEST").is_some())
+    crate::preview::enabled()
+        && (!crate::testing() || std::env::var_os("ADE_PLATFORM_TEST").is_some())
 }
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
     pub enabled: bool,
-    pub local_label: String,
     pub question: String,
     // Consent belongs only to the active manual question. Never restore it from disk.
     #[serde(skip_deserializing)]
@@ -84,7 +85,6 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
-    b.model.local_label = crate::profile::current().label().into();
     b.model.subscription = false;
     b.model.cloud_chat = false;
     b.model.claimed = false;
@@ -586,17 +586,13 @@ struct Runtime {
     reader: BufReader<ChildStdout>,
 }
 impl Runtime {
-    fn start() -> Option<Self> {
-        Self::launch(false)
-    }
-    fn launch(subscription: bool) -> Option<Self> {
+    fn launch() -> Option<Self> {
         let root = crate::profile::current().root();
         let mut child = Command::new(root.join("node"))
             .current_dir(root)
             .env_clear()
-            .env("ADE_LOCAL_MODEL", &crate::profile::current().local_model)
             .args(["-e", include_str!("model.cjs")])
-            .arg(if subscription { "subscription" } else { "qwen" })
+            .arg("subscription")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -622,7 +618,7 @@ impl Drop for Runtime {
         let _ = self.child.wait();
     }
 }
-const ERROR: &str = "無法取得模型回覆。請檢查本機 OpenCode 與 Ollama，再試一次。";
+const ERROR: &str = "無法取得查證結果。請檢查來源資料後重試。";
 fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     if let Target::Case(id, round, generation) = &j.target {
         if !b
@@ -634,7 +630,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             return;
         }
     }
-    // A recovery or data gap can occur while Qwen is producing its answer.
+    // A recovery or data gap can occur while a worker is running.
     let result = if let Some(state) = &b.kuma {
         let stale = if j.topics.is_empty() {
             j.input["sources"]["Uptime Kuma"] != state.summary()
@@ -717,7 +713,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else if cloud {
                 "OpenCode · ChatGPT 訂閱 · GPT-6.1 Sol"
             } else {
-                "OpenCode"
+                "平台"
             };
             let answer = if cloud && !ok {
                 "訂閱查詢未取得有效回答。請核對 OpenCode 登入、模型權限及格式。已停止，不會自動重送。".into()
@@ -788,71 +784,56 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
     Ok(true)
 }
 pub fn start(app: Arc<App>) {
-    std::thread::spawn(move || {
-        let mut runtime = None;
-        loop {
-            std::thread::sleep(Duration::from_millis(300));
-            let Some(job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
-                continue;
-            };
-            let mut cloud = false;
-            if app
-                .change(|b| {
-                    cloud = claim(b, &job)?;
-                    if b.kuma.is_some()
-                        && !next(b, now()).is_some_and(|current| {
-                            current.target == job.target
-                                && current.input["sources"] == job.input["sources"]
-                        })
-                    {
-                        return Err("監控任務已變更".into());
-                    }
-                    b.model.status = if cloud {
-                        "ChatGPT 單次查詢中"
-                    } else {
-                        "正在查詢"
-                    }
-                    .into();
-                    Ok(())
-                })
-                .is_err()
-            {
-                continue;
-            }
-            if let Some(reply) = job.sop_reply() {
-                let _ = app.change(|b| {
-                    finish(b, &job, Some(reply), now());
-                    Ok(())
-                });
-                continue;
-            }
-            if cloud {
-                let reply = Runtime::launch(true).and_then(|mut r| r.run(&job.input));
-                let _ = app.change(|b| {
-                    finish(b, &job, reply, now());
-                    Ok(())
-                });
-                continue;
-            }
-            if runtime.is_none() {
-                runtime = Runtime::start()
-            }
-            let reply = runtime.as_mut().and_then(|r| r.run(&job.input));
-            if reply.is_none() {
-                runtime = None
-            }
-            let _ = app.change(|b| {
-                finish(b, &job, reply, now());
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let Some(job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
+            continue;
+        };
+        let mut cloud = false;
+        if app
+            .change(|b| {
+                cloud = claim(b, &job)?;
+                if b.kuma.is_some()
+                    && !next(b, now()).is_some_and(|current| {
+                        current.target == job.target
+                            && current.input["sources"] == job.input["sources"]
+                    })
+                {
+                    return Err("監控任務已變更".into());
+                }
+                b.model.status = if cloud {
+                    "ChatGPT 單次查詢中"
+                } else {
+                    "正在查詢"
+                }
+                .into();
                 Ok(())
-            });
+            })
+            .is_err()
+        {
+            continue;
         }
+        let reply = if cloud {
+            platform::execute(
+                &job,
+                &job.input["sources"],
+                &platform::Platform,
+                &platform::Subscription,
+            )
+        } else {
+            platform::local(&job)
+        };
+        let _ = app.change(|b| {
+            finish(b, &job, reply, now());
+            Ok(())
+        });
     });
 }
 pub fn configure(s: &mut crate::domain::Session, generation: u64, q: &str) -> bool {
     s.generation = generation;
     s.actor = "值班 Agent".into();
-    s.model = crate::profile::current().label().into();
-    s.runtime = "OpenCode 1.3.0".into();
+    s.model.clear();
+    s.runtime = "平台 · 來源摘要".into();
     let manual = manual_intent(q, s.turns.last().is_some_and(|v| v.sop)).is_some();
     if !manual {
         s.draft.clear();
@@ -994,11 +975,9 @@ mod tests {
         assert_eq!(b.cases[id].sessions[round].state, "running");
     }
     #[test]
-    #[ignore = "requires local OpenCode and Qwen"]
-    fn real_model() {
+    fn platform_history() {
         let mut b = setup();
         let t = now();
-        let mut rt = Runtime::start().unwrap();
         let mut outputs = vec![];
         for restored in [false, true] {
             b.model.restored = restored;
@@ -1007,7 +986,7 @@ mod tests {
                 finish(&mut b, &j, None, t);
                 j = next(&b, t).unwrap()
             }
-            let r = rt.run(&j.input).expect("OpenCode investigation");
+            let r = platform::local(&j).expect("platform investigation");
             println!("{} / {} / {:?}", r.answer, r.draft, r.evidence);
             assert!(!r.draft.is_empty());
             assert!(r
@@ -1024,7 +1003,7 @@ mod tests {
         assert_ne!(outputs[0].1, outputs[1].1);
         ask(&mut b, "REL-4827 現在的 HTTP 狀態碼是多少？", t).unwrap();
         let j = next(&b, t).unwrap();
-        let r = rt.run(&j.input).unwrap();
+        let r = platform::local(&j).unwrap();
         println!("follow-up {}", r.answer);
         assert!(r.answer.contains("200"));
         finish(&mut b, &j, Some(r), t);
@@ -1052,9 +1031,11 @@ mod tests {
         )
         .unwrap();
         let j = next(&b, t + 900).unwrap();
-        let r = rt.run(&j.input).unwrap();
+        let r = platform::local(&j).unwrap();
         println!("recall {}", r.answer);
-        assert!(r.answer.contains("403") && r.answer.contains("200"));
+        let history = j.input["context"].as_str().unwrap();
+        assert!(history.contains("403") && history.contains("200"));
+        assert!(r.answer.contains("200") && !r.answer.contains("403"));
     }
 }
 

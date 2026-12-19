@@ -2,7 +2,7 @@
 
 使用者指定 Ubuntu，試跑基線暫採 Ubuntu Desktop 24.04 LTS。尚待確認公司實際版本、CPU 架構及 Wayland / X11。此版是本機合成演練，請勿輸入公司原文、帳號或憑證。
 
-打包不含 OpenCode、Ollama 或模型。一般啟動前先依 [V2.0 本機推理設定](../specs/Oncall-ADE-Spec-v2.0.md) 連結 Linux 原生執行檔與模型目錄。安裝後執行 `node tests/model-smoke.cjs /usr/bin/oncall-ade` 檢查模型能否回覆。
+平台不需額外安裝模型或 OpenCode。安裝後執行 `oncall-ade --doctor`，再以 `node tests/platform-smoke.cjs /usr/bin/oncall-ade` 驗證隔離的桌面工作區。
 
 ## 建置
 
@@ -25,11 +25,9 @@ oncall-ade
 - Ctrl+F 搜尋案件、Ctrl+, 開設定。關閉視窗最小化，工作列可恢復，Ctrl+Q 或設定內「結束程式並停止巡檢」完整結束。核對實際桌面管理器行為。
 - 開啟桌面通知，確認 /usr/bin/notify-send 透過使用者桌面工作階段送達。僅顯示事件類型與筆數。檢查勿擾模式及鎖屏，系統阻擋通知時仍可在對話查看。
 - 開始 Runner 演練後最小化並等待約一分鐘。還原後確認超標與恢復。另測休眠及 VPN 中斷，缺樣不得視為恢復。
-- SQLite 預設位於 ~/.local/share/local.oncall.ade.desktop/demo.sqlite，若自訂 XDG_DATA_HOME 則依其位置。Ubuntu 不依賴 macOS 鑰匙圈。本機回饋演練沿用 ADE_DEMO_KEY，預設關閉。
+- SQLite 預設位於 ~/.local/share/local.oncall.ade.desktop/investigations.sqlite，若自訂 XDG_DATA_HOME 則依其位置。Ubuntu 不依賴 macOS 鑰匙圈。本機回饋演練沿用 ADE_DEMO_KEY，預設關閉。
 - 內部整合另驗證 GitLab、Jira、OpenCode、Skill、MCP 與個人 AI Proxy 權限，確認不會以共用主機代為連線。
 
-外部環境為 Mac。已檢查 Linux x86_64 Cargo 相依樹包含 GTK、WebKitGTK，未引入 security-framework。尚未在 Linux 編譯、安裝或驗證桌面通知。
+## V2.9 自動驗證
 
-## V2.8 自動驗證
-
-每次推送 tag，GitHub Actions 會在 Ubuntu 24.04 使用 Node 24 與 Rust stable 執行 ADE_PLATFORM_ONLY=1 sh scripts/verify.sh，並透過 Xvfb 驗證雙程序互斥與重啟。打包與平台驗證均無需模型。模型工作獨立執行，需預先配置有 oncall-model 標籤的自管 runner，並將儲存庫變數 ONCALL_MODEL_RUNNER 設為 enabled。未配置時顯示跳過。模型工作沿用六案平台門檻與獨立品質輸出。
+每次推送 tag，GitHub Actions 在 Ubuntu 24.04 使用 Node 24 與 Rust stable 執行 sh scripts/verify.sh。六個情境均使用來源證據。透過 Xvfb 和 D-Bus 驗證雙程序互斥、異常重啟與無模型桌面流程。沒有自管模型工作。實體桌面、安裝與系統通知另行驗收。

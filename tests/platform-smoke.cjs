@@ -1,11 +1,11 @@
-// Runs real inference. No remote credentials, network model, or recorded model responses.
+// Isolate the platform from personal tools and credentials.
 const fs = require("node:fs"),
   path = require("node:path"),
   assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process"),
   { DatabaseSync } = require("node:sqlite");
 const dir = fs.mkdtempSync(
-  path.join(require("node:os").tmpdir(), "ade-model-"),
+  path.join(require("node:os").tmpdir(), "ade-platform-"),
 );
 try {
   const result = execFileSync(
@@ -21,8 +21,11 @@ try {
       env: {
         ...process.env,
         ADE_TEST_HOME: dir,
-        ADE_TEST_VISIBLE: undefined,
-        ADE_MODEL_TEST: "1",
+        ADE_PROFILE: undefined,
+        HOME: dir,
+        ADE_KUMA_PORT: undefined,
+        ADE_WORKSPACE_SOURCES: undefined,
+        ADE_PLATFORM_TEST: "1",
         ADE_PREVIEW_TEST: "1",
         ADE_EMPTY_WORKSPACE: undefined,
         ADE_OC_ROOTS: undefined,
@@ -30,7 +33,8 @@ try {
       },
     },
   );
-  assert.match(result, /ADE smoke passed \(hidden\)/);
+  assert.ok(result.includes(process.env.ADE_TEST_VISIBLE === "1" ? "ADE smoke passed (visible)" : "ADE smoke passed (hidden)"));
+  assert.ok(!fs.existsSync(path.join(dir, ".local/share/oncall-ade/runtime")));
   const db = new DatabaseSync(path.join(dir, "investigations.sqlite"), {
     readOnly: true,
   });
@@ -42,12 +46,12 @@ try {
   assert.equal(cases.length, 3);
   for (const c of cases) {
     const s = c.sessions.standard;
-    assert.equal(s.runtime, "OpenCode 1.3.0");
-    assert.equal(s.model, "Qwen 2.5 7B");
+    assert.equal(s.runtime, "平台 · 來源摘要");
+    assert.equal(s.model, "");
     assert.equal(s.state, "done");
     const turn = s.turns[0];
-    assert.match(turn.answer, /^現況：.+\n依據：.+\n影響：.+\n下一步：.+$/);
-    assert.equal(turn.answer.split("\n")[1], "依據：" + turn.evidence.join(" "));
+    assert.match(turn.answer, /^來源摘要（未使用模型）/);
+    assert.ok(turn.answer.includes(turn.evidence.join("\n")));
     if (!c.alert) assert.ok(s.draft.trim());
     else assert.equal(s.draft, "");
     const evidence = s.turns[0].evidence.join(" ");
@@ -59,7 +63,7 @@ try {
       assert.doesNotMatch(evidence, /GitLab|DevVM/);
     }
   }
-  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "OpenCode · 案件查證"]);
+  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "每日總結", "追蹤排程", "追蹤排程", "本機 SOP", "本機 SOP", "平台 · 案件查證"]);
   assert.equal(b.model.cloud_chat, false);
   assert.deepEqual(b.model.follows, {});
   assert.equal(b.model.queued.length, 0);
@@ -70,14 +74,14 @@ try {
   assert.deepEqual(manual.topics, []);
   assert.match(manual.evidence.join(" "), /sop.read · SOP-STAGE-7/);
   assert.match(more.text, /沒有收錄其他手冊/);
-  assert.match(reply.text, /^回答：.+\n依據：.+\n下一步：.+$/);
+  assert.match(reply.text, /^來源摘要（未使用模型）/);
   assert.match(reply.text, /403/);
   assert.ok(reply.topics.includes("REL-4827"));
   assert.match(reply.evidence.join(" "), /403/);
   assert.equal(db.prepare("select count(*) n from outbox").get().n, 0);
   db.close();
   console.log(
-    "PASS OpenCode 1.3.0 + local Qwen 2.5 7B, desktop case links, scoped evidence, drafts and follow-up",
+    "PASS standalone platform, desktop case links, scoped evidence, drafts and follow-up",
   );
 } finally {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
