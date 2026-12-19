@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.13 公司模型、Skill 與唯讀 MCP 接入準備｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.13.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.13</small><em>macOS arm64</em></div>
+<h1>公司模型、Skill 與唯讀 MCP 接入準備</h1><p class="lead">透過獨立公司設定，以本機代理查證並回傳證據。</p><h2>本階段結果</h2><p>一般模式保留 ChatGPT 訂閱。公司設定使用獨立工作區，可切回平台摘要。公司介面失敗時不會轉送個人訂閱。</p><p>本機替身依序收到主 Agent 問題、MCP 初始化、初始化通知、工具清單、查詢與子 Agent 查證。結果保留 sample42 證據。測試也確認未列入的工具、相對手冊路徑和公司模式切換個人訂閱會被拒絕。</p><p>目前僅支援本機代理、純文字 Skill 和無狀態 JSON MCP。工具實際權限須由公司端限制，尚未接入公司服務。</p><p>桌面驗證首次停在舊的工作總覽文案。核對測試資料後改為檢查未結 3 件與第 1/1 頁，重跑通過。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置、簽章、27 項模型模組測試及離線桌面流程通過。未連公司服務，未跑 Ubuntu。</p></main></body></html>

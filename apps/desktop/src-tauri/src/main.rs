@@ -140,7 +140,7 @@ fn action(
 }
 #[tauri::command]
 fn send_preview(state: tauri::State<Arc<App>>, event: String) -> Result<(), String> {
-    if !preview::enabled() {
+    if !preview::enabled() || profile::current().company.is_some() {
         return Err("此工作區無法發送預覽事件".into());
     }
     if state.board.lock().map_err(|_| "狀態鎖定")?.kuma.is_some() {
@@ -317,6 +317,17 @@ fn main() {
                 std::process::exit(0)
             };
             app.manage(lock);
+            let enterprise = profile::current().company.is_some() && !testing();
+            let dir = if enterprise {
+                if !model::enabled() || std::env::var_os("ADE_WORKSPACE_SOURCES").is_some() {
+                    return Err("公司模式不支援實驗來源或其他啟動模式".into());
+                }
+                let path = dir.join("company");
+                std::fs::create_dir_all(&path)?;
+                path
+            } else {
+                dir
+            };
             let kuma = kuma::Config::read()?;
             let path = if let Some(cfg) = &kuma {
                 if cfg.workspace.is_some() {
@@ -368,7 +379,9 @@ fn main() {
                 if model::enabled() {
                     model::start(state.clone())
                 }
-                schedule(state.clone());
+                if !enterprise {
+                    schedule(state.clone());
+                }
             } else if fixtures() {
                 schedule(state.clone());
                 upload(state.clone());

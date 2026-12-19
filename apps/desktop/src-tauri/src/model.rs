@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+pub(crate) mod company;
 pub(crate) mod control;
 pub mod dispatch;
 mod platform;
@@ -34,6 +35,8 @@ pub struct State {
     pub subscription: bool,
     #[serde(skip_deserializing)]
     pub cloud_chat: bool,
+    #[serde(skip_deserializing)]
+    pub company: bool,
     #[serde(skip)]
     claimed: bool,
     pub queued: std::collections::VecDeque<String>,
@@ -87,13 +90,20 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
     b.model.subscription = false;
-    b.model.cloud_chat = !cfg!(test) && !crate::testing() && crate::profile::current().chatgpt;
+    let active = !cfg!(test) && !crate::testing();
+    b.model.company = active && crate::profile::current().company.is_some();
+    b.model.cloud_chat = active && (b.model.company || crate::profile::current().chatgpt);
     b.model.claimed = false;
     b.model.status = "等待調查".into();
-    b.config.jira = "preview".into();
+    b.config.jira = if b.model.company {
+        "company"
+    } else {
+        "preview"
+    }
+    .into();
     b.config.feedback = false;
     b.config.skill = "oncall".into();
-    if b.kuma.is_none() && b.cases.is_empty() {
+    if !b.model.company && b.kuma.is_none() && b.cases.is_empty() {
         for c in tickets(t) {
             b.cases.insert(c.id.clone(), c);
         }
@@ -103,11 +113,13 @@ pub fn prepare(b: &mut Board, t: u64) {
         b.model.queued.clear();
         b.notice("上次追問與排隊問題已中斷，請重新提問".into())
     }
-    b.tick(t);
+    if !b.model.company {
+        b.tick(t);
+    }
 }
 pub fn ask_subscription(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if !b.model.enabled || !b.model.question.is_empty() {
-        return Err("訂閱提問不能排隊，請等目前的問題完成。".into());
+        return Err("外部模型提問不能排隊，請等目前的問題完成。".into());
     }
     ask(b, q, t)?;
     // Local management commands do not set a pending question.
@@ -457,7 +469,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     {
         return None;
     }
-    if b.kuma.is_some() && !q.is_empty() {
+    if (b.kuma.is_some() || b.model.company) && !q.is_empty() {
         let following = b
             .agent
             .messages
@@ -525,6 +537,17 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             target,
             topics,
             input: json!({"kind":kind,"links":links,"single":kind=="chat","context":context.join("\n"),"question":question,"required":keys,"sources":data}),
+        });
+    }
+    if b.model.company {
+        if q.is_empty() {
+            return None;
+        }
+        return Some(Job {
+            target: Target::Chat(b.model.since),
+            manual: None,
+            topics: vec![],
+            input: json!({"kind":"chat","worker":"investigation","single":true,"context":"","question":q,"required":[],"sources":{}}),
         });
     }
     let data = sources(b);
@@ -759,13 +782,23 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 j.topics.clone()
             };
             let title = if j.manual.is_some() {
-                "本機 SOP"
+                if b.model.company {
+                    "公司 Skill"
+                } else {
+                    "本機 SOP"
+                }
             } else if cloud {
-                "OpenCode · ChatGPT 主 Agent"
+                if b.model.company {
+                    "公司主 Agent"
+                } else {
+                    "OpenCode · ChatGPT 主 Agent"
+                }
             } else {
                 "平台"
             };
-            let answer = if cloud && !ok {
+            let answer = if b.model.company && !ok {
+                "公司介面未取得有效結果，請核對設定、授權與連線。未改用其他模型。".into()
+            } else if cloud && !ok {
                 "訂閱查詢未取得有效回答。請核對 OpenCode 登入、模型權限及格式。已停止，不會自動重送。".into()
             } else {
                 r.answer
@@ -868,7 +901,7 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
         return Ok(false);
     }
     if b.model.claimed || job.input["question"] != b.model.question {
-        return Err("訂閱提問已處理".into());
+        return Err("外部模型提問已處理".into());
     }
     b.model.claimed = true;
     Ok(true)
@@ -891,7 +924,11 @@ pub fn start(app: Arc<App>) {
                     return Err("任務已變更".into());
                 }
                 b.model.status = if cloud {
-                    "ChatGPT 查證中"
+                    if b.model.company {
+                        "公司模型查證中"
+                    } else {
+                        "ChatGPT 查證中"
+                    }
                 } else {
                     "正在查詢"
                 }
@@ -903,17 +940,20 @@ pub fn start(app: Arc<App>) {
             continue;
         }
         let automatic = cloud && matches!(job.target, Target::Case(..));
-        let mut reply = if cloud {
-            job.input["single"] = json!(true);
-            platform::execute(
-                &job,
-                &job.input["sources"],
-                &platform::Platform,
-                &platform::Subscription,
-            )
-        } else {
-            platform::local(&job)
-        };
+        let mut reply =
+            if crate::profile::current().company.is_some() && (cloud || job.manual.is_some()) {
+                company::execute(&job)
+            } else if cloud {
+                job.input["single"] = json!(true);
+                platform::execute(
+                    &job,
+                    &job.input["sources"],
+                    &platform::Platform,
+                    &platform::Subscription,
+                )
+            } else {
+                platform::local(&job)
+            };
         let fallback = automatic && reply.is_none();
         if fallback {
             reply = platform::local(&job);
@@ -927,8 +967,13 @@ pub fn start(app: Arc<App>) {
                 if let Target::Case(id, round, generation) = &job.target {
                     if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
                         if s.state == "running" && s.generation == *generation {
-                            s.runtime = "ChatGPT · 監控子 Agent".into();
-                            s.model = "gpt-6.1-sol".into();
+                            if let Some(cfg) = &crate::profile::current().company {
+                                s.runtime = "公司監控子 Agent".into();
+                                s.model = cfg.model.clone();
+                            } else {
+                                s.runtime = "ChatGPT · 監控子 Agent".into();
+                                s.model = "gpt-6.1-sol".into();
+                            }
                         }
                     }
                 }

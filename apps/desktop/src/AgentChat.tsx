@@ -233,7 +233,7 @@ function lines(b: Board): Line[] {
       title: m.title,
       text: tw(m.text),
       evidence: m.evidence,
-      linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode")) && m.topics.length > 1 &&
+      linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
       topics: m.topics,
     });
@@ -250,7 +250,7 @@ function lines(b: Board): Line[] {
       {
         id: "waiting",
         time: b.model.since,
-        title: b.model.subscription ? "ChatGPT 訂閱" : "平台",
+        title: b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
         text: "正在比對案件和最新資料…",
       },
     );
@@ -343,7 +343,7 @@ export function AgentChat({
         <div>
           <b>值班 Agent</b>
           <small>
-            {b.model.enabled ? (cloud ? "ChatGPT 主 Agent · 提問與異常查證會使用額度　" : "平台 · 來源摘要（無模型）　") : ""}
+            {b.model.enabled ? (cloud ? (b.model.company ? "公司主 Agent · 僅使用公司介面　" : "ChatGPT 主 Agent · 提問與異常查證會使用額度　") : "平台 · 來源摘要（無模型）　") : ""}
             {b.config.auto ? "自動調查已開啟" : "自動調查已關閉"}
           </small>
         </div>

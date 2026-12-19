@@ -12,6 +12,8 @@ use std::{
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
     pub chatgpt: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company: Option<crate::model::company::Config>,
     runtime_dir: Option<PathBuf>,
     // Accepted only for V2.8 compatibility. Never select or start a provider from disk.
     #[serde(rename = "local_model", skip_serializing)]
@@ -23,6 +25,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             chatgpt: true,
+            company: None,
             runtime_dir: None,
             _legacy_model: None,
             kuma_port: None,
@@ -51,6 +54,9 @@ impl Profile {
         }
         if p.kuma_port == Some(0) || !(30..=60).contains(&p.kuma_interval) {
             return Err("Kuma 連接埠或間隔無效，間隔應為 30 到 60 秒".into());
+        }
+        if let Some(c) = &p.company {
+            c.validate()?;
         }
         Ok(p)
     }
@@ -116,7 +122,9 @@ pub fn startup() -> Result<bool, String> {
 
         println!(
             "預設模式 {}，未測試連線",
-            if profile.chatgpt {
+            if profile.company.is_some() {
+                "公司模型"
+            } else if profile.chatgpt {
                 "ChatGPT 訂閱"
             } else {
                 "來源摘要"

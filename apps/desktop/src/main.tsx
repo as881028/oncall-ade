@@ -74,7 +74,7 @@ export type Board = {
   model: {
     enabled: boolean;
     subscription: boolean;
-    cloud_chat: boolean;
+    company: boolean; cloud_chat: boolean;
     queued: string[];
     follows: Record<string, {interval: number; next: number; until: number}>;
     question: string;
@@ -939,7 +939,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>{b.model.cloud_chat ? "OpenCode · ChatGPT 訂閱" : "平台 · 來源摘要"}</b>
+          <b>{b.model.cloud_chat ? (b.model.company ? "公司模型" : "OpenCode · ChatGPT 訂閱") : "平台 · 來源摘要"}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1182,13 +1182,13 @@ function App() {
                       <label>對話模式
                         <select className="chatModel" aria-label="對話模式"
                           disabled={!!b.model.question || !!b.model.queued.length}
-                          value={b.model.cloud_chat ? "subscription" : "platform"}
+                          value={b.model.cloud_chat ? (b.model.company ? "company" : "subscription") : "platform"}
                           onChange={e => void act("chat_model", "", e.target.value)}>
                           <option value="platform">來源摘要（無模型）</option>
-                          <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>
+                          {b.model.company ? <option value="company">公司模型</option> : <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>}
                         </select>
                       </label>
-                      <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>
+                      {b.model.company ? <small>提問及新異常可送至公司介面，不會改用個人訂閱。</small> : <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>}
                     </div>
                   )}
                   {!isMac && (
@@ -1198,7 +1198,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? "新異常可派工給 ChatGPT" : "來源摘要（無模型）"}</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? (b.model.company ? "新異常可派工給公司模型" : "新異常可派工給 ChatGPT") : "來源摘要（無模型）"}</p> : teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                   </div>
@@ -1470,7 +1470,7 @@ void call<boolean>("testing").then(async (enabled) => {
     find("值班對話")!.click();
     await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("來源摘要"));
     document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
-    await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
+    await wait(() => !!document.querySelector(".messages")?.textContent?.includes("未結工作共 3 件 · 第 1/1 頁"));
     find("每日總結")!.click();
     await wait(() => !!document.querySelector(".messages")?.textContent?.includes("完成調查 3 輪"));
     document.querySelector<HTMLButtonElement>('[data-case="CI-3142"] .trackCase')!.click();

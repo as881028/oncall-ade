@@ -77,6 +77,7 @@ impl Worker for Subscription {
     fn run(&self, input: &Value) -> Option<Reply> {
         if cfg!(test)
             || crate::testing()
+            || crate::profile::current().company.is_some()
             || input["single"] != true
             || !(input["kind"] == "chat"
                 || (input["kind"] == "alert" && input["worker"] == "monitor"))

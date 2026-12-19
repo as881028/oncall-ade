@@ -7,7 +7,8 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     }
     b.model.cloud_chat = match value {
         "platform" => false,
-        "subscription" => true,
+        "company" if b.model.company => true,
+        "subscription" if !b.model.company => true,
         _ => return Err("未知的對話模式".into()),
     };
     Ok(())
