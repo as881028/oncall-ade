@@ -15,6 +15,8 @@ pub struct Case {
     pub review: crate::review::Review,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub contact: Option<crate::review::Contact>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_result: Option<crate::model::follow::Outcome>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_version: String,
     // The last substantive revision before the operator's public replies.

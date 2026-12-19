@@ -1,7 +1,36 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
-import type { Action, Board, Item } from "./main";
+import type { Action, Board, FollowResult, Item } from "./main";
 
 type Schedule = Board["model"]["follows"][string];
+
+export function FollowSummary({result, time}: {result: FollowResult; time: (t: number) => string}) {
+  const {schedule: w, running, needs_review, gap, rechecked} = result;
+  const {busy, unavailable, rechecks, missed, partial} = w.stats;
+  const counts = [
+    w.unchanged && "未變 " + w.unchanged + " 次",
+    rechecks && "排入重查 " + rechecks + " 次",
+    busy && "調查中略過 " + busy + " 次",
+    unavailable && "缺少資料 " + unavailable + " 次",
+    missed && "未執行 " + missed + " 次",
+  ].filter(Boolean);
+  const finding = running ? "處理到期時仍有查證進行中，未重複派工。"
+    : !w.checked ? "這段時間沒有執行比對，請核對最新資料。"
+    : gap ? "處理到期時來源不完整，請核對缺少的資料。"
+    : w.next < w.until ? "最後一段時間未能比對，請核對最新資料。"
+    : w.last === "unavailable" ? "最後一次缺少來源資料，無法完成比對。"
+    : w.last === "busy" && !rechecked ? "最後一次因調查中略過，請查看查證結果。"
+    : w.last === "recheck" && !rechecked ? "已排入重查，期限內沒有可確認的結果。"
+    : needs_review ? "到期時仍有更新待核對。"
+    : w.last === "same" ? "最後一次比對的來源與上次查證相同。"
+    : "這次追蹤排入的重查已在期限內取得查證依據。";
+  return <div className="followSummary" data-gap={needs_review || undefined}>
+    <p>{finding}</p>
+    {gap && (running || !w.checked) && <small>處理到期時來源不完整。</small>}
+    {!!counts.length && <span>{counts.join(" · ")}</span>}
+    <small>截止 {time(w.until)}{w.checked > 0 && " · 最後檢查 " + time(w.checked)}</small>
+    {partial && <small>舊排程只保留部分紀錄，以上為可確認的次數。</small>}
+  </div>;
+}
 
 export function StopFollow({id, schedule, act, done}: {
   id: string; schedule: Schedule; act: Action; done?: () => void;

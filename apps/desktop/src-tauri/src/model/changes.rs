@@ -10,6 +10,7 @@ enum Event {
     Escalated,
     Edited,
     FollowupDue,
+    TrackingGap,
     Evidence,
     Blocked,
     Invalidated,
@@ -26,6 +27,7 @@ impl Event {
             Self::Alert => "新告警",
             Self::Escalated => "嚴重度升級",
             Self::FollowupDue => "跟進到期",
+            Self::TrackingGap => "定時追蹤有缺口",
             Self::Edited => "內容更新",
             Self::Evidence => "證據異動",
             Self::Blocked => "查證受阻",
@@ -93,6 +95,11 @@ fn collect(old: Option<&Case>, c: &Case, t: u64) -> Vec<Event> {
         };
     }
     let mut events = vec![];
+    if old.follow_result != c.follow_result
+        && c.follow_result.as_ref().is_some_and(|r| r.needs_review)
+    {
+        events.push(Event::TrackingGap);
+    }
     if old.observation.since > 0 && c.observation.since == 0 && !c.observation.reason.is_empty() {
         events.push(Event::Handback)
     }

@@ -6,12 +6,12 @@ import {
   X,
   Activity,
 } from "lucide-react";
-import type { Action, Advice, Board, Item, Turn } from "./main";
+import type { Action, Advice, Board, FollowResult, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, ReturnHint, useReturnHint } from "./ChangeBrief";
 import { WorkTools, type Panel } from "./WorkTools";
-import { FollowControl } from "./FollowControl";
+import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewPanel, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels, sourceGap } from "./NextAction";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
@@ -64,6 +64,7 @@ type Line = {
   runner?: boolean;
   linked?: boolean;
   taskLinks?: boolean;
+  followResult?: FollowResult;
   page?: {number:number; index:number; pages:number};
   previous?: Turn;
   digest?: {number:number; through:number};
@@ -119,6 +120,20 @@ function lines(b: Board): Line[] {
   const groups = recoveryGroups(b.unified && b.model.enabled ? cases : []);
   for (const c of cases) {
     const s = c.sessions.standard;
+    // Historical scheduler receipts are neither evidence nor a case's live action row.
+    const result = c.follow_result;
+    if (b.model.enabled && result) {
+      rows.push({
+        id: c.id + "-follow-" + result.schedule.serial + "-" + result.schedule.until,
+        order: result.after_message * 2 + 1,
+        time: result.at,
+        title: c.id + " · 定時追蹤到期",
+        text: "",
+        followResult: result,
+        taskLinks: true,
+        topics: [c.id],
+      });
+    }
     const shared = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
     const title = (c.signal ? c.signal.origin + " · " : "") + (c.alert
       ? (c.severity ? "監控告警 · " : "監控資料中斷 · ") + c.title
@@ -596,6 +611,7 @@ export function AgentChat({
                   </div>
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
+                  data-follow-result={row.followResult && row.topics?.[0]}
                   ref={page ? list : undefined}
                   data-recovery={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.current || row.turn || row.checked || (c && row.id === c.id+"-closed") ? -1 : undefined}>
@@ -618,7 +634,9 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.id === "waiting" && b.model.subscription
+                  {row.followResult
+                    ? <FollowSummary result={row.followResult} time={time}/>
+                    : row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>

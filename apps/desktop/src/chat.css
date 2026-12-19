@@ -711,6 +711,18 @@
 .followSetup .followPreview[data-invalid] { color: #99401c; }
 .followSetup .confirmFollow { color: white; background: #126d60; border-color: #126d60; }
 .followSetup button:disabled { opacity: .5; }
+.followSummary {
+  display: grid;
+  gap: 4px;
+  margin: 7px 0;
+  padding: 9px 12px;
+  border-left: 3px solid #56988e;
+  border-radius: 0 8px 8px 0;
+  background: #f4faf8;
+}
+.followSummary[data-gap] { border-color: #c48b35; background: #fff8e9; }
+.followSummary span { font-size: 13px; color: #405664; }
+.followSummary small { color: #536674; }
 .setting .chatModel {
   padding: 4px 8px;
   color: #14655c;

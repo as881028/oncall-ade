@@ -16,6 +16,45 @@ pub struct Follow {
     pub unchanged: u32,
     #[serde(default)]
     pub last: Check,
+    #[serde(default)]
+    stats: Option<Stats>,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Stats {
+    rechecks: u32,
+    busy: u32,
+    unavailable: u32,
+    missed: u64,
+    partial: bool,
+    generation: Option<u64>,
+}
+
+impl Follow {
+    fn stats(&mut self) -> &mut Stats {
+        // Pre-2.33 schedules preserve only the last outcome and the unchanged count.
+        self.stats.get_or_insert_with(|| Stats {
+            partial: self.checked != 0 || self.unchanged != 0 || self.last != Check::Waiting,
+            busy: u32::from(self.last == Check::Busy),
+            unavailable: u32::from(self.last == Check::Unavailable),
+            rechecks: u32::from(self.last == Check::Recheck),
+            ..Default::default()
+        })
+    }
+}
+
+// Keep the latest expiry with its case. Scheduler output must not become the
+// user's last chat topic, replace a page or consume space in the model transcript.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Outcome {
+    at: u64,
+    after_message: u64,
+    schedule: Follow,
+    running: bool,
+    gap: bool,
+    rechecked: bool,
+    pub(super) needs_review: bool,
 }
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
@@ -29,6 +68,14 @@ pub enum Check {
     Recheck,
 }
 
+fn source_gap(b: &Board, c: &Case, t: u64) -> bool {
+    crate::review::source_gap(b, t)
+        || (b.kuma.is_none()
+            && (b.model.company
+                || (required(c).contains(&"GitLab")
+                    && b.watch.samples.last().is_some_and(|s| !s.valid))))
+}
+
 // Compare only the visible, scoped evidence recorded by the last successful investigation.
 // A gap, a new ticket revision or an interrupted run never qualifies as "unchanged".
 pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
@@ -36,12 +83,7 @@ pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
     if session.is_some_and(|s| s.state == "running") {
         return Check::Busy;
     }
-    if crate::review::source_gap(b, t)
-        || (b.kuma.is_none()
-            && (b.model.company
-                || (required(c).contains(&"GitLab")
-                    && b.watch.samples.last().is_some_and(|s| !s.valid))))
-    {
+    if source_gap(b, c, t) {
         return Check::Unavailable;
     }
     // Only reuse a peer when this case has no investigation of its own.
@@ -148,6 +190,7 @@ fn start(b: &mut Board, id: &str, step: u64, total: u64, t: u64) -> Result<Strin
             checked: 0,
             unchanged: 0,
             last: Check::Waiting,
+            stats: Some(Stats::default()),
         },
     );
     Ok(format!("{id} 每 {step} 分鐘比對已取得的來源，內容有變或缺少查證才重查。{total} 分鐘後停止，僅程式執行期間有效。"))
@@ -228,6 +271,52 @@ fn covering_worker(b: &Board, c: &Case) -> bool {
         })
 }
 
+fn expire(b: &mut Board, id: &str, t: u64) {
+    let mut w = b.model.follows.remove(id).unwrap();
+    let c = &b.cases[id];
+    let session = c.sessions.get("standard");
+    let running = session.is_some_and(|s| s.state == "running") || covering_worker(b, c);
+    let gap = source_gap(b, c, t);
+    // A wake-up at or after the deadline is not an opportunity to run another
+    // comparison. Count only the remaining slots strictly before the deadline.
+    let remaining = w.until.saturating_sub(w.next).div_ceil(w.interval);
+    w.stats().missed += remaining;
+    let generation = w.stats().generation;
+    // A scheduled job may still have been running at the final slot. Only
+    // evidence from that very job, in the remaining window, closes that gap.
+    let rechecked = matches!(w.last, Check::Recheck | Check::Busy)
+        && session.is_some_and(|s| {
+            generation == Some(s.generation)
+                && s.state == "done"
+                && s.turns.last().is_some_and(|turn| {
+                    !turn.sop
+                        && (w.checked..=w.until).contains(&turn.time)
+                        && turn.evidence.iter().any(|v| !v.trim().is_empty())
+                })
+        });
+    let confirmed = w.last == Check::Same || rechecked;
+    let needs_review = !running && (gap || c.changed || remaining > 0 || !confirmed);
+    let reason = if running {
+        "仍有查證進行中"
+    } else if needs_review {
+        "請核對查證缺口"
+    } else if w.last == Check::Same {
+        "最後一次比對未變"
+    } else {
+        "已有重查結果"
+    };
+    b.cases.get_mut(id).unwrap().follow_result = Some(Outcome {
+        at: t,
+        after_message: b.agent.serial,
+        schedule: w,
+        running,
+        gap,
+        rechecked,
+        needs_review,
+    });
+    b.notice(format!("{id} 追蹤到期 · {reason}"));
+}
+
 pub fn tick(b: &mut Board, t: u64) {
     let mut ids: Vec<_> = b.model.follows.keys().cloned().collect();
     if b.unified {
@@ -239,14 +328,17 @@ pub fn tick(b: &mut Board, t: u64) {
     }
     for id in ids {
         let w = &b.model.follows[&id];
-        if t >= w.until
-            || !b
-                .cases
-                .get(&id)
-                .is_some_and(|c| !c.closed && control::visible(c))
-        {
+        if !dispatch::available(b, &id) || b.cases[&id].followup().is_some() {
             b.model.follows.remove(&id);
-            b.notice(format!("{id} 追蹤已結束"));
+            continue;
+        }
+        if w.interval == 0 {
+            b.model.follows.remove(&id);
+            b.notice(format!("{id} 追蹤間隔無效，已停止追蹤"));
+            continue;
+        }
+        if t >= w.until {
+            expire(b, &id, t);
             continue;
         }
         if t < w.next {
@@ -260,18 +352,26 @@ pub fn tick(b: &mut Board, t: u64) {
         };
         // Advance past missed slots without replaying a burst after sleep.
         let w = b.model.follows.get_mut(&id).unwrap();
-        w.next += ((t - w.next) / w.interval + 1) * w.interval;
+        let skipped = (t - w.next) / w.interval;
+        w.stats().missed += skipped;
+        w.next += (skipped + 1) * w.interval;
         w.checked = t;
         w.last = check;
-        if check == Check::Same {
-            w.unchanged += 1;
-        }
-        if check != Check::Recheck {
-            continue;
-        }
-        if b.schedule(&id, "standard", "重新查證", t).is_err() {
-            b.model.follows.remove(&id);
-            b.notice(format!("{id} 排程失敗，已停止追蹤"));
+        match check {
+            Check::Same => w.unchanged += 1,
+            Check::Busy => w.stats().busy += 1,
+            Check::Unavailable => w.stats().unavailable += 1,
+            Check::Recheck => {
+                if b.schedule(&id, "standard", "重新查證", t).is_err() {
+                    b.model.follows.remove(&id);
+                    b.notice(format!("{id} 排程失敗，已停止追蹤"));
+                    continue;
+                }
+                let stats = b.model.follows.get_mut(&id).unwrap().stats();
+                stats.rechecks += 1;
+                stats.generation = Some(b.cases[&id].sessions["standard"].generation);
+            }
+            Check::Waiting => unreachable!("comparison has not run"),
         }
     }
 }
@@ -298,6 +398,9 @@ pub(super) fn activity(b: &Board, start: u64, t: u64) -> String {
         .count();
     format!("今日新開工單 {opened} 件 · 新告警 {alerts} 件 · 完成調查 {turns} 輪")
 }
+
+#[cfg(test)]
+mod expiry_tests;
 
 #[cfg(test)]
 mod tests {

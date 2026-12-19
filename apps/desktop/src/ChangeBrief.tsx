@@ -122,6 +122,7 @@ function status(c: Unread) {
 
 // These are historical changes. The action always comes from the current case.
 const changes: Record<string, string> = {
+  TrackingGap: "定時追蹤有缺口",
   FollowupDue: "跟進到期", Assigned: "新派單", Alert: "新告警", Escalated: "嚴重度升級", Edited: "內容更新",
   Evidence: "證據異動", Blocked: "查證曾受阻", Invalidated: "轉回建議曾失效",
   Reviewable: "曾開放覆核", Recovered: "告警解除", Handback: "觀察有變", Closed: "工單結束",

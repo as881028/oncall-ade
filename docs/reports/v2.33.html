@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.33 定時追蹤到期後回報結果與缺口｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.33.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.33</small><em>macOS arm64</em></div>
+<h1>定時追蹤到期後回報結果與缺口</h1><p class="lead">在值班對話查看比對、略過與重查的結果。需要核對時從報告回到原案，未解決的缺口列入異動摘要。</p><h2>本階段結果</h2><p>過去到期通知只說追蹤已結束。現在對話會說明最後一次比對或重查的結果、哪些輪次缺少資料，以及原訂截止時間。按單號可回到目前需要處理的位置。</p><p>每案只保留最近一次自然到期的結果。仍有查證進行時由原任務回報。到期仍有缺口且未在查證的案件會列入異動摘要。來源未變不代表服務已恢復。</p>
+
+<section class="metrics" aria-label="同一個測試工作區兩次啟動">
+<div><strong>5 份</strong><span>可見案件的到期報告</span></div>
+<div><strong>2 件</strong><span>仍需核對，列入異動摘要</span></div>
+<div><strong>0 次</strong><span>重啟後重複提醒或派工</span></div>
+</section>
+<h2>在桌面核對結果</h2>
+<table>
+<tr><th scope="row">FOL-101<br>舊版排程</th><td>可確認 2 次比對未變，保留次數並標明只有部分歷史。從報告直達原案待覆核欄位，按「回到原訊息」返回。</td></tr>
+<tr><th scope="row">FOL-102<br>錯過全部比對</th><td>啟動時期限已過，顯示 3 次未執行，列入未讀。按單號前往「開始查證」按鈕，只移動焦點，沒有執行查證。</td></tr>
+<tr><th scope="row">FOL-103<br>缺少資料</th><td>排入重查、調查中略過和缺少資料各 1 次。最後一次缺少資料，仍須核對，出現在異動摘要。</td></tr>
+<tr><th scope="row">FOL-104<br>輸入時到期</th><td>正在編寫 FOL-103 的追問時收到另一張單的報告。輸入焦點、追問對象、一般對話和指定案件的草稿都保留。</td></tr>
+<tr><th scope="row">FOL-105<br>期限內完成</th><td>重查跨過最後一輪排程，但在期限內取得有效依據。報告同時記錄重查和略過次數，沒有多一件未讀缺口。</td></tr>
+</table>
+<p>另外 3 張已結案、改派、移出清單的工單均未產生到期報告。使用同一資料庫開啟兩次，報告、未讀序號和通知均一致。沒有新增主 Agent 對話、外部寫入或模型派工。</p>
+<section class="split">
+<article><h3>修正多餘提醒</h3><p>最初只看最後一輪是否忙碌。測試在第 60 秒排入重查、第 120 秒略過、第 151 秒完成，第 180 秒卻仍被列為缺口。現在會核對同一輪派工、完成時間與證據。逾期、不同輪次、缺少證據與 SOP 回覆均不能算作該次重查完成。</p></article>
+<article><h3>保留本機狀態</h3><p>在暫存 SQLite 中刻意中斷寫入，確認原排程仍在且沒有留下半份報告。重試成功後再次載入，只有一份到期紀錄。另確認報告不改變「還有嗎？」對上一則 SOP 的接續。</p></article>
+</section>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Rust 151 項、獨立 OpenCode 測試 1 項、前端資料測試 19 項、追蹤到期與重啟、多來源整合驗證通過。</p>
+<p>使用合成資料與本機 Uptime Kuma、Prometheus、Grafana、Jira 測試介面。多來源流程共 5 筆紀錄、3 次調查、2 次關聯、2 次恢復、0 次外部寫入。另驗證原案設定追蹤、轉為等待更新及每日總結跨頁導覽。</p>
+<p>到期回報由平台處理。本次沒有使用線上 ChatGPT 訂閱，未驗證 Ubuntu、公司模型或正式 MCP。程式關閉期間不執行比對，重啟後才核對錯過的輪次。</p>
+<p><a href="../planning/ROADMAP.md">下一階段</a>將讓值班人員在主 Agent 查證期間繼續用對話管理工作。</p></main></body></html>

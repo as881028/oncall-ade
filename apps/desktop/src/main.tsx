@@ -46,12 +46,28 @@ type Session = {
   tries: number;
   turns: Turn[];
 };
+type Follow = {
+  serial: number; interval: number; next: number; until: number; checked: number; unchanged: number;
+  last: "waiting" | "busy" | "unavailable" | "same" | "recheck";
+};
+export type FollowResult = {
+  at: number;
+  after_message: number;
+  running: boolean;
+  gap: boolean;
+  rechecked: boolean;
+  needs_review: boolean;
+  schedule: Follow & {
+    stats: {busy: number; unavailable: number; missed: number; rechecks: number; partial: boolean};
+  };
+};
 export type Item = {
   kuma_id: number;
   observation: {since:number;available:boolean;version:number;reason:string};
   update?: {seq:number;at:number;events:string[]};
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
+  follow_result?: FollowResult;
   source_version?: string;
   source_check?: "pending" | "retry" | "running" | "tracked";
   reply_base?: string;
@@ -94,10 +110,7 @@ export type Board = {
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: string[];
-    follows: Record<string, {
-      serial: number; interval: number; next: number; until: number; checked: number; unchanged: number;
-      last: "waiting" | "busy" | "unavailable" | "same" | "recheck";
-    }>;
+    follows: Record<string, Follow>;
     question: string;
     since: number;
     status: string;
@@ -1672,6 +1685,48 @@ void call<boolean>("testing").then(async (enabled) => {
           JSON.stringify(after.agent) !== JSON.stringify(before.agent))
         throw Error("Following an update dispatched work or changed the conversation for " + id);
     };
+    if (initial.config.scenario === "follow-results") {
+      const result = (id: string) => document.querySelector<HTMLElement>(`.msg[data-follow-result="${id}"]`);
+      const summary = (id: string) => result(id)?.querySelector(".followSummary")?.textContent ?? "";
+      const general = "稍後再送的一般問題", draft = "待核對的追問";
+      enterText(document.querySelector<HTMLInputElement>(".composer input")!, general);
+      await wait(() => !sendButton().disabled);
+      const input = await selectCase("FOL-103");
+      enterText(input, draft);
+      await wait(() => !sendButton().disabled);
+      await wait(() => !!result("FOL-104") && !document.querySelector(".followToggle"));
+      if (document.querySelectorAll(".msg[data-follow-result]").length !== 5 ||
+          !/未變\s*2\s*次/.test(summary("FOL-101")) || !/未執行\s*3\s*次/.test(summary("FOL-102")) ||
+          !summary("FOL-101").includes("舊排程") || !summary("FOL-102").includes("沒有執行比對") ||
+          !summary("FOL-105").includes("已在期限內取得查證依據") ||
+          result("FOL-105")?.querySelector(".followSummary[data-gap]") ||
+          !/未變\s*1\s*次/.test(summary("FOL-104")) ||
+          ![/排入重查\s*1\s*次/, /調查中略過\s*1\s*次/, /缺少資料\s*1\s*次/].every(re => re.test(summary("FOL-103"))))
+        throw Error("Incorrect or duplicated tracking results");
+      if (!scopeOf("FOL-103") || input.value !== draft || document.activeElement !== input)
+        throw Error("Tracking results interrupted the active draft");
+      const target = (id: string, selector: string) =>
+        document.querySelector(`.msg[data-current][data-case="${id}"] ${selector}`)!;
+      await visitFromAnswer(result("FOL-101")!, "FOL-101", "review", target("FOL-101", ".reviewPanel textarea"));
+      await visitFromAnswer(result("FOL-102")!, "FOL-102", "start", target("FOL-102", ".recheckCase"));
+      if (!scopeOf("FOL-103") || input.value !== draft)
+        throw Error("Opening a tracking result changed the active question");
+      await leaveCase(general);
+      await selectCase("FOL-103", draft, true);
+      document.querySelector<HTMLButtonElement>(".changesButton")!.click();
+      await wait(() => !!document.querySelector(".changePanel .briefJump"));
+      const gaps = Array.from(document.querySelectorAll<HTMLElement>(".changePanel .briefJump"))
+        .filter(row => row.querySelector(".briefEvents")?.textContent?.includes("定時追蹤有缺口"))
+        .map(row => row.dataset.target).sort();
+      if (gaps.join(",") !== "FOL-102,FOL-103")
+        throw Error("Unread tracking gaps are missing or duplicated");
+      const after = await readWorkspace();
+      if (after.model.generation !== initial.model.generation || after.model.question || after.model.queued.length || after.pending.length ||
+          JSON.stringify(after.agent) !== JSON.stringify(initial.agent))
+        throw Error("Tracking results changed the conversation or dispatched work");
+      await call("smoke_done");
+      return;
+    }
     if (initial.config.scenario === "daily-pages") {
       const composer = document.querySelector<HTMLInputElement>(".composer input")!;
       const draft = "尚未送出的追問";
