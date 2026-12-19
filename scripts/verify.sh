@@ -19,6 +19,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs
  node tests/busy-commands.cjs
+ node tests/investigations.cjs
  node tests/question-history.cjs
  node tests/revise-question.cjs
  node tests/daily-pages.cjs

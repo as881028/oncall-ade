@@ -136,13 +136,15 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
     let cases = std::mem::take(&mut b.cases);
     let pending = std::mem::take(&mut b.pending);
     let history = std::mem::take(&mut b.history);
-    // Previews and queued questions are live only. Keep the queue empty on
+    // Worker state, previews and queued questions are live only. Keep the queue empty on
     // disk so older clients that expect an array of strings can still load it.
     let preview = b.model.progress.take();
+    let executing = b.model.executing.take();
     let queued = std::mem::take(&mut b.model.queued);
     let data = serde_json::to_string(b);
     b.model.queued = queued;
     b.model.progress = preview;
+    b.model.executing = executing;
     b.cases = cases;
     b.pending = pending;
     b.history = history;

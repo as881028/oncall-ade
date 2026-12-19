@@ -25,10 +25,44 @@ function investigation(c: Item) {
 
 // Only an explicit, still-visible root can establish common membership.
 // An inaccessible root must not expose its ID or bridge two other cases.
-function incident(b: Board, c: Item) {
+export function incident(b: Board, c: Item) {
   if (!b.unified || c.unlisted || !c.signal?.owner) return;
   const root = b.cases[c.signal.owner];
-  if (visibleCase(root) && !root.unlisted && root.signal?.owner === root.id) return root;
+  if (visibleCase(root) && root.id === c.signal.owner && !root.unlisted && root.signal?.owner === root.id) return root;
+}
+
+type Summary = Pick<Item, "id" | "title" | "alert">;
+export type Investigation = Summary & {started:number; executing:boolean; shared:Summary[]};
+
+export function executing(b: Board, c: Item) {
+  const s = c.sessions.standard;
+  return s?.state === "running" && b.model.executing?.[0] === c.id && b.model.executing[1] === s.generation;
+}
+
+// A case with its own session has its own outcome. Only members without
+// a session can inherit a visible owner's in-flight investigation.
+export function investigations(b: Board) {
+  if (!b.model.enabled) return [];
+  const groups = new Map<string, Investigation>();
+  const members: Item[] = [];
+  const summary = ({id, title, alert}: Item): Summary => ({id, title, alert});
+  for (const [id, c] of Object.entries(b.cases)) {
+    if (id !== c.id || !visibleCase(c) || c.closed || c.unlisted) continue;
+    const s = c.sessions.standard;
+    if (s?.state === "running") {
+      groups.set(id, {...summary(c), started:s.started, shared:[], executing:executing(b,c)});
+    } else if (!s && b.unified && c.signal?.owner) {
+      members.push(c);
+    }
+  }
+  for (const c of members) {
+    const root = incident(b, c);
+    if (root) groups.get(root.id)?.shared.push(summary(c));
+  }
+  const byId = (a: Summary, b: Summary) => a.id.localeCompare(b.id);
+  const rows = [...groups.values()];
+  for (const row of rows) row.shared.sort(byId);
+  return rows.sort((a, b) => Number(b.executing) - Number(a.executing) || a.started - b.started || byId(a, b));
 }
 
 export function sameIncident(b: Board, ids: string[]) {

@@ -66,6 +66,9 @@ pub struct Message {
     // Only the requesting window knows which reviews and replies are being edited.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unfinished_edits: bool,
+    // Resolve investigations and shared work against the visible board at display time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) investigations: bool,
     // A single live lookup. Only topics[0] identifies the ticket.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) return_status: bool,
@@ -169,6 +172,7 @@ impl Agent {
             return_view: false,
             first_task: false,
             unfinished_edits: false,
+            investigations: false,
             return_status: false,
             case_status: false,
             reminder_at: None,

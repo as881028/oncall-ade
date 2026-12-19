@@ -163,13 +163,14 @@ async function run(job, delegated = () => {}) {
       "查詢工作區時請用唯讀查詢，不要猜測總數或單號。只輸出 JSON {\"query\":\"open\"}，可選 open 全部未結、alerts 告警、tickets 工單、review 待覆核、changes 上次已讀以來的案件異動、observing 助手觀察中的告警。",
       "要推薦現在最該處理的一件並說明理由，用 first_task。這份建議也會一起顯示其他未讀待辦與尚未完成的編輯。若要按優先順序列出所有待處理項目，用 attention。指定案件或比較特定單號時改用派工。",
       "想接續本人在目前視窗寫到一半的工單、覆核筆記或改寫中的回覆，用 unfinished_edits。想找所有已覆核、可轉回或要確認是否已回覆的工單，用 return_view。這兩種清單由平台即時顯示，無需取得草稿內容或派工。",
+      "列出還在查的工單或告警、等候執行的案件調查及其共用單號，用 investigations。平台從目前的調查狀態整理，無需派工。對話追問和定時追蹤排程不在這份清單內。",
       "已登記外部回覆的工單依目的選查詢。waiting 列出仍在等更新的工單與跟進期限，含尚未到期。reply_tasks 只列現在需要人處理的工單，包含跟進到期或後來有異動的案件，涵蓋所有登記日期。",
       "涉及具體案件或監控現況、證據、原因、撰寫回覆、關聯時，有來源就派工。未取得證據時不得自行判斷。",
       "沒有適用來源時請對方補充單號或來源。只輸出 JSON，直接答覆用 {\"answer\":\"內容\"}，派工用 {\"delegate\":true}。",
       JSON.stringify({ question: job.question, available: selected, role: worker }),
     ].join("\n"), "oncall");
     const decision = JSON.parse(route.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
-    if (["open","alerts","tickets","attention","review","changes","observing","waiting","reply_tasks","first_task","unfinished_edits","return_view"].includes(decision?.query)) {
+    if (["open","alerts","tickets","attention","review","changes","observing","waiting","reply_tasks","first_task","unfinished_edits","investigations","return_view"].includes(decision?.query)) {
       return {query:decision.query,answer:"工作總覽",evidence:[],draft:"",usage,model};
     }
     if (decision?.delegate !== true) {

@@ -25,6 +25,7 @@ fn routing_contract() {
             "first_task",
             "我回來了。先做哪件最要緊？也想一起看還沒讀的待辦和我改到一半的回覆。",
         ),
+        ("investigations", "還有哪些單在查？"),
     ];
     if let Some(r) = &replies {
         assert_eq!(r.len(), scenarios.len());
@@ -55,6 +56,7 @@ fn routing_contract() {
             "unfinished_edits" => m.unfinished_edits && m.page.is_none(),
             "return_view" => m.return_view && m.page.is_none(),
             "first_task" => m.first_task && m.page.is_none(),
+            "investigations" => m.investigations && m.page.is_none(),
             "attention" => m.page == Some((workspace::Query::Attention, 0)),
             _ => false,
         });

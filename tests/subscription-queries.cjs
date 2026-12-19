@@ -43,7 +43,7 @@ function query(job) {
 async function main() {
   const live = process.argv[2] === "--live";
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
-  assert.deepEqual(jobs.map(row => row.expected), ["unfinished_edits","attention","return_view","first_task"]);
+  assert.deepEqual(jobs.map(row => row.expected), ["unfinished_edits","attention","return_view","first_task","investigations"]);
   const replies = [];
   for (const {job, expected} of jobs) {
     assert.deepEqual(job, {question:job.question, kind:"chat", context:"", required:[],

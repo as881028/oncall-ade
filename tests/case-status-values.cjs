@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {caseStatus, sameIncident} = require("../apps/desktop/src/caseStatus.ts");
+const {caseStatus, sameIncident, investigations} = require("../apps/desktop/src/caseStatus.ts");
 const {statusQueries} = require("../apps/desktop/src/returnStatus.ts");
 
 const item = (id, owner = id, alert = false) => ({
@@ -10,6 +10,67 @@ const item = (id, owner = id, alert = false) => ({
 });
 const board = (...items) => ({
   model:{enabled:true, reset_at:0}, unified:true, cases:Object.fromEntries(items.map(c => [c.id,c])),
+});
+const running = (started, generation) => ({state:"running", started, generation,
+  question:"不帶入追問", draft:"不帶入草稿", turns:[{answer:"不帶入結論"}]});
+
+test("one live worker, an older queued case, and two linked tickets never count as four jobs", () => {
+  const alert = item("ALERT","ALERT",true), own = item("OWN","ALERT");
+  const b = board(own, item("T2","ALERT"), alert, item("T1","ALERT"), item("IDLE"));
+  alert.sessions.standard = running(10,3);
+  own.sessions.standard = running(9,2);
+  b.model.executing = ["ALERT",3];
+  b.model.question = "正在查其他內容";
+  b.model.follows = {IDLE:{next:12}};
+  b.cases.IDLE.sessions.personal = running(8,1);
+  const original = structuredClone(b);
+  const rows = investigations(b);
+  assert.deepEqual(rows.map(r => [r.id, r.executing, r.shared.map(c => c.id)]),
+    [["ALERT", true, ["T1","T2"]], ["OWN", false, []]]);
+  assert.doesNotMatch(JSON.stringify(rows), /不帶入|IDLE|正在查其他內容/);
+  assert.deepEqual(b, original);
+  for (const worker of [["ALERT",2],["OWN",3],undefined]) {
+    b.model.executing = worker;
+    assert.deepEqual(investigations(b).map(r => [r.id,r.executing]), [["OWN",false],["ALERT",false]]);
+  }
+  b.unified = false;
+  assert.ok(investigations(b).every(r => !r.shared.length));
+  b.model.enabled = false;
+  assert.deepEqual(investigations(b), []);
+});
+
+test("cancelled, complete, blocked and interrupted cases never reappear as shared work", () => {
+  const root = item("ROOT"), child = item("CHILD","ROOT");
+  const b = board(root, child);
+  root.sessions.standard = running(20,4);
+  child.sessions.standard = running(25,5);
+  for (const state of ["cancelled","done","blocked","interrupted"]) {
+    child.sessions.standard.state = state;
+    assert.deepEqual(investigations(b).map(r => [r.id, r.shared]), [["ROOT",[]]]);
+    root.sessions.standard.state = state;
+    assert.deepEqual(investigations(b), []);
+    root.sessions.standard.state = "running";
+  }
+});
+
+test("a reassigned or missing root cannot expose its number through a live related case", () => {
+  const root = item("PRIVATE"), child = item("CHILD","PRIVATE"), other = item("OTHER","PRIVATE");
+  root.title = "隱藏標題";
+  root.sessions.standard = running(10,2);
+  other.sessions.standard = running(12,3);
+  const b = board(root, child, other);
+  for (const change of [{assignee:"other"}, {unlisted:true}, {closed:true}, null]) {
+    if (change) b.cases.PRIVATE = {...root, ...change};
+    else delete b.cases.PRIVATE;
+    const rows = investigations(b);
+    assert.deepEqual(rows.map(r => r.id), ["OTHER"]);
+    assert.doesNotMatch(JSON.stringify(rows), /PRIVATE|隱藏標題|CHILD/);
+  }
+  b.cases.PRIVATE = root;
+  for (const change of [{assignee:"other"}, {closed:true}, {unlisted:true}, {signal:{owner:"NEW"}}]) {
+    b.cases.CHILD = {...child, ...change};
+    assert.ok(investigations(b).every(r => !r.shared.length));
+  }
 });
 const done = () => ({state:"done", turns:[
   {time:14, evidence:["限定原查證檢視"], answer:"不作為狀態"},

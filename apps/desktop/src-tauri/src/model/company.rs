@@ -235,6 +235,7 @@ impl platform::Worker for Gateway<'_> {
                     "open 全部未結，tickets 工單，alerts 告警，attention 所有待處理項目，first_task 從全部待辦選最優先的一件並解釋理由，包含已讀案件，另附未讀待辦與未完成編輯。",
                     "review 待覆核，changes 未讀異動，observing 助手觀察中的告警。",
                     "unfinished_edits 找回目前視窗寫到一半的覆核筆記或改寫中的轉回草稿。由視窗顯示，不要猜測內容或數量。",
+                    "investigations 列出還在查的工單或告警、等候執行的案件調查及其共用單號。由平台整理，無需派工，不含對話追問或定時追蹤排程。",
                     "return_view 查詢全部已覆核可轉回或需確認是否已回覆的工單，不限有無修改草稿。",
                     "waiting 已在外部回覆並等待跟進的工單，reply_tasks 已在外部回覆且目前需要人處理的工單，不限登記日期。",
                     r#"指定案件、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。"#,
@@ -347,6 +348,7 @@ mod tests {
     fn accepts_only_known_query_names_for_live_views() {
         for name in [
             "unfinished_edits",
+            "investigations",
             "return_view",
             "first_task",
             "reply_tasks",

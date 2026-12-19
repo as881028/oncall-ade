@@ -85,7 +85,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
         <section className="workPanel workCommands" aria-label="更多值班操作">
           <button className="askFirstTask" onClick={() => command("優先建議")}>先處理哪一件？</button>
           <button className="askUnfinished" onClick={() => command("未完成編輯")}>未完成編輯</button>
-          {["優先處理", "待覆核", "轉回清單", "回覆後待辦", "等待更新", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
+          {["進行中調查", "優先處理", "待覆核", "轉回清單", "回覆後待辦", "等待更新", "觀察中", "未結工單", "未結告警", "每日總結"].map(text =>
             <button key={text} onClick={() => command(text)}>{text}</button>
           )}
           <button className="sourceStatus" onClick={() => { setPanel(null); sources(); }}>

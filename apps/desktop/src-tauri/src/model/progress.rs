@@ -1,4 +1,4 @@
-// In-memory preview for the current chat request only. The coordinator never
+// In-memory signals from the worker. The coordinator never
 // supplies source values, ticket IDs, or progress text.
 use super::*;
 use std::collections::BTreeMap;
@@ -115,8 +115,31 @@ impl Progress {
         })
     }
 }
+// Called inside the committed claim, after the host rechecked the target and inputs.
+pub(super) fn accepted(b: &mut Board, j: &Job) {
+    b.model.executing = match &j.target {
+        Target::Case(id, round, generation) if round == "standard" => {
+            Some((id.clone(), *generation))
+        }
+        _ => None,
+    };
+}
+
 // Latch changes, including an outage that recovers before the final answer.
 pub(crate) fn refresh(b: &mut Board, t: u64) {
+    if let Some((id, generation)) = &b.model.executing {
+        let same = b.cases.get(id).is_some_and(|c| {
+            control::visible(c)
+                && !c.unlisted
+                && !c.closed
+                && c.sessions
+                    .get("standard")
+                    .is_some_and(|s| s.state == "running" && s.generation == *generation)
+        });
+        if !same {
+            b.model.executing = None;
+        }
+    }
     if !b.model.subscription || !b.model.claimed || b.model.question.is_empty() {
         b.model.progress = None;
     } else if b
@@ -144,6 +167,69 @@ pub(super) fn finish(b: &mut Board, j: &Job, t: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn executing_is_live_only_and_bound_to_an_accepted_standard_generation() {
+        let t = now();
+        let mut b = Board::default();
+        b.config.onboarded = true;
+        b.config.auto = false;
+        prepare(&mut b, t);
+        b.schedule("CI-3142", "standard", "重新查證", t).unwrap();
+        let job = next(&b, t).unwrap();
+        let generation = b.cases["CI-3142"].sessions["standard"].generation;
+        assert!(b.model.executing.is_none());
+        assert!(!claim(&mut b, &job).unwrap());
+        accepted(&mut b, &job);
+        refresh(&mut b, t);
+        let marker = json!(["CI-3142", generation]);
+        assert_eq!(json!(b.model)["executing"], marker);
+
+        // A concurrent question doesn't mean the case worker released its job.
+        dispatch::submit(&mut b, "CI-3142 目前進度", t).unwrap();
+        refresh(&mut b, t);
+        assert_eq!(json!(b.model)["executing"], marker);
+        let dir = std::env::temp_dir().join(format!("ade-worker-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("session.sqlite");
+        crate::storage::load(&file).unwrap();
+        crate::storage::save(&file, &mut b, None).unwrap();
+        assert_eq!(json!(b.model)["executing"], marker);
+        let raw: String = rusqlite::Connection::open(&file)
+            .unwrap()
+            .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert!(serde_json::from_str::<Value>(&raw).unwrap()["model"]
+            .get("executing")
+            .is_none());
+        assert!(serde_json::from_value::<State>(json!(b.model))
+            .unwrap()
+            .executing
+            .is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+
+        for action in [
+            "complete", "blocked", "cancel", "reassign", "retry", "unlist",
+        ] {
+            let mut trial = b.clone();
+            let c = trial.cases.get_mut("CI-3142").unwrap();
+            let session = c.sessions.get_mut("standard").unwrap();
+            match action {
+                "complete" => super::super::finish(&mut trial, &job, platform::local(&job), t),
+                "blocked" => super::super::finish(&mut trial, &job, None, t),
+                "cancel" => session.state = "cancelled".into(),
+                "reassign" => c.assignee = "other".into(),
+                "retry" => session.generation += 1,
+                _ => c.unlisted = true,
+            }
+            refresh(&mut trial, t);
+            assert!(trial.model.executing.is_none(), "{action}");
+        }
+        let chat = next(&b, t).unwrap();
+        assert!(matches!(chat.target, Target::Chat(_)));
+        accepted(&mut b, &chat);
+        assert!(b.model.executing.is_none());
+    }
+
     fn setup() -> (Board, Job) {
         let t = now();
         let mut b = Board::default();

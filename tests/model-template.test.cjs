@@ -178,6 +178,22 @@ test("editor and return views keep only a read query even with invented actions 
   await assert.rejects(simulate(job, JSON.stringify({query:"resume_edit"})), /invalid answer template/);
 });
 
+test("the investigation list cannot dispatch again or persist a model's case list", async () => {
+  const job = {kind:"chat", coordinator:true, required:["Jira"], sources:{Jira:"sample"},
+    question:"還有哪些單在查？"};
+  const result = await simulate(job, JSON.stringify({
+    query:"investigations", topics:["FAKE-1"], owner:"FAKE-2", answer:"fake", evidence:["fake"],
+    delegate:true, action:"cancel", draft:"fake",
+  }));
+  assert.equal(result.query, "investigations");
+  assert.equal(result.usage.calls, 1);
+  assert.equal(result.answer, "工作總覽");
+  assert.equal(result.evidence.length, 0);
+  assert.equal(result.draft, "");
+  assert.doesNotMatch(JSON.stringify(result), /fake|cancel|sample/i);
+  await assert.rejects(simulate(job, JSON.stringify({query:"cancel_investigation"})), /invalid answer template/);
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

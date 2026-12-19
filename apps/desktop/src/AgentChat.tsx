@@ -18,8 +18,8 @@ import { returnCases, returnSummary } from "./returnCases";
 import { ReturnList, returnAnchor } from "./ReturnList";
 import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
-import { CaseStatusCard } from "./CaseStatusCard";
-import { sameIncident } from "./caseStatus";
+import { CaseStatusCard, InvestigationList } from "./CaseStatusCard";
+import { executing, incident, investigations, sameIncident } from "./caseStatus";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
@@ -89,6 +89,8 @@ type Line = {
   returnView?: "live" | "earlier";
   firstTask?: "live" | "earlier";
   unfinished?: "live" | "earlier";
+  investigations?: "live" | "earlier";
+  sharingActive?: boolean;
   returnTicket?: Item;
   statusId?: string;
   overview?: Board["agent"]["messages"][number];
@@ -111,7 +113,7 @@ type Jump = {
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
-  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first" | "related" | "edits";
+  returnFrom?: "list" | "status" | "case" | "dailyReplies" | "first" | "related" | "edits" | "investigations";
   from?: string;
   update?: LaterUpdate;
   dailyButton?: HTMLButtonElement;
@@ -187,8 +189,8 @@ function lines(b: Board): Line[] {
         topics: [c.id],
       });
     }
-    const owner = c.signal && c.signal.owner !== c.id ? b.cases[c.signal.owner] : undefined;
-    const shared = visibleCase(owner) ? owner : undefined;
+    const shared = c.signal?.owner !== c.id ? incident(b, c) : undefined;
+    const sharingActive = !s && shared && !shared.closed && shared.sessions.standard?.state === "running";
     const title = (c.signal ? c.signal.origin + " · " : "") + (c.alert
       ? (c.severity ? "監控告警 · " : "監控資料中斷 · ") + c.title
       : "已派給你 · " + c.title);
@@ -235,7 +237,7 @@ function lines(b: Board): Line[] {
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
-            ? "已排入平台查證，完成後會在這裡回報。"
+            ? executing(b,c) ? "查證執行中，完成後會在這裡回報。" : "已排入平台查證，等待執行。"
             : s.partial ||
               "正在核對 " +
                 (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
@@ -262,6 +264,7 @@ function lines(b: Board): Line[] {
         title: turns.length ? "重新查證 · " + c.title : title,
         item: c,
         text: status,
+        sharingActive,
         topics: shared ? [shared.id] : undefined,
         current: true,
       });
@@ -319,6 +322,8 @@ function lines(b: Board): Line[] {
     .find(m => m.number > b.model.reset_at && m.first_task);
   const latestEdits = b.model.enabled && [...b.agent.messages].reverse()
     .find(m => m.number > b.model.reset_at && m.unfinished_edits);
+  const latestInvestigations = b.model.enabled && [...b.agent.messages].reverse()
+    .find(m => m.number > b.model.reset_at && m.investigations);
   const statuses = statusQueries(b);
   const lookups = statusQueries(b, "case_status");
   const hidden = (sent: Board["model"]["sent"]) => sent?.cases?.some(id => !visibleCase(b.cases[id]));
@@ -376,6 +381,8 @@ function lines(b: Board): Line[] {
         ? (m === latestFirst ? "live" : "earlier") : undefined,
       unfinished: latestEdits && m.unfinished_edits && m.number > b.model.reset_at
         ? (m === latestEdits ? "live" : "earlier") : undefined,
+      investigations: latestInvestigations && m.investigations && m.number > b.model.reset_at
+        ? (m === latestInvestigations ? "live" : "earlier") : undefined,
       returnTicket: currentQuery ? ticket : undefined,
       statusId: lookup && lookups.latest.get(lookup.id) === m.number ? lookup.id : undefined,
       overview: overview ? m : undefined,
@@ -493,7 +500,7 @@ export function AgentChat({
   const now = Math.floor(Date.now() / 1000);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
-  const cases = Object.values(b.cases);
+  const running = React.useMemo(() => investigations(b), [b]);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
@@ -509,7 +516,6 @@ export function AgentChat({
     setRestore(origin);
     setPanel(next);
   }
-  const running = cases.filter(c => !c.closed && c.sessions.standard?.state === "running").length;
   const agent = b.agent;
   const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
   const cloud = b.model.cloud_chat;
@@ -623,6 +629,8 @@ export function AgentChat({
     const source = Array.from(feed.current.querySelectorAll<HTMLElement>(".msg[data-line]"))
       .find(el => el.dataset.line === destination.from);
     const button = destination.schedule && source ? scheduleAnchor(source, destination.schedule)
+      : destination.returnFrom === "investigations" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".investigationJump") ?? [])
+          .find(el => el.dataset.investigationId === destination.id) ?? source?.querySelector<HTMLElement>(".investigations, .askInvestigationsAgain")
       : destination.returnFrom === "edits" ? Array.from(source?.querySelectorAll<HTMLButtonElement>(".unfinishedJump") ?? [])
           .find(el => el.dataset.editId === destination.id) ?? source?.querySelector<HTMLElement>(".unfinishedEdits, .askEditsAgain")
       : fromPriority && source ? priorityAnchor(source, destination.id, destination.returnFrom === "related")
@@ -725,7 +733,7 @@ export function AgentChat({
           kind === "draft" && b.cases[id].reply_base != null;
         target = scope?.querySelector<HTMLElement>(kind === "follow_up" ? ".replyWait input"
           : checkReply ? ".followupControls input" : ".reviewPanel textarea") ?? row;
-      } else if (kind === "retry" || kind === "start") {
+      } else if ((kind === "retry" || kind === "start") && !landing.sharingActive) {
         target = row.querySelector(".recheckCase") ?? row;
       }
     }
@@ -812,7 +820,10 @@ export function AgentChat({
         </div>
         <div className="chatIdentity">
           <b>值班 Agent</b>
-          {b.model.enabled && running > 0 && <span role="status">調查中 {running} 件</span>}
+          {running.length > 0 && <button type="button" className="investigationCount" disabled={sending}
+            title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
+            調查中 {running.length} 件
+          </button>}
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
           <small>
             {b.model.enabled && (cloud
@@ -916,6 +927,8 @@ export function AgentChat({
               ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
               : destination?.returnFrom === "edits" && events[sourceIndex]?.unfinished
               ? <button type="button" className="backToEdits backToList" onClick={returnToList}>回到未完成編輯</button>
+              : destination?.returnFrom === "investigations" && events[sourceIndex]?.investigations
+              ? <button type="button" className="returnInvestigation backToList" onClick={returnToList}>回到調查清單</button>
               : fromPriority && events[sourceIndex]?.firstTask === "earlier"
               ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
@@ -931,7 +944,7 @@ export function AgentChat({
                 )}
                 <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
                   data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live") ? list : undefined}
+                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
                   tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
@@ -962,7 +975,13 @@ export function AgentChat({
                     {!sourcesReady && <span>來源待確認</span>}
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.unfinished === "live"
+                  {row.investigations === "live"
+                    ? <InvestigationList rows={running} gap={!sourcesReady} sources={sources}
+                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"investigations"}, true)}/>
+                    : row.investigations === "earlier"
+                    ? <button type="button" className="askInvestigationsAgain openSchedule" disabled={sending}
+                        onClick={() => void send("進行中調查", {localOnly:true})}>查看目前進行中調查</button>
+                    : row.unfinished === "live"
                     ? <UnfinishedEdits b={b} gap={!sourcesReady} sources={sources}
                         visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"edits"}, true)}/>
                     : row.unfinished === "earlier"
@@ -1122,7 +1141,7 @@ export function AgentChat({
                           <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}
                           >
-                            {c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
+                            {row.sharingActive ? "另行查證本單" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
                           </button>
                         )}
                       {b.model.enabled && c.sessions.standard?.state === "running" && (

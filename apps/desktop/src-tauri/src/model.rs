@@ -41,6 +41,10 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    // The single worker publishes the exact standard session it accepted.
+    // "running" alone also includes sessions still waiting in the queue.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) executing: Option<(String, u64)>,
     #[serde(skip_deserializing, skip_serializing_if = "progress::hidden")]
     pub(crate) progress: Option<progress::Progress>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -132,6 +136,7 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
                 && !m.case_status
                 && !m.first_task
                 && !m.unfinished_edits
+                && !m.investigations
                 && !m.return_view
         })
         .is_some_and(|m| {
@@ -182,6 +187,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 
 pub fn prepare(b: &mut Board, t: u64) {
     b.model.enabled = true;
+    b.model.executing = None;
     b.model.sent = None;
     b.model.scope = None;
     b.model.scope_prefixed = false;
@@ -761,6 +767,7 @@ pub struct Advice {
 enum ReadQuery {
     FirstTask,
     UnfinishedEdits,
+    Investigations,
     ReturnView,
     #[serde(untagged)]
     List(workspace::Query),
@@ -857,6 +864,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                     let text = match query {
                         ReadQuery::FirstTask => "這次提問已指定案件。若要從全部待辦選出一件，請在一般對話輸入「優先建議」。",
                         ReadQuery::UnfinishedEdits => "這次提問已指定案件。若要查看目前視窗的所有編輯，請在一般對話輸入「未完成編輯」。",
+                        ReadQuery::Investigations => "這次提問已指定案件。若要查看全部進行中的調查，請在一般對話輸入「調查清單」。",
                         ReadQuery::ReturnView => "這次提問已指定案件。若要查看全部可轉回的工單，請在一般對話輸入「轉回清單」。",
                         ReadQuery::List(_) => "這次提問已指定案件。如需列出全部工作，請在一般對話輸入「工作總覽」。",
                     };
@@ -870,6 +878,10 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                         ReadQuery::UnfinishedEdits => {
                             b.model.status = "已開啟未完成編輯".into();
                             control::unfinished_edits(b, &q, t);
+                        }
+                        ReadQuery::Investigations => {
+                            b.model.status = "已更新進行中調查".into();
+                            control::investigations(b, &q, t);
                         }
                         ReadQuery::ReturnView => {
                             b.model.status = "已更新轉回清單".into();
@@ -1135,6 +1147,7 @@ pub fn start(app: Arc<App>) {
                 }) {
                     return Err("任務已變更".into());
                 }
+                progress::accepted(b, &job);
                 b.model.status = if cloud {
                     if b.model.company {
                         "公司模型查證中"

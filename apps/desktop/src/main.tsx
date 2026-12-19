@@ -109,6 +109,7 @@ export type Board = {
     enabled: boolean;
     generation: number;
     subscription: boolean;
+    executing?: [string, number];
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: {question: string; sent: QuestionPosition}[];
@@ -132,6 +133,7 @@ export type Board = {
       schedule_view?: boolean;
       first_task?: boolean;
       unfinished_edits?: boolean;
+      investigations?: boolean;
       return_view?: boolean;
       return_status?: boolean;
       case_status?: boolean;
@@ -1503,6 +1505,17 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "investigations") {
+      try {
+        await call("action", {op:"chat_model", id:"", value:"subscription"});
+        const {testInvestigations} = await import("./testInvestigations");
+        await testInvestigations(wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.config.scenario === "case-status") {
       const {testCaseStatus} = await import("./testCaseStatus");
       await testCaseStatus(initial, wait, readWorkspace, enterText);

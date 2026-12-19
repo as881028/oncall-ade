@@ -361,6 +361,17 @@ pub(super) fn unfinished_edits(b: &mut Board, q: &str, t: u64) {
     b.agent.messages.last_mut().unwrap().unfinished_edits = true;
 }
 
+pub(super) fn investigations(b: &mut Board, q: &str, t: u64) {
+    b.agent.say(
+        t,
+        q,
+        "進行中調查",
+        "依目前工作區顯示尚未取得結果的案件調查與關聯單號。".into(),
+        vec![],
+    );
+    b.agent.messages.last_mut().unwrap().investigations = true;
+}
+
 pub(super) fn return_view(b: &mut Board, q: &str, t: u64) {
     b.agent.say(
         t,
@@ -393,6 +404,13 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         || UNFINISHED_EDITS.is_match(suggestion)
     {
         unfinished_edits(b, q, t);
+        return Ok(true);
+    }
+    if matches!(
+        suggestion,
+        "進行中調查" | "查看進行中調查" | "調查清單" | "查看調查清單"
+    ) {
+        investigations(b, q, t);
         return Ok(true);
     }
     static RETURN_QUERY: LazyLock<Regex> = LazyLock::new(|| {
@@ -532,7 +550,39 @@ mod tests {
         }
     }
 
-    fn editor_query(query: &str) -> Reply {
+    #[test]
+    fn investigations_show_only_a_live_request_and_leave_the_same_job_pending() {
+        for cloud in [false, true] {
+            let mut b = board();
+            let t = now();
+            b.model.cloud_chat = cloud;
+            dispatch::submit(&mut b, "工作總覽", t).unwrap();
+            let before = b.clone();
+            let pending = next(&b, t).unwrap();
+            assert!(matches!(pending.target, Target::Case(_, _, _)));
+            for q in ["進行中調查", "調查清單", "請幫我查看調查清單？"] {
+                dispatch::submit(&mut b, q, t).unwrap();
+                let m = b.agent.messages.last().unwrap();
+                assert!(m.investigations && m.title == "進行中調查");
+                assert_eq!(m.question, q);
+                assert!(m.topics.is_empty() && m.evidence.is_empty() && m.sent.is_none());
+                assert!(m.page.is_none() && m.page_state.is_none() && m.advice.is_none());
+                assert!(!json!(m).to_string().contains("CI-3142"));
+                assert!(!json!(m).to_string().contains("REL-4827"));
+            }
+            assert!(next(&b, t).unwrap().target == pending.target);
+            assert!(
+                b.model == before.model && b.cases == before.cases && b.pending == before.pending
+            );
+            assert_eq!(b.agent.recent, before.agent.recent);
+            assert_eq!(b.notifications, before.notifications);
+            let saved = json!(b.agent);
+            assert!(saved["messages"][0].get("investigations").is_none());
+            assert!(serde_json::from_value::<crate::agent::Agent>(saved).unwrap() == b.agent);
+        }
+    }
+
+    fn live_query(query: &str) -> Reply {
         serde_json::from_value(json!({
             "query":query, "answer":"fake JOB-2", "draft":"fake", "evidence":["fake"],
             "advice":{"gap":"fake","next":"fake"}
@@ -543,6 +593,7 @@ mod tests {
     #[test]
     fn live_model_views_reuse_native_controls_and_ignore_supplied_content() {
         for (query, command, q) in [
+            ("investigations", "調查清單", "還有哪些單在查？"),
             (
                 "unfinished_edits",
                 "未完成編輯",
@@ -566,7 +617,7 @@ mod tests {
             dispatch::submit(&mut b, "工作總覽", 102).unwrap();
             let page = workspace::resolve(&b, "第一張").unwrap();
             let before = b.clone();
-            finish(&mut b, &job, Some(editor_query(query)), 103);
+            finish(&mut b, &job, Some(live_query(query)), 103);
             let m = b.agent.messages.last().unwrap();
             assert!(json!(m)[query] == true);
             assert_eq!((&m.title, &m.text), (&local.title, &local.text));
@@ -584,6 +635,7 @@ mod tests {
     #[test]
     fn workspace_queries_do_not_expand_case_scope_or_supersede_a_busy_request() {
         for query in [
+            "investigations",
             "unfinished_edits",
             "return_view",
             "attention",
@@ -594,6 +646,7 @@ mod tests {
             b.model.cloud_chat = true;
             dispatch::submit(&mut b, "工作總覽", 101).unwrap();
             for (scoped, q) in [
+                (true, "調查清單"),
                 (true, "未完成編輯"),
                 (false, "JOB-1 有哪些草稿？"),
                 (false, "第一張有沒有寫完？"),
@@ -609,7 +662,13 @@ mod tests {
                 let active = b.model.clone();
                 dispatch::submit(&mut b, "未完成編輯", 103).unwrap();
                 assert!(b.agent.messages.last().unwrap().unfinished_edits);
+                dispatch::submit(&mut b, "進行中調查", 103).unwrap();
+                assert!(b.agent.messages.last().unwrap().investigations);
                 for mixed in [
+                    "調查清單 JOB-1",
+                    "查看進行中調查並重查 JOB-2",
+                    "第一張調查清單",
+                    "還有哪些單在查？",
                     "未完成編輯 JOB-1",
                     "有哪些單寫到一半？另重查 JOB-2",
                     "第一張未完成編輯",
@@ -617,10 +676,10 @@ mod tests {
                     assert!(local_command(&mut b, mixed, 103).is_err());
                 }
                 assert!(b.model == active);
-                finish(&mut b, &job, Some(editor_query(query)), 104);
+                finish(&mut b, &job, Some(live_query(query)), 104);
                 let m = b.agent.messages.last().unwrap();
                 assert!(
-                    !m.unfinished_edits && !m.return_view && m.page.is_none(),
+                    !m.investigations && !m.unfinished_edits && !m.return_view && m.page.is_none(),
                     "{q} redirected to {query}"
                 );
                 assert!(m.text.contains("一般對話") && !json!(m).to_string().contains("fake"));
@@ -630,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn live_editor_queries_preserve_the_previous_manual_context() {
+    fn live_queries_preserve_the_previous_manual_context() {
         let mut b = reminder_board();
         dispatch::submit(&mut b, "SOP 步驟", 101).unwrap();
         let job = next(&b, 101).unwrap();
@@ -638,6 +697,7 @@ mod tests {
         assert!(b.agent.messages.last().unwrap().sop);
         local_command(&mut b, "未完成編輯", 103).unwrap();
         local_command(&mut b, "轉回清單", 104).unwrap();
+        local_command(&mut b, "進行中調查", 104).unwrap();
         dispatch::submit(&mut b, "還有嗎？", 105).unwrap();
         assert_eq!(next(&b, 105).unwrap().manual, Some(Manual::More));
     }

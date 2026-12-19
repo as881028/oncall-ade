@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.64 還有哪些單在查？｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.64.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.64</small><em>macOS arm64</em></div>
+<h1>還有哪些單在查？</h1><p class="lead">問主 Agent 或按調查件數，即可查看等待執行和執行中的案件。共用同一份調查的工單列在一起，查看不會重派。</p><h2>本階段結果</h2><p>在對話頂端按一次「調查中 2 件」，畫面列出兩組調查和三筆可見案件。切換到原案並返回後，未送出的提問和原列焦點都保留。模型忙碌期間也能用「調查清單」直接查看。</p><h2>同時查看哪些案件</h2>
+<table>
+<tr><th scope="col">桌面測試案件</th><th scope="col">當時狀態</th><th scope="col">調查件數</th></tr>
+<tr><td>INV-102 和 INV-104</td><td>告警與工單共用同一份調查，兩筆都可前往原案</td><td>1</td></tr>
+<tr><td>INV-103</td><td>獨立的工單調查</td><td>1</td></tr>
+<tr><td>INV-101</td><td>對話中的追問，另外顯示待回覆件數</td><td>0</td></tr>
+<tr><td>INV-105</td><td>已改派，清單隱藏單號與標題</td><td>0</td></tr>
+</table>
+<p>在桌面測試中，工作程序先等候一筆刻意暫停的追問。此時兩份調查皆顯示「等待執行」。取消共用的那一組後，剩下的工單等到主機接手才變為「執行中」。此時進入原工單，等它完成後返回，焦點會留在已更新的空清單。執行標記和未送出的文字都沒有寫進 SQLite。</p><h2>主 Agent 查詢與來源演練</h2><p>ChatGPT 訂閱透過 OpenCode 實測五個合成問題。gpt-6.1-sol 分別選對未完成編輯、所有待辦、轉回清單、優先建議和進行中調查。每題只呼叫主模型一次，沒有派給子 Agent。五個決策都交回 Rust 主機，並確認主機開啟正確的清單。題目未附案件、來源或歷史對話，這項測試只驗證查詢選擇。</p><p>另以本機 Uptime Kuma、Grafana 和 Prometheus 搭配合成的 Jira、GitLab、Harbor 來源演練。五筆紀錄形成三份調查、兩個關聯和兩次恢復，外部寫入為零。這組演練用來驗證整合與復原，清單互動另以隔離桌面驗收。</p><h2>下一步</h2><p>目前的清單只回答還有什麼在查。值班人員稍後回來時，已完成的項目可能已離開清單。下一階段會提供剛看過的調查結果入口，方便找到需覆核或受阻的工作。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 132 項、Rust 234 項、OpenCode 隔離測試、ChatGPT 五題、調查清單桌面驗收、六組既有桌面回歸和多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。</p></main></body></html>

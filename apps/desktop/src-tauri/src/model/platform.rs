@@ -20,6 +20,19 @@ pub(super) trait Worker {
 }
 
 pub(super) struct Platform;
+// The isolated desktop can pause a worker after the host accepts its job.
+// This only controls timing. The worker still produces its normal result.
+fn hold_for_test(flag: &str, file: &str) {
+    if crate::testing() && std::env::var_os(flag).is_some() {
+        if let Some(root) = std::env::var_os("ADE_TEST_HOME") {
+            let release = std::path::PathBuf::from(root).join(file);
+            let start = std::time::Instant::now();
+            while !release.exists() && start.elapsed() < std::time::Duration::from_secs(30) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
 impl Skill for Platform {
     fn lookup(&self, job: &Job) -> Option<Reply> {
         job.sop_reply()
@@ -27,6 +40,9 @@ impl Skill for Platform {
 }
 impl Worker for Platform {
     fn run(&self, input: &Value) -> Option<Reply> {
+        if input["kind"] == "ticket" || input["kind"] == "alert" {
+            hold_for_test("ADE_TEST_HOLD_CASE", "release-case");
+        }
         let evidence: Vec<_> = input["required"]
             .as_array()?
             .iter()
@@ -78,17 +94,8 @@ impl Worker for Subscription<'_> {
     fn run(&self, input: &Value) -> Option<Reply> {
         // The hidden desktop can exercise commands after a claim without a
         // provider. Keep the ordinary test denial below, even on timeout.
-        if crate::testing()
-            && input["kind"] == "chat"
-            && std::env::var_os("ADE_TEST_HOLD_CHAT").is_some()
-        {
-            if let Some(root) = std::env::var_os("ADE_TEST_HOME") {
-                let release = std::path::PathBuf::from(root).join("release-chat");
-                let start = std::time::Instant::now();
-                while !release.exists() && start.elapsed() < std::time::Duration::from_secs(30) {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-            }
+        if input["kind"] == "chat" {
+            hold_for_test("ADE_TEST_HOLD_CHAT", "release-chat");
         }
         if cfg!(test)
             || crate::testing()
