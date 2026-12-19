@@ -511,3 +511,18 @@
 .proofRow b {
   color: #166b65;
 }
+
+.workStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 24px;
+  background: #f5faf9;
+  border-bottom: 1px solid #dfece9;
+  color: #335d58;
+  font-size: 13px;
+}
+.workStrip small { margin-left: auto; }
+.workStrip button { color: var(--accent); border: 1px solid #c6dfd9; background: white; }
+.workStrip button:hover { background: var(--soft); }

@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+mod control;
 const MODEL: &str = "Qwen 2.5 7B";
 pub fn enabled() -> bool {
     crate::preview::enabled() && (!crate::testing() || std::env::var_os("ADE_MODEL_TEST").is_some())
@@ -22,6 +23,7 @@ pub fn enabled() -> bool {
 pub struct State {
     pub enabled: bool,
     pub question: String,
+    pub queued: std::collections::VecDeque<String>,
     pub since: u64,
     pub runner: bool,
     pub restored: bool,
@@ -81,7 +83,8 @@ pub fn prepare(b: &mut Board, t: u64) {
     }
     if !b.model.question.is_empty() {
         b.model.question.clear();
-        b.notice("上次追問未完成，請重新提問".into())
+        b.model.queued.clear();
+        b.notice("上次追問與排隊問題已中斷，請重新提問".into())
     }
     b.tick(t);
 }
@@ -90,8 +93,15 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if q.trim().is_empty() || q.chars().count() > 900 {
         return Err("請輸入 1 到 900 個字".into());
     }
+    if control::dispatch(b, q.trim(), t)? {
+        return Ok(());
+    }
     if !b.model.question.is_empty() {
-        return Err("請等上一個問題回答完再送出".into());
+        if b.model.queued.len() >= 8 {
+            return Err("已有 8 個問題排隊，請稍後再試".into());
+        }
+        b.model.queued.push_back(q.trim().into());
+        return Ok(());
     }
     b.model.question = q.trim().into();
     b.model.since = t;
@@ -440,7 +450,11 @@ fn next(b: &Board, t: u64) -> Option<Job> {
             .iter()
             .rev()
             .filter(|m| {
-                !m.sop && m.number > b.model.reset_at && m.topics.iter().any(|k| topics.contains(k))
+                m.title == "OpenCode"
+                    && m.text != ERROR
+                    && !m.sop
+                    && m.number > b.model.reset_at
+                    && m.topics.iter().any(|k| topics.contains(k))
             })
             .take(2)
         {
@@ -545,6 +559,16 @@ impl Drop for Runtime {
 }
 const ERROR: &str = "無法取得模型回覆。請檢查本機 OpenCode 與 Ollama，再試一次。";
 fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
+    if let Target::Case(id, round, generation) = &j.target {
+        if !b
+            .cases
+            .get(id)
+            .and_then(|c| c.sessions.get(round))
+            .is_some_and(|s| s.state == "running" && s.generation == *generation)
+        {
+            return;
+        }
+    }
     // A changed Harbor response invalidates a still-running release investigation.
     if let Target::Case(id, round, generation) = &j.target {
         if let Some(c) = b.cases.get(id) {
@@ -575,12 +599,18 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     match &j.target {
         Target::Chat(at) if b.model.since == *at => {
             let q = std::mem::take(&mut b.model.question);
-            if !j.topics.is_empty() {
+            if let Some(next_q) = b.model.queued.pop_front() {
+                b.model.question = next_q;
+                b.model.since = t;
+            }
+            if ok && !j.topics.is_empty() {
                 b.agent.recent = j.topics.clone();
-            } else {
+            } else if ok {
                 b.agent.recent.clear();
             }
-            b.agent.comparing = j.topics.len() > 1;
+            if ok {
+                b.agent.comparing = j.topics.len() > 1;
+            }
             let title = if j.manual.is_some() {
                 "本機 SOP"
             } else {

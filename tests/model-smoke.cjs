@@ -59,6 +59,9 @@ try {
       assert.doesNotMatch(evidence, /GitLab|DevVM/);
     }
   }
+  assert.deepEqual(b.agent.messages.map(m => m.title), ["工作總覽", "本機 SOP", "本機 SOP", "OpenCode"]);
+  assert.equal(b.model.queued.length, 0);
+  assert.equal(b.model.question, "");
   const [manual, more, reply] = b.agent.messages.slice(-3);
   assert.ok(manual.sop && more.sop && !reply.sop);
   assert.match(manual.text, /SOP-STAGE-7/);

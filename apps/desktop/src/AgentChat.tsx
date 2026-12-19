@@ -130,11 +130,13 @@ function lines(b: Board): Line[] {
         ? "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
-            ? "OpenCode 正在調查，完成後會在這裡回報。"
+            ? "已排入 OpenCode 調查，完成後會在這裡回報。"
             : s.partial ||
               "正在核對 " +
                 (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
                 "…"
+          : s.state === "cancelled" ? "已取消調查，可重新查證。"
+          : s.state === "interrupted" ? "調查已中斷，可重新查證。"
           : c.changed
             ? "案件內容有更新，請重新查證。"
             : "這次調查沒有完成。請在設定裡查看連線狀態，再按「重新查證」。";
@@ -282,7 +284,7 @@ export function AgentChat({
     prompt.current?.focus();
   }
   async function send(text: string, choice = "") {
-    if (!text.trim() || sending || b.model.question) return;
+    if (!text.trim() || sending) return;
     lock(true);
     try {
       if (await act("agent", choice, text.trim())) {
@@ -319,6 +321,14 @@ export function AgentChat({
         </div>
       </div>
       {requests.panel}
+      {b.model.enabled && (
+        <div className="workStrip">
+          <button onClick={() => send("工作總覽")}>工作總覽</button>
+          <span>標準調查 {Object.values(b.cases).filter(c => !c.closed && c.sessions.standard?.state === "running").length} 件進行中</span>
+          {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
+          <small>輸入「重查 單號」或「取消調查 單號」</small>
+        </div>
+      )}
       <div
         ref={feed}
         className="scroll messages"
@@ -419,6 +429,9 @@ export function AgentChat({
                             重新查證
                           </button>
                         )}
+                      {b.model.enabled && c.sessions.standard?.state === "running" && (
+                        <button onClick={() => send("取消調查 " + c.id)}>取消調查</button>
+                      )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
                     </div>
                   )}
@@ -496,7 +509,7 @@ export function AgentChat({
             <button
               className="primary"
               aria-label="送出追問"
-              disabled={!q.trim() || sending || !!b.model.question}
+              disabled={!q.trim() || sending}
             >
               <ArrowUp size={18} />
             </button>

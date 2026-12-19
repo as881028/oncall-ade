@@ -65,6 +65,7 @@ export type Board = {
   notice_times: number[];
   model: {
     enabled: boolean;
+    queued: string[];
     question: string;
     since: number;
     status: string;
@@ -1365,6 +1366,8 @@ void call<boolean>("testing").then(async (enabled) => {
         !!document.querySelector('[data-case="REL-4827"] .proposal textarea') &&
         document.querySelectorAll(".messages .proofList").length >= 3,
     );
+    document.querySelector<HTMLButtonElement>(".workStrip button")!.click();
+    await wait(() => !!document.querySelector(".messages")?.textContent?.includes("件未結束"));
     find("通知與來源")!.click();
     await wait(() => !!document.querySelector(".activityItem"));
     document.querySelector<HTMLButtonElement>(".activityItem")!.click();
@@ -1398,6 +1401,7 @@ void call<boolean>("testing").then(async (enabled) => {
     await done(() =>
       Array.from(document.querySelectorAll(".messages .topicLinks")).some(
         (links) =>
+          links.closest(".msg")?.querySelector("h3")?.textContent === "OpenCode" &&
           links.textContent?.includes("REL-4827") &&
           links.previousElementSibling?.textContent?.includes("403"),
       ),
