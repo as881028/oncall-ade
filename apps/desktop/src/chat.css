@@ -29,12 +29,10 @@
 .chatIdentity b {
   font-size: 16px;
 }
-.chatIdentity > span, .chat .investigationCount, .chat .investigationResultsButton {
+.chat .pendingQuestions, .chat .questionResult, .chat .investigationCount, .chat .investigationResultsButton {
   color: var(--accent);
   font-size: 12px;
   margin-left: 10px;
-}
-.chat .investigationCount, .chat .investigationResultsButton {
   display: inline-flex;
   padding: 2px 8px;
   border: 1px solid #b8d7ce;
@@ -43,6 +41,17 @@
   white-space: nowrap;
 }
 .chat .investigationCount:hover, .chat .investigationResultsButton:hover { background: #d9efe7; }
+.chat .pendingQuestions { background: #f1f5fc; border-color: #c8d9ef; color: #245988; }
+.chat .pendingQuestions:hover { background: #deebfb; }
+.chat .questionResult { background: var(--accent); color: white; border-color: var(--accent); }
+.chat .questionResult:hover { background: #0e514a; }
+.questionSteps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.chat .questionSteps button { font-size: 12px; padding: 3px 7px; }
+.questionSteps button:focus-visible,
+.chat .pendingQuestions:focus-visible, .chat .questionResult:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .chat .investigationResultsButton {
   max-width: 100%;
   margin-inline: 6px 0;

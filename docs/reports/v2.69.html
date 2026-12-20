@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.69 從長對話找回等待中的追問與回覆｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.69.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.69</small><em>macOS arm64</em></div>
+<h1>從長對話找回等待中的追問與回覆</h1><p class="lead">按「追問待回覆」回到原問題。處理其他工作時，回覆抵達會提供同一題的捷徑，保留原草稿與焦點。</p><h2>本階段結果</h2><p>查證期間可以先去處理別張工單。回來按「追問待回覆」，即可回到原問題與目前進度。選過的問題有回覆後，按「查看追問結果」就能開啟對應訊息。失敗時也能查看回執，不會代為重試。</p><h2>相同問題與延遲回覆</h2><p>兩個獨立的桌面工作區各驗證一條路徑。第一組用平台模式產生三筆同文的來源摘要，依序看過第一、二、三題，最後回到第二題。三筆都完成後，頂端捷徑仍指向第二題。</p><p>第二組讓一題保持等待，再穿插 23 次本機查詢。原問題已離開預設顯示的 40 列，點頂端入口一次就能回到進度。回到輸入框編輯另一筆指令時，失敗回執抵達，沒有改動草稿、鍵盤焦點或選取範圍。</p><table>
+<tr><th scope="col">助手訊息</th><th scope="col">內容</th><th scope="col">按「查看追問結果」時</th></tr>
+<tr><td>第 1 至 23 則</td><td>另一張單的狀態查詢</td><td>保留原位</td></tr>
+<tr><td>第 24 則</td><td>等待中的追問收到失敗回執</td><td>直接定位，仍可回到原問題</td></tr>
+<tr><td>第 25 則</td><td>較新的狀態查詢</td><td>保留原位</td></tr>
+</table>
+<h2>權限與資料保留</h2>
+<p>主機在受理時就為每題編號。另用相同秒數、相同問題及同一張單驗證三個編號各自保留到回覆。案件改派、清除對話和超出歷史範圍時，已失效的目標不會連到新問題。重啟保留原問答，沒有恢復暫時入口。</p><p>兩組都保留原來的兩筆未讀，沒有新增工單調查或外部寫入。問題識別資料只在本次程式執行期間使用。已核對 SQLite 與模型工作輸入沒有新增這份對應資料。</p><h2>使用限制與下一步</h2><p>目前同時接續最近主動選取的一題。若等待時只去處理其他事，還沒按過「追問待回覆」，回覆抵達後仍需要從對話找回。下一步優先改善這種中斷。查證速度仍留待後續評估。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 154 項、Rust 240 項、七題離線回放、隔離 OpenCode 驗收、兩組追問桌面驗收及十四組桌面回歸通過。本版使用本機平台及合成工單，未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

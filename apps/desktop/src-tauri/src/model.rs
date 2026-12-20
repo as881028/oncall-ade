@@ -34,6 +34,8 @@ pub fn enabled() -> bool {
 }
 #[derive(Clone, Serialize, PartialEq)]
 pub(crate) struct QueuedQuestion {
+    #[serde(skip)]
+    chat_id: u64,
     question: String,
     sent: Sent,
 }
@@ -41,6 +43,13 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    // Only populated on the copy returned to the WebView.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(crate) question_links: Option<progress::QuestionLinks>,
+    #[serde(skip)]
+    chat_serial: u64,
+    #[serde(skip)]
+    chat_replies: std::collections::BTreeMap<u64, u64>,
     // Sent only on the successful operator action's return value.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(crate) requested: Option<(String, u64)>,
@@ -92,7 +101,7 @@ pub struct State {
 }
 impl State {
     fn begin_chat(&mut self, q: QueuedQuestion, scope: Option<String>, t: u64, follows_sop: bool) {
-        self.chat_id += 1;
+        self.chat_id = q.chat_id;
         self.since = t;
         self.question = q.question;
         self.sent = Some(q.sent);
@@ -118,7 +127,11 @@ impl State {
 }
 
 fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<String>, t: u64) {
+    // Assign once at acceptance. Identical questions may enter the queue
+    // in the same second and remain distinct as they move to the worker.
+    b.model.chat_serial += 1;
     let q = QueuedQuestion {
+        chat_id: b.model.chat_serial,
         question: q,
         sent: Sent {
             time: t,
@@ -853,7 +866,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     }
     let stale_preview = progress::finish(b, j, t);
     // Read-only query decisions never reuse a stale model snapshot or invoke actions.
-    if let Target::Chat(_) = &j.target {
+    if let Target::Chat(id) = &j.target {
         if b.model.subscription {
             if let Some(query) = result.as_ref().and_then(|v| v.query) {
                 let scoped = b.model.scope.is_some();
@@ -896,9 +909,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                         }
                     }
                 }
-                if let Some(m) = b.agent.messages.last_mut() {
-                    m.sent = sent;
-                }
+                progress::attach_reply(b, *id, sent);
                 return;
             }
         }
@@ -980,7 +991,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         evidence: vec![],
     });
     match &j.target {
-        Target::Chat(_) => {
+        Target::Chat(id) => {
             let cloud = b.model.subscription && j.manual.is_none();
             let retry = (cloud && b.model.claimed && !ok).then(|| crate::agent::Retry {
                 scope: b.model.scope.clone(),
@@ -1027,9 +1038,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 format!("{} · {}", title, j.role())
             };
             b.agent.say(t, &q, &title, answer, topics);
+            progress::attach_reply(b, *id, sent);
             if let Some(m) = b.agent.messages.last_mut() {
                 m.retry = retry;
-                m.sent = sent;
                 m.sop = j.manual.is_some();
                 m.advice = r.advice;
                 m.evidence = r.evidence

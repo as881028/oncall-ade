@@ -12,6 +12,7 @@ import "./chat.css";
 import { groupUnread, PriorityUpdate, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
 import { selectedUnread, type UnreadVersion } from "./workPriority";
 import { WorkTools, type Panel } from "./WorkTools";
+import { useQuestionLinks } from "./QuestionLinks";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
 import { returnCases, returnSummary } from "./returnCases";
@@ -577,6 +578,10 @@ export function AgentChat({
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
   const tail = events.slice(-1)[0];
+  const questions = useQuestionLinks(b, events, visible, feed, index => {
+    stick.current = false;
+    expand(n => Math.max(n, events.length - index));
+  });
   function end() {
     const x = feed.current;
     if (x) x.scrollTop = x.scrollHeight;
@@ -875,7 +880,7 @@ export function AgentChat({
             調查中 {running.length} 件
           </button>}
           <ResultShortcut queue={resultQueue} sending={sending} open={openResults}/>
-          {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
+          {questions.buttons}
           <small>
             {b.model.enabled && (cloud
               ? (b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
@@ -987,7 +992,7 @@ export function AgentChat({
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
                 </button> : null;
             return (
-              <div className={row.mine ? "line mine" : "line"} key={row.id}>
+              <div className={row.mine ? "line mine" : "line"} key={questions.key(row.id)}>
                 {!row.mine && (
                   <div className="avatar">
                     <Sparkles size={16} />
@@ -997,7 +1002,7 @@ export function AgentChat({
                   data-follow-result={row.followResult && row.topics?.[0]}
                   ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
                   data-closed={c && row.id === c.id+"-closed" || undefined}
-                  tabIndex={row.mine || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+                  tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
                   <div className="byline">
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
@@ -1078,6 +1083,7 @@ export function AgentChat({
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                       : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                  {questions.steps(row.id)}
                   {work && <OverviewCard page={work} latest={!!row.latestOverview} sending={sending}
                     target={ticket => currentTarget(ticket, sourcesReady).kind}
                     refresh={command => void send(command, {localOnly:true})}

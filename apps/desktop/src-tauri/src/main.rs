@@ -93,7 +93,7 @@ impl App {
         })?;
         // The shared Board and SQLite have already been committed without it.
         result.model.requested = requested;
-        Ok(result)
+        Ok(model::progress::with_question_links(result))
     }
 }
 #[tauri::command]
@@ -115,7 +115,7 @@ fn action(
         return state
             .board
             .lock()
-            .map(|b| b.clone())
+            .map(|b| model::progress::with_question_links(b.clone()))
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {

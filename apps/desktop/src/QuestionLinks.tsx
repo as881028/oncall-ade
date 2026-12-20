@@ -1,0 +1,68 @@
+import React, {useLayoutEffect, useState} from "react";
+import type {Board} from "./main";
+import {questionTargets, type QuestionPoint} from "./questionReturn";
+
+export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTargets>[1], visible: boolean,
+  feed: React.RefObject<HTMLDivElement | null>, showFrom: (index:number) => void) {
+  const [selected, select] = useState<number>();
+  const [jump, move] = useState<QuestionPoint>();
+  const {pending, reply} = questionTargets(b, lines, selected);
+  const current = pending.find(p => p.token === selected);
+
+  // Follow only a question the operator opened. Losing visibility drops the
+  // reference permanently, even if the ticket is later assigned back.
+  useLayoutEffect(() => {
+    if (selected && !current && !reply) select(undefined);
+  }, [selected, current?.token, reply?.token]);
+
+  function visit(point:QuestionPoint) {
+    const index = lines.findIndex(row => row.id === point.line);
+    if (index < 0) return;
+    if (point !== reply) select(point.token);
+    showFrom(Math.max(0, index - 1));
+    move(point);
+  }
+
+  // A queue slot can be reused before the click is rendered. Never focus the
+  // replacement question. A reply arriving during editing only adds a link.
+  useLayoutEffect(() => {
+    if (!jump) return;
+    move(undefined);
+    if (!visible || !feed.current) return;
+    const target = current ?? reply;
+    if (target?.token !== jump.token || target.line !== jump.line) return;
+    const row = feed.current.querySelector<HTMLElement>('.msg[data-line="' + target.line + '"]');
+    if (!row) return;
+    row.focus({preventScroll:true});
+    // Keep the progress heading and preceding question in view even when
+    // the evidence preview is taller than the available conversation area.
+    const anchor = target.line === "waiting" ? row.querySelector(".checking") ?? row : row;
+    anchor.scrollIntoView({block:reply ? "start" : "center"});
+    if (reply) select(undefined);
+  }, [jump, visible, feed, current, reply]);
+
+  const buttons = <span role="status" aria-atomic="true">
+    {pending.length > 0 && <button type="button" className="pendingQuestions"
+      title="前往等待中的問題與查證進度" onClick={() => visit(current ?? pending[0])}>
+      追問待回覆 {pending.length} 件
+    </button>}
+    {reply && <button type="button" className="questionResult" onClick={() => visit(reply)}>查看追問結果</button>}
+  </span>;
+  function steps(line:string) {
+    if (pending.length < 2) return null;
+    const index = pending.findIndex(p => p.line === line);
+    if (index < 0) return null;
+    return <div className="questionSteps" role="group" aria-label="等待中的追問">
+      {index > 0 && <button type="button" onClick={() => visit(pending[index-1])}>上一題</button>}
+      <small>等待回覆 {index+1} / {pending.length}</small>
+      {index+1 < pending.length && <button type="button" onClick={() => visit(pending[index+1])}>下一題</button>}
+    </div>;
+  }
+  // A queue index can change owners. Don't preserve a focused DOM node
+  // when another question takes over the same slot.
+  function key(line:string) {
+    const point = pending.find(p => p.line === (line === "asking" ? "waiting" : line));
+    return point ? line + "-" + point.token : line;
+  }
+  return {buttons, steps, key};
+}

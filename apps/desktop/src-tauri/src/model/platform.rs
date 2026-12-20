@@ -42,6 +42,8 @@ impl Worker for Platform {
     fn run(&self, input: &Value) -> Option<Reply> {
         if input["kind"] == "ticket" || input["kind"] == "alert" {
             hold_for_test("ADE_TEST_HOLD_CASE", "release-case");
+        } else if input["kind"] == "chat" {
+            hold_for_test("ADE_TEST_HOLD_LOCAL_CHAT", "release-chat");
         }
         let evidence: Vec<_> = input["required"]
             .as_array()?

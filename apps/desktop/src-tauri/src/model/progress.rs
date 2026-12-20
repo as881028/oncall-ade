@@ -4,6 +4,75 @@ use super::*;
 use std::collections::BTreeMap;
 
 #[derive(Clone, PartialEq, Serialize)]
+pub(crate) struct QuestionLinks {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    active: Option<u64>,
+    queued: Vec<u64>,
+    replies: Vec<(u64, u64)>,
+}
+
+// A successful completion and a failed attempt both have a message.
+// Expiring an inaccessible question never creates a link to its successor.
+pub(super) fn attach_reply(b: &mut Board, id: u64, sent: Option<Sent>) {
+    let Some(m) = b.agent.messages.last_mut() else {
+        return;
+    };
+    m.sent = sent;
+    if m.sent.is_some() {
+        b.model.chat_replies.insert(m.number, id);
+        // Only the bounded conversation can still be a navigation target.
+        b.model.chat_replies.retain(|number, _| {
+            b.agent
+                .messages
+                .iter()
+                .any(|message| message.number == *number)
+        });
+    }
+}
+
+// Derive links on an exported copy. Do not reconstruct them from persisted
+// text, timestamps or case IDs, which can be identical across requests.
+pub(crate) fn with_question_links(mut b: Board) -> Board {
+    let active = (b.model.sent.is_some() && !dispatch::lost_scope(&b)).then_some(b.model.chat_id);
+    let state = &mut b.model;
+    let replies: Vec<_> = b
+        .agent
+        .messages
+        .iter()
+        .filter_map(|m| {
+            if m.number <= state.reset_at {
+                return None;
+            }
+            let id = state.chat_replies.get(&m.number)?;
+            let sent = m.sent.as_ref()?;
+            let visible = sent
+                .cases
+                .iter()
+                .chain(&m.topics)
+                .chain(&m.page_owners)
+                .all(|case| {
+                    b.cases
+                        .get(case)
+                        .is_some_and(|c| c.id == *case && control::visible(c))
+                });
+            visible.then_some((*id, m.number))
+        })
+        .collect();
+    state.question_links =
+        (state.enabled && (active.is_some() || !replies.is_empty())).then(|| QuestionLinks {
+            active,
+            queued: state
+                .queued
+                .iter()
+                .filter(|_| active.is_some())
+                .map(|q| q.chat_id)
+                .collect(),
+            replies,
+        });
+    b
+}
+
+#[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct Progress {
     pub role: &'static str,
     pub readings: BTreeMap<String, String>,
@@ -213,6 +282,133 @@ mod tests {
         b.config.auto = false;
         prepare(&mut b, t);
         b
+    }
+
+    fn links(b: &Board) -> Option<QuestionLinks> {
+        with_question_links(b.clone()).model.question_links
+    }
+
+    #[test]
+    fn question_links_survive_same_second_duplicate_queue_and_management_receipts() {
+        let t = now();
+        let mut b = idle(t);
+        for _ in 0..3 {
+            dispatch::submit(&mut b, "CI-3142 進度", t).unwrap();
+        }
+        let first = links(&b).unwrap();
+        assert_eq!(first.active, Some(1));
+        assert_eq!(first.queued, [2, 3]);
+        assert!(first.replies.is_empty());
+        assert_eq!(json!(b.model.queued[0]), json!(b.model.queued[1]));
+        dispatch::submit(&mut b, "查狀態 REL-4827", t).unwrap();
+        let mut expected = vec![];
+        for id in 1..=3 {
+            let job = next(&b, t).unwrap();
+            assert!(job.target == Target::Chat(id));
+            super::super::finish(&mut b, &job, platform::local(&job), t);
+            expected.push((id, b.agent.serial));
+            let current = links(&b).unwrap();
+            assert_eq!(current.active, (id < 3).then_some(id + 1));
+            assert_eq!(current.queued, if id == 1 { vec![3] } else { vec![] });
+            assert_eq!(current.replies, expected);
+        }
+        assert!(b.model.question_links.is_none());
+        b.cases.get_mut(ID).unwrap().assignee = "other".into();
+        assert!(links(&b).is_none());
+        b.agent.forget(ID);
+        b.cases.get_mut(ID).unwrap().assignee = "demo".into();
+        assert!(links(&b).is_none());
+    }
+
+    #[test]
+    fn question_links_drop_revoked_and_trimmed_turns_without_retargeting() {
+        let t = now();
+        let mut b = idle(t);
+        for q in ["CI-3142 進度", "CI-3142 進度", "REL-4827 進度"] {
+            dispatch::submit(&mut b, q, t).unwrap();
+        }
+        let old = next(&b, t).unwrap();
+        b.cases.get_mut(ID).unwrap().assignee = "other".into();
+        assert!(dispatch::expire_scope(&mut b, t));
+        assert_eq!(links(&b).unwrap().active, Some(3));
+        super::super::finish(&mut b, &old, platform::local(&old), t);
+        assert!(links(&b).unwrap().replies.is_empty());
+        let job = next(&b, t).unwrap();
+        super::super::finish(&mut b, &job, None, t);
+        assert_eq!(links(&b).unwrap().replies, [(3, b.agent.serial)]);
+        b.model.reset_at = b.agent.serial;
+        assert!(links(&b).is_none());
+        b.cases.get_mut(ID).unwrap().assignee = "demo".into();
+        for _ in 0..35 {
+            dispatch::submit(&mut b, "CI-3142 進度", t).unwrap();
+            let job = next(&b, t).unwrap();
+            super::super::finish(&mut b, &job, platform::local(&job), t);
+        }
+        assert_eq!(b.model.chat_replies.len(), b.agent.messages.len());
+        let visible = links(&b).unwrap();
+        assert_eq!(visible.replies.len(), 32);
+        assert_eq!(visible.replies.last(), Some(&(38, b.agent.serial)));
+        for _ in 0..32 {
+            dispatch::submit(&mut b, "查狀態 REL-4827", t).unwrap();
+        }
+        assert!(links(&b).is_none());
+    }
+
+    #[test]
+    fn question_links_exported_on_actions_only_and_never_reloaded() {
+        let t = now();
+        let dir = std::env::temp_dir().join(format!("ade-question-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("question.sqlite");
+        crate::storage::load(&path).unwrap();
+        let mut b = idle(t);
+        dispatch::select_model(&mut b, "subscription").unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let app = App {
+            board: std::sync::Mutex::new(b),
+            path,
+        };
+        let mut current = app
+            .operator_action("agent", "", |b| dispatch::submit(b, "現在需要做什麼？", t))
+            .unwrap();
+        assert_eq!(
+            json!(current.model)["question_links"],
+            json!({"active":1,"queued":[],"replies":[]})
+        );
+        let job = next(&current, t).unwrap();
+        assert!(!job.input.to_string().contains("question_links"));
+        app.change(|b| {
+            assert!(b.model.question_links.is_none());
+            assert!(claim(b, &job)?);
+            let mut answer = platform::local(&job).unwrap();
+            answer.query = Some(ReadQuery::List(workspace::Query::Open));
+            super::super::finish(b, &job, Some(answer), t);
+            Ok(())
+        })
+        .unwrap();
+        current = with_question_links(app.board.lock().unwrap().clone());
+        let m = current.agent.messages.last().unwrap();
+        assert!(m.sent.is_some() && m.page.is_some());
+        assert_eq!(
+            json!(current.model)["question_links"],
+            json!({"queued":[],"replies":[[1,m.number]]})
+        );
+        crate::storage::save(&app.path, &mut current, None).unwrap();
+        let raw: String = rusqlite::Connection::open(&app.path)
+            .unwrap()
+            .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        for key in ["question_links", "chat_id", "chat_replies", "chat_serial"] {
+            assert!(!raw.contains(key));
+        }
+        assert!(serde_json::from_value::<State>(json!(current.model))
+            .unwrap()
+            .question_links
+            .is_none());
+        let reloaded = crate::storage::load(&app.path).unwrap();
+        assert!(reloaded.agent == current.agent);
+        assert!(links(&reloaded).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

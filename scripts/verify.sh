@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 node tests/core.test.cjs
 node tests/ui-copy.cjs
+node --test tests/question-return-values.cjs
 node --test tests/daily-details.cjs tests/daily-reply-values.cjs tests/daily-answers.cjs tests/later-updates.cjs tests/recent-checks.cjs tests/reminder-values.cjs tests/schedule.cjs tests/work-priority.cjs tests/return-cases.cjs tests/return-status-values.cjs tests/work-overview-values.cjs tests/case-status-values.cjs tests/investigation-results.cjs
 node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.test.mjs
 (
@@ -19,6 +20,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs
  node tests/busy-commands.cjs
+ node tests/question-return.cjs
  node tests/investigations.cjs
  node tests/requested-investigations.cjs
  node tests/requested-investigations.cjs apps/desktop/src-tauri/target/debug/oncall-ade --details

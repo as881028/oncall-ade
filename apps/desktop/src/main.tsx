@@ -112,6 +112,7 @@ export type Board = {
     subscription: boolean;
     executing?: [string, number];
     requested?: [string, number];
+    question_links?: {active?: number; queued: number[]; replies: [number, number][]};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: {question: string; sent: QuestionPosition}[];
@@ -1522,6 +1523,20 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (["question-return", "question-return-reopen", "question-queue"].includes(initial.config.scenario)) {
+      try {
+        if (initial.config.scenario === "question-return")
+          await call("action", {op:"chat_model", id:"", value:"subscription"});
+        const {testQuestionReturn} = await import("./testQuestionReturn");
+        await testQuestionReturn(initial, wait, readWorkspace, enterText, done,
+          step => call<void>("rendered", {step}),
+          value => call("action", {op:"local_command", id:"", value}));
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (["result-sequence", "result-sequence-baseline"].includes(initial.config.scenario)) {
       try {
         const {testResultSequence} = await import("./testResultSequence");
