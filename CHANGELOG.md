@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.67 | [從調查結果連續處理待辦](docs/reports/v2.67.html) | macOS arm64 建置與簽章、Node 148 項、Rust 237 項、OpenCode 隔離驗收、七題查詢回放、兩條桌面操作路徑、十一組桌面回歸及多來源演練通過。ChatGPT 實測三題查詢，未驗證正式公司模型、Skill、MCP、Jira 或 Ubuntu。 |
 | v2.66 | [手動查證完成後直接找回結果](docs/reports/v2.66.html) | macOS arm64 建置與簽章、Node 143 項、Rust 237 項、OpenCode 隔離驗收、六題離線回放、兩組手動查證、九組桌面回歸和多來源演練通過。本階段未使用 ChatGPT 訂閱，未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |
 | v2.65 | [剛才查的單，結果出來了嗎？](docs/reports/v2.65.html) | macOS arm64 建置和簽章、Node 139 項、Rust 234 項、OpenCode 隔離驗收、ChatGPT 六題、兩組結果清單桌面驗收、六組既有桌面回歸及多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |
 | v2.64 | [還有哪些單在查？](docs/reports/v2.64.html) | macOS arm64 建置與簽章、Node 132 項、Rust 234 項、OpenCode 隔離測試、ChatGPT 五題、調查清單桌面驗收、六組既有桌面回歸和多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |

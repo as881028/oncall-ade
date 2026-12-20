@@ -141,7 +141,7 @@ function ticketStage(status: NonNullable<ReturnType<typeof returnStatus>>, c: It
 
 // Recommendations may skip tasks that still need to be visible in the full list.
 // A pending recovery check can share its investigation, never its manual review.
-function actionable(b: Board, c: Task, now: number, gap: boolean) {
+export function actionable(b: Board, c: Task, now: number, gap: boolean) {
   const kind = c.prompt.kind;
   if (c.sessions.standard?.state === "running" || c.source_check === "running" ||
       c.source_check === "tracked" || (gap && kind !== "follow_up")) return;

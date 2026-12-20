@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.67 從調查結果連續處理待辦｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.67.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.67</small><em>macOS arm64</em></div>
+<h1>從調查結果連續處理待辦</h1><p class="lead">問「這批查完，哪些還要我處理？」即可依優先順序接續。三張合成工單從 12 次點擊降至 10 次。</p><h2>本階段結果</h2><p>三張單都要覆核，再各自登記已在外部回覆並設定一小時後跟進。兩個隔離工作區從同一份已開啟的調查結果開始，結束時都回到最後一張的結果列。連續處理少按兩次，保留每張單的人工作業。</p><table>
+<tr><th scope="col">操作路徑</th><th scope="col">進入與返回</th><th scope="col">覆核與登記</th><th scope="col">點擊合計</th></tr>
+<tr><td>每張回清單再選下一張</td><td>6</td><td>6</td><td>12</td></tr>
+<tr><td>在原案按「本批下一件」</td><td>4</td><td>6</td><td>10</td></tr>
+</table>
+<p>計數來自桌面實際觸發的點擊事件，排除輸入、查證等待和獨立的草稿測試。這次沒有量測完成時間。</p>
+<h2>先處理哪一張</h2><p>最新完成的 RES-103 嚴重度較低。RES-102 與 RES-101 同級，較早開單的 RES-102 排第一。另一張 URG-901 更緊急，但未參與這批調查，仍留在全域待辦。</p><p>兩邊的三份查證依據、覆核筆記、草稿及跟進間隔一致。各自只執行最初的三次查證，外送佇列都為空。另測只看不確認，走完三張不會繞回第一張，回到清單可繼續編輯暫存筆記，沒有串到別張工單。</p><h2>模型與平台各自驗證</h2><p>主 Agent 以既有 ChatGPT 訂閱經 OpenCode 處理三題合成問題，分別詢問進行中的案件、先前結果與本批待辦。每題呼叫一次，三題都選擇 investigations，沒有再交給調查子 Agent。另四題採用離線回覆，七題都經主機回放確認。</p><p>桌面操作使用合成工單與平台查證。另以本機 Uptime Kuma、Grafana、Prometheus 及合成 Jira、GitLab、Harbor 服務重跑多來源演練。五筆紀錄共用三份調查，兩筆關聯與兩次恢復均通過，沒有外部寫入。</p><h2>使用限制</h2><p>「本批」以本視窗保留的調查結果為範圍。接續時新完成的調查會留在清單，不會插入這一輪。每張只帶看一次，核對草稿等後續待辦仍可回清單查看。查證耗時留待後續評估。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 148 項、Rust 237 項、OpenCode 隔離驗收、七題查詢回放、兩條桌面操作路徑、十一組桌面回歸及多來源演練通過。ChatGPT 實測三題查詢，未驗證正式公司模型、Skill、MCP、Jira 或 Ubuntu。</p></main></body></html>

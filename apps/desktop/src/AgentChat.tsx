@@ -18,9 +18,10 @@ import { returnCases, returnSummary } from "./returnCases";
 import { ReturnList, returnAnchor } from "./ReturnList";
 import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
-import { CaseStatusCard, InvestigationList } from "./CaseStatusCard";
+import { CaseStatusCard, InvestigationList, ResultActions } from "./CaseStatusCard";
 import { executing, incident, sameIncident } from "./caseStatus";
-import { clearResults, investigationResults, updateView, type ViewedInvestigations, type Workspace } from "./investigationResults";
+import { clearResults, investigationResults, nextResultTask, resultTasks, updateView, visitResult,
+  type ResultVisit, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { FollowControl, FollowSummary } from "./FollowControl";
 import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeReviews, UnfinishedEdits, recoveryGroups, reviewFacts } from "./Review";
 import { NextAction, labels } from "./NextAction";
@@ -111,7 +112,7 @@ type Jump = {
   mode: "task" | "case" | "change" | "proof" | "question" | "answer";
   brief?: BriefVisit;
   priorityVersion?: UnreadVersion;
-  investigation?: {owner:string; generation:number};
+  investigation?: ResultVisit;
   focusTarget?: "unread" | "editor";
   schedule?: ScheduleVisit;
   overviewSeen?: ReadonlyMap<string, number>;
@@ -510,6 +511,7 @@ export function AgentChat({
     if (currentView !== viewed) changeView(old => old === viewed ? currentView : old);
   }, [currentView, viewed, changeView]);
   const results = investigationResults(b, currentView, now);
+  const resultQueue = resultTasks(b, results, priority, now);
   const brief = React.useMemo(() => groupUnread(b), [b]);
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
@@ -620,6 +622,11 @@ export function AgentChat({
           visitCase({id, mode:"task", from:destination.from, overviewSeen:seen}, true);
         }}/>
     : null;
+  const resultActions = destination?.investigation?.remaining && landing && events[sourceIndex]?.investigations === "live"
+    ? <ResultActions next={nextResultTask(resultQueue, destination.id, destination.investigation)}
+        gap={!sourcesReady} back={returnToList} sources={sources}
+        advance={(id,owner) => visitInvestigation(id, owner, events[sourceIndex].id, destination.investigation)}/>
+    : null;
   const fromPriority = destination?.returnFrom === "first" || destination?.returnFrom === "related";
   const firstActions = fromPriority && landing && events[sourceIndex]?.firstTask === "live"
     ? <FirstTaskActions priority={priority} current={destination.id} back={returnToList} sources={sources}
@@ -671,11 +678,14 @@ export function AgentChat({
     }
     return source.querySelector<HTMLElement>(".investigations, .askInvestigationsAgain");
   }
-  function visitInvestigation(id: string, owner: string, from: string) {
+  function visitInvestigation(id: string, owner: string, from: string, previous?: ResultVisit) {
     const session = b.cases[owner]?.sessions.standard;
     if (!session) return;
-    if (session.state === "running") changeView(old => updateView(b, old, running, visible, id));
-    visitCase({id, mode:"task", from, returnFrom:"investigations", investigation:{owner, generation:session.generation}}, true);
+    const pending = session.state === "running";
+    const investigation = pending ? {owner, generation:session.generation} : visitResult(resultQueue, id, previous);
+    if (!investigation || investigation.owner !== owner || investigation.generation !== session.generation) return;
+    if (pending) changeView(old => updateView(b, old, running, visible, id));
+    visitCase({id, mode:"task", from, returnFrom:"investigations", investigation}, true);
   }
   function answerOrigin(from?: Line) {
     return destination?.mode === "answer" && from === landing ? destination : undefined;
@@ -936,7 +946,7 @@ export function AgentChat({
             const later = updates.get(row.id);
             const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
               ? reviewFacts(b, c) : undefined;
-            const controls = row === landing ? overviewActions ?? firstActions : null;
+            const controls = row === landing ? overviewActions ?? firstActions ?? resultActions : null;
             const back = row !== landing || controls ? null : destination?.brief
               ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
                   back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
@@ -1005,7 +1015,7 @@ export function AgentChat({
                   </div>}
                   {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
                   {row.investigations === "live"
-                    ? <InvestigationList rows={running} results={results} gap={!sourcesReady} sources={sources}
+                    ? <InvestigationList rows={running} results={results} queue={resultQueue} gap={!sourcesReady} sources={sources}
                         clear={() => changeView(old => clearResults(old, results))}
                         visit={(id, owner) => visitInvestigation(id, owner, row.id)}/>
                     : row.investigations === "earlier"

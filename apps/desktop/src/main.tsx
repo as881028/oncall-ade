@@ -1522,6 +1522,17 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (["result-sequence", "result-sequence-baseline"].includes(initial.config.scenario)) {
+      try {
+        const {testResultSequence} = await import("./testResultSequence");
+        const steps = await testResultSequence(initial, wait, readWorkspace, enterText, done);
+        for (const step of steps) await call("rendered", {step});
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (["requested-investigations","requested-details"].includes(initial.config.scenario)) {
       try {
         const {testRequestedInvestigations} = await import("./testRequestedInvestigations");

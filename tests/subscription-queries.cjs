@@ -1,4 +1,4 @@
-// Without --live this only generates requests and exercises offline replay.
+// Default to offline replay. --live opts in for all jobs, --live-investigations for that view only.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -41,34 +41,42 @@ function query(job) {
 }
 
 async function main() {
-  const live = process.argv[2] === "--live";
+  const args = process.argv.slice(2);
+  if (args.length > 1 || (args.length && !["--live", "--live-investigations"].includes(args[0]))) {
+    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations]");
+  }
+  const [mode] = args;
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
   assert.deepEqual(jobs.map(row => row.expected),
-    ["unfinished_edits","attention","return_view","first_task","investigations","investigations"]);
+    ["unfinished_edits","attention","return_view","first_task","investigations","investigations","investigations"]);
   assert.deepEqual(jobs.filter(row => row.expected === "investigations").map(row => row.job.question),
-    ["還有哪些單在查？","剛才查的單，結果出來了嗎？"]);
+    ["還有哪些單在查？","剛才查的單，結果出來了嗎？","這批查完，哪些還要我處理？"]);
   const replies = [];
-  for (const {job, expected} of jobs) {
+  let liveCount = 0;
+  for (const [index, {job, expected}] of jobs.entries()) {
     assert.deepEqual(job, {question:job.question, kind:"chat", context:"", required:[],
       single:true, sources:{}, worker:"investigation"});
     let reply = {query:expected, answer:"工作總覽", evidence:[], draft:""};
-    if (live) {
+    if (mode === "--live" || (mode === "--live-investigations" && expected === "investigations")) {
       const lines = await query(job);
       assert.equal(lines.length, 1, "Unexpected delegation or extra answer");
       const result = JSON.parse(lines[0]);
       if (result.error) throw Error(result.error);
-      console.log(result.model, expected, result.query, "calls", result.usage?.calls);
+      console.log("Subscription", "#" + (index + 1), result.model, expected, result.query, "calls", result.usage?.calls);
       assert.equal(result.usage?.calls, 1);
       const {query:route, answer, evidence, draft} = result;
       assert.deepEqual({query:route, answer, evidence, draft}, reply);
       reply = {query:route, answer, evidence, draft};
+      liveCount++;
+    } else {
+      console.log("Offline", "#" + (index + 1), expected);
     }
     replies.push(reply);
   }
   const checks = contract(replies).filter(s => s.startsWith("PASS host "));
   assert.equal(checks.length, jobs.length);
   assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
-  console.log(live ? "Subscription replay" : "Offline replay", checks.join(", "));
+  console.log("Host replay", liveCount, "subscription,", jobs.length - liveCount, "offline", checks.join(", "));
 }
 
 main().catch(error => {console.error(error.message); process.exitCode = 1;});

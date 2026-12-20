@@ -1,8 +1,8 @@
 import type {Board, Item} from "./main";
 import {incident, investigations, type Investigation} from "./caseStatus.ts";
 import {visibleCase} from "./laterUpdates.ts";
-import {workStage} from "./workOverview.ts";
-import {sourceGap} from "./workPriority.ts";
+import {actionable, type taskPriority, workStage} from "./workOverview.ts";
+import {active, priorityReason, sourceGap} from "./workPriority.ts";
 
 // Only identities and the boundary before the next turn stay in this window.
 // Do not keep copies of tickets, titles, drafts, answers or source readings.
@@ -124,4 +124,47 @@ export function investigationResults(b: Board, view: ViewedInvestigations, now: 
     results.push({id:c.id, generation:entry.generation, requested:entry.requested, outcome:label, rows});
   }
   return results.sort((a,b) => b.generation - a.generation);
+}
+
+type Round = {owner:string; generation:number};
+export type ResultVisit = Round & {remaining?:ReadonlyMap<string,Round>};
+export type ResultTasks = ReturnType<typeof resultTasks>;
+
+// Intersect this render's validated result rows with the host's current tasks.
+// A shared investigation can have several independent human decisions.
+export function resultTasks(b: Board, results: InvestigationResult[], priority: ReturnType<typeof taskPriority>, now: number) {
+  const members = new Map<string,Round>();
+  for (const group of results) {
+    const round = {owner:group.id, generation:group.generation};
+    for (const row of group.rows) members.set(row.id, round);
+  }
+  const tasks = [];
+  if (members.size && !priority.gap) {
+    for (const item of priority.tasks) {
+      if (!active(item)) break;
+      const round = members.get(item.id);
+      if (!round) continue;
+      const label = actionable(b, item, now, priority.gap);
+      if (label) tasks.push({item, label, round});
+    }
+  }
+  const reason = tasks.length > 1 ? priorityReason(tasks[0].item, tasks[1].item) : undefined;
+  return {members, tasks, reason};
+}
+
+// Freeze identities only. Re-evaluate eligibility and priority on every poll.
+// A visit consumes one stop, never a review, a draft or an unread update.
+export function visitResult(queue: ResultTasks, id: string, previous?: ResultVisit) {
+  const round = queue.members.get(id);
+  if (!round) return;
+  const remaining = previous?.remaining ? new Map(previous.remaining)
+    : new Map(queue.tasks.map(({item,round}) => [item.id, round]));
+  remaining.delete(id);
+  return {...round, remaining};
+}
+
+export function nextResultTask(queue: ResultTasks, id: string, visit: ResultVisit) {
+  const same = (a:Round|undefined, b:Round) => a?.owner === b.owner && a.generation === b.generation;
+  if (!visit.remaining || !same(queue.members.get(id), visit)) return;
+  return queue.tasks.find(({item,round}) => same(visit.remaining?.get(item.id), round));
 }

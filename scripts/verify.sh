@@ -22,6 +22,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/investigations.cjs
  node tests/requested-investigations.cjs
  node tests/requested-investigations.cjs apps/desktop/src-tauri/target/debug/oncall-ade --details
+ node tests/result-sequence.cjs
  node tests/question-history.cjs
  node tests/revise-question.cjs
  node tests/daily-pages.cjs

@@ -3,14 +3,31 @@ import {ChevronRight} from "lucide-react";
 import type {Board, Item} from "./main";
 import type {ScheduleRow} from "./schedule";
 import {caseStatus, type Investigation} from "./caseStatus";
-import type {InvestigationResult} from "./investigationResults";
+import type {InvestigationResult, ResultTasks, nextResultTask} from "./investigationResults";
 import {Deadline} from "./ReminderDialog";
 import "./caseStatus.css";
 
 const times = {follow_up:"跟進", reminder:"提醒", compare:"下次比對", end:"定時追蹤結束"};
 
-export function InvestigationList({rows, results, gap, visit, sources, clear}: {
-  rows: Investigation[]; results: InvestigationResult[]; gap: boolean;
+export function ResultActions({next, gap, back, advance, sources}: {
+  next: ReturnType<typeof nextResultTask>; gap: boolean; back: () => void;
+  advance: (id: string, owner: string) => void; sources: () => void;
+}) {
+  return <div className="taskNavigation resultActions" role="group" aria-label="接續本批調查">
+    <button type="button" className="returnInvestigation backToList" onClick={back}>回到調查清單</button>
+    {gap ? <button type="button" className="taskGap" onClick={sources}>來源待確認</button>
+      : next ? <button type="button" className="nextResultTask nextTask" data-next-id={next.item.id}
+          key={JSON.stringify([next.item.id, next.round.generation, next.label])}
+          onClick={() => advance(next.item.id, next.round.owner)}>
+          <span>本批下一件 <b>{next.item.id}</b> · {next.label}</span>
+          <ChevronRight size={15} aria-hidden="true"/>
+        </button>
+      : <small>本輪暫無下一件待辦</small>}
+  </div>;
+}
+
+export function InvestigationList({rows, results, queue, gap, visit, sources, clear}: {
+  rows: Investigation[]; results: InvestigationResult[]; queue: ResultTasks; gap: boolean;
   visit: (id: string, owner: string) => void; sources: () => void; clear: () => void;
 }) {
   const shared = rows.reduce((count, row) => count + row.shared.length, 0);
@@ -42,6 +59,17 @@ export function InvestigationList({rows, results, gap, visit, sources, clear}: {
           清除結果捷徑
         </button>
       </div>
+      {!gap && <div className="resultTasks">
+        {queue.tasks.length ? <>
+          <span>本批可處理 {queue.tasks.length} 件{queue.reason && " · 首件" + queue.reason}</span>
+          <div>{queue.tasks.map(({item, label, round}, index) =>
+            <button type="button" className={index === 0 ? "firstResultTask" : undefined}
+              key={JSON.stringify([item.id, round.generation])} data-next-id={item.id}
+              onClick={() => visit(item.id, round.owner)}>
+              {index === 0 ? "先看" : index + 1 + "."} <b>{item.id}</b> · {label}
+            </button>)}</div>
+        </> : <span>本批目前沒有需要你處理的待辦</span>}
+      </div>}
       {results.map(group => <div className="caseStatus resultGroup" key={group.id} data-owner={group.id}
         data-requested={group.requested || undefined}>
         {group.rows.map(row => <button type="button" key={row.id} className="caseStatusJump investigationResult"

@@ -209,6 +209,22 @@ test("an investigation outcome lookup can use an empty context and cannot supply
   assert.doesNotMatch(JSON.stringify(result), /fake|retry|generation|completed/i);
 });
 
+test("the coordinator chooses the scope of follow-up work but cannot supply or act on tasks", async () => {
+  const job = {kind:"chat", coordinator:true, required:[], sources:{}, context:"",
+    question:"這批查完，哪些還要我處理？"};
+  for (const query of ["investigations", "attention", "first_task", "reply_tasks"]) {
+    const result = await simulate(job, JSON.stringify({
+      query, answer:"fake", tasks:["FAKE-1"], topics:["FAKE-2"], action:"retry", delegate:true,
+    }));
+    assert.equal(result.query, query);
+    assert.equal(result.usage.calls, 1);
+    assert.equal(result.answer, "工作總覽");
+    assert.equal(result.evidence.length, 0);
+    assert.equal(result.draft, "");
+    assert.doesNotMatch(JSON.stringify(result), /fake|retry|"tasks"/i);
+  }
+});
+
 test("only a delegated question signals progress, after its isolated session opens", async () => {
   const events=[];
   const replies=[{query:"waiting"},{answer:"您好",advice:{gap:"fake",next:"fake"}},{delegate:true},{結論:"已查",缺口:"sample",下一步:"核對"}];

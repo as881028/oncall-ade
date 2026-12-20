@@ -27,6 +27,7 @@ fn routing_contract() {
         ),
         ("investigations", "還有哪些單在查？"),
         ("investigations", "剛才查的單，結果出來了嗎？"),
+        ("investigations", "這批查完，哪些還要我處理？"),
     ];
     if let Some(r) = &replies {
         assert_eq!(r.len(), scenarios.len());

@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {investigations} = require("../apps/desktop/src/caseStatus.ts");
-const {initialView, updateView, investigationResults, clearResults, receiveWorkspace} = require("../apps/desktop/src/investigationResults.ts");
+const {taskPriority} = require("../apps/desktop/src/workOverview.ts");
+const {initialView, updateView, investigationResults, clearResults, receiveWorkspace,
+  resultTasks, visitResult, nextResultTask} = require("../apps/desktop/src/investigationResults.ts");
 
 const turn = () => ({question:"重新查證", answer:"不重複答案", time:100, evidence:["不重複依據"]});
 const ticket = (id, owner = id) => ({
@@ -29,6 +31,99 @@ function finish(c) {
   c.sessions.standard.state = "done";
   c.sessions.standard.turns.push(turn());
 }
+
+function batch() {
+  const {b,start,a,t,x} = setup();
+  const peer = b.cases.P = ticket("P","A");
+  const outside = b.cases.U = ticket("U");
+  const view = updateView(b,start,investigations(b),true);
+  finish(a);
+  a.closed = true;
+  finish(x);
+  t.severity = 3;
+  outside.severity = 4;
+  for (const c of [x, t, peer, outside]) {
+    c.prompt = {kind:c === outside ? "start" : "review", severity:c.severity, revision:1, updated:50, until:0};
+  }
+  const queue = (v = view) => resultTasks(b,results(b,v),taskPriority(b,101),101);
+  return {b,a,t,x,peer,view,queue};
+}
+
+test("the result shortlist compares its own runners-up, keeping reviews independent under one recovery", () => {
+  const {b,t,x,peer,queue} = batch();
+  const copy = structuredClone(b);
+  const current = queue();
+  assert.equal(taskPriority(b,101).pick.item.id,"U");
+  assert.deepEqual(current.tasks.map(v => [v.item.id, v.round.owner, v.label]), [
+    ["T","A","待人工覆核"], ["P","A","待人工覆核"], ["X","X","待人工覆核"],
+  ]);
+  assert.equal(current.reason,"嚴重度較高");
+  assert.deepEqual(b,copy);
+  t.prompt.until = 200;
+  assert.equal(queue().reason,"同順位依單號");
+  peer.prompt.revision++;
+  assert.equal(queue().reason,undefined);
+  assert.deepEqual(queue().tasks.map(v => v.item.id),["X"]);
+  x.observation.since = 55;
+  assert.deepEqual(queue().tasks,[]);
+});
+
+test("one visit per member, even after creating a draft, and no mutation on visiting or returning", () => {
+  const {t,b,queue} = batch();
+  const before = structuredClone(b);
+  const first = visitResult(queue(),"T");
+  assert.deepEqual(b,before);
+  assert.deepEqual([...first.remaining], [["P",{owner:"A",generation:1}],["X",{owner:"X",generation:2}]]);
+  t.review.at = 100;
+  t.prompt.kind = "draft";
+  assert.equal(queue().tasks[0].label,"核對轉回草稿");
+  assert.equal(nextResultTask(queue(),"T",first).item.id,"P");
+  const second = visitResult(queue(),"P",first);
+  assert.equal(nextResultTask(queue(),"P",second).item.id,"X");
+  const last = visitResult(queue(),"X",second);
+  assert.equal(nextResultTask(queue(),"X",last),undefined);
+  assert.equal(nextResultTask(queue(),"X",visitResult(queue(),"X")).item.id,"T");
+  assert.equal(visitResult(queue(),"U"),undefined);
+});
+
+test("a live pass skips reassignments, deferred and waiting tickets and pauses during an outage", () => {
+  for (const patch of [{assignee:"other"},{unlisted:true},{signal:{owner:"X"}},{closed:true},
+      {source_check:"running"},{source_check:"tracked"},{observation:{since:90}},
+      {prompt:{kind:"review",until:150}},{prompt:{kind:"follow_up",until:150},contact:{next:150}}]) {
+    const {b,peer,queue} = batch();
+    const first = visitResult(queue(),"T");
+    Object.assign(peer,patch);
+    assert.equal(nextResultTask(queue(),"T",first).item.id,"X");
+    b.jira_error = "無法連線";
+    assert.deepEqual(queue().tasks,[]);
+    assert.equal(nextResultTask(queue(),"T",first),undefined);
+  }
+  const {b,peer,queue} = batch();
+  peer.prompt.kind = "follow_up";
+  peer.contact = {next:0};
+  assert.equal(queue().tasks[1].label,"跟進時間已到");
+  b.kuma = {interval:10};
+  b.sample = 75;
+  assert.deepEqual(queue().tasks,[]);
+});
+
+test("a recheck, late completion or detached origin cannot redirect a pass", () => {
+  const {b,t,peer,x,view,queue} = batch();
+  peer.prompt.until = 200;
+  const first = visitResult(queue(),"T");
+  peer.prompt.until = 0;
+  x.sessions.standard = pending(3);
+  const newer = updateView(b,view,investigations(b),true,"X");
+  finish(x);
+  const live = queue(newer);
+  assert.deepEqual(live.tasks.map(v => v.item.id),["T","P","X"]);
+  assert.equal(nextResultTask(live,"T",first),undefined);
+  const nextPass = visitResult(live,"T");
+  assert.equal(nextResultTask(live,"T",nextPass).item.id,"P");
+  t.signal.owner = "X";
+  assert.equal(nextResultTask(queue(newer),"T",nextPass),undefined);
+  assert.deepEqual(queue(clearResults(newer,results(b,newer))).tasks,[]);
+});
 
 test("a terminal result belongs to the one new turn, even at the same second as an old answer", () => {
   const {b,view,x} = setup();
