@@ -11,6 +11,14 @@ const issues = ["OPS-401", "OPS-402"].map((id, i) => ({
   severity: i + 2, opened: now - 600, updated: now - 60, assigned_to_me: true, open: true,
 }));
 let polls = 0, monitoring = false, readings = 0;
+let denyModel = false, denied = 0;
+exports.rejectModel = res => {
+  if (!denyModel) return false;
+  denied++;
+  res.writeHead(401, {"Content-Type": "application/json"});
+  res.end(JSON.stringify({error: {message: "Synthetic login expired", type: "invalid_api_key"}}));
+  return true;
+};
 const analyses = [];
 
 exports.metrics = async (req, res) => {
@@ -116,36 +124,39 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   fs.writeFileSync(profile, JSON.stringify({chatgpt: false, company: legacy}), {mode: 0o600});
   const env = {
     ADE_PLATFORM_TEST: "1", ADE_PREVIEW_TEST: "1", ADE_COMPANY_TEST: "1", ADE_NATIVE_UI: "1",
-    ADE_INVESTIGATION_TEST: "1", ADE_COMPANY_MODEL_TOKEN: "fixture-model", ADE_COMPANY_MCP_TOKEN: "fixture-mcp",
+    ADE_COMPANY_MODEL_TOKEN: "fixture-model", ADE_COMPANY_MCP_TOKEN: "fixture-mcp",
     ADE_PROFILE: profile,
   };
-  const probe = await run({...env, ADE_TEST_HOME: home + "/probe"});
-  assert.match(probe, /ADE smoke passed \(hidden\)/);
-  const fingerprint = probe.match(/^ADE test environment ([a-f0-9]{64})$/m)?.[1];
-  assert.ok(fingerprint, "No isolated OpenCode environment to approve");
-  assert.deepEqual(started, ["OPS-401"], "Unexpected investigation before approval");
-  assert.ok(polls >= 2, "The unapproved desktop did not see an assignment replay");
-  console.log("PASS legacy gateway settings received two assignments without bypassing OpenCode approval");
-
   const database = dir => new DatabaseSync(dir + "/company/assigned-" + workspace + "/investigations.sqlite", {readOnly: true});
-  const mismatch = home + "/changed";
-  const wrong = (fingerprint[0] === "a" ? "b" : "a") + fingerprint.slice(1);
-  const rejected = await run({...env, ADE_TEST_HOME: mismatch, ADE_APPROVED_OPENCODE_FINGERPRINT: wrong});
-  assert.match(rejected, /ADE smoke passed \(hidden\)/);
-  assert.deepEqual(started, ["OPS-401"], "Unexpected investigation after fingerprint mismatch");
-  assert.deepEqual(analyses, []);
-  const blocked = database(mismatch);
-  try {
-    assert.equal(JSON.parse(blocked.prepare("SELECT data FROM workspace").get().data).model.initial_paused, true);
-    const rows = blocked.prepare("SELECT body FROM cases").all();
-    assert.equal(rows.length, 2);
-    assert.deepEqual(rows.map(r => JSON.parse(r.body).sessions.standard?.state).filter(Boolean), ["blocked"]);
-  } finally { blocked.close(); }
-  console.log("PASS fingerprint mismatch paused the queue before model submission, no fallback");
+  // A disconnected provider must not receive questions. An apparently
+  // connected provider may still reject a login when the first request arrives.
+  for (const phase of ["disconnected", "expired", "expired-restart"]) {
+    const before = polls;
+    const disconnected = phase === "disconnected";
+    const dir = home + (disconnected ? "/offline" : "/expired");
+    denyModel = !disconnected;
+    const output = await run({...env, ADE_TEST_HOME: dir, ...(disconnected
+      ? {OPENCODE_CONFIG_CONTENT: JSON.stringify({disabled_providers: ["fixture"]})} : {})});
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    assert.ok(polls >= before + 2, "Missing assignment replay during " + phase);
+    assert.equal(denied, disconnected ? 0 : 1, "Unexpected model calls during " + phase);
+    assert.deepEqual(started, ["OPS-401"], "A Ticket reached the model during " + phase);
+    assert.deepEqual(analyses, []);
+    const blocked = database(dir);
+    try {
+      assert.equal(JSON.parse(blocked.prepare("SELECT data FROM workspace").get().data).model.initial_paused, true);
+      const rows = blocked.prepare("SELECT body FROM cases").all();
+      assert.equal(rows.length, 2);
+      assert.deepEqual(rows.map(r => JSON.parse(r.body).sessions.standard?.state).filter(Boolean), ["blocked"]);
+    } finally { blocked.close(); }
+    console.log("PASS", phase, "assignments replayed, paused,", denied, "total 401 responses, no fallback");
+  }
+  denyModel = false;
 
+  // No manual probe or fixed model before the first automatic investigation.
   for (const phase of ["initial", "restart"]) {
     const before = polls;
-    const output = await run({...env, ADE_TEST_HOME: state, ADE_APPROVED_OPENCODE_FINGERPRINT: fingerprint});
+    const output = await run({...env, ADE_TEST_HOME: state});
     assert.match(output, /ADE smoke passed \(hidden\)/);
     assert.ok(polls >= before + 2, "Missing assignment replay during " + phase);
     // The first OPS-401 belongs to the independent CLI session. The first
@@ -166,25 +177,27 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
       for (const secret of [key, "fixture-mcp", "fixture-model"])
         assert(![data, book, ...rows.map(r => r.body)].some(s => s.includes(secret)), "Persisted a synthetic credential");
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
-      assert.deepEqual(rows.map(r => JSON.parse(r.body).sessions.standard.turns.length), [3, 1]);
+      const sessions = rows.map(r => JSON.parse(r.body).sessions.standard);
+      assert.deepEqual(sessions.map(s => s.turns.length), [3, 1]);
+      assert.deepEqual(sessions.map(s => s.model), ["fixture/analyst", "fixture/analyst"]);
       assert.deepEqual(Object.keys(JSON.parse(book).records ?? {}), [], "Created separate manual records");
     } finally { db.close(); }
     const summary = phase === "initial" ? "2 automatic investigations, 1 recheck, 1 chat follow-up" :
       "4 persisted results, 0 new investigations";
     console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
   }
-  console.log("PASS correlation, general question, SOP via OpenCode Skill, local status without extra dispatch");
+  console.log("PASS OpenCode selected analyst, correlation, general question, SOP via Skill, local status without extra dispatch");
 
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
   fs.writeFileSync(monitorProfile, JSON.stringify({company: {mcp_port: port, assigned: {tool, workspace}}}), {mode: 0o600});
   const alert = await run({...env, ADE_PROFILE: monitorProfile, ADE_COMPANY_MODEL_TOKEN: undefined,
-    ADE_TEST_HOME: home + "/monitor", ADE_APPROVED_OPENCODE_FINGERPRINT: fingerprint,
+    ADE_TEST_HOME: home + "/monitor",
     ADE_KUMA_PORT: String(port), ADE_KUMA_INTERVAL: "1", ADE_KUMA_AUTH: "Bearer fixture-kuma"});
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
   assert.equal(started.length, 5, "Alert also dispatched a Ticket");
-  console.log("PASS", readings, "Kuma metrics polls, one OpenCode investigation, no duplicate calls");
+  console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

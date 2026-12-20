@@ -87,6 +87,8 @@ impl Binding {
         let session = rt.get(&self.path("")).map_err(|_| Unknown)?;
         if session["id"] != self.session
             || session["title"] != self.title
+            || session["directory"].as_str().map(std::path::Path::new)
+                != Some(rt.directory.as_path())
             || !session["parentID"].is_null()
             || session["permission"] != deny_rules()
         {
@@ -395,7 +397,6 @@ pub(super) struct Request<'a> {
     pub question: &'a str,
     pub round: u64,
     pub prompt: Option<&'a str>,
-    pub company: bool,
     pub sources: Option<&'a [String]>,
     pub active: &'a dyn Fn() -> bool,
     pub scoped: &'a dyn Fn(&str) -> bool,
@@ -411,23 +412,13 @@ impl Request<'_> {
         Ok(())
     }
 
-    pub fn execute(&self, binding: &mut Binding, rt: &Runtime, env: &Environment) -> Result<Turn> {
-        let verify = || {
-            self.current()?;
-            let actual = rt.probe().map_err(Unavailable)?;
-            if actual.fingerprint != env.fingerprint
-                || actual.agent != env.agent
-                || actual.model != env.model
-                || !actual.connected
-            {
-                return Err(Unavailable(DIFFERENT.into()));
-            }
-            if self.company {
-                authorized(true, &actual).map_err(Unavailable)?;
-            }
-            self.current()
-        };
-        verify()?;
+    pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Turn> {
+        // Use the live OpenCode selection for this request. No installation
+        // or login state is persisted as part of a Ticket.
+        self.current()?;
+        let env = rt.probe().map_err(Unavailable)?;
+        env.ready().map_err(Unavailable)?;
+        self.current()?;
         if let Some(prompt) = self.prompt {
             binding.prepare(rt)?;
             self.current()?;
@@ -442,9 +433,13 @@ impl Request<'_> {
         loop {
             self.current()?;
             let messages = binding.messages(rt)?;
-            let (reply, note) = inspect(&messages, binding, env)?;
+            let (reply, note) = inspect(&messages, binding, &env)?;
             if let Some(answer) = reply {
-                verify()?;
+                self.current()?;
+                rt.probe()
+                    .map_err(Unavailable)?
+                    .ready()
+                    .map_err(Unavailable)?;
                 binding.verify(rt)?;
                 if !answer.scoped(self.scoped) {
                     return Err(Stop("工具查詢範圍無法核對，已捨棄本輪結果".into()));

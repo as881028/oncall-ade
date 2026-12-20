@@ -49,9 +49,12 @@ test("reassignment hides the question and an inactive case or model blocks the a
   assert.match(revisionFor(b, message).reason, /OpenCode/);
   b.model.analysis_engine = "opencode";
   b.model.company = true;
-  assert.match(revisionFor(b, company).reason, /OpenCode.*核准/);
-  b.model.opencode_approved = true;
+  assert.deepEqual(revisionFor(b, company), {number:7, scope:id, text:"目前進度？", reason:undefined});
+  b.model.initial_paused = true;
   assert.equal(revisionFor(b, company).reason, undefined);
+  b.model.analysis_engine = "";
+  assert.match(revisionFor(b, company).reason, /OpenCode/);
+  b.model.analysis_engine = "opencode";
   b.model.cloud_chat = false;
   assert.ok(revisionFor(b, company).reason);
 });

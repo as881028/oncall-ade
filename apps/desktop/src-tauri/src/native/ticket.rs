@@ -35,7 +35,6 @@ impl From<&str> for Failure {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Continuation {
     pub(super) source: String,
-    environment: String,
     binding: protocol::Binding,
     turns: usize,
     reply: u64,
@@ -112,20 +111,13 @@ fn owns(b: &Board, id: &str, question: &str, chat_id: u64) -> bool {
     b.model.enabled
         && b.model.cloud_chat
         && b.model.analysis_engine == "opencode"
-        && b.model.opencode_approved
         && b.model.question == question
         && model::ticket::owns_chat(b, id, chat_id, now())
         && !active_ticket(b, id)
 }
 
-// Company requests require an approved fingerprint before launching a binary.
-// Never replace an operator-selected environment with another installation.
-fn environment(hub: &Hub, company: bool) -> Result<(Arc<Runtime>, Environment), String> {
-    if company
-        && !std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").is_ok_and(|v| !v.trim().is_empty())
-    {
-        return Err("請先由公司核准 OpenCode 環境，未傳送 Ticket".into());
-    }
+// Never replace an operator-selected installation with a different one.
+fn runtime(hub: &Hub) -> Result<Arc<Runtime>, String> {
     let closing = hub.closing.lock().map_err(|_| LOCK)?;
     if *closing {
         return Err("程式即將關閉".into());
@@ -138,9 +130,8 @@ fn environment(hub: &Hub, company: bool) -> Result<(Arc<Runtime>, Environment), 
         hub.detect(None)?;
     }
     let link = hub.link.lock().map_err(|_| LOCK)?;
-    let (rt, env) = link.current.as_ref().ok_or_else(|| link.error.clone())?;
-    authorized(company, env)?;
-    Ok((rt.clone(), env.clone()))
+    let (rt, _) = link.current.as_ref().ok_or_else(|| link.error.clone())?;
+    Ok(rt.clone())
 }
 
 fn stop(failure: protocol::Failure, binding: &protocol::Binding, rt: &Runtime) -> Failure {
@@ -234,14 +225,12 @@ pub(crate) fn analyze(
         return Err(CHANGED.into());
     }
     let (prompt, sources) = analysis_prompt(input, scoped)?;
-    let company = crate::profile::company().is_some();
-    let (rt, env) = environment(hub, company).map_err(Failure::unavailable)?;
+    let rt = runtime(hub).map_err(Failure::unavailable)?;
     let mut binding = protocol::Binding::new()?;
     let request = protocol::Request {
         question: input["question"].as_str().ok_or(CHANGED)?,
         round: 1,
         prompt: Some(&prompt),
-        company,
         sources: Some(&sources),
         active,
         scoped,
@@ -249,22 +238,16 @@ pub(crate) fn analyze(
         progress: &|_| Ok(()),
     };
     let turn = request
-        .execute(&mut binding, &rt, &env)
+        .execute(&mut binding, &rt)
         .map_err(|failure| stop(failure, &binding, &rt))?;
     Analysis::from_turn(turn)
 }
 
-fn continuation(
-    b: &Board,
-    id: &str,
-    follow: bool,
-    env: &Environment,
-) -> Result<Continuation, String> {
+fn continuation(b: &Board, id: &str, follow: bool) -> Result<Continuation, String> {
     let current = source(b, id, now()).ok_or(EXPIRED)?;
     if let Some(c) = b.investigations.continuations.get(id).filter(|c| {
         follow
             && c.source == current
-            && c.environment == env.fingerprint
             && c.turns < MAX_TURNS
             && !c.binding.session.is_empty()
             && !c.binding.message.is_empty()
@@ -279,7 +262,6 @@ fn continuation(
     }
     Ok(Continuation {
         source: current,
-        environment: env.fingerprint.clone(),
         binding: protocol::Binding::new()?,
         turns: 0,
         reply: 0,
@@ -299,14 +281,10 @@ pub(crate) fn investigate(
             .lock()
             .is_ok_and(|b| owns(&b, id, question, chat_id))
     };
-    let company = {
-        let b = app.board.lock().map_err(|_| LOCK)?;
-        if !owns(&b, id, question, chat_id) {
-            return Err(CHANGED.into());
-        }
-        b.model.company
-    };
-    let (rt, env) = environment(hub, company).map_err(Failure::unavailable)?;
+    if !active() {
+        return Err(CHANGED.into());
+    }
+    let rt = runtime(hub).map_err(Failure::unavailable)?;
     let (mut c, generation, prompt) = {
         let b = app.board.lock().map_err(|_| LOCK)?;
         if !owns(&b, id, question, chat_id) {
@@ -323,13 +301,12 @@ pub(crate) fn investigate(
             .filter(|s| s.agent_dispatch && s.state == "running")
             .ok_or(CHANGED)?
             .generation;
-        (continuation(&b, id, follow, &env)?, generation, body)
+        (continuation(&b, id, follow)?, generation, body)
     };
     let request = protocol::Request {
         question,
         round: 1,
         prompt: Some(&prompt),
-        company,
         sources: None,
         active: &active,
         scoped: &|text| {
@@ -352,7 +329,7 @@ pub(crate) fn investigate(
         progress: &|_| Ok(()),
     };
     let turn = request
-        .execute(&mut c.binding, &rt, &env)
+        .execute(&mut c.binding, &rt)
         .map_err(|failure| stop(failure, &c.binding, &rt))?;
     c.turns += 1;
     Ok(Outcome {
@@ -373,7 +350,7 @@ mod tests {
     fn failed_operator_path_is_not_replaced_by_automatic_detection() {
         let hub = Hub::default();
         hub.link.lock().unwrap().error = "指定環境不可用".into();
-        assert!(matches!(environment(&hub, false), Err(msg) if msg == "指定環境不可用"));
+        assert!(matches!(runtime(&hub), Err(msg) if msg == "指定環境不可用"));
         assert!(hub.link.lock().unwrap().current.is_none());
     }
 
@@ -407,7 +384,6 @@ mod tests {
         b.model.cloud_chat = true;
         b.model.company = true;
         b.model.analysis_engine = "opencode".into();
-        b.model.opencode_approved = true;
         b.config.onboarded = true;
         let t = now();
         assigned::fixture_poll(
@@ -442,13 +418,9 @@ mod tests {
     }
 
     #[test]
-    fn completed_turn_links_only_the_same_approved_ticket_across_restart() {
+    fn completed_turn_links_only_the_same_ticket_and_workspace_across_restart() {
         let mut b = assigned_board();
-        let env = Environment {
-            fingerprint: "approved".into(),
-            ..Default::default()
-        };
-        let mut c = continuation(&b, ID, false, &env).unwrap();
+        let mut c = continuation(&b, ID, false).unwrap();
         c.binding.session = "ses_private".into();
         c.binding.message = "msg_private".into();
         c.turns = 1;
@@ -496,38 +468,41 @@ mod tests {
         assert!(b.investigations.records.is_empty());
         assert!(b.investigations.has_record(ID));
         assert!(!serde_json::to_string(&b).unwrap().contains("ses_private"));
-        let saved = serde_json::to_string(&b.investigations).unwrap();
-        b.investigations = serde_json::from_str(&saved).unwrap();
+        let mut saved = serde_json::to_value(&b.investigations).unwrap();
+        saved["continuations"][ID]["environment"] = json!("legacy-value");
+        b.investigations = serde_json::from_value(saved).unwrap();
+        assert!(
+            serde_json::to_value(&b.investigations).unwrap()["continuations"][ID]
+                .get("environment")
+                .is_none()
+        );
         let mut waiting = b.clone();
         assigned::prepare(&mut waiting);
         reconcile(&mut waiting, now(), true);
         assert!(waiting.investigations.has_record(ID));
-        assert!(continuation(&waiting, ID, true, &env).is_err());
-        let session = |b: &Board, follow, env: &Environment| {
-            continuation(b, ID, follow, env).unwrap().binding.session
-        };
-        assert_eq!(session(&b, true, &env), "ses_private");
-        assert!(session(&b, false, &env).is_empty());
+        assert!(continuation(&waiting, ID, true).is_err());
+        let session = |b: &Board, follow| continuation(b, ID, follow).unwrap().binding.session;
+        assert_eq!(session(&b, true), "ses_private");
+        assert!(session(&b, false).is_empty());
         // The same Ticket number in two workspaces is still two distinct
-        // scopes. Personal follow-ups work without a company approval.
+        // scopes, even when both use the same OpenCode installation.
         let mut personal = b.clone();
         personal.model.company = false;
-        assert!(session(&personal, true, &env).is_empty());
+        assert!(session(&personal, true).is_empty());
         let personal_source = source(&personal, ID, now()).unwrap();
         outcome.continuation.source = personal_source;
         outcome.adopt(&mut personal);
         reconcile(&mut personal, now(), false);
-        assert_eq!(session(&personal, true, &env), "ses_private");
+        assert_eq!(session(&personal, true), "ses_private");
         personal.model.company = true;
-        assert!(session(&personal, true, &env).is_empty());
-        assert!(session(&b, true, &Environment::default()).is_empty());
+        assert!(session(&personal, true).is_empty());
         let mut expired = b.clone();
         expired.cases.get_mut(ID).unwrap().updated += 1;
-        assert!(session(&expired, true, &env).is_empty());
+        assert!(session(&expired, true).is_empty());
         reconcile(&mut expired, now(), false);
         assert!(!expired.investigations.has_record(ID));
         b.investigations.continuations.get_mut(ID).unwrap().turns = MAX_TURNS;
-        assert!(session(&b, true, &env).is_empty());
+        assert!(session(&b, true).is_empty());
         b.cases.remove(ID);
         reconcile(&mut b, now(), false);
         assert!(!b.investigations.has_record(ID));

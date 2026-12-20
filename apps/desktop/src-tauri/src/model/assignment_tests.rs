@@ -358,7 +358,6 @@ fn pending_route_excludes_same_ticket_rechecks_and_scheduled_follow() {
 fn opencode_board() -> Board {
     let mut b = board();
     b.model.analysis_engine = "opencode".into();
-    b.model.opencode_approved = true;
     b
 }
 
@@ -386,21 +385,31 @@ fn company_defaults_to_existing_opencode_without_a_second_model_endpoint() {
 }
 
 #[test]
-fn first_pass_checks_approval_freshness_and_scope_before_any_reservation() {
-    let mut b = opencode_board();
-    b.model.opencode_approved = false;
-    for q in [
-        "查 SOP",
-        "請調查 APP-42",
-        "如何判讀延遲",
-        "比較 APP-42 和 APP-83",
+fn company_questions_use_the_existing_opencode_and_local_status_stays_local() {
+    for (q, worker) in [
+        ("查 SOP", "manual"),
+        ("請調查 APP-42", "investigation"),
+        ("如何判讀延遲", "investigation"),
+        ("比較 APP-42 和 APP-83", "correlation"),
     ] {
-        assert!(dispatch::submit(&mut b, q, T).is_err());
+        let mut b = opencode_board();
+        dispatch::submit(&mut b, q, T).unwrap();
+        let job = next(&b, T).unwrap();
+        assert_eq!(job.input["worker"], worker);
+        assert!(claim(&mut b, &job).unwrap());
+        assert!(claim(&mut b, &job).is_err());
     }
+    let mut b = opencode_board();
     dispatch::submit(&mut b, "查狀態 APP-42", T).unwrap();
     assert!(b.agent.messages.last().unwrap().case_status);
-    assert!(ticket::initial(&mut b, T).is_err());
-    b.model.opencode_approved = true;
+    assert!(next(&b, T).is_none());
+    ticket::initial(&mut b, T).unwrap();
+    assert!(b.model.sent.as_ref().unwrap().automatic);
+}
+
+#[test]
+fn first_pass_checks_freshness_and_scope_before_any_reservation() {
+    let mut b = opencode_board();
     assert!(ticket::initial(&mut b, T + 91).is_err());
     b.config.auto = false;
     assert!(ticket::initial(&mut b, T).is_err());
@@ -513,7 +522,7 @@ fn incoming_batch_does_not_evict_the_operator_list_or_select_a_different_ticket(
 }
 
 #[test]
-fn approved_monitor_button_uses_a_single_claim_even_with_auto_off() {
+fn monitor_button_uses_a_single_claim_even_with_auto_off() {
     let mut b = opencode_board();
     b.config.auto = false;
     b.kuma = Some(Default::default());

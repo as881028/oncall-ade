@@ -25,7 +25,6 @@ fn environment() -> Environment {
         model: "fixture/analyst".into(),
         agent: "watcher".into(),
         connected: true,
-        fingerprint: "test-only".into(),
         ..Default::default()
     }
 }
@@ -74,10 +73,10 @@ fn reservation_is_scoped_and_source_changes_revoke_outstanding_work() {
     assert!(!b.investigations.records.contains_key(id));
 }
 #[test]
-fn no_implicit_approval_and_no_fallback() {
+fn connected_opencode_is_ready_but_disconnected_provider_has_no_fallback() {
     let mut b = board();
     let mut env = environment();
-    assert!(authorized(true, &env).is_err());
+    assert!(env.ready().is_ok());
     env.connected = false;
     assert!(reserve(&mut b, "start", "OPS-401", "查證", 0, &env, now()).is_err());
     assert!(b.investigations.records.is_empty() && b.model.question.is_empty());
@@ -126,7 +125,7 @@ fn native_opencode_e2e() {
         .mcp
         .iter()
         .any(|s| s.contains("desk") && s.contains("connected")));
-    // Exercise the company gate with a synthetic, current Jira inventory.
+    // Use a synthetic, current Jira inventory in the company workspace.
     // This integration test is the only test selected in its isolated process.
     use crate::model::company::assigned;
     let issued = now() - 10;
@@ -149,11 +148,10 @@ fn native_opencode_e2e() {
         poll(board, &["OPS-401", "OPS-402", "OPS-403"])
     })
     .unwrap();
-    assert!(!hub.status(&app).unwrap().environment.unwrap().connected);
+    assert!(hub.status(&app).unwrap().environment.unwrap().connected);
     assert!(hub.act(app.clone(), "start", "OPS-401", "查證", 0).is_err());
     // Recreate V2.81's already-started company requests below the removed
-    // manual UI command. Prove the current command cannot launch one, even
-    // after approval, and retain real cancellation and recovery coverage.
+    // manual UI command to exercise cancellation and recovery of old jobs.
     let legacy = |op: &str, id: &str, question: &str, revision| -> Result<Status, String> {
         let (rt, env) = hub.link.lock().unwrap().current.clone().unwrap();
         let mut job = None;
@@ -162,13 +160,10 @@ fn native_opencode_e2e() {
             Ok(())
         })?;
         let worker = app.clone();
-        std::thread::spawn(move || job.unwrap().run(&worker, &rt, &env));
+        std::thread::spawn(move || job.unwrap().run(&worker, &rt));
         hub.status(&app)
     };
-    assert!(legacy("start", "OPS-401", "查證", 0).is_err());
     assert!(hub.status(&app).unwrap().records.is_empty());
-    std::env::set_var("ADE_APPROVED_OPENCODE_FINGERPRINT", &env.fingerprint);
-    assert!(hub.status(&app).unwrap().environment.unwrap().connected);
     let a = "OPS-401";
     let b = "OPS-402";
     let c = "OPS-403";
@@ -268,10 +263,7 @@ fn native_opencode_e2e() {
     app.change(|board| poll(board, &[a, b, c])).unwrap();
     let check = hub.check(&app, None).unwrap();
     assert_eq!(check.records[a].state, "interrupted");
-    assert_eq!(
-        check.environment.expect(&check.error).fingerprint,
-        env.fingerprint
-    );
+    assert!(check.environment.expect(&check.error).connected);
     let job = hub
         .act(app.clone(), "recover", a, "", follow.revision)
         .unwrap();
@@ -328,7 +320,27 @@ fn chat_routes_explicit_ticket_and_numbered_page_without_sending_a_question() {
 }
 
 #[test]
-fn follow_up_cannot_reuse_last_answer_on_restart_before_dispatch_or_cross_environments() {
+fn upgrading_legacy_records_keeps_session_ownership_and_discards_old_environment() {
+    let mut b = board();
+    let id = "OPS-401";
+    let env = environment();
+    let job = reserve(&mut b, "start", id, "查證", 0, &env, now()).unwrap();
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    entry.binding.session = "ses_existing".into();
+    entry.binding.message = "msg_existing".into();
+    entry.record.state = "done".into();
+    let mut saved = serde_json::to_value(&b.investigations).unwrap();
+    saved["records"][id]["environment"] = json!("old-value");
+    b.investigations = serde_json::from_value(saved).unwrap();
+    let updated = serde_json::to_value(&b.investigations).unwrap();
+    assert!(updated["records"][id].get("environment").is_none());
+    let follow = reserve(&mut b, "follow", id, "進度", job.revision, &env, now()).unwrap();
+    assert_eq!(follow.binding.session, "ses_existing");
+    assert_eq!(follow.binding.message, "msg_existing");
+}
+
+#[test]
+fn follow_up_preserves_ticket_binding_after_model_change_and_never_reuses_a_previous_answer() {
     let mut b = board();
     let env = environment();
     let id = "OPS-401";
@@ -337,21 +349,12 @@ fn follow_up_cannot_reuse_last_answer_on_restart_before_dispatch_or_cross_enviro
     e.record.state = "done".into();
     e.binding.session = "ses_synthetic".into();
     e.binding.message = "msg_previous".into();
-    let different = Environment {
-        fingerprint: "different".into(),
+    let updated = Environment {
+        model: "fixture/new-model".into(),
         ..env.clone()
     };
-    assert!(reserve(
-        &mut b,
-        "follow",
-        id,
-        "延續",
-        job.revision,
-        &different,
-        now()
-    )
-    .is_err());
-    let follow = reserve(&mut b, "follow", id, "延續", job.revision, &env, now()).unwrap();
+    let follow = reserve(&mut b, "follow", id, "延續", job.revision, &updated, now()).unwrap();
+    assert_eq!(follow.binding.session, "ses_synthetic");
     reconcile(&mut b, now(), true);
     assert_eq!(b.investigations.records[id].record.state, "failed");
     assert!(reserve(&mut b, "recover", id, "", follow.revision, &env, now()).is_err());

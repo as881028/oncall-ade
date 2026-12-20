@@ -94,8 +94,6 @@ pub struct State {
     pub company: bool,
     #[serde(skip_deserializing)]
     pub(crate) analysis_engine: String,
-    #[serde(skip_deserializing)]
-    pub(crate) opencode_approved: bool,
     // A failed environment check pauses the rest of the batch across restarts.
     // A successful explicit investigation or the operator's switch resumes it.
     pub(crate) initial_paused: bool,
@@ -152,9 +150,6 @@ fn accept_chat(
     cases: Vec<String>,
     t: u64,
 ) -> Result<(), String> {
-    if b.model.cloud_chat && ticket::native_mode(b) && !b.model.opencode_approved {
-        return Err("請先核對「設定 → 查案環境」的公司 OpenCode 核准狀態。未送出問題。".into());
-    }
     let ticket = ticket::capture(b, &cases, &q, t)?;
     // Assign once at acceptance. Identical questions may enter the queue
     // in the same second and remain distinct as they move to the worker.
@@ -244,17 +239,13 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.model.follows_sop = false;
     b.model.progress = None;
     b.model.subscription = false;
-    // There is one AI transport. The company profile changes authorization
-    // and inventory scope only, including profiles migrated from gateway.
+    // Company profiles scope the inventory and Ticket checks. All profiles
+    // use the same OpenCode transport, including those migrated from gateway.
     b.model.company = crate::profile::company().is_some();
     // Isolated workspaces have no provider. Selecting chat there must not
     // authorize native sessions or claim a real Ticket for an offline stub.
     let connected = !cfg!(test) && (!crate::testing() || crate::native::native_ui_test());
     b.model.analysis_engine = if connected { "opencode" } else { "" }.into();
-    b.model.opencode_approved = connected
-        && (!b.model.company
-            || std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
-                .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())));
     company::assigned::prepare(b);
     b.model.cloud_chat = connected && (b.model.company || crate::profile::current().opencode);
     b.model.claimed = false;
@@ -1168,15 +1159,13 @@ pub fn schedule_event(b: &mut Board, id: &str, t: u64) {
 }
 pub(crate) fn request_alert(b: &mut Board, id: &str, question: &str, t: u64) -> Result<(), String> {
     if !ticket::native_mode(b)
-        || !b.model.opencode_approved
-        || !b.model.cloud_chat
         || !b.cases.get(id).is_some_and(|c| c.alert && !c.closed)
         || b.unknown
         || !b.monitor_error.is_empty()
         || !b.kuma.as_ref().is_some_and(|k| k.fresh(b.sample, t))
         || !dispatch::within_ticket(b, id, question, t)
     {
-        return Err("請先確認監控來源、告警範圍與 OpenCode 核准環境".into());
+        return Err("請先確認監控來源、告警範圍與 OpenCode 設定".into());
     }
     b.schedule(id, "standard", question, t)?;
     let s = b

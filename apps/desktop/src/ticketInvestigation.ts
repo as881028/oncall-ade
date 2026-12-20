@@ -10,14 +10,10 @@ export function initialTicketLabel(b: Board, c: Item) {
     return "等待 AI 初查";
 }
 
-// Approval here means the company supplied a fingerprint. Only the host can
-// compare it to the effective OpenCode environment immediately before a job.
 export function ticketOpenCode(b: Board) {
   const m = b.model;
   if (m.analysis_engine !== "opencode") return;
   const auto = b.config?.auto;
-  const approval = m.company && !m.opencode_approved
-    ? "OpenCode 待公司核准，請查看「設定 → 查案環境」" : undefined;
   const paused = m.initial_paused && auto && (m.company || b.kuma)
     ? m.company
       ? "自動初查已暫停。修正環境後重查一張 Ticket，或關閉再開啟自動調查。"
@@ -31,16 +27,15 @@ export function ticketOpenCode(b: Board) {
       : paused ?? (auto && b.kuma
         ? "新 Uptime Kuma 異常會交給 OpenCode，範例 Ticket 僅在你要求時送查。"
         : "可從值班對話或 Ticket 詳情手動請 OpenCode 調查。");
-    return {provider:"OpenCode", approval, paused, status, hint};
+    return {provider:"OpenCode", paused, status, hint};
   }
-  const status = !m.cloud_chat || paused ? "Ticket 初查暫停" : approval ? "Ticket 初查待核准"
+  const status = !m.cloud_chat || paused ? "Ticket 初查暫停"
     : auto ? "Ticket 自動初查開啟" : "Ticket 手動調查";
   const hint = !m.cloud_chat ? "使用來源摘要時暫停 AI 初查。選擇公司 OpenCode 後才可派工。"
-    : approval ? "公司核准 OpenCode 前暫停初查。"
     : paused ?? (auto
       ? "收到本人未結的 Jira Ticket 後，主 Agent 會先查一次，在值班對話和 Ticket 顯示結果。取消或失敗後需手動重查。"
       : "自動初查已關閉。可從值班對話或 Ticket 詳情請 AI 調查。");
-  return {provider:"公司 OpenCode", approval, paused, status, hint};
+  return {provider:"公司 OpenCode", paused, status, hint};
 }
 
 // The host validates the ticket and authorizes dispatch again at acceptance.
@@ -54,7 +49,6 @@ export function ticketInvestigation(b: Board, c: Item, nativeRunning: boolean, q
     : nativeRunning ? "OpenCode 正在調查這張 Ticket"
     : s?.state === "running" ? c.alert ? "這項告警正在調查" : "這張 Ticket 正在調查"
     : c.contact?.next != null ? "已登記回覆，請先查看跟進狀態"
-    : opencode.approval ? opencode.approval
     : b.model.question || b.model.queued.length ? "請等主 Agent 完成本次提問"
     : c.alert ? (!b.kuma || b.unknown || b.monitor_error ? "請等監控來源更新" : undefined)
     : companyAssignments(b)?.ready === false ? "請等 Jira 清單更新"

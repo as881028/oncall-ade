@@ -217,11 +217,11 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                     m.active = Some(key);
                 }
                 let key = m.active.as_ref().unwrap();
-                let waiting_for_approval = b.model.analysis_engine == "opencode"
+                let paused = b.model.analysis_engine == "opencode"
                     && b.model.cloud_chat
-                    && (!b.model.opencode_approved || b.model.initial_paused);
+                    && b.model.initial_paused;
                 if !b.unified
-                    && !waiting_for_approval
+                    && !paused
                     && b.config.auto
                     && b.cases.get(key).is_some_and(|c| {
                         c.sessions
@@ -334,9 +334,6 @@ mod tests {
         b.model.company = true;
         b.model.cloud_chat = true;
         b.model.analysis_engine = "opencode".into();
-        apply(&mut b, sample("0"), 6);
-        assert!(b.cases["KUMA-1"].sessions.is_empty());
-        b.model.opencode_approved = true;
         apply(&mut b, sample("0"), 7);
         assert!(
             b.cases["KUMA-1"]
@@ -345,6 +342,22 @@ mod tests {
                 .is_some_and(|s| s.new_alert),
             "company alert was received but has no first AI investigation"
         );
+        apply(&mut b, sample("0"), 8);
+        assert_eq!(b.model.generation, 1);
+    }
+
+    #[test]
+    fn paused_kuma_analysis_keeps_the_alert_and_resumes_once() {
+        let mut b = board();
+        b.model.company = true;
+        b.model.cloud_chat = true;
+        b.model.analysis_engine = "opencode".into();
+        b.model.initial_paused = true;
+        apply(&mut b, sample("0"), 6);
+        assert!(b.cases["KUMA-1"].sessions.is_empty());
+        b.model.initial_paused = false;
+        apply(&mut b, sample("0"), 7);
+        assert!(b.cases["KUMA-1"].sessions["standard"].new_alert);
         apply(&mut b, sample("0"), 8);
         assert_eq!(b.model.generation, 1);
     }

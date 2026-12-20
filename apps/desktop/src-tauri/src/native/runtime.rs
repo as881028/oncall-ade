@@ -3,7 +3,6 @@
 use super::Environment;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -19,7 +18,6 @@ use std::{
 
 const OFF: &str = "無法核對 OpenCode 連線，請重新檢查環境";
 const INVALID: &str = "OpenCode 回傳格式或版本不相容，請確認現有安裝";
-const CHANGED: &str = "OpenCode 設定、授權或 Skill 已更新，請重新檢查環境後另開新輪";
 const UNKNOWN: &str = "待確認";
 
 pub(super) struct Runtime {
@@ -28,9 +26,7 @@ pub(super) struct Runtime {
     endpoint: String,
     authorization: String,
     http: ureq::Agent,
-    watched: BTreeSet<PathBuf>,
-    baseline: [u8; 32],
-    skills: Mutex<Option<[u8; 32]>>,
+    pub(super) directory: PathBuf,
 }
 
 fn binary_name(name: &str) -> bool {
@@ -159,53 +155,6 @@ fn check_config(path: &Path) -> Result<(), String> {
         .ok_or_else(|| ERROR.into())
 }
 
-// Only stat the OpenCode credential stores, never read or copy them. A
-// refresh cannot be distinguished from a change of account by metadata, so
-// both invalidate the current authorization, including across app restarts.
-fn credential_paths(home: &Path) -> [PathBuf; 2] {
-    let data = env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"))
-        .join("opencode");
-    [data.join("auth.json"), data.join("mcp-auth.json")]
-}
-
-fn file_stamp(paths: &BTreeSet<PathBuf>) -> [u8; 32] {
-    let mut digest = Sha256::new();
-    for path in paths {
-        digest.update(path.as_os_str().as_encoded_bytes());
-        digest.update([0]);
-        if let Ok(m) = path.metadata() {
-            for part in [
-                m.ino(),
-                m.size(),
-                m.mode() as u64,
-                m.mtime() as u64,
-                m.mtime_nsec() as u64,
-            ] {
-                digest.update(part.to_le_bytes());
-            }
-        }
-    }
-    digest.finalize().into()
-}
-
-// In-memory OpenCode configuration can replace the command or URL behind
-// an unchanged MCP name. Cover the overlay without exporting its contents.
-// Keep existing approvals valid for the normal file-only profile.
-fn runtime_stamp(paths: &BTreeSet<PathBuf>, overlay: Option<&std::ffi::OsStr>) -> [u8; 32] {
-    let files = file_stamp(paths);
-    match overlay.map(std::ffi::OsStr::as_encoded_bytes) {
-        None | Some(b"" | b"{}") => files,
-        Some(bytes) => Sha256::new()
-            .chain_update(files)
-            .chain_update(b"\0OPENCODE_CONFIG_CONTENT\0")
-            .chain_update(bytes)
-            .finalize()
-            .into(),
-    }
-}
-
 impl Runtime {
     pub(super) fn start(path: Option<&str>) -> Result<Self, String> {
         let home = env::var_os("HOME")
@@ -219,13 +168,10 @@ impl Runtime {
             return Err("請確認 OpenCode 工作目錄".into());
         }
         let path = find(path, &home)?;
-        let mut watched = config_paths(&home, &dir);
-        for p in &watched {
-            check_config(p)?;
+        for p in config_paths(&home, &dir) {
+            check_config(&p)?;
         }
-        watched.insert(path.clone());
-        watched.extend(credential_paths(&home));
-        let baseline = runtime_stamp(&watched, env::var_os("OPENCODE_CONFIG_CONTENT").as_deref());
+        let directory = dir.canonicalize().map_err(|_| "請確認 OpenCode 工作目錄")?;
         let mut bytes = [0u8; 32];
         fs::File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut bytes))
@@ -273,9 +219,7 @@ impl Runtime {
             child: Mutex::new(Some(child)),
             path,
             endpoint,
-            watched,
-            baseline,
-            skills: Mutex::new(None),
+            directory,
             authorization: format!("Basic {auth}"),
             http: ureq::Agent::config_builder()
                 .proxy(None)
@@ -483,8 +427,7 @@ fn inspect(
         })
         .unwrap_or_else(|| UNKNOWN.into());
     // An invalid or disconnected explicit setting must never become an
-    // implicit selection. The company gate additionally requires a fixed
-    // effective route to be known in OpenCode before data leaves ADE.
+    // implicit selection. Otherwise let OpenCode choose a connected model.
     if info.agent != UNKNOWN
         && primary.is_some_and(|agent| agent["model"].is_null())
         && config["model"].is_null()
@@ -558,71 +501,7 @@ impl Runtime {
         info.version = version;
         info.path = self.path.to_string_lossy().into_owned();
 
-        // A running server may cache config and skills. Stop reusing it on
-        // a local file change even if the API still returns the old version.
-        if runtime_stamp(
-            &self.watched,
-            env::var_os("OPENCODE_CONFIG_CONTENT").as_deref(),
-        ) != self.baseline
-        {
-            return Err(CHANGED.into());
-        }
-        let mut files = BTreeSet::new();
-        let home = location["home"].as_str().ok_or(INVALID)?;
-        let dir = location["directory"].as_str().ok_or(INVALID)?;
-        info.directory = dir.into();
-        let global = location["config"].as_str().ok_or(INVALID)?;
-        let mut skill_ids = BTreeSet::new();
-        for skill in skills.as_array().into_iter().flatten() {
-            if let Some(p) = skill["location"].as_str().map(Path::new) {
-                if p.is_absolute() && [home, dir, global].iter().any(|base| p.starts_with(base)) {
-                    files.insert(p.to_path_buf());
-                }
-            }
-            skill_ids.insert(Sha256::digest(skill.to_string()).to_vec());
-        }
-        let stamp = file_stamp(&files);
-        let mut initial = self.skills.lock().map_err(|_| OFF)?;
-        if *initial.get_or_insert(stamp) != stamp {
-            return Err(CHANGED.into());
-        }
-        // Only the digest crosses the runtime boundary. Do not include
-        // auth headers/keys, MCP error text, or the server's ephemeral port.
-        let provider = info.model.split_once('/').map_or("", |(p, _)| p);
-        let route = &config["provider"][provider];
-        let mut digest = Sha256::new();
-        digest.update(self.baseline);
-        digest.update(stamp);
-        for id in skill_ids {
-            digest.update(id);
-        }
-        // Preserve existing fixed-model approvals. For dynamic selection,
-        // a changed set of connected models invalidates any continuation.
-        for model in info.dynamic_models.iter() {
-            digest.update(model.as_bytes());
-            digest.update([0]);
-        }
-        digest.update(
-            serde_json::json!([
-                info.path,
-                info.version,
-                info.agent,
-                info.model,
-                info.connected,
-                info.mcp,
-                home,
-                dir,
-                global,
-                location["worktree"],
-                config["username"],
-                config["permission"],
-                config["agent"][&info.agent]["permission"],
-                route["npm"],
-                route["options"]["baseURL"],
-            ])
-            .to_string(),
-        );
-        info.fingerprint = format!("{:x}", digest.finalize());
+        info.directory = location["directory"].as_str().ok_or(INVALID)?.into();
         Ok(info)
     }
 }
@@ -631,18 +510,6 @@ impl Runtime {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn changed_mcp_overlay_invalidates_approval_without_migrating_file_profiles() {
-        let files = BTreeSet::new();
-        let first = r#"{"mcp":{"desk":{"command":["first"]}}}"#;
-        let second = r#"{"mcp":{"desk":{"command":["second"]}}}"#;
-        let stamp = |overlay: &str| runtime_stamp(&files, Some(overlay.as_ref()));
-        assert_eq!(file_stamp(&files), runtime_stamp(&files, None));
-        assert_eq!(file_stamp(&files), stamp("{}"));
-        assert_ne!(stamp(first), stamp(second));
-        assert_ne!(stamp(first), stamp("{}"));
-    }
 
     #[test]
     fn explicit_binary_never_falls_back_or_runs_a_shell() {
@@ -662,16 +529,12 @@ mod tests {
     }
 
     #[test]
-    fn detects_migrations_without_editing_jsonc_and_tracks_changes() {
+    fn detects_migrations_without_editing_jsonc() {
         let dir = env::temp_dir().join(format!("ade-profile-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let file = dir.join("opencode.jsonc");
-        let paths = BTreeSet::from([file.clone()]);
-        let initial = file_stamp(&paths);
         let bad = r#"{/* "$schema":"invalid" */ "provider":{"$schema":"nested"} }"#;
         fs::write(&file, bad).unwrap();
-        let modified = file_stamp(&paths);
-        assert_ne!(initial, modified);
         assert!(check_config(&file).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), bad);
         let good = r#"{
@@ -682,7 +545,6 @@ mod tests {
         fs::write(&file, good).unwrap();
         assert!(check_config(&file).is_ok());
         assert_eq!(fs::read_to_string(&file).unwrap(), good);
-        assert_ne!(file_stamp(&paths), modified);
         fs::remove_file(file).unwrap();
         fs::remove_dir(dir).unwrap();
     }
@@ -724,42 +586,22 @@ mod tests {
     }
 
     #[test]
-    fn removing_credentials_invalidates_the_previous_stamp() {
-        let dir = env::temp_dir().join(format!("ade-auth-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let file = dir.join("auth.json");
-        let paths = BTreeSet::from([file.clone()]);
-        fs::write(&file, "{}").unwrap();
-        let active = file_stamp(&paths);
-        assert_eq!(active, file_stamp(&paths));
-        fs::remove_file(file).unwrap();
-        assert_ne!(active, file_stamp(&paths));
-        fs::remove_dir(dir).unwrap();
-    }
-
-    #[test]
-    fn only_personal_profiles_can_defer_model_choice_to_connected_opencode_providers() {
+    fn workspaces_can_defer_model_choice_to_connected_opencode_providers() {
         let providers = json!({
             "connected":["local"],
             "all":[{"id":"local","models":{"a":{},"org/b":{},"bad":null}},
                 {"id":"other","models":{"not-connected":{}}}]
         });
         let agents = json!([{"mode":"primary","name":"build"}]);
-        let probe = |config: Value| {
-            let mut info = inspect(&config, &agents, &providers, &json!([]), &json!({})).unwrap();
-            info.fingerprint = "synthetic".into();
-            info
-        };
+        let probe =
+            |config: Value| inspect(&config, &agents, &providers, &json!([]), &json!({})).unwrap();
         let dynamic = probe(json!({}));
         assert_eq!(
             *dynamic.dynamic_models,
             BTreeSet::from(["local/a".into(), "local/org/b".into()])
         );
         assert!(!serde_json::to_string(&dynamic).unwrap().contains("local/a"));
-        assert!(super::super::authorized(false, &dynamic).is_ok());
-        assert!(super::super::authorized(true, &dynamic)
-            .unwrap_err()
-            .contains("預設模型"));
+        assert!(dynamic.ready().is_ok());
         for invalid in [
             json!({"share":"auto"}),
             json!({"model":"unknown"}),
@@ -767,11 +609,11 @@ mod tests {
             json!({"model":"local/missing"}),
             json!({"default_agent":"unknown"}),
         ] {
-            assert!(super::super::authorized(false, &probe(invalid)).is_err());
+            assert!(probe(invalid).ready().is_err());
         }
         let pinned = probe(json!({"model":"local/a"}));
         assert!(pinned.dynamic_models.is_empty());
-        assert!(super::super::authorized(false, &pinned).is_ok());
+        assert!(pinned.ready().is_ok());
     }
 
     #[test]

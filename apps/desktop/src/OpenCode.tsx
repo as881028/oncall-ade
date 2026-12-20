@@ -8,7 +8,7 @@ import "./openCode.css";
 
 type Environment = {
   path: string; directory: string; version: string; agent: string; model: string; skills: string[]; mcp: string[];
-  connected: boolean; warnings: string[]; fingerprint: string;
+  connected: boolean; warnings: string[];
 };
 type Turn = {
   question: string; conclusion: string; evidence: string[]; gaps: string[]; next: string;
@@ -171,7 +171,7 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
   const {environment: env, error, ready, checking, busy, running, check} = client;
   const [path, setPath] = useState("");
   const checkingDisabled = busy !== undefined || running;
-  const state = checking ? "正在檢查…" : ready ? "環境已核對" :
+  const state = checking ? "正在檢查…" : ready ? "OpenCode 已連線" :
     env || error ? "需完成設定" : "尚未檢查";
   return <div className="ocEnvironment" data-ready={ready}>
     <div className="ocRow">
@@ -190,7 +190,6 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
         <dt>工作目錄</dt><dd>{env.directory || "待確認"}</dd>
         <dt>Skill</dt><dd>{env.skills.join("、") || "待確認"}</dd>
         <dt>MCP</dt><dd>{env.mcp.join("、") || "待確認"}</dd>
-        <dt>環境識別</dt><dd>{env.fingerprint || "待確認"}</dd>
       </dl>}
       <small>檢查只核對環境，不送出查案問題。若缺少預期的 Skill 或 MCP，可用 ADE_OPENCODE_DIR 指定日常工作目錄後重啟 ADE。</small>
       <form onSubmit={e => { e.preventDefault(); void check(path.trim() || null); }}>
@@ -209,10 +208,8 @@ export function OpenCodeSettings({client, board}: {client: Client; board: Board}
   return <section aria-labelledby="openCodeTitle">
     <h2 id="openCodeTitle">查案環境 · OpenCode</h2>
     <p>對話、Ticket 調查與追問、跨案分析、手冊和告警分析都使用日常的 OpenCode。由 OpenCode 選擇模型，依需要使用既有 Skill 與 MCP。</p>
-    {ticketAI?.approval
-      ? <p className="warning">等待公司核准。請檢查環境，將環境識別交給管理者核對唯讀權限。完成核准設定後，請重新啟動。</p>
-      : ticketAI?.paused ? <p className="warning">{ticketAI.paused}</p>
-      : board.model.company && <small>每次派工前會核對公司核准的環境。</small>}
+    {board.model.company && <small>處理公司資料前，請確認 OpenCode 使用公司帳號、內部允許的模型與唯讀工具。</small>}
+    {ticketAI?.paused && <p className="warning">{ticketAI.paused}</p>}
     <EnvironmentPanel client={client} settings/>
   </section>;
 }

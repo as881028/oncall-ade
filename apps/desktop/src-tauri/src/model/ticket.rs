@@ -202,10 +202,8 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
 pub(super) fn queue(b: &Board, t: u64) -> Vec<String> {
     if !native_mode(b)
         || !b.model.enabled
-        || !b.model.cloud_chat
         || !b.config.onboarded
         || !b.config.auto
-        || !b.model.opencode_approved
         || b.model.initial_paused
         || !company::assigned::fresh(b, t)
         || !b.jira_error.is_empty()

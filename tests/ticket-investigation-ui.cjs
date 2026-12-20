@@ -21,7 +21,6 @@ function board() {
 test("manual AI dispatch only appears for open Tickets with a model and never selects a fallback", () => {
   const {b,c} = board();
   const action = () => ticketInvestigation(b,c,false);
-  b.model.opencode_approved = true;
   assert.deepEqual(action(), {label:"請 AI 調查", provider:"公司 OpenCode", reason:undefined});
   for (const patch of [{closed:true},{unlisted:true}])
     assert.equal(ticketInvestigation(b,{...c,...patch},false), undefined);
@@ -48,17 +47,16 @@ test("manual AI dispatch only appears for open Tickets with a model and never se
   assert.equal(action(),undefined);
 });
 
-test("company OpenCode approval gates dispatch while automatic pauses still allow manual checks", () => {
+test("company OpenCode accepts new Tickets immediately and lets staff investigate during an automatic pause", () => {
   const {b,c} = board();
   const action = () => ticketInvestigation(b,c,false);
-  b.model.analysis_engine = "opencode";
-  assert.match(ticketOpenCode(b).status, /初查待核准/);
-  assert.match(action().reason, /OpenCode.*核准/);
   assert.equal(action().provider, "公司 OpenCode");
-  b.model.opencode_approved = true;
   assert.match(ticketOpenCode(b).status, /自動初查開啟/);
+  assert.match(ticketOpenCode(b).hint, /收到本人未結的 Jira Ticket/);
+  assert.equal(ticketOpenCode(b).paused, undefined);
   assert.equal(action().reason, undefined);
   b.model.initial_paused = true;
+  assert.match(ticketOpenCode(b).status, /初查暫停/);
   assert.match(ticketOpenCode(b).hint, /重查一張 Ticket/);
   assert.equal(action().reason, undefined);
   b.config.auto = false;
@@ -73,13 +71,13 @@ test("company OpenCode approval gates dispatch while automatic pauses still allo
   assert.match(action().reason, /OpenCode/);
 });
 
-test("personal chat and manual Tickets use OpenCode without company fingerprint or demo auto-dispatch", () => {
+test("personal chat and manual Tickets use OpenCode without demo auto-dispatch", () => {
   const {b,c} = board();
   b.model.company = false;
   const action = () => ticketInvestigation(b,c,false);
   assert.equal(ticketOpenCode(b).provider, "OpenCode");
   assert.match(ticketOpenCode(b).status, /手動/);
-  assert.doesNotMatch(ticketOpenCode(b).hint, /自動初查開啟|公司核准/);
+  assert.match(ticketOpenCode(b).hint, /手動請 OpenCode 調查/);
   assert.deepEqual(action(), {label:"請 AI 調查", provider:"OpenCode", reason:undefined});
   const alert = {...c,alert:true};
   assert.equal(ticketInvestigation(b,alert,false),undefined);
@@ -97,14 +95,14 @@ test("personal chat and manual Tickets use OpenCode without company fingerprint 
 
 test("OpenCode alert investigations use their monitor session independently of Jira freshness", () => {
   const {b,c} = board();
-  b.model.analysis_engine = "opencode";
   b.assignments.state = "partial";
   const alert = {...c, id:"KUMA-4", alert:true};
   const action = () => ticketInvestigation(b, alert, false);
-  assert.match(action().reason, /核准/);
-  b.model.opencode_approved = true;
   assert.match(action().reason, /監控/);
   b.kuma = {monitors:{}};
+  b.unknown = true;
+  assert.match(action().reason, /監控/);
+  b.unknown = false;
   assert.equal(action().reason, undefined);
   assert.equal(action().provider, "公司 OpenCode");
   assert.match(ticketInvestigation(b,c,false).reason, /Jira/);

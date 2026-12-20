@@ -59,8 +59,8 @@ function setup(port) {
   const config = {
     $schema: "https://opencode.ai/config.json",
     enabled_providers: ["fixture"], provider: { fixture },
-    // The personal and CLI runs leave the first choice to OpenCode itself.
-    ...(personal || mode === "--cli" ? {} : {model: "fixture/analyst", small_model: "fixture/analyst"}),
+    // Both company and personal desks leave the first choice to OpenCode.
+    ...(analysisFixture || mode === "--cli" ? {} : {model: "fixture/analyst", small_model: "fixture/analyst"}),
     share: "disabled",
     default_agent: "watcher", agent: { watcher, title: { disable: true }, summary: { disable: true } },
     mcp: { desk }, permission: { "*": "deny", skill: "allow", desk_ticket: "allow", desk_monitor: "allow" },
@@ -108,6 +108,7 @@ async function model(req, res) {
   assert.equal(model, expectedModel, "provider saw a model other than the OpenCode default");
   const contains = (m, text) => JSON.stringify(m.content).includes(text);
   assert(messages.some(m => m.role === "system" && contains(m, "WATCHER-FIXTURE")), "wrong agent");
+  if (company && company.rejectModel(res)) return;
   const index = messages.findLastIndex(m => m.role === "user");
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
@@ -296,8 +297,15 @@ async function main() {
     const before = JSON.parse(await readSession());
     assert(before.messages.length > 0);
     if (company) {
-      await company.check(home, provider.address().port,
-        env => execute(binary, [], home + "/desktop", env), { started, completed, resumed, key });
+      await company.check(home, provider.address().port, extra => {
+        if (extra.ADE_KUMA_PORT) {
+          // The monitoring desk uses the same global tools and login, but
+          // OpenCode selects its project Agent's model for this workspace.
+          expectedModel = "watcher-model";
+          extra = {...extra, ADE_OPENCODE_DIR: projectProfile(), OPENCODE_DISABLE_PROJECT_CONFIG: undefined};
+        }
+        return execute(binary, [], home + "/desktop", extra);
+      }, { started, completed, resumed, key });
     } else if (personal) {
       await testPersonal();
     } else await testAde(answer.evidence);

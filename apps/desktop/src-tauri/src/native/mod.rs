@@ -47,7 +47,6 @@ pub(super) struct Environment {
     mcp: Vec<String>,
     connected: bool,
     warnings: Vec<String>,
-    fingerprint: String,
 }
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,7 +102,6 @@ impl Book {
 struct Entry {
     record: Record,
     source: String,
-    environment: String,
     binding: protocol::Binding,
 }
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -231,29 +229,16 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
     b.investigations = book;
 }
 
-fn authorized(company: bool, env: &Environment) -> Result<(), String> {
-    if !env.connected
-        || env.agent.is_empty()
-        || (!env.model.contains('/') && env.dynamic_models.is_empty())
-        || env.fingerprint.is_empty()
-    {
-        return Err("請先確認 OpenCode 的預設 Agent、模型及登入狀態".into());
+impl Environment {
+    fn ready(&self) -> Result<(), String> {
+        if !self.connected
+            || self.agent.is_empty()
+            || (!self.model.contains('/') && self.dynamic_models.is_empty())
+        {
+            return Err("請先確認 OpenCode 的預設 Agent、模型及登入狀態".into());
+        }
+        Ok(())
     }
-    // Approval must identify a single effective company route before a
-    // prompt is sent. OpenCode's personal defaults can depend on recent use.
-    if company && !env.dynamic_models.is_empty() {
-        return Err(
-            "請在公司 OpenCode 設定預設模型或 Agent 模型，核對後重新檢查。未傳送任何問題。".into(),
-        );
-    }
-    if company
-        && std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").as_deref() != Ok(&env.fingerprint)
-    {
-        return Err(
-            "公司尚未核准此 OpenCode 環境，未傳送工單。請先完成內部路由與唯讀權限核對。".into(),
-        );
-    }
-    Ok(())
 }
 
 impl Hub {
@@ -274,14 +259,7 @@ impl Hub {
     fn status(&self, app: &App) -> Result<Status, String> {
         let link = self.link.lock().map_err(|_| LOCK)?;
         let b = app.board.lock().map_err(|_| LOCK)?;
-        let environment = link.current.as_ref().map(|(_, e)| {
-            let mut env = e.clone();
-            if let Err(msg) = authorized(b.model.company, &env) {
-                env.connected = false;
-                env.warnings.push(msg);
-            }
-            env
-        });
+        let environment = link.current.as_ref().map(|(_, env)| env.clone());
         let records = b
             .investigations
             .records
@@ -391,7 +369,7 @@ impl Hub {
                 })?;
                 let job = job.ok_or(CHANGED)?;
                 let worker = app.clone();
-                std::thread::spawn(move || job.run(&worker, &runtime, &env));
+                std::thread::spawn(move || job.run(&worker, &runtime));
             }
             _ => return Err("不支援的查案操作".into()),
         }
@@ -417,7 +395,7 @@ fn reserve(
     env: &Environment,
     t: u64,
 ) -> Result<Job, String> {
-    authorized(b.model.company, env)?;
+    env.ready()?;
     let current = source(b, id, t).ok_or(EXPIRED)?;
     if model::ticket::reserved(b, id) {
         return Err("主 Agent 正在處理這張 Ticket，請先等待或取消調查".into());
@@ -446,9 +424,6 @@ fn reserve(
         if e.source != current {
             return Err(EXPIRED.into());
         }
-        if e.environment != env.fingerprint {
-            return Err(DIFFERENT.into());
-        }
         if recovering {
             if r.state != "interrupted" || e.binding.session.is_empty() {
                 return Err("找不到可核對的原任務，請另開一輪".into());
@@ -461,7 +436,6 @@ fn reserve(
     } else {
         r.round += 1;
         e.source = current;
-        e.environment = env.fingerprint.clone();
         e.binding = protocol::Binding::new()?;
     }
     let prompt = if recovering {
@@ -521,8 +495,8 @@ impl Job {
         })?;
         Ok(())
     }
-    fn run(mut self, app: &App, rt: &Runtime, env: &Environment) {
-        let result = self.execute(app, rt, env);
+    fn run(mut self, app: &App, rt: &Runtime) {
+        let result = self.execute(app, rt);
         // Cancellation/reassignment wins races with a delayed response. Only
         // touch the private session opened for this worker, never a global one.
         // A failed read cannot tell us whether the provider finished. Keep
@@ -567,18 +541,12 @@ impl Job {
             let _ = app.change(|_| Ok(()));
         }
     }
-    fn execute(&mut self, app: &App, rt: &Runtime, env: &Environment) -> protocol::Result<Turn> {
+    fn execute(&mut self, app: &App, rt: &Runtime) -> protocol::Result<Turn> {
         let mut binding = self.binding.clone();
         let request = protocol::Request {
             question: &self.question,
             round: self.round,
             prompt: self.prompt.as_deref(),
-            company: app
-                .board
-                .lock()
-                .map_err(|_| protocol::Failure::Unknown)?
-                .model
-                .company,
             sources: None,
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
             scoped: &|text| {
@@ -594,7 +562,7 @@ impl Job {
             },
             progress: &|note| self.publish(app, |e| e.record.note = note.into()),
         };
-        let result = request.execute(&mut binding, rt, env);
+        let result = request.execute(&mut binding, rt);
         self.binding = binding;
         result
     }
@@ -635,15 +603,9 @@ pub(super) async fn native_check(
 ) -> Result<Status, String> {
     let app = state.inner().clone();
     let hub = native.inner().clone();
-    let status = tauri::async_runtime::spawn_blocking(move || hub.check(&app, path.as_deref()))
+    tauri::async_runtime::spawn_blocking(move || hub.check(&app, path.as_deref()))
         .await
-        .map_err(|_| "無法檢查 OpenCode")??;
-    if native_ui_test() && std::env::var("ADE_COMPANY_TEST").as_deref() == Ok("1") {
-        if let Some(env) = &status.environment {
-            println!("ADE test environment {}", env.fingerprint);
-        }
-    }
-    Ok(status)
+        .map_err(|_| "無法檢查 OpenCode")?
 }
 
 #[tauri::command]

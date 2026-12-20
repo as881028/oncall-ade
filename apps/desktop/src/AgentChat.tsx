@@ -259,7 +259,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
             ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
           : assignments && !c.alert ? b.model.cloud_chat
-            ? ticketAI?.approval ?? ticketAI?.paused ?? "待調查。可請主 Agent 派工，或直接追問這張 Ticket。"
+            ? ticketAI?.paused ?? "待調查。可請主 Agent 派工，或直接追問這張 Ticket。"
             : "待調查。目前僅提供來源摘要，未使用模型。"
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
@@ -599,7 +599,6 @@ export function AgentChat({
     });
   }, [events, revisions]);
   const selected = b.cases[scope];
-  const approval = cloud ? ticketAI?.approval : undefined;
   const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
   const draft = drafts.get(scope);
   const hidden = !!scope && !visibleCase(selected);
@@ -614,7 +613,7 @@ export function AgentChat({
   const pageChanged = draftPage !== undefined && draftPage !== (currentPage?.number ?? 0);
   const rowPreview = draftPage !== undefined && numberedPreview(q, currentPage);
   const blocked = editing !== undefined ? stopped || !!b.model.question
-    : pageChanged || (!local && (unavailable || busy || (!!scope && (!!b.model.question || !!approval))));
+    : pageChanged || (!local && (unavailable || busy || (!!scope && !!b.model.question)));
   const resumes = Array.from(drafts.keys()).filter(id =>
     id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
   const [sending, lock] = useState(false),
@@ -1314,8 +1313,7 @@ export function AgentChat({
                           {row.sharingActive ? "另行查證本單" : investigation.label}
                         </button>}
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
-                        <button className="askCase" disabled={!!approval} title={approval}
-                          onClick={() => focus(c.id)}>追問這件事</button>
+                        <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
                       )}
                       {b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
                         disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
@@ -1407,8 +1405,7 @@ export function AgentChat({
           ) : scope ? (
             <div className="routing" data-scope={hidden ? "" : scope}>
               <strong aria-live="polite" id="questionScope">
-                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問"
-                  : approval ? " · " + approval : "")}
+                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : "")}
               </strong>
               <button type="button" className="leaveCase" onClick={() => focus("")}>
                 回一般對話{drafts.has("") ? "（有草稿）" : ""}
@@ -1517,8 +1514,7 @@ export function AgentChat({
             </button>
           </div>
         </form>
-        <small>{approval ? "OpenCode 待公司核准。仍可列出待辦及查狀態。"
-          : b.model.company ? "請勿輸入未核准的資料、個資或憑證。"
+        <small>{b.model.company ? "請勿輸入超出查案權限的資料、個資或憑證。"
           : cloud ? "個人 OpenCode 會依設定傳送查詢。請勿輸入公司資料、個資或憑證。"
           : "請勿輸入公司資料、個資或憑證。"}</small>
       </div>

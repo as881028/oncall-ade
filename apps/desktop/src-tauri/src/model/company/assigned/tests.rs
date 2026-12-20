@@ -27,18 +27,17 @@ fn sync(b: &mut Board, payload: Value, now: u64) {
     crate::reconcile_board(&previous, b, now, false);
 }
 
-fn approved_board() -> Board {
+fn opencode_board() -> Board {
     let mut b = board();
     b.model.cloud_chat = true;
     b.model.analysis_engine = "opencode".into();
-    b.model.opencode_approved = true;
     b
 }
 
 #[test]
 fn withdrawn_ticket_does_not_repeat_an_attempt_after_access_returns() {
     use crate::model::{self, ticket as route};
-    let mut b = approved_board();
+    let mut b = opencode_board();
     let page = complete(vec![ticket("OPS-1"), ticket("OPS-2")]);
     sync(&mut b, page.clone(), TIME);
     route::initial(&mut b, TIME).unwrap();
@@ -65,14 +64,14 @@ fn withdrawn_ticket_receipt_survives_denial_on_cold_start_and_is_revision_scoped
     use crate::{model::ticket as route, storage};
     let db = std::env::temp_dir().join(format!("ade-withdrawn-{}.sqlite", std::process::id()));
     let mut b = storage::load(&db).unwrap();
-    b.model = approved_board().model;
+    b.model = opencode_board().model;
     b.config = board().config;
     let page = complete(vec![ticket("OPS-1")]);
     sync(&mut b, page.clone(), TIME);
     route::initial(&mut b, TIME).unwrap();
     storage::save(&db, &mut b, None).unwrap();
     let mut b = storage::load(&db).unwrap();
-    b.model = approved_board().model;
+    b.model = opencode_board().model;
     prepare(&mut b);
     assert!(b.unconfirmed.cases.contains_key("OPS-1"));
     let previous = b.clone();
@@ -83,7 +82,7 @@ fn withdrawn_ticket_receipt_survives_denial_on_cold_start_and_is_revision_scoped
     std::fs::remove_file(db).unwrap();
     assert!(b.cases.is_empty());
     assert!(!serde_json::to_string(&b).unwrap().contains("OPS-1"));
-    b.model = approved_board().model;
+    b.model = opencode_board().model;
     sync(&mut b, page.clone(), TIME + 2);
     assert!(route::queue(&b, TIME + 2).is_empty());
     for field in ["opened", "updated"] {
@@ -98,7 +97,7 @@ fn withdrawn_ticket_receipt_survives_denial_on_cold_start_and_is_revision_scoped
 
 #[test]
 fn withdrawn_ticket_receipts_are_bounded_and_ignore_source_only_reads() {
-    let mut b = approved_board();
+    let mut b = opencode_board();
     sync(&mut b, complete(vec![ticket("OPS-1")]), TIME);
     b.schedule("OPS-1", "standard", "重新查證", TIME).unwrap();
     let mut c = b.cases["OPS-1"].clone();

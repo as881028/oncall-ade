@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.85.0",
+    "title": "公司查案直接使用既有 OpenCode",
+    "changes": [
+      "移除環境指紋及人工核准步驟。新 Ticket、監控初查和對話可直接交給已登入的 OpenCode。",
+      "公司與個人模式都由 OpenCode 選擇模型。設定頁保留連線、工作目錄、Agent、Skill 與 MCP 資訊。",
+      "保留來源檢查、案件隔離及唯讀限制。既有暫停與失敗紀錄不會因升級重送。"
+    ]
+  },
+  {
     "version": "2.84.0",
     "title": "所有 AI 分析沿用既有 OpenCode",
     "changes": [

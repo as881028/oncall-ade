@@ -133,7 +133,6 @@ export type Board = {
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     analysis_engine?: "opencode" | "";
-    opencode_approved?: boolean;
     initial_paused?: boolean;
     initial_queue?: string[];
     queued: {question: string; sent: QuestionPosition}[];
@@ -1098,8 +1097,7 @@ function App() {
         <small>
           {initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
             : c.prompt?.kind === "review" && c.sessions.standard?.state === "done" ? "待人工覆核"
-            : states[c.sessions.standard?.state] || (!c.alert && b.model.cloud_chat && ticketAI?.approval
-              ? "待公司核准 OpenCode" : native.records[c.id] && !b.model.company ? "" : "待調查"))}
+            : states[c.sessions.standard?.state] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
         </small>
         {c.alert && (
           <b>
@@ -1418,7 +1416,7 @@ function App() {
                         </select>
                       </label>
                       <small>{b.model.company
-                        ? "AI 分析只使用公司核准的 OpenCode。工作清單和狀態查詢直接讀取本機資料。"
+                        ? "AI 分析依 OpenCode 設定傳送問題、案件摘要與證據。工作清單和狀態查詢直接讀取本機資料。"
                         : "AI 分析會依 OpenCode 設定傳送問題、案件摘要與證據，可能使用模型額度。範例 Ticket 僅在你要求時送查。"}
                         {" "}此選擇只適用本次啟動。</small>
                     </div>
@@ -1455,7 +1453,7 @@ function App() {
                         : ticketAI?.hint ?? (cfg.auto
                         ? "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
                         : "可從值班對話或案件詳情手動調查。")}
-                      {assignments && b.kuma && cfg.auto && b.model.cloud_chat && !ticketAI?.approval &&
+                      {assignments && b.kuma && cfg.auto && b.model.cloud_chat &&
                         !ticketAI?.paused && " 新的 Uptime Kuma 告警也會自動調查。"}
                     </small>
                   </div>

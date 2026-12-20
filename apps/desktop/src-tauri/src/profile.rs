@@ -136,16 +136,6 @@ pub fn startup() -> Result<bool, String> {
             if company.analysis_engine == "gateway" {
                 println!("舊 gateway 設定已改由 OpenCode 分析，不會連線至舊模型代理");
             }
-            let approval = env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
-                .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
-            println!(
-                "公司分析經由 OpenCode，{}。派工前才核對環境",
-                if approval {
-                    "已設定核准指紋"
-                } else {
-                    "尚未設定有效核准指紋"
-                }
-            );
             println!(
                 "公司 Ticket 清單{}，未測試連線",
                 if company.assigned.is_some() {

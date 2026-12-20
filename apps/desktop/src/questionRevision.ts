@@ -29,7 +29,7 @@ export function revisionFor(b: Board, m: Message): Revision | undefined {
       ? "請回到原本的" + (retry.company ? "公司" : "個人") + "工作區再編輯。"
     : !b.model.cloud_chat || (!opencode && (b.model.company || b.model.analysis_engine))
       ? "請先切回 OpenCode 再編輯。"
-      : opencode?.approval;
+      : undefined;
   const text = retry.prefixed ? question.slice(scope.length + 1) : question;
   return {number, scope, text, reason};
 }

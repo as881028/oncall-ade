@@ -1,4 +1,4 @@
-//! The host chooses one approved OpenCode session per analysis. Only a
+//! The host chooses one OpenCode session per analysis. Only a
 //! single, explicitly bound Ticket can continue a previous session.
 use super::*;
 use crate::native;
@@ -31,12 +31,7 @@ impl Request {
 // Both the permission to run and the selected evidence must still be current
 // at the point of dispatch, during polling, and when accepting the result.
 fn active(b: &Board, j: &Job, t: u64) -> bool {
-    if !b.model.enabled
-        || !ticket::native_mode(b)
-        || !b.model.cloud_chat
-        || !b.model.opencode_approved
-        || dispatch::source_gap(b, &j.topics, t)
-    {
+    if !b.model.enabled || !ticket::native_mode(b) || dispatch::source_gap(b, &j.topics, t) {
         return false;
     }
     match &j.target {
@@ -222,7 +217,6 @@ mod tests {
         b.config.auto = false;
         prepare(&mut b, t);
         b.model.analysis_engine = "opencode".into();
-        b.model.opencode_approved = true;
         dispatch::select_model(&mut b, "opencode").unwrap();
         b
     }

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.85　公司工作區直接使用 OpenCode｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.85.md">規格與升級</a>　<a href="../planning/ONCALL_ENVIRONMENT.md">架構與分工</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.85.0　/　2026.12.20</small><em>macOS arm64 · 公司環境待驗</em></div>
+    <h1>公司工作區直接使用 OpenCode</h1>
+    <p class="lead">ADE 已完全移除環境指紋及人工核准。隔離驗收時，公司工作區沒有預先檢查環境，也沒有指定模型。兩張新 Ticket 各完成一次初查，重啟後沒有重送。</p>
+
+    <h2>值班人員需要知道的變更</h2>
+    <p>新安裝和升級都不需要登記識別碼。工作目錄、預設 Agent、模型、Skill 與 MCP 由日常使用的 OpenCode 提供。「設定 → 查案環境」可查看相關資訊。更新 Skill 或登入換證不需要再向 ADE 申請核准。</p>
+    <p>啟用自動調查時，首批符合條件的 Ticket 即可能送查。公司資料的模型去向及工具權限需由公司 OpenCode 與服務端管理。若原本已暫停，修正連線後手動重查一張 Ticket 成功，或關閉再開啟自動調查，可恢復後續初查。失敗或取消的舊案仍需手動重查。</p>
+
+    <h2>以 OpenCode 1.19.6 驗證實際派工</h2>
+    <table>
+      <thead><tr><th>情境</th><th>發行版觀察結果</th></tr></thead>
+      <tbody>
+        <tr><td>公司收單</td><td>9 輪同步，2 次初查、1 次人工重查及 1 次單案對話追問。重啟後 2 輪同步保留 4 份結果，未新增調查。舊模型代理收到零次請求。</td></tr>
+        <tr><td>模型選擇</td><td>OpenCode 自選 <code>fixture/analyst</code>。切換至設有專案 Agent 的工作目錄後，Kuma 調查使用 <code>fixture/watcher-model</code>。3 輪巡檢只派工 1 次。</td></tr>
+        <tr><td>查案工具</td><td>一般問題、SOP、跨案與同案追問通過。單案使用合成 Skill <code>review-evidence</code> 及唯讀工具 <code>desk_ticket</code>、<code>desk_monitor</code>。本機查狀態未新增模型呼叫。</td></tr>
+        <tr><td>沒有可用模型</td><td>清單繼續更新，模型請求為零，暫停後續自動初查。</td></tr>
+        <tr><td>模型服務回覆 HTTP 401</td><td>僅發出第一次請求。後續同步和重啟均未重試，也未切換至其他代理。</td></tr>
+        <tr><td>舊資料相容性</td><td>單元測試載入包含舊環境欄位的調查與追問，確認保留原對話、重新儲存時移除舊欄位。工作區、指派、來源版本、工作目錄與對話歸屬仍分別核對。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>驗證範圍</h2>
+    <ul>
+      <li>TypeScript、macOS 發行版建置與本機簽章、Rust 格式及正式程式嚴格 Clippy 通過。測試程式仍有 11 則既有的預設值初始化提示。</li>
+      <li>Rust 一般測試 323 項、Node 170 項、原型 9 項、六個值班情境及 18 題離線回放通過。預設略過的六項 Rust 測試中另跑四組回放與原生 OpenCode 整合。舊外部待答介面測試未執行。</li>
+      <li>個人、公司與舊手動入口通過隔離桌面驗證。另通過公司清單、個人設定與單一實例、調查清單、人工調查結果、工作總覽、案件狀態及最近查證共七組桌面回歸。原有設定與獨立命令列對話未修改。測試用 OpenCode 與 MCP 程序已停止。</li>
+      <li>所有資料及模型服務均為隔離合成環境。未使用個人訂閱、公司正式模型、正式 Jira 或公司工具。本輪未重跑 Ubuntu。</li>
+    </ul>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司接手清單</a>　<a href="v2.84.html">上一版 OpenCode 整合</a></p>
+  </main>
+</body>
+</html>

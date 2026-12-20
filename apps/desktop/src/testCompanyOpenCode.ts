@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 
-// Only entered by the isolated --company fixture. The fresh approved run
+// Only entered by the isolated --company fixture. A fresh installation
 // must deliver both results before the first simulated operator interaction.
 export async function testCompanyOpenCode(
   wait: (test: () => boolean) => Promise<void>,
@@ -27,7 +27,8 @@ export async function testCompanyOpenCode(
     const alert = await observe("Kuma investigation", b => b.cases["KUMA-1"]?.sessions.standard?.state === "done");
     const session = alert.cases["KUMA-1"].sessions.standard;
     const result = "結帳探測異常，請核對服務狀態";
-    if (!session.runtime.startsWith("OpenCode") || !session.turns[0]?.answer.includes(result) ||
+    if (session.runtime !== "OpenCode · watcher" || session.model !== "fixture/watcher-model" ||
+        !session.turns[0]?.answer.includes(result) ||
         !session.turns[0].evidence.some(s => s.includes("checkout 目前狀態異常 (0)")))
       throw Error("Kuma investigation did not use OpenCode and the current metrics");
     await wait(() => !!document.querySelector(card("KUMA-1"))?.textContent?.includes(result));
@@ -39,15 +40,6 @@ export async function testCompanyOpenCode(
   const initial = await observe("company assignments", ready);
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
-  if (!initial.model.opencode_approved) {
-    const status = await window.__TAURI__.core.invoke<{environment: {connected: boolean; fingerprint: string} | null}>(
-      "native_check", {path: null});
-    const again = await replay(initial);
-    if (!status.environment?.fingerprint || status.environment.connected || recheck() || again.model.question ||
-        Object.values(again.cases).some(c => c.sessions.standard))
-      throw Error("Unapproved OpenCode was available for investigation");
-    return;
-  }
   const dispatch = await observe("first dispatch", b => !!b.model.initial_paused ||
     Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
   if (dispatch.model.initial_paused) {
@@ -55,7 +47,7 @@ export async function testCompanyOpenCode(
     const reserved = Object.values(again.cases).map(c => c.sessions.standard).filter(Boolean);
     if (!again.model.initial_paused || again.model.question || reserved.length !== 1 ||
         reserved[0].state !== "blocked" || reserved[0].turns.length)
-      throw Error("Changed OpenCode environment did not pause subsequent investigations");
+      throw Error("Disconnected OpenCode did not pause subsequent investigations");
     return;
   }
   const restored = initial.cases[first].sessions.standard?.turns.length === 3;
@@ -66,7 +58,7 @@ export async function testCompanyOpenCode(
     if (done.model.queued.length || done.pending.length) throw Error("Unexpected queued work");
     for (const id of [first, second]) {
       const session = done.cases[id].sessions.standard;
-      if (!session.agent_dispatch || session.runtime !== "OpenCode · watcher" ||
+      if (!session.agent_dispatch || session.runtime !== "OpenCode · watcher" || session.model !== "fixture/analyst" ||
           !["skill", "desk_ticket", "desk_monitor"].every(name => session.events.includes(name)))
         throw Error("Standard Ticket did not use OpenCode");
       const evidence = id + " 監控 " + (id === first ? "231" : "608") + "ms";

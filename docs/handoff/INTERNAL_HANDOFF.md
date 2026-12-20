@@ -4,23 +4,23 @@
 
 ## 首次接手
 
-本機最新交接基準為 [V2.84](../specs/Oncall-ADE-Spec-v2.84.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
+本機最新交接基準為 [V2.85](../specs/Oncall-ADE-Spec-v2.85.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
 
 **第一個目標**是用授權測試帳號確認新指派的 Jira Ticket 能出現在工作總覽，並用既有 OpenCode 手動查同一張 Ticket。接著驗證 ADE 能否取得相同證據。這兩條路徑可分開排查，缺少清單工具時仍可先用指定測試 Ticket 驗證 OpenCode。
 
 | 路徑 | 帶入公司的現況 | 第一個要查的位置 |
 |---|---|---|
-| Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。收件獨立於分析。V2.83 預設在核准後自動初查。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
+| Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。收件獨立於分析。V2.85 預設自動初查。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
 | OpenCode 查案 | [V2.81](../reports/v2.81.html) 已在本機驗證既有 OpenCode 1.19.6 及合成兩案。公司環境須先核對 Agent、模型、登入身分、Skill、MCP 和唯讀權限。 | [D13](../planning/ONCALL_ENVIRONMENT.md)、[設定與驗收](../specs/Oncall-ADE-Spec-v2.81.md)、[原生入口](../../apps/desktop/src-tauri/src/native/mod.rs) |
 | 桌面更新 | V2.80 已在本機 GitLab CE 驗證 macOS Apple 晶片流程。公司 HTTPS、Runner、正式簽章與目標機仍待驗 | [GitLab 更新手冊](GITLAB_UPDATES.md)、[Ubuntu 驗收](../validation/ubuntu.md) |
 
-**V2.84 第一輪驗收**　先在隔離帳號以合成資料核對「設定 → 查案環境」。確認 OpenCode 預設 Agent、公司模型和唯讀工具的有效權限，確認可無人點擊送出初查，才提供核准指紋。V2.81 若已配有指紋，升級前先確認同一環境允許自動派工。啟動後先不按調查，確認兩張新 Ticket 和一件新 Kuma 異常各有一次分析。重播後不能重複使用模型。再驗單案追問、跨案、一般問答及 SOP 的模型與證據，核准不符時應停止。確認對 User 的公開回覆仍由值班人員送出。詳見[規格](../specs/Oncall-ADE-Spec-v2.84.md)。
+**V2.85 第一輪驗收**　公司工作區直接使用現有 OpenCode，啟用自動調查後第一批符合條件的 Ticket 就會送查。先以合成資料確認工作目錄、公司模型與工具權限。啟動後先不按調查，確認兩張新 Ticket 和一件新 Kuma 異常各有一次分析。重播、重啟後不應重複派工。再驗單案追問、跨案、一般問答及 SOP 的模型與證據。確認對 User 的公開回覆仍由值班人員送出。[規格](../specs/Oncall-ADE-Spec-v2.85.md)
 
-**V2.84 升級**　舊 `gateway` 不再呼叫模型代理。保留清單 MCP。查案一律沿用受管 OpenCode，預設從家目錄執行。若公司 Skill 或 MCP 來自專案，讓桌面啟動環境帶入 `ADE_OPENCODE_DIR`。以測試 Ticket 核對主對話、按鈕和追問都能取得同一案的工具依據。核對模型、Agent、Skill 與工具實際使用紀錄。
+**V2.85 升級**　舊 `gateway` 不再呼叫模型代理。保留清單 MCP。查案一律沿用受管 OpenCode，預設從家目錄執行。若公司 Skill 或 MCP 來自專案，讓桌面啟動環境帶入 `ADE_OPENCODE_DIR`。以測試 Ticket 核對主對話、按鈕和追問都能取得同一案的工具依據。核對模型、Agent、Skill 與工具實際使用紀錄。
 
-**公司工作區**　保留有效的 `company` 設定並完全重啟。公司查案只能使用核准的公司 OpenCode，另可選擇來源摘要。個人旗標無法代替公司設定。嚴禁將公司資料交給個人訂閱。
+**公司工作區**　保留有效的 `company` 設定並完全重啟。模型選擇和工具權限由公司的 OpenCode 與服務端管理，ADE 另可選擇來源摘要。個人旗標無法代替公司設定。嚴禁將公司資料交給個人訂閱。
 
-**核准 OpenCode 查案**　在「設定 → 查案環境」核對預設 Agent、模型、工具及環境識別。先用合成資料確認授權與路由，由管理者在受管啟動環境設定 `ADE_APPROVED_OPENCODE_FINGERPRINT`。核准值只限制 ADE 可採用的環境，真正的帳號與唯讀權限仍須由公司服務端強制執行。登入檔中繼資料變動可能包含 OAuth 換證，會要求重新核對。
+**升級注意事項**　ADE 已移除環境指紋。原先因連線或舊設定問題暫停的工作區，修正後可手動重查一張 Ticket，或將自動調查關閉再開啟。先前失敗或取消的 Ticket 需手動重查。
 
 ## 需要公司權限、資料或決策的工作
 
@@ -74,3 +74,4 @@
 | 2026-12-20 · V2.82.0 | D02、D03、D04 | 本機完成，公司待驗 | 四個調查入口共用主 Agent，合成公司服務取得四份一致結果，查狀態與重複點擊未多派工 | [階段報告](../reports/v2.82.html) | 值班、Jira 與 AI 平台核對正式工具權限、證據與 User 回覆流程 |
 | 2026-12-20 · V2.83.0 | D02、D03、D04、D05、D13 | 本機完成，公司待驗 | 合成 Ticket 及監控自動初查、原生 OpenCode 統一分析、撤權重播、無指紋和錯指紋均已測 | [階段報告](../reports/v2.83.html) | 內部團隊核准公司模型路由與唯讀 MCP，驗證新單首輪資料及 User 收到回覆 |
 | 2026-12-20 · V2.84.0 | D03、D04、D13 | 本機完成，公司待驗 | 所有 AI 分析交給既有 OpenCode，已驗證選模、合成 Skill 與 MCP、舊設定升級 | [階段報告](../reports/v2.84.html) | 公司平台管理者核對目錄、模型與唯讀權限 |
+| 2026-12-20 · V2.85.0 | D02、D03、D04、D13 | 本機完成，公司待驗 | 無預先核准自動派工、OpenCode 自選、專案選模、無可用模型、401 暫停及重啟去重 | [階段報告](../reports/v2.85.html) | 公司平台與值班人員核對日常模型、工具權限及首輪收單量 |

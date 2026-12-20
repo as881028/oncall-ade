@@ -1,20 +1,20 @@
 # Oncall ADE 值班工作平台
 
-[V2.84 規格書](docs/specs/Oncall-ADE-Spec-v2.84.md) · [V2.84 階段報告](docs/reports/v2.84.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.85 規格書](docs/specs/Oncall-ADE-Spec-v2.85.md) · [V2.85 階段報告](docs/reports/v2.85.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 
-**收到就開始初查**　公司模式預設由 ADE 讀取本人未結 Jira Ticket 和已設定的 Uptime Kuma。新項目先顯示提醒。核准環境後，主 Agent 自動派工，每張 Ticket 或新異常先查一次。工作區顯示等待、進度、查證結論、依據和下一步。在同一個對話追問或按「請 AI 重新調查」即可。實際回覆 User 仍須值班人員在 Jira 公開送出。
+**收到就開始初查**　公司模式預設由 ADE 讀取本人未結 Jira Ticket 和已設定的 Uptime Kuma。新項目先顯示提醒。已開啟自動調查且來源有效時，主 Agent 自動派工，每張 Ticket 或新異常先查一次。工作區顯示等待、進度、查證結論、依據和下一步。在同一個對話追問或按「請 AI 重新調查」即可。實際回覆 User 仍須值班人員在 Jira 公開送出。
 
-**V2.84 所有 AI 分析都交給既有 OpenCode**　個人與公司工作區的一般對話、SOP、Ticket 按鈕、追問、跨案和監控初查使用同一套介面。OpenCode 選擇模型和預設 Agent，按任務使用已啟用的 Skill 與 MCP。ADE 不指定模型，不再啟動訂閱專用環境或呼叫舊模型代理。
+**V2.85 直接使用現有 OpenCode**　ADE 已移除環境指紋，不需要預先檢查或人工核准。個人與公司工作區的一般對話、SOP、Ticket 按鈕、追問、跨案和監控初查使用同一套介面。OpenCode 選擇模型和預設 Agent，按任務使用已啟用的 Skill 與 MCP。ADE 不指定模型，不再啟動訂閱專用環境或呼叫舊模型代理。
 
-**先核對「設定 → 查案環境」**　確認執行檔、工作目錄、登入、Agent、Skill 和 MCP 與平常查案的 OpenCode 相符。預設從家目錄啟動。若工具來自專案，請讓桌面啟動環境帶入 `ADE_OPENCODE_DIR` 的絕對路徑。公司另須核對 OpenCode 設定的模型、唯讀工具及 `ADE_APPROVED_OPENCODE_FINGERPRINT`。[升級與核准步驟](docs/specs/Oncall-ADE-Spec-v2.84.md)
+**查案環境**　ADE 預設從家目錄啟動 OpenCode。若公司 Skill 或 MCP 來自特定專案，請將啟動環境的 `ADE_OPENCODE_DIR` 設成該專案的絕對路徑。可在「設定 → 查案環境」查看執行檔、目錄、模型、Skill 和 MCP。公司模型去向與工具權限由 OpenCode 和服務端管理。[升級說明](docs/specs/Oncall-ADE-Spec-v2.85.md)
 
 在專案根目錄執行 `sh scripts/test-native-opencode.sh`，使用已安裝的 OpenCode、臨時家目錄、合成登入與本機工具。可用 `ADE_OPENCODE_BIN` 指定執行檔。桌面建置後用 `sh scripts/test-native-opencode.sh --company apps/desktop/src-tauri/target/debug/oncall-ade` 驗證公司分析，將 `--company` 改成 `--personal` 驗證個人預設，`--desktop` 則驗證舊版手動查案。
 
 在「設定 → 應用程式更新」查看目前版本與近期更新說明。設定團隊 GitLab 後，程式會在啟動及每六小時檢查一次。新版下載並驗證完成後，側欄顯示「有新版」。可以先處理手上的工單，稍後按「安裝更新」。重開前請另存未送出的草稿。首次部署請見 [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md)。
 
-個人工作區預設開啟 OpenCode。範例 Ticket 在本機整理，只有使用者指定才會送查。已設定 Uptime Kuma 的新異常可依自動調查開關派工。例行巡檢、工作總覽、每日總結與「查狀態」由平台處理。請只在核准的環境開啟自動調查。
+個人工作區預設開啟 OpenCode。範例 Ticket 在本機整理，只有使用者指定才會送查。已設定 Uptime Kuma 的新異常可依自動調查開關派工。例行巡檢、工作總覽、每日總結與「查狀態」由平台處理。請確認目前的 OpenCode 適合處理值班資料再開啟自動調查。
 
 在值班對話按「找案」或 ⌘F／Ctrl+F，輸入單號、標題或服務名稱。多個詞可以用空格分開。選結果查看現況，按「查證依據」展開最近查證，按「追問」才會切換輸入對象。搜尋只使用本機已載入的案件。
 
@@ -62,7 +62,7 @@
 
 輸入「值班有什麼」或按「工作總覽」，會先列出現在需要處理的項目。從「更多」開啟「每日總結」，可看今天新增的工單、告警、調查輪數與解除告警件數。展開「查看當日查證與解除告警」可核對各輪依據，並前往仍待處理的關聯工單。明細和未結工作分別翻頁，每頁最多 10 件。若翻頁前已列過的單號或順序有變動，助手會提示並從第一頁重列。
 
-公司模式可[設定唯讀 Ticket 清單](docs/specs/Oncall-ADE-Spec-v2.79.md)，直接查看指派給自己的未結 Ticket。讀取清單本身不呼叫模型。新 Ticket 會提醒，核准後的自動初查會使用公司模型。看到「上次成功」時，只能把畫面當作先前紀錄。等來源恢復後按「重新列出」查看最新順序。只有完整清單確認為空時，才會顯示「已確認目前沒有公司未結工單」。
+公司模式可[設定唯讀 Ticket 清單](docs/specs/Oncall-ADE-Spec-v2.79.md)，直接查看指派給自己的未結 Ticket。讀取清單本身不呼叫模型。新 Ticket 會提醒，自動初查交給現有 OpenCode。看到「上次成功」時，只能把畫面當作先前紀錄。等來源恢復後按「重新列出」查看最新順序。只有完整清單確認為空時，才會顯示「已確認目前沒有公司未結工單」。
 
 被其他事情打斷時，問「我剛才有哪些單寫到一半？」或選「更多」中的「未完成編輯」。按單號回到筆記、改寫中的回覆或本人留言的跟進欄位，按「回到未完成編輯」繼續查看。這兩個入口只在本機查詢，其他自然說法可由主 Agent 選擇查詢。只有目前視窗內的編輯會列出，未送出的文字不會交給模型。原本「工作總覽」的編號保持不變。
 
@@ -118,7 +118,7 @@
 
 按「查看異動」或頂端「異動摘要」可依事件查看全部未讀、定位覆核或標為已讀。按「逐筆摘要」或直接輸入「異動摘要」可在對話中保留分頁清單。
 
-多來源工作區會把關聯工單列在告警恢復訊息內。來源齊全且符合條件時，按「待人工覆核」即可在原處確認影響、複製轉回草稿。告警復發或來源失效時會撤下建議，系統不會自動送出或轉單。公司環境請使用[公司設定與核准的 OpenCode](docs/specs/Oncall-ADE-Spec-v2.84.md)。
+多來源工作區會把關聯工單列在告警恢復訊息內。來源齊全且符合條件時，按「待人工覆核」即可在原處確認影響、複製轉回草稿。告警復發或來源失效時會撤下建議，系統不會自動送出或轉單。公司環境請使用[公司工作區與 OpenCode](docs/specs/Oncall-ADE-Spec-v2.85.md)。
 
 確認影響前，覆核欄會分開顯示關聯告警現況與歷史查證。點「查證依據」可核對當時的來源原文。若只查過關聯告警，會明確標出告警單號。即使監控正常，仍須自行確認使用者端影響。
 
@@ -136,9 +136,9 @@ sh scripts/package-demo.sh
 # sh scripts/package-ubuntu.sh
 ```
 
-- 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.84.md)。
+- 執行 --init-profile 可建立個人設定檔，原有設定可沿用。Kuma 巡檢使用 kuma_port 和 kuma_interval。詳見[設定與延伸介面](docs/specs/Oncall-ADE-Spec-v2.85.md)。
 - 已有 release 建置時，執行 sh scripts/shared-workspace.command 啟動共用工作區。使用 down、jira、queue、gitlab、up 控制測試來源。已派 Jira 工單可用 `update` 只改更新時間、`self-comment` 模擬本人留言、`mixed-comment` 模擬報單人與本人先後留言。完全結束程式才會停止服務。自動回歸使用 ADE_SHARED_LAB=1 sh scripts/source-lab.sh。
-- 個人設定可使用 `"opencode": false` 預設進入「來源摘要」。舊 `"chatgpt": false` 保留相同效果。公司模式另依公司核准狀態決定是否可派工。
+- 個人設定可使用 `"opencode": false` 預設進入「來源摘要」。舊 `"chatgpt": false` 保留相同效果。公司模式沿用公司工作區及其自動調查設定。
 
 ### macOS 啟動
 
