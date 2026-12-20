@@ -1,0 +1,69 @@
+.ocRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.ocRow button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.ocEnvironment {
+  font-size: 13px;
+  line-height: 1.65;
+  color: #506274;
+}
+.ocEnvironment .ocRow > span:first-child {
+  color: #8e4f0b;
+  font-weight: 600;
+}
+.ocEnvironment[data-ready="true"] .ocRow > span:first-child,
+.ocCase article > small b,
+.ocProgress b,
+.ticket .ocTicket { color: #126b66; }
+.ocEnvironment button,
+.ocProgress button,
+.ocCase .compose .ocRow button { margin-left: auto; }
+.ocEnvironment small { display: block; }
+.ocEnvironment dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+}
+.ocEnvironment dd { margin: 0; color: #233b53; }
+.ocEnvironment form,
+.ocCase .compose form { margin-top: 8px; }
+.ocEnvironment summary { width: fit-content; }
+.ocCase .ocEnvironment {
+  padding: 10px 14px;
+  background: #f3f7fa;
+  border-radius: 10px;
+}
+.ocCase .ocEnvironment details { margin: 6px 0 0; }
+.ocCase .compose .ocRow button { padding: 2px 8px; }
+.ocCase .compose .warning { margin-bottom: 6px; }
+.ocCase .ocProgress { margin: 14px 0; }
+.ocCase article { margin-top: 8px; }
+.ocCase article > p { background: #edf4ff; padding: 8px 12px; border-radius: 10px; }
+.ocCase > .compose { overflow-wrap: anywhere; }
+.ocQueue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: 6px;
+  font-size: 12px;
+  color: #506475;
+}
+.ocQueue button,
+.composer .ocRoute {
+  flex: none;
+  font-size: 12px;
+  padding: 5px 9px;
+  border: 0;
+  color: #155395;
+  background: #eaf3ff;
+}

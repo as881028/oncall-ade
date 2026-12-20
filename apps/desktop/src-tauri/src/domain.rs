@@ -95,6 +95,9 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    // The local OpenCode binding never goes to the WebView, model or feedback endpoint.
+    #[serde(skip)]
+    pub(crate) investigations: crate::native::Book,
     #[serde(skip)]
     pub(crate) unconfirmed: crate::model::company::assigned::Cache,
     #[serde(skip_serializing_if = "Option::is_none")]

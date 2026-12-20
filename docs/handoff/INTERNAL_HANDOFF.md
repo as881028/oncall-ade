@@ -2,15 +2,17 @@
 
 ## 首次接手
 
-交接基準為 [V2.80](../specs/Oncall-ADE-Spec-v2.80.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
+交接基準為 [V2.81](../specs/Oncall-ADE-Spec-v2.81.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
 
 **第一個目標**是用授權測試帳號確認一張新派的 Jira 工單能出現在工作總覽，並用既有 OpenCode 手動查同一張單。接著驗證 ADE 能否取得相同證據。這兩條路徑可分開排查，缺少清單工具時仍可先用指定測試單驗證 OpenCode。
 
 | 路徑 | 帶入公司的現況 | 第一個要查的位置 |
 |---|---|---|
 | Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。新單提醒不觸發模型。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
-| OpenCode 查案 | [D13](../planning/ONCALL_ENVIRONMENT.md) 已決定沿用現有設定，完整接入仍待實作。現有[公司代理](../specs/Oncall-ADE-Spec-v2.13.md)及隔離的訂閱模式不能證明既有 Skill 和 MCP 已生效 | [公司查證入口](../../apps/desktop/src-tauri/src/model/company.rs)、[隔離訂閱模式](../../apps/desktop/src-tauri/src/model.cjs) |
+| OpenCode 查案 | [V2.81](../reports/v2.81.html) 已在本機驗證既有 OpenCode 1.19.6 及合成兩案。公司環境須先核對 Agent、模型、登入身分、Skill、MCP 和唯讀權限。 | [D13](../planning/ONCALL_ENVIRONMENT.md)、[設定與驗收](../specs/Oncall-ADE-Spec-v2.81.md)、[原生入口](../../apps/desktop/src-tauri/src/native/mod.rs) |
 | 桌面更新 | V2.80 已在本機 GitLab CE 驗證 macOS Apple 晶片流程。公司 HTTPS、Runner、正式簽章與目標機仍待驗 | [GitLab 更新手冊](GITLAB_UPDATES.md)、[Ubuntu 驗收](../validation/ubuntu.md) |
+
+**公司模式的啟用方式**　在「設定 → 查案環境」核對預設 Agent、模型、工具及環境識別。先用合成資料確認授權與路由，由管理者在受管啟動環境設定 `ADE_APPROVED_OPENCODE_FINGERPRINT`。核准值只限制 ADE 可採用的環境，真正的帳號與唯讀權限仍須由公司服務端強制執行。登入檔中繼資料變動可能包含 OAuth 換證，會要求重新核對。嚴禁將公司資料交給個人訂閱。
 
 ## 需要公司權限、資料或決策的工作
 
@@ -59,3 +61,4 @@
 | 日期與版號 | 任務 | 狀態 | 已確認結果或缺口 | 證據編號 | 下一步與負責角色 |
 |---|---|---|---|---|---|
 | V2.80 交接基準 | D02 | 待確認 | 未確認公司是否有值班工單清單，尚未在公司執行 | 待補 | Jira 管理者核對收單範圍與可用工具 |
+| 2026-12-20 · V2.81.0 | D03、D04、D13 | 本機完成，公司待驗 | 既有 OpenCode 手動查案、雙案隔離、工具取證、重啟與取消已用合成環境通過 | [本機報告](../reports/v2.81.html) | Jira、AI 平台與值班工程師核對 D02 清單、公司身分與唯讀工具 |

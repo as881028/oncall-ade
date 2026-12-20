@@ -2144,10 +2144,12 @@ dependencies = [
 
 [[package]]
 name = "oncall-ade"
-version = "2.80.0"
+version = "2.81.0"
 dependencies = [
+ "base64 0.23.1",
  "cc",
  "ed25519-dalek",
+ "libc",
  "regex",
  "rusqlite",
  "security-framework",

@@ -40,6 +40,7 @@ import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
 import { AssignmentStatus } from "./AssignmentStatus";
+import { OpenCodeQueue, openCodeStatus, type useOpenCode } from "./OpenCode";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
@@ -492,6 +493,8 @@ function time(t: number) {
   });
 }
 export function AgentChat({
+  native,
+  openNative,
   searchButton,
   sources,
   requests,
@@ -505,6 +508,8 @@ export function AgentChat({
   open,
   watch,
 }: {
+  native: ReturnType<typeof useOpenCode>;
+  openNative: (id: string) => void;
   searchButton: React.Ref<HTMLButtonElement>;
   sources: () => void;
   requests: ReturnType<typeof useRequests>;
@@ -593,6 +598,11 @@ export function AgentChat({
   const [sending, lock] = useState(false),
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
+  const [routeFailure, setRouteFailure] = useState<{draft: ChatDraft; message: string}>();
+  const canRoute = b.model.enabled && editing === undefined && !local && !unavailable &&
+    !pageChanged && !!q.trim() && !selected?.alert;
+  const routeDraft = useRef<ChatDraft | undefined>(undefined);
+  useLayoutEffect(() => { routeDraft.current = visible && canRoute ? draft : undefined; });
   const feed = useRef<HTMLDivElement>(null),
     list = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
@@ -844,6 +854,32 @@ export function AgentChat({
   function checkReturn(id: string) {
     return <button type="button" className="checkReturn" data-case={id} disabled={sending}
       onClick={() => void send("查轉回狀態 " + id, {localOnly:true})}>查轉回狀態</button>;
+  }
+  // Resolve the same scope and numbered list as the chat composer. Moving a
+  // draft is local and never invokes the regular send path, even on failure.
+  async function routeToOpenCode() {
+    if (!canRoute || !draft || sending) return;
+    lock(true);
+    setRouteFailure(undefined);
+    try {
+      const {id, question} = await window.__TAURI__.core.invoke<{id: string; question: string}>(
+        "native_route", {id: scope, question: q.trim(), page: draftPage ?? null});
+      if (routeDraft.current !== draft) return;
+      const c = b.cases[id];
+      if (!visibleCase(c) || c.closed || c.alert || c.unlisted || (scope && scope !== id))
+        throw "無法確認目標工單。請核對單號。";
+      if (native.draft(c)?.text)
+        throw id + " 已有 OpenCode 草稿，請先查看。";
+      if (native.records[id]?.state === "running")
+        throw id + " 正在查案，請等這次查案完成後再追問。";
+      native.edit(c, question);
+      edit(scope, {text: ""});
+      openNative(id);
+    } catch (error) {
+      setRouteFailure({draft, message: String(error)});
+    } finally {
+      lock(false);
+    }
   }
   async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number; localOnly?: boolean; results?: boolean} = {}) {
     if (!text.trim() || sending || (options.submitted && blocked)) return;
@@ -1238,6 +1274,11 @@ export function AgentChat({
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
                         <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>取消調查</button>
                       )}
+                      {b.model.enabled && !c.alert && !c.unlisted && (
+                        <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
+                          OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
+                        </button>
+                      )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
                       <FollowControl c={c} b={b} act={act}/>
                     </div>
@@ -1250,6 +1291,7 @@ export function AgentChat({
         </div>
       </div>
       <div className="composer chatWidth">
+        {b.model.enabled && <OpenCodeQueue client={native} board={b} open={openNative}/>}
         {unseen && (
           <button className="newer" onClick={end}>
             <ArrowDown size={15} />
@@ -1370,6 +1412,8 @@ export function AgentChat({
               prompt.current?.focus();
             }}>改用最新清單第 {currentPage.page[1] + 1} 頁{rowPreview && "，" + rowPreview}</button>}
           </div> : rowPreview && <div className="routing pageReference" role="status">本頁{rowPreview}</div>}
+          {canRoute && routeFailure && routeFailure.draft === draft &&
+            <p role="alert" className="warning">{routeFailure.message}</p>}
           <div>
             <input
               ref={prompt}
@@ -1396,6 +1440,9 @@ export function AgentChat({
                     : "詢問值班狀況，或輸入案件編號…"
               }
             />
+            {canRoute && <button type="button" className="ocRoute" disabled={sending}
+              title="移到工單的 OpenCode 分頁，確認後才查案"
+              onClick={() => void routeToOpenCode()}>交給 OpenCode</button>}
             <button
               className={local || editing !== undefined ? "primary runCommand" : "primary"}
               aria-label={editing !== undefined ? "重新送出問題" : local ? "執行本機指令" : "送出追問"}

@@ -7,6 +7,8 @@ type ResultDb<T> = Result<T, Box<dyn std::error::Error>>;
 const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
 INSERT OR IGNORE INTO workspace VALUES(1,'{}');
+CREATE TABLE IF NOT EXISTS investigations(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+INSERT OR IGNORE INTO investigations VALUES(1,'{}');
 CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,entry TEXT);
 CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, closed INTEGER,updated INTEGER,body TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS case_status ON cases(closed,updated DESC);
@@ -29,6 +31,11 @@ fn read(path: &Path) -> ResultDb<Board> {
     tx.execute_batch(SCHEMA)?;
     let raw: String = tx.query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))?;
     let mut b: Board = serde_json::from_str(&raw)?;
+    let investigations: String =
+        tx.query_row("SELECT data FROM investigations WHERE id=1", [], |r| {
+            r.get(0)
+        })?;
+    b.investigations = serde_json::from_str(&investigations)?;
     crate::model::control::restore_case_status(&mut b.agent);
     if version < 3 {
         // The old snapshot is replaced only if ALL migrations commit together.
@@ -73,6 +80,12 @@ pub fn history(path: &Path, before: Option<i64>, id: Option<&str>) -> Result<Vec
     page(&db, before, id).map_err(|e| e.to_string())
 }
 fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
+    if old.is_none_or(|o| o.investigations != b.investigations) {
+        tx.execute(
+            "UPDATE investigations SET data=? WHERE id=1",
+            [serde_json::to_string(&b.investigations)?],
+        )?;
+    }
     for entry in &b.audit {
         tx.execute("INSERT INTO audit(entry) VALUES(?)", [entry])?;
     }

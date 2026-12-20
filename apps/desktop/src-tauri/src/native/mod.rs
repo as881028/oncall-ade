@@ -1,0 +1,616 @@
+//! Manual delegation to the operator's existing OpenCode. The Board owns
+//! reservations and receipts. Only an ADE-created session can be addressed.
+mod protocol;
+mod runtime;
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    domain::{Board, Case},
+    model, now,
+    privacy::check_text,
+    App,
+};
+use runtime::Runtime;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const LOCK: &str = "查案狀態鎖定，請重試";
+const CHANGED: &str = "任務狀態已改變，請重新確認";
+const EXPIRED: &str = "工單或來源狀態已變更，請核對後另開一輪";
+const DIFFERENT: &str = "OpenCode 環境已變更，請重新檢查後另開一輪";
+const INTERRUPTED: &str = "尚未確認原任務結果。可以核對原任務，不會自動重送。";
+const MAX_TURNS: usize = 6;
+const MAX_JOBS: usize = 5;
+
+#[derive(Clone, Default, Serialize)]
+pub(super) struct Environment {
+    path: String,
+    version: String,
+    agent: String,
+    model: String,
+    skills: Vec<String>,
+    mcp: Vec<String>,
+    connected: bool,
+    warnings: Vec<String>,
+    fingerprint: String,
+}
+
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Book {
+    #[serde(default)]
+    serial: u64,
+    #[serde(default)]
+    records: BTreeMap<String, Entry>,
+}
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    record: Record,
+    source: String,
+    environment: String,
+    binding: protocol::Binding,
+}
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+struct Record {
+    revision: u64,
+    round: u64,
+    state: String,
+    note: String,
+    question: String,
+    at: u64,
+    reviewed: bool,
+    turns: Vec<Turn>,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Turn {
+    question: String,
+    conclusion: String,
+    evidence: Vec<String>,
+    gaps: Vec<String>,
+    next: String,
+    tools: Vec<String>,
+    at: u64,
+    round: u64,
+    model: String,
+    agent: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct Status {
+    environment: Option<Environment>,
+    records: BTreeMap<String, Record>,
+    error: String,
+}
+
+#[derive(Default)]
+struct Link {
+    current: Option<(Arc<Runtime>, Environment)>,
+    error: String,
+}
+#[derive(Default)]
+pub(super) struct Hub {
+    link: Mutex<Link>,
+    // Serializes the short reservation against environment replacement.
+    // Network requests never hold the board lock.
+    closing: Mutex<bool>,
+}
+
+pub(super) fn busy(b: &Board) -> bool {
+    b.investigations
+        .records
+        .values()
+        .any(|e| e.record.state == "running")
+}
+
+fn visible(c: &Case) -> bool {
+    !c.alert && !c.unlisted && model::control::visible(c)
+}
+fn source(b: &Board, id: &str, t: u64) -> Option<String> {
+    let c = b.cases.get(id)?;
+    if !b.model.enabled
+        || !visible(c)
+        || c.closed
+        || !model::dispatch::source_current(b, c, t)
+        || !b.jira_error.is_empty()
+        || b.unknown
+    {
+        return None;
+    }
+    let data = json!([
+        b.model.company,
+        id,
+        c.assignee,
+        c.opened,
+        c.updated,
+        c.source_version,
+        c.title,
+        c.description,
+        c.service,
+        c.env,
+        c.severity
+    ]);
+    Some(format!("{:x}", Sha256::digest(data.to_string())))
+}
+
+pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
+    let mut book = std::mem::take(&mut b.investigations);
+    book.records.retain(|id, e| {
+        let r = &mut e.record;
+        if restart && r.state == "running" {
+            if e.binding.message.is_empty() {
+                r.state = "failed".into();
+                r.note = "上次派工在送出前中斷，請另開一輪".into();
+            } else {
+                r.state = "interrupted".into();
+                r.note = INTERRUPTED.into();
+            }
+        }
+        if b.unconfirmed.cases.contains_key(id) {
+            return true;
+        }
+        if b.cases.get(id).is_none_or(|c| !visible(c)) {
+            return false;
+        }
+        if r.state != "stale" && source(b, id, t).as_deref() != Some(&e.source) {
+            r.state = "stale".into();
+            r.reviewed = false;
+            r.note = EXPIRED.into();
+            e.binding = Default::default();
+        }
+        true
+    });
+    b.investigations = book;
+}
+
+fn authorized(company: bool, env: &Environment) -> Result<(), String> {
+    if !env.connected
+        || env.agent.is_empty()
+        || !env.model.contains('/')
+        || env.fingerprint.is_empty()
+    {
+        return Err("請先確認 OpenCode 的預設 Agent、模型及登入狀態".into());
+    }
+    if company
+        && std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").as_deref() != Ok(&env.fingerprint)
+    {
+        return Err(
+            "公司尚未核准此 OpenCode 環境，未傳送工單。請先完成內部路由與唯讀權限核對。".into(),
+        );
+    }
+    Ok(())
+}
+
+impl Hub {
+    pub(super) fn shutdown(&self) {
+        // Wait for a probe already spawning a server. No queued check may
+        // publish another service after the desktop has started exiting.
+        let mut closing = self.closing.lock().unwrap_or_else(|e| e.into_inner());
+        *closing = true;
+        self.disconnect();
+    }
+    fn disconnect(&self) {
+        if let Ok(mut link) = self.link.lock() {
+            if let Some((rt, _)) = link.current.take() {
+                rt.shutdown();
+            }
+        }
+    }
+    fn status(&self, app: &App) -> Result<Status, String> {
+        let link = self.link.lock().map_err(|_| LOCK)?;
+        let b = app.board.lock().map_err(|_| LOCK)?;
+        let environment = link.current.as_ref().map(|(_, e)| {
+            let mut env = e.clone();
+            if let Err(msg) = authorized(b.model.company, &env) {
+                env.connected = false;
+                env.warnings.push(msg);
+            }
+            env
+        });
+        let records = b
+            .investigations
+            .records
+            .iter()
+            .filter(|(id, _)| b.cases.get(*id).is_some_and(visible))
+            .map(|(id, e)| (id.clone(), e.record.clone()))
+            .collect();
+        Ok(Status {
+            environment,
+            records,
+            error: link.error.clone(),
+        })
+    }
+    fn check(&self, app: &App, path: Option<&str>) -> Result<Status, String> {
+        let closing = self
+            .closing
+            .try_lock()
+            .map_err(|_| "正在檢查 OpenCode 環境")?;
+        if *closing {
+            return Err("程式即將關閉".into());
+        }
+        {
+            let b = app.board.lock().map_err(|_| LOCK)?;
+            if !b.model.enabled {
+                return Err("請先開啟值班工作區".into());
+            }
+            if busy(&b) {
+                return Err("請等目前的 OpenCode 查案結束後再重新檢查".into());
+            }
+        }
+        self.disconnect();
+        let detected =
+            Runtime::start(path).and_then(|rt| rt.probe().map(|env| (Arc::new(rt), env)));
+        *self.link.lock().map_err(|_| LOCK)? = match detected {
+            Ok(pair) => Link {
+                current: Some(pair),
+                error: String::new(),
+            },
+            Err(error) => Link {
+                current: None,
+                error,
+            },
+        };
+        self.status(app)
+    }
+    fn act(
+        &self,
+        app: Arc<App>,
+        op: &str,
+        id: &str,
+        question: &str,
+        revision: u64,
+    ) -> Result<Status, String> {
+        match op {
+            "cancel" | "review" => {
+                app.change(|b| {
+                    let fresh = source(b, id, now());
+                    let e = b.investigations.records.get_mut(id).ok_or(CHANGED)?;
+                    let r = &mut e.record;
+                    if r.revision != revision {
+                        return Err(CHANGED.into());
+                    }
+                    if op == "cancel" && r.state == "running" {
+                        r.state = "cancelled".into();
+                        r.note = "已取消本案，後續結果不會採用".into();
+                        r.at = now();
+                    } else if op == "review"
+                        && r.state == "done"
+                        && fresh.as_deref() == Some(&e.source)
+                        && !r.reviewed
+                    {
+                        r.reviewed = true;
+                        r.note = "已人工覆核，未寫回工單".into();
+                    } else {
+                        return Err(CHANGED.into());
+                    }
+                    Ok(())
+                })?;
+            }
+            "start" | "follow" | "recover" => {
+                let closing = self
+                    .closing
+                    .try_lock()
+                    .map_err(|_| "請等 OpenCode 環境檢查完成")?;
+                if *closing {
+                    return Err("程式即將關閉".into());
+                }
+                let (runtime, env) = self
+                    .link
+                    .lock()
+                    .map_err(|_| LOCK)?
+                    .current
+                    .clone()
+                    .ok_or("請先檢查 OpenCode 環境")?;
+                let mut job = None;
+                app.change(|b| {
+                    job = Some(reserve(b, op, id, question, revision, &env, now())?);
+                    Ok(())
+                })?;
+                let job = job.ok_or(CHANGED)?;
+                let worker = app.clone();
+                std::thread::spawn(move || job.run(&worker, &runtime, &env));
+            }
+            _ => return Err("不支援的查案操作".into()),
+        }
+        self.status(&app)
+    }
+}
+
+struct Job {
+    id: String,
+    revision: u64,
+    binding: protocol::Binding,
+    prompt: Option<String>,
+    question: String,
+    round: u64,
+}
+
+fn reserve(
+    b: &mut Board,
+    op: &str,
+    id: &str,
+    question: &str,
+    revision: u64,
+    env: &Environment,
+    t: u64,
+) -> Result<Job, String> {
+    authorized(b.model.company, env)?;
+    let current = source(b, id, t).ok_or(EXPIRED)?;
+    let c = &b.cases[id];
+    let old = b.investigations.records.get(id);
+    if old.map_or(0, |e| e.record.revision) != revision {
+        return Err(CHANGED.into());
+    }
+    if old.is_some_and(|e| e.record.state == "running") {
+        return Err("此單正在查證，請勿重複派工".into());
+    }
+    if b.investigations
+        .records
+        .values()
+        .filter(|e| e.record.state == "running")
+        .count()
+        >= MAX_JOBS
+    {
+        return Err("目前有五張工單查證中，請稍候".into());
+    }
+    let mut e = old.cloned().unwrap_or_default();
+    let r = &mut e.record;
+    let recovering = op == "recover";
+    if op != "start" {
+        if e.source != current {
+            return Err(EXPIRED.into());
+        }
+        if e.environment != env.fingerprint {
+            return Err(DIFFERENT.into());
+        }
+        if recovering {
+            if r.state != "interrupted" || e.binding.session.is_empty() {
+                return Err("找不到可核對的原任務，請另開一輪".into());
+            }
+        } else if op != "follow" || r.state != "done" || e.binding.session.is_empty() {
+            return Err(CHANGED.into());
+        } else if r.turns.iter().filter(|turn| turn.round == r.round).count() >= MAX_TURNS {
+            return Err("本輪已查證六次，請另開一輪".into());
+        }
+    } else {
+        r.round += 1;
+        e.source = current;
+        e.environment = env.fingerprint.clone();
+        e.binding = protocol::Binding::new()?;
+    }
+    let prompt = if recovering {
+        None
+    } else {
+        let (_, q) = model::dispatch::native_target(b, id, question, None, t)?;
+        r.question = q;
+        let body = protocol::prompt(c, &r.question)?;
+        if !model::dispatch::within_ticket(b, id, &body, t) {
+            return Err("工單內容涉及其他案件，未送出查證".into());
+        }
+        Some(body)
+    };
+    b.investigations.serial += 1;
+    r.revision = b.investigations.serial;
+    r.at = t;
+    r.reviewed = false;
+    r.state = "running".into();
+    r.note = if recovering {
+        "核對原任務，不重新派工"
+    } else {
+        "主 Agent 已受理，正在核對查案環境"
+    }
+    .into();
+    let job = Job {
+        id: id.into(),
+        revision: r.revision,
+        binding: e.binding.clone(),
+        prompt,
+        question: r.question.clone(),
+        round: r.round,
+    };
+    // A crash between reservation and receipt must not import the prior
+    // answer as the answer to a new follow-up.
+    if !recovering {
+        e.binding.message.clear();
+    }
+    b.investigations.records.insert(id.into(), e);
+    Ok(job)
+}
+
+impl Job {
+    fn owns(&self, b: &Board) -> bool {
+        b.investigations.records.get(&self.id).is_some_and(|e| {
+            e.record.state == "running"
+                && e.record.revision == self.revision
+                && source(b, &self.id, now()).as_deref() == Some(&e.source)
+        })
+    }
+    fn publish(&self, app: &App, f: impl FnOnce(&mut Entry)) -> Result<(), String> {
+        app.change(|b| {
+            if !self.owns(b) {
+                return Err(CHANGED.into());
+            }
+            f(b.investigations.records.get_mut(&self.id).unwrap());
+            Ok(())
+        })?;
+        Ok(())
+    }
+    fn run(mut self, app: &App, rt: &Runtime, env: &Environment) {
+        let result = self.execute(app, rt, env);
+        // Cancellation/reassignment wins races with a delayed response. Only
+        // touch the private session opened for this worker, never a global one.
+        // A failed read cannot tell us whether the provider finished. Keep
+        // its receipt for recovery. An explicit stop applies on recovery too.
+        if matches!(&result, Err(protocol::Failure::Stop(_))) && !self.binding.session.is_empty() {
+            self.binding.abort_if_owned(rt);
+        }
+        let settled = self.publish(app, |e| {
+            let r = &mut e.record;
+            r.at = now();
+            match result {
+                Ok(turn) => {
+                    r.turns.push(turn);
+                    if r.turns.len() > 24 {
+                        r.turns.remove(0);
+                    }
+                    r.note = "查案完成，請核對證據".into();
+                    r.state = "done".into();
+                }
+                Err(protocol::Failure::Stop(reason)) => {
+                    r.state = "failed".into();
+                    r.note = reason;
+                }
+                Err(protocol::Failure::Unknown) => {
+                    if e.binding.message.is_empty() {
+                        r.state = "failed".into();
+                        r.note = "OpenCode 無法確認查案環境，未送出問題".into();
+                    } else {
+                        r.state = "interrupted".into();
+                        r.note = INTERRUPTED.into();
+                    }
+                }
+            }
+        });
+        if settled.is_err() {
+            // Time alone can expire an assignment. Complete reconciliation
+            // even when no poll has arrived since the worker lost ownership.
+            let _ = app.change(|_| Ok(()));
+        }
+    }
+    fn execute(&mut self, app: &App, rt: &Runtime, env: &Environment) -> protocol::Result<Turn> {
+        use protocol::Failure::{Stop, Unknown};
+        let verify = || {
+            let actual = rt.probe().map_err(Stop)?;
+            if actual.fingerprint != env.fingerprint
+                || actual.agent != env.agent
+                || actual.model != env.model
+                || !actual.connected
+            {
+                return Err(Stop(DIFFERENT.into()));
+            }
+            Ok(())
+        };
+        verify()?;
+        if let Some(prompt) = self.prompt.as_ref() {
+            self.binding.prepare(rt)?;
+            self.publish(app, |e| {
+                e.binding = self.binding.clone();
+                e.record.note = "已派給 OpenCode，等待查案依據".into();
+            })
+            .map_err(Stop)?;
+            self.binding.send(rt, prompt, env)?;
+        } else {
+            self.binding.verify(rt)?;
+        }
+        let start = std::time::Instant::now();
+        let mut last = String::new();
+        loop {
+            if !self.owns(&*app.board.lock().map_err(|_| Unknown)?) {
+                return Err(Stop(CHANGED.into()));
+            }
+            let messages = self.binding.messages(rt)?;
+            let (reply, note) = protocol::inspect(&messages, &self.binding, env)?;
+            if let Some(answer) = reply {
+                verify()?;
+                self.binding.verify(rt)?;
+                let board = app.board.lock().map_err(|_| Unknown)?;
+                if !answer.scoped(&board, &self.id) {
+                    return Err(Stop("工具查詢範圍無法核對，已捨棄本輪結果".into()));
+                }
+                let turn = answer.turn(&self.question, self.round, env)?;
+                for text in std::iter::once(&turn.conclusion)
+                    .chain(&turn.evidence)
+                    .chain(&turn.gaps)
+                    .chain([&turn.next])
+                {
+                    if !model::dispatch::within_ticket(&board, &self.id, text, now()) {
+                        return Err(Stop("查案依據包含其他工單或未確認單號，已捨棄結果".into()));
+                    }
+                }
+                return Ok(turn);
+            }
+            if note != last && !note.is_empty() {
+                self.publish(app, |e| e.record.note = note.clone())
+                    .map_err(Stop)?;
+                last = note;
+            }
+            if start.elapsed() > Duration::from_secs(180) {
+                return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
+            }
+            if self.prompt.is_none()
+                && start.elapsed() > Duration::from_secs(2)
+                && !self.binding.busy(rt)?
+            {
+                return Err(Unknown);
+            }
+            if rt
+                .get("/permission")
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .is_some_and(|arr| arr.iter().any(|v| v["sessionID"] == self.binding.session))
+            {
+                return Err(Stop(
+                    "OpenCode 要求額外權限，已停止本輪。請先核對工具權限。".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(350));
+        }
+    }
+}
+
+#[tauri::command]
+pub(super) fn native_route(
+    state: tauri::State<Arc<App>>,
+    id: String,
+    question: String,
+    page: Option<u64>,
+) -> Result<Value, String> {
+    let b = state.board.lock().map_err(|_| LOCK)?;
+    let t = now();
+    let (id, question) = model::dispatch::native_target(&b, &id, &question, page, t)?;
+    source(&b, &id, t).ok_or(EXPIRED)?;
+    Ok(json!({"id":id,"question":question}))
+}
+
+#[tauri::command]
+pub(super) fn native_ui_test() -> bool {
+    crate::testing() && std::env::var("ADE_NATIVE_UI").as_deref() == Ok("1")
+}
+
+#[tauri::command]
+pub(super) fn native_status(
+    state: tauri::State<Arc<App>>,
+    native: tauri::State<Arc<Hub>>,
+) -> Result<Status, String> {
+    native.status(&state)
+}
+
+#[tauri::command]
+pub(super) async fn native_check(
+    state: tauri::State<'_, Arc<App>>,
+    native: tauri::State<'_, Arc<Hub>>,
+    path: Option<String>,
+) -> Result<Status, String> {
+    let app = state.inner().clone();
+    let hub = native.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || hub.check(&app, path.as_deref()))
+        .await
+        .map_err(|_| "無法檢查 OpenCode")?
+}
+
+#[tauri::command]
+pub(super) fn native_action(
+    state: tauri::State<Arc<App>>,
+    native: tauri::State<Arc<Hub>>,
+    op: String,
+    id: String,
+    question: String,
+    revision: u64,
+) -> Result<Status, String> {
+    native.act(state.inner().clone(), &op, &id, &question, revision)
+}

@@ -112,13 +112,13 @@ function description(status: Status) {
   }
 }
 
-export function UpdateCenter({updates, board}: {updates: Updates; board: Board}) {
+export function UpdateCenter({updates, board, nativeRunning}: {updates: Updates; board: Board; nativeRunning: boolean}) {
   const {info, status, check, defer, install} = updates;
   const {state} = status;
   const [current, ...history] = info?.releases ?? [];
   const loading = state === "checking" || state === "loading" || state === "installing";
   const offer = status.state === "available" || status.state === "installing" ? status.release : null;
-  const busy = offer && (!!board.model.question || !!board.model.queued.length || !!board.model.executing ||
+  const busy = offer && (nativeRunning || !!board.model.question || !!board.model.queued.length || !!board.model.executing ||
     Object.values(board.cases).some(c => Object.values(c.sessions).some(s => s.state === "running")));
 
   return <section className="updateCenter" aria-labelledby="updates-title" data-update-state={state}>

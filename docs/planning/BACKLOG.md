@@ -1,5 +1,7 @@
 # 開發進度與驗收總表
 
+2026-12-20 · [V2.81 既有 OpenCode 手動查案](../reports/v2.81.html) 已在 macOS 以合成登入、Skill、MCP、模型及公司派單驗證。P0、P3、P7 的公司環境證據仍待補，A01–A08 維持待驗。
+
 2026-12-19 · [V2.0 本機值班 Agent](../reports/v2.0.html) 串接 OpenCode 和本機 Qwen。以獨立 Session 和最多三張案件卡限制上下文。已驗收本機資料，企業系統、公司模型及 Ubuntu 桌面仍需內驗。[設定與範圍](../specs/Oncall-ADE-Spec-v2.0.md)
 
 2026-12-19 · [V1.9 值班對話與事件工具](../reports/v1.9.html) 預設載入本機案例。事件工具只在預覽設定中提供，乾淨工作區與外部接線保留隔離。[驗收條件](../specs/Oncall-ADE-Spec-v1.9.md)

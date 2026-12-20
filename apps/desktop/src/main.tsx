@@ -10,6 +10,7 @@ import {
   MessagesSquare,
   Link2,
   Bell,
+  Terminal,
 } from "lucide-react";
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -17,6 +18,7 @@ import "./style.css";
 import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
 import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
+import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./OpenCode";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
@@ -246,12 +248,16 @@ export type Action = (
 ) => Promise<boolean>;
 function Details({
   item: c,
+  native,
+  nativeEntry,
   resultSlot,
   board: b,
   act,
   open,
 }: {
   item: Item;
+  native: ReturnType<typeof useOpenCode>;
+  nativeEntry?: {id: string};
   resultSlot: React.Ref<HTMLSpanElement>;
   board: Board;
   act: Action;
@@ -270,6 +276,10 @@ function Details({
       (b.acknowledged.includes(c.id) ||
         b.history.some((r) => r.id === c.id && r.kind === "closed"));
   const [checked, check] = useState(false);
+  const nativeTicket = b.model.enabled && !c.alert;
+  React.useLayoutEffect(() => {
+    if (nativeTicket && nativeEntry?.id === c.id) show("OpenCode");
+  }, [nativeEntry, nativeTicket, c.id]);
   return (
     <>
       <div className="hero">
@@ -296,9 +306,10 @@ function Details({
         {(
           [
             ["調查", MessagesSquare],
+            ["OpenCode", Terminal],
             ["關聯與回覆", Link2],
           ] as const
-        ).map(([title, Icon]) => (
+        ).map(([title, Icon]) => (title !== "OpenCode" || nativeTicket) && (
           <button
             key={String(title)}
             aria-pressed={title === tab}
@@ -311,6 +322,8 @@ function Details({
         <span className="detailResults" role="status" aria-atomic="true" ref={resultSlot}/>
       </nav>
       <div className="detailBody" key={tab}>
+        {nativeTicket && tab === "OpenCode" && <OpenCodeCase client={native} item={c}
+          sourceReady={!b.jira_error && !b.unknown && (companyAssignments(b)?.ready ?? true)}/>}
         {tab === "調查" && (
           <div className="investigation">
             <div className="scroll">
@@ -882,6 +895,8 @@ function App() {
     [env, setEnv] = useState("全部"),
     [keyword, search] = useState("");
   const b = workspace?.board;
+  const native = useOpenCode(b);
+  const [nativeEntry, enterNative] = useState<{id: string}>();
   const visit = typeof route === "string" ? undefined : route;
   const page = typeof route === "string" ? route : route.returning ? "值班首頁" : "值班對話";
   React.useLayoutEffect(() => {
@@ -926,6 +941,7 @@ function App() {
   const latest = b?.notices.join("|") || "";
   if (page === "值班對話") lastRead.current = latest;
   const selectCase = (key:string) => {
+    enterNative(undefined);
     if (b) changeQuestions(otherCase(b,key));
     select(key);
   };
@@ -1031,13 +1047,14 @@ function App() {
       <small>
         {c.service} · {c.env} · {c.team}
       </small>
+      {!c.unlisted && native.records[c.id] && <div><small className="ocTicket">OpenCode · {openCodeStatus(native.records[c.id])}</small></div>}
       <div>
         <small>
           {c.closed
             ? "已結束"
             : c.changed
               ? "有更新"
-              : states[c.sessions.standard?.state] || "待調查"}
+              : states[c.sessions.standard?.state] || (native.records[c.id] ? "" : "待調查")}
         </small>
         {c.alert && (
           <b>
@@ -1307,6 +1324,8 @@ function App() {
               style={{ display: page === "值班對話" ? "flex" : "none" }}
             >
               <AgentChat
+                native={native}
+                openNative={id => { open(id); enterNative({id}); }}
                 searchButton={chatSearch}
                 sources={() => go("通知與來源")}
                 requests={requests}
@@ -1338,7 +1357,8 @@ function App() {
               kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
-                <UpdateCenter updates={updates} board={b}/>
+                <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
+                {b.model.enabled && <OpenCodeSettings client={native}/>}
                 <section>
                   <h2>工作區設定</h2>
                   {b.model.enabled && (
@@ -1511,6 +1531,8 @@ function App() {
                         <Details
                           key={JSON.stringify([current.id, current.opened])}
                           item={current}
+                          native={native}
+                          nativeEntry={nativeEntry}
                           resultSlot={setResultSlot}
                           board={b}
                           act={act}
@@ -1594,6 +1616,16 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (await call<boolean>("native_ui_test")) {
+      try {
+        const {testOpenCode} = await import("./testOpenCode");
+        await testOpenCode(wait, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     const updateScenario = await call<string>("update_scenario");
     if (updateScenario) {
       try {

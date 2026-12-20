@@ -6,6 +6,7 @@ mod domain;
 mod feedback;
 mod kuma;
 mod model;
+mod native;
 mod notify;
 mod observation;
 mod preview;
@@ -38,6 +39,7 @@ fn now() -> u64 {
 }
 // Apply the same order at startup and after every committed workspace transition.
 fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> notify::Brief {
+    native::reconcile(after, t, restart);
     model::dispatch::expire_scope(after, t);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
@@ -396,6 +398,7 @@ fn main() {
                 std::process::exit(0)
             };
             app.manage(lock);
+            app.manage(Arc::new(native::Hub::default()));
             let enterprise = profile::company().is_some();
             let dir = if enterprise {
                 if !model::enabled() || std::env::var_os("ADE_WORKSPACE_SOURCES").is_some() {
@@ -486,6 +489,11 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            native::native_route,
+            native::native_status,
+            native::native_action,
+            native::native_check,
+            native::native_ui_test,
             updates::update_info,
             updates::check_update,
             updates::install_update,
@@ -510,6 +518,9 @@ fn main() {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(move |handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            handle.state::<Arc<native::Hub>>().shutdown();
+        }
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if !testing() {
             match event {

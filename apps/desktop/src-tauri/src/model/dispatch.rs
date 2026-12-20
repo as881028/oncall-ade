@@ -244,6 +244,83 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
     Ok(ids)
 }
 
+// Explicit OpenCode hand-off uses the same page and scope parser as chat.
+// Resolve the destination before displaying the draft. Never send this input
+// to the ordinary subscription/company worker as a side effect of routing.
+pub(crate) fn native_target(
+    b: &Board,
+    scope: &str,
+    text: &str,
+    page: Option<u64>,
+    t: u64,
+) -> Result<(String, String), String> {
+    check_text(text)?;
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > 900 {
+        return Err("請輸入 1 到 900 字的查案問題".into());
+    }
+    if let Some(number) = page {
+        workspace::check_draft(b, &format!("page:{number}"))?;
+    }
+    let q = if scope.is_empty() {
+        if page.is_none() && workspace::has_row_reference(text) {
+            return Err("請核對工作總覽編號或輸入完整單號".into());
+        }
+        workspace::resolve(b, text)?
+    } else {
+        text.into()
+    };
+    if q.chars().count() > 900 {
+        return Err("請縮短問題，含單號最多 900 個字".into());
+    }
+    let mut ids = ticket_scope(b, &q, t)?;
+    if !scope.is_empty() {
+        ids.insert(scope.into());
+    }
+    if ids.len() != 1 {
+        return Err("請指定一張工單，或從工單直接查案".into());
+    }
+    let id = ids.pop_first().unwrap();
+    if !available(b, &id) || b.cases[&id].alert || !source_current(b, &b.cases[&id], t) {
+        return Err("請重新確認工單狀態與來源".into());
+    }
+    Ok((id, q))
+}
+
+// Do not collapse case-distinct keys. An exact key is authoritative and an
+// ambiguous case-insensitive reference must fail instead of selecting a row.
+fn ticket_scope(b: &Board, text: &str, t: u64) -> Result<BTreeSet<String>, String> {
+    let normalized = text.nfkc().collect::<String>();
+    let mut ids = BTreeSet::new();
+    for token in normalized
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|s| !s.is_empty())
+    {
+        let id = if b.cases.contains_key(token) {
+            token.to_string()
+        } else if b.cases.keys().any(|id| id.eq_ignore_ascii_case(token)) {
+            control::case_id(b, token)?
+        } else {
+            if token.contains('-') {
+                check_scope(b, token, t)?;
+            }
+            continue;
+        };
+        if !available(b, &id) || !source_current(b, &b.cases[&id], t) {
+            return Err("引用的案件目前無法查證".into());
+        }
+        ids.insert(id);
+        if ids.len() > 1 {
+            return Err("請指定一張工單，或從工單直接查案".into());
+        }
+    }
+    Ok(ids)
+}
+
+pub(crate) fn within_ticket(b: &Board, id: &str, text: &str, t: u64) -> bool {
+    ticket_scope(b, text, t).is_ok_and(|ids| ids.iter().all(|other| other == id))
+}
+
 impl Job {
     pub(super) fn role(&self) -> &'static str {
         match self.input["worker"].as_str() {

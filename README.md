@@ -1,8 +1,14 @@
 # Oncall ADE 值班工作平台
 
-[V2.80 規格書](docs/specs/Oncall-ADE-Spec-v2.80.md) · [階段報告](docs/reports/v2.80.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [沿用既有 OpenCode 查案（設計，待實作）](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.81 規格書](docs/specs/Oncall-ADE-Spec-v2.81.md) · [階段報告](docs/reports/v2.81.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
+
+**使用自己的 OpenCode**　在值班對話輸入「請查這張單」並附上完整單號，按「交給 OpenCode」。也可以從工單的 OpenCode 分頁開始。核對環境與草稿後按「開始查案」。同一頁能追問、查看工具依據、取消及覆核。一般送出按鈕維持既有對話模式，兩個入口不互相代送。詳見[操作與環境設定](docs/specs/Oncall-ADE-Spec-v2.81.md)。
+
+「查案環境」若顯示「需完成設定」，請先核對終端機平常使用的執行檔、目錄與登入環境。只有 ADE 專用的 ChatGPT 登入時，一般對話仍走原有入口。該登入不會自動套用到個人或公司的 OpenCode。
+
+本機整合驗收執行 `sh scripts/test-native-opencode.sh`。需要已安裝的 OpenCode、Node、Cargo 與本機迴圈連線。可以 `ADE_OPENCODE_BIN` 指定執行檔。桌面建置後加上 `--desktop apps/desktop/src-tauri/target/debug/oncall-ade` 驗證操作流程。使用臨時家目錄、合成登入及工具，不需要訂閱額度。
 
 在「設定 → 應用程式更新」查看目前版本與近期更新說明。設定團隊 GitLab 後，程式會在啟動及每六小時檢查一次。新版下載並驗證完成後，側欄顯示「有新版」。可以先處理手上的工單，稍後按「安裝更新」。重開前請另存未送出的草稿。首次部署請見 [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md)。
 

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.81　從主對話到 OpenCode 查案與覆核｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.81.md">規格書</a>　<a href="../planning/ONCALL_ENVIRONMENT.md">架構與權限</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.81.0</small><em>macOS arm64 · OpenCode 1.19.6</em></div>
+    <h1>在原工作區查案與覆核</h1>
+    <p class="lead">從主對話選定工單，按「交給 OpenCode」，核對草稿後即可查案。兩張工單能同時查證，進度、追問、取消與人工覆核都留在值班桌面。</p>
+    <h2>同一張單，桌面拿到哪些依據</h2>
+    <p>使用本機已安裝的 OpenCode，在隔離家目錄提供同一組合成登入、模型服務、Skill 和 MCP。終端機先從不同目錄執行查案，再由 ADE 自動偵測。模型服務逐次核對登入、Agent、模型與工具呼叫。兩案的首次請求都到達後才放行，避免把排隊誤算成並行。</p>
+    <table>
+      <thead><tr><th scope="col">操作</th><th scope="col">工單工具與監控工具</th><th scope="col">實測結果</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">終端機與桌面查同一案</th><td>CI-3142 工單延遲、監控 231 ms</td><td>兩份摘錄逐字相符，從桌面能看到缺口與下一步。</td></tr>
+        <tr><th scope="row">另案並行</th><td>REL-4827 工單延遲、監控 608 ms</td><td>兩案使用不同對話。第一案追問能看到先前答案，第二案不受影響。</td></tr>
+        <tr><th scope="row">公司模式合成工單</th><td>OPS-401 為 231 ms，OPS-402 為 608 ms</td><td>未核准時擋下查案。核准測試環境後，取證、覆核與撤下改派工單通過。</td></tr>
+        <tr><th scope="row">取消與重啟</th><td>OPS-403 取消，OPS-401 核對原任務</td><td>模型端確認取消連線。以派工後尚未保存完成結果的狀態重啟，恢復時沒有增加模型請求。</td></tr>
+      </tbody>
+    </table>
+    <h2>這次發現的問題</h2>
+    <ul>
+      <li>OpenCode 1.19.6 會替部分舊設定補上 <code>$schema</code>。現在會在啟動前檢查，無法確認時提示先完成原環境初始化。</li>
+      <li>僅看答案中的數字無法辨別工單。現在會核對同次工具參數及輸出，含其他已知案件的結果不採用，無法逐字核對的摘錄列為缺口。</li>
+      <li>重啟時不會從 SQLite 直接恢復公司身分。合成測試已涵蓋重建身分、暫藏清單、重新確認派單及取回原對話。</li>
+      <li>測試中斷曾留下子程序。現已同步環境檢查與退出流程，測試腳本會檢查本輪開啟的 OpenCode 和 MCP 程序。已核對本輪結束後無殘留。</li>
+    </ul>
+    <h2>驗證與界線</h2>
+    <p>Rust 一般測試通過 293 項，另外 6 項預設略過。另跑 OpenCode 整合、6 項值班情境及 18 題離線回放。Node 測試執行器通過 177 項。TypeScript、前端建置、Rust 格式檢查、macOS 本機簽章及打包後的隱藏視窗測試通過。Clippy 在既有程式碼提示 13 項警告。</p>
+    <p>合成模型只驗證資料流與隔離。沒有呼叫個人訂閱，沒有測量真實模型的判案準確率或工時節省。這次未連公司 Jira、AI Proxy 或正式 MCP，未在 Ubuntu 桌面驗收。原生 OpenCode 只接受人員手動送查，核准環境仍須確認真正的唯讀權限。</p>
+    <h2>重跑方法</h2>
+    <p>在 repo 根目錄以 <code>sh scripts/test-native-opencode.sh</code> 驗證主程式。完成桌面建置後，使用 <code>sh scripts/test-native-opencode.sh --desktop apps/desktop/src-tauri/target/debug/oncall-ade</code> 驗證視窗。如執行檔不在預設測試位置，以 <code>ADE_OPENCODE_BIN</code> 指定已安裝的 OpenCode。測試僅使用合成資料及本機服務。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">下一步由內部團隊驗證授權、接單與工具</a>　·　<a href="v2.80.html">上一版 GitLab 桌面更新</a></p>
+  </main>
+</body>
+</html>

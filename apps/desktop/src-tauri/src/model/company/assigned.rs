@@ -400,4 +400,9 @@ pub(crate) fn start(app: Arc<crate::App>, cfg: &'static super::Config) {
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_poll(b: &mut Board, payload: Value, workspace: &str, t: u64) {
+    apply(b, decode(payload, workspace, t), t);
+}
+
+#[cfg(test)]
 mod tests;

@@ -238,7 +238,8 @@ pub fn update_info() -> Result<Info> {
 }
 
 fn idle(b: &Board) -> Result<()> {
-    if !b.model.question.is_empty()
+    if crate::native::busy(b)
+        || !b.model.question.is_empty()
         || !b.model.queued.is_empty()
         || b.model.executing.is_some()
         || b.cases
