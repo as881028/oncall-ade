@@ -200,7 +200,7 @@ impl Progress {
         }) {
             return false;
         }
-        if b.kuma.is_some() || b.model.company {
+        if b.kuma.is_some() || b.model.company || ticket::native_mode(b) {
             // Compare only selected sources. Independent feeds may fail or
             // recover during a lookup without changing its evidence.
             if dispatch::source_gap(b, &self.topics, t) {
@@ -208,7 +208,7 @@ impl Progress {
             }
             let (_, mut selected) = incident_sources(b, self.topics.clone());
             if let Some(state) = &b.kuma {
-                let uses_kuma = !b.model.company
+                let uses_kuma = (!b.model.company && !self.topics.is_empty())
                     || (self.topics.is_empty() && !ticket::native_mode(b))
                     || self.topics.iter().any(|id| b.cases[id].alert);
                 if uses_kuma

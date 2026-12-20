@@ -32,7 +32,7 @@
   grid-template-columns: auto 1fr;
   gap: 6px 16px;
 }
-.ocEnvironment dd { margin: 0; color: #233b53; }
+.ocEnvironment dd { margin: 0; color: #233b53; overflow-wrap: anywhere; }
 .ocEnvironment form,
 .ocCase .compose form { margin-top: 8px; }
 .ocEnvironment summary { width: fit-content; }

@@ -1,4 +1,4 @@
-// The isolated subscription worker waits for release-chat, then denies the call.
+// The isolated OpenCode worker waits for release-chat, then denies the call.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -48,7 +48,7 @@ async function run(home,scenario) {
     assert.match(log,/ADE rendered 4/);
     const held = snapshot(), commands = held.agent.messages;
     assert.equal(held.model.subscription,true);
-    assert.equal(held.model.status,"ChatGPT 查證中");
+    assert.equal(held.model.status,"OpenCode 調查中");
     assert.equal(held.model.question,"ASK-101 目前進度如何？");
     assert.deepEqual(held.model.sent,{time:held.model.since,after_message:0,cases:["ASK-101"]});
     assert.equal(commands.length,scenario === "interrupted-command" ? 1 : 0);
@@ -67,7 +67,7 @@ async function run(home,scenario) {
     assert.equal(b.model.subscription,false);
     assert.equal(reply.question,held.model.question);
     assert.deepEqual(reply.sent,held.model.sent);
-    assert.match(reply.text,/訂閱查詢未取得有效回答/);
+    assert.match(reply.text,/OpenCode 未取得本輪可核對的工具證據/);
     if (scenario === "interrupted-case") {
       db.exec("UPDATE workspace SET data=json_set(data,'$.config.scenario','interrupted-reopen') WHERE id=1");
       const again = execFileSync(binary,[],{env,encoding:"utf8",timeout:30000});

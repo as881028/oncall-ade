@@ -132,7 +132,7 @@ export type Board = {
     question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
-    analysis_engine?: "opencode" | "gateway";
+    analysis_engine?: "opencode" | "";
     opencode_approved?: boolean;
     initial_paused?: boolean;
     initial_queue?: string[];
@@ -291,13 +291,16 @@ function Details({
       (b.acknowledged.includes(c.id) ||
         b.history.some((r) => r.id === c.id && r.kind === "closed"));
   const [checked, check] = useState(false);
-  const nativeTicket = b.model.enabled && !c.alert && (!b.model.company || !!native.records[c.id]);
+  // In OpenCode mode the ordinary investigation form is the only new
+  // dispatch entry. Keep existing manual work and unsent drafts reachable.
+  const historyOnly = b.model.company || (b.model.cloud_chat && !native.draft(c)?.text);
+  const nativeTicket = b.model.enabled && !c.alert && (!historyOnly || !!native.records[c.id]);
   React.useLayoutEffect(() => {
     if (!nativeTicket) show(old => old === "OpenCode" ? "調查" : old);
     else if (nativeEntry?.id === c.id) show("OpenCode");
   }, [nativeEntry, nativeTicket, c.id]);
   const submitLabel = investigation?.label ?? (
-    b.model.enabled && (!c.alert || ticketOpenCode(b)) && !b.model.cloud_chat ? "查看來源摘要" :
+    b.model.enabled && (!b.model.cloud_chat || (c.alert && !b.kuma)) ? "查看來源摘要" :
     s?.turns.length ? q ? "追問" : "重新查證" :
     s ? "手動重試" : "開始調查"
   );
@@ -350,13 +353,13 @@ function Details({
             onClick={() => show(String(title))}
           >
             <Icon size={15} />
-            {title === "OpenCode" && b.model.company ? "過往 OpenCode 紀錄" : title}
+            {title === "OpenCode" && historyOnly ? "過往 OpenCode 紀錄" : title}
           </button>
         ))}
         <span className="detailResults" role="status" aria-atomic="true" ref={resultSlot}/>
       </nav>
       <div className="detailBody" key={tab}>
-        {nativeTicket && tab === "OpenCode" && <OpenCodeCase client={native} item={c} historyOnly={b.model.company}
+        {nativeTicket && tab === "OpenCode" && <OpenCodeCase client={native} item={c} historyOnly={historyOnly}
           sourceReady={!b.jira_error && !b.unknown && (companyAssignments(b)?.ready ?? true)}/>}
         {tab === "調查" && (
           <div className="investigation">
@@ -1139,7 +1142,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>{b.model.cloud_chat ? ticketAI?.provider ?? (b.model.company ? "公司主 Agent" : "OpenCode · ChatGPT 訂閱") : "平台 · 來源摘要"}</b>
+          <b>{b.model.cloud_chat ? ticketAI?.provider ?? "OpenCode" : "平台 · 來源摘要"}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1400,24 +1403,24 @@ function App() {
             ) : page === "設定" ? (
               <div className="preferences">
                 <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
-                {b.model.enabled && (!b.model.company || ticketAI || Object.keys(native.records).length > 0) &&
-                  <OpenCodeSettings client={native} board={b}/>}
+                {b.model.enabled && <OpenCodeSettings client={native} board={b}/>}
                 <section>
                   <h2>工作區設定</h2>
                   {b.model.enabled && (
                     <div className="setting">
                       <label>對話模式
                         <select className="chatModel" aria-label="對話模式"
-                          disabled={!!b.model.question || !!b.model.queued.length}
-                          value={b.model.cloud_chat ? (b.model.company ? "company" : "subscription") : "platform"}
+                          disabled={!!b.model.question || !!b.model.queued.length || !!b.model.executing || native.running}
+                          value={b.model.cloud_chat ? "opencode" : "platform"}
                           onChange={e => void act("chat_model", "", e.target.value)}>
                           <option value="platform">來源摘要（無模型）</option>
-                          {b.model.company ? <option value="company">{ticketAI?.provider ?? "公司模型"}</option> : <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>}
+                          <option value="opencode">{ticketAI?.provider ?? "OpenCode"}</option>
                         </select>
                       </label>
-                      {b.model.company ? <small>{ticketAI
-                        ? "所有 AI 分析都使用公司核准的 OpenCode。工作清單和狀態查詢直接讀取本機資料。"
-                        : "提問及新異常可送至公司介面，不會改用個人訂閱。"}</small> : <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>}
+                      <small>{b.model.company
+                        ? "AI 分析只使用公司核准的 OpenCode。工作清單和狀態查詢直接讀取本機資料。"
+                        : "AI 分析會依 OpenCode 設定傳送問題、案件摘要與證據，可能使用模型額度。範例 Ticket 僅在你要求時送查。"}
+                        {" "}此選擇只適用本次啟動。</small>
                     </div>
                   )}
                   {!isMac && (
@@ -1427,9 +1430,8 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat
-                    ? "新異常可派工給" + (ticketAI?.provider ?? (b.model.company ? "公司模型" : " ChatGPT"))
-                    : "來源摘要（無模型）"}</p> : !assignments && teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · 讀取監控指標不使用模型</p>
+                    : !assignments && teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                     {b.model.enabled && <>
@@ -1441,28 +1443,22 @@ function App() {
                       <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
-                  {assignments && !ticketAI && <p>新 Jira Ticket 只會提醒你。{b.model.cloud_chat
-                    ? "在值班對話或 Ticket 詳情按「請 AI 調查」，由公司主 Agent 派工。"
-                    : "目前只會整理來源摘要。如需派工，請先選擇公司模型。"}</p>}
-                  {(!assignments || ticketAI || b.kuma) && <div className="setting">
+                  <div className="setting">
                     <label>
-                      <input
-                        type="checkbox"
-                        checked={cfg.auto}
-                        onChange={() => act("auto")}
-                      />{" "}
-                      {ticketAI ? (b.kuma ? "Ticket 自動初查與告警自動調查" : "Ticket 自動初查")
-                        : assignments ? "告警自動調查" : "自動調查"}
+                      <input type="checkbox" checked={cfg.auto} onChange={() => act("auto")}/>{" "}
+                      {assignments ? (b.kuma ? "Ticket 自動初查與告警自動調查" : "Ticket 自動初查")
+                        : b.kuma ? "告警自動調查" : b.model.enabled ? "自動整理範例來源" : "自動調查"}
                     </label>
                     <small>
-                      {ticketAI ? ticketAI.hint : cfg.auto
-                        ? assignments
-                          ? "收到新的 Uptime Kuma 告警時，Agent 會主動查詢並在對話裡回報。"
-                          : "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
-                        : "可從值班對話或案件詳情手動調查。"}
-                      {ticketAI && b.kuma && (cfg.auto ? " 新的 Uptime Kuma 告警也會自動調查。" : " 告警自動調查已關閉。")}
+                      {b.model.enabled && !assignments && !b.kuma
+                        ? "只在本機整理範例 Ticket 與告警的來源摘要，不會自動送至 OpenCode。"
+                        : ticketAI?.hint ?? (cfg.auto
+                        ? "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
+                        : "可從值班對話或案件詳情手動調查。")}
+                      {assignments && b.kuma && cfg.auto && b.model.cloud_chat && !ticketAI?.approval &&
+                        !ticketAI?.paused && " 新的 Uptime Kuma 告警也會自動調查。"}
                     </small>
-                  </div>}
+                  </div>
                   {cfg.jira === "preview" && !b.kuma && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
@@ -1700,7 +1696,7 @@ void call<boolean>("testing").then(async (enabled) => {
     }
     if (["detail-result","detail-result-baseline"].includes(initial.config.scenario)) {
       try {
-        await call("action", {op:"chat_model", id:"", value:"subscription"});
+        await call("action", {op:"chat_model", id:"", value:"opencode"});
         const {testDetailResult} = await import("./testDetailResult");
         await testDetailResult(initial, wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
         await call("smoke_done");
@@ -1712,7 +1708,7 @@ void call<boolean>("testing").then(async (enabled) => {
     if (["interrupted-command","interrupted-case","interrupted-rejected","interrupted-reopen"].includes(initial.config.scenario)) {
       try {
         if (initial.config.scenario !== "interrupted-reopen")
-          await call("action", {op:"chat_model", id:"", value:"subscription"});
+          await call("action", {op:"chat_model", id:"", value:"opencode"});
         const {testInterruptedQuestion} = await import("./testInterruptedQuestion");
         await testInterruptedQuestion(initial, wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
         await call("smoke_done");
@@ -1724,7 +1720,7 @@ void call<boolean>("testing").then(async (enabled) => {
     if (["question-return", "question-return-reopen", "question-queue", "question-queue-away", "question-queue-detail"].includes(initial.config.scenario)) {
       try {
         if (initial.config.scenario === "question-return")
-          await call("action", {op:"chat_model", id:"", value:"subscription"});
+          await call("action", {op:"chat_model", id:"", value:"opencode"});
         const {testQuestionReturn} = await import("./testQuestionReturn");
         await testQuestionReturn(initial, wait, readWorkspace, enterText, done,
           step => call<void>("rendered", {step}),
@@ -1768,7 +1764,7 @@ void call<boolean>("testing").then(async (enabled) => {
     }
     if (["investigations", "investigations-clear"].includes(initial.config.scenario)) {
       try {
-        await call("action", {op:"chat_model", id:"", value:"subscription"});
+        await call("action", {op:"chat_model", id:"", value:"opencode"});
         const {testInvestigations} = await import("./testInvestigations");
         await testInvestigations(wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}),
           initial.config.scenario === "investigations-clear");
@@ -2114,8 +2110,8 @@ void call<boolean>("testing").then(async (enabled) => {
         enterText(input(), text);
         await wait(() => input().value === text && !sendButton().disabled);
       };
-      await call("action", {op:"chat_model", id:"", value:"subscription"});
-      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+      await call("action", {op:"chat_model", id:"", value:"opencode"});
+      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
       await type(general);
       sendButton().click();
       await wait(() => !!button(1));
@@ -2252,14 +2248,14 @@ void call<boolean>("testing").then(async (enabled) => {
         await sendText(text);
         await wait(() => !input().value && !alert());
       };
-      await call("action", {op:"chat_model", id:"", value:"subscription"});
-      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+      await call("action", {op:"chat_model", id:"", value:"opencode"});
+      await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
       enterText(await selectCase("BUSY-101"), draft);
       await wait(() => !sendButton().disabled);
       await leaveCase();
       await sendText(question);
       await wait(() => local() && !input().value);
-      await done(async () => (await readWorkspace()).model.status === "ChatGPT 查證中");
+      await done(async () => (await readWorkspace()).model.status === "OpenCode 調查中");
       await reject("還有哪些影響需要確認？", 0);
       await command("值班有什麼");
       const overview = (await checkBusy(1)).agent.messages[0];
@@ -2302,7 +2298,7 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Status lookup missed the cancelled investigation during a pending model reply");
       await call("rendered", {step: 4});
       await wait(() => !document.querySelector(".messages .checking") &&
-        !!document.querySelector(".messages")?.textContent?.includes("訂閱查詢未取得有效回答"));
+        !!document.querySelector(".messages")?.textContent?.includes("OpenCode 未取得本輪可核對的工具證據"));
       if (!local() || input().value !== nextDraft || sendButton().disabled || alert())
         throw Error("The reply or command receipt stole the next command draft");
       const completed = await readWorkspace();
@@ -3616,18 +3612,20 @@ void call<boolean>("testing").then(async (enabled) => {
     await wait(() => policy.checked);
     const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
     if (selector.value !== "platform") throw Error("Unexpected cloud default");
-    selector.value = "subscription";
+    if (Array.from(selector.options, option => option.value).sort().join() !== "opencode,platform")
+      throw Error("Unexpected model provider in settings");
+    selector.value = "opencode";
     selector.dispatchEvent(new Event("change", { bubbles: true }));
-    await wait(() => document.body.innerText.includes("OpenCode · ChatGPT 訂閱"));
+    await wait(() => document.querySelector(".preferences .sourceRow b")?.textContent === "OpenCode");
     find("值班對話")!.click();
-    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+    await wait(() => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
     find("設定")!.click();
     await wait(() => !!document.querySelector(".chatModel"));
     if (!document.querySelector<HTMLInputElement>(".notifyCompleted")?.checked) throw Error("Lost notification policy");
     document.querySelector<HTMLInputElement>(".notifyCompleted")!.click();
     await wait(() => !document.querySelector<HTMLInputElement>(".notifyCompleted")?.checked);
     const saved = document.querySelector<HTMLSelectElement>(".chatModel")!;
-    if (saved.value !== "subscription") throw Error("Lost workspace selection");
+    if (saved.value !== "opencode") throw Error("Lost workspace selection");
     saved.value = "platform";
     saved.dispatchEvent(new Event("change", { bubbles: true }));
     await wait(() => document.body.innerText.includes("平台 · 來源摘要"));

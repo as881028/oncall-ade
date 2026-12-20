@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.84　由 OpenCode 選擇模型｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.84.md">規格與升級</a>　<a href="../planning/ONCALL_ENVIRONMENT.md">架構與責任</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.84.0　/　2026.12.20</small><em>macOS arm64 · 公司環境待驗</em></div>
+    <h1>模型由日常使用的 OpenCode 決定</h1>
+    <p class="lead">同一份 ADE 發行版，只改 OpenCode 的專案設定，實際回應模型就從 <code>fixture/analyst</code> 變成 <code>fixture/watcher-model</code>。兩輪調查都使用同一個全域 Skill 及兩個唯讀 MCP 工具。介面和 SQLite 保存的模型與合成服務接到的請求相符。</p>
+
+    <h2>從收件到查案</h2>
+    <p>平台主動讀 Jira Ticket 清單和 Uptime Kuma。符合條件的新項目由主 Agent 排入初查。查案按鈕、對話、追問、跨案、手冊與監控分析全都交給 OpenCode。ADE 發送任務文字，由 OpenCode 選擇 Agent、模型和可用工具。查狀態、工作總覽及每日總結使用本機紀錄。</p>
+    <p>個人不再另開 ChatGPT 專用環境。公司舊 gateway 設定仍可載入，AI 僅能送往核准的 OpenCode。清單 MCP 繼續獨立工作。覆核、公開回覆 User、轉回和結案由值班人員負責。</p>
+
+    <h2>隔離驗收結果</h2>
+    <table>
+      <thead><tr><th>項目</th><th>測試方式</th><th>結果</th></tr></thead>
+      <tbody>
+        <tr><td>個人預設與專案覆寫</td><td>先不設定模型，再由專案預設 Agent 指定另一模型</td><td>兩組的一般提問、SOP、按鈕與單案追問都通過。範例 Ticket 未自動送查。</td></tr>
+        <tr><td>Skill 和 MCP</td><td>原生 OpenCode 1.19.6、臨時家目錄、合成工具與模型服務</td><td>命令列與桌面都載入 <code>review-evidence</code>，取得 <code>desk_ticket</code> 與 <code>desk_monitor</code> 的本輪證據。</td></tr>
+        <tr><td>公司收單與重啟</td><td>舊 gateway 設定接收兩張 Ticket，另做一次重查與一次對話追問</td><td>初查兩次。重啟保留四份結果，兩輪同步均未重派。舊模型代理收到零次請求。</td></tr>
+        <tr><td>權限與工作區</td><td>未提供核准、錯誤指紋、來源中斷及改派</td><td>未核准或不符時沒有模型請求。清單獨立運作，撤權後收回舊資料。查狀態未新增派工。</td></tr>
+        <tr><td>監控與多案</td><td>同一次 Kuma 異常連續巡檢三輪，另驗證跨案、並行、取消與追問</td><td>同一次異常只派工一次。可延續同一案，其他 Ticket 和既有 CLI 對話維持隔離。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>升級時最容易漏掉的設定</h2>
+    <p>預設從家目錄執行。若工作用的 Skill、MCP 或 Agent 來自專案，請在啟動 ADE 的環境設定 <code>ADE_OPENCODE_DIR</code> 為該目錄的絕對路徑。從「設定 → 查案環境」核對執行檔、工作目錄、模型、Skill 與 MCP。公司還需要在 OpenCode 內明確設定可核准的模型並核對 <code>ADE_APPROVED_OPENCODE_FINGERPRINT</code>。舊個人設定中的停用選擇會保留。</p>
+    <p>程式列出工具名稱不代表已取得正式讀取權限。公司需以授權帳號及測試 Ticket 比對實際證據，確認模型去向、服務端唯讀限制與首批派工量。環境異常時先修正設定，再手動重查。</p>
+
+    <h2>工程驗證與範圍</h2>
+    <ul>
+      <li>前端建置、Rust 格式、正式程式嚴格 Clippy、macOS 發行版建置及本機簽章核對通過。測試程式仍有 11 則既有的預設值初始化風格提示。</li>
+      <li>Rust 一般測試 322 項、Node 170 項、原型 9 項、六個值班情境及 18 題離線回放通過。Rust 預設略過的六項中另跑四組回放與原生 OpenCode 整合。舊外部待答介面測試未執行。</li>
+      <li>發行版通過三組隔離 OpenCode 桌面測試，以及清單、個人設定、重複啟動、派工清單、結果、總覽、狀態和最近查證等回歸。測試服務已關閉，原有設定與命令列對話未變更。</li>
+      <li>本輪未使用個人訂閱或公司正式模型，未連線公司 Jira、Skill 或 MCP，未重跑 Ubuntu。驗收涵蓋派工與結果歸屬，正式回答品質仍需公司內驗。</li>
+    </ul>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司接手清單</a>　<a href="v2.83.1.html">上一版 Ubuntu 中文輸入修正</a></p>
+  </main>
+</body>
+</html>

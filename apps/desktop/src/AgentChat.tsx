@@ -456,7 +456,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       id: "waiting",
       ...active,
       title: waiting?.item ? (b.model.sent?.automatic ? "OpenCode 自動初查中 · " : "AI 調查中 · ") + waiting.item.title
-        : b.model.subscription ? ticketAI?.provider ?? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
+        : b.model.subscription ? ticketAI?.provider ?? "OpenCode" : "平台",
       text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
     });
     b.model.queued.forEach((q, i) => {
@@ -621,7 +621,7 @@ export function AgentChat({
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const [routeFailure, setRouteFailure] = useState<{draft: ChatDraft; message: string}>();
-  const canRoute = !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
+  const canRoute = !cloud && !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
     !pageChanged && !!q.trim() && !selected?.alert;
   const routeDraft = useRef<ChatDraft | undefined>(undefined);
   useLayoutEffect(() => { routeDraft.current = visible && canRoute ? draft : undefined; });
@@ -987,13 +987,13 @@ export function AgentChat({
                 }}>
                 {currentTarget(detailShortcut.ticket, sourcesReady).label} →
               </button>, detailShortcut.slot)}
-          <small>
+          <small title={cloud && native.ready && native.environment
+            ? native.environment.agent + " · " + native.environment.model : undefined}>
             {b.model.enabled && (cloud
-              ? (ticketAI ? "公司主 Agent · OpenCode" : b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
+              ? (b.model.company ? "公司主 Agent · OpenCode" : "主 Agent · OpenCode")
               : "平台 · 來源摘要（無模型）")}
             {b.model.enabled && "　"}
-            <span>{ticketAI?.status ?? (assignments && !b.kuma ? "Ticket 按需調查"
-              : (assignments ? "告警" : "") + (b.config.auto ? "自動調查開啟" : "自動調查關閉"))}</span>
+            <span>{ticketAI?.status ?? (b.config.auto ? "自動調查開啟" : "自動調查關閉")}</span>
           </small>
         </div>
         <div className="chatActions">
@@ -1194,6 +1194,10 @@ export function AgentChat({
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                       : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                  {row.current && row.turn && c?.sessions.standard?.state === "done" &&
+                    c.sessions.standard.runtime?.startsWith("OpenCode") &&
+                    row.turn === c.sessions.standard.turns.at(-1) &&
+                    <small data-runtime="">{c.sessions.standard.runtime} · {c.sessions.standard.model}</small>}
                   {questions.steps(row.id)}
                   {work && <OverviewCard page={work} latest={!!row.latestOverview} sending={sending}
                     target={ticket => currentTarget(ticket, sourcesReady).kind}
@@ -1322,7 +1326,7 @@ export function AgentChat({
                           <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}
                           >
-                            {row.sharingActive ? "另行查證本單" : b.model.enabled && (!c.alert || ticketAI) && !cloud
+                            {row.sharingActive ? "另行查證本單" : b.model.enabled && (!cloud || (c.alert && !b.kuma))
                               ? "查看來源摘要" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
                           </button>
                         )}
@@ -1334,7 +1338,7 @@ export function AgentChat({
                           {(c.sessions.standard.agent_dispatch || (c.alert && investigation)) && <small>{cancelDispatchHint}</small>}
                         </>
                       )}
-                      {b.model.enabled && !b.model.company && !c.alert && !c.unlisted && (
+                      {b.model.enabled && !b.model.company && !cloud && !c.alert && !c.unlisted && (
                         <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
                           OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
                         </button>
@@ -1374,7 +1378,7 @@ export function AgentChat({
                   : "重新編輯 · " + (revision?.scope ? "追問 " + revision.scope : "一般提問")}
               </strong>
               {!stopped && <span>{busy ? "查證中，請稍後送出"
-                : (ticketAI?.provider ?? (b.model.company ? "公司模型" : "ChatGPT")) + " · 只提問，不執行指令"}</span>}
+                : (ticketAI?.provider ?? "OpenCode") + " · 只提問，不執行指令"}</span>}
               {!stopped && q !== revision?.text &&
                 <button type="button" className="resetEdit" disabled={sending} onClick={() => {
                   setRevisions(old => {
@@ -1502,8 +1506,8 @@ export function AgentChat({
               }
             />
             {canRoute && <button type="button" className="ocRoute" disabled={sending}
-              title="移到工單的 OpenCode 分頁，確認後才查案"
-              onClick={() => void routeToOpenCode()}>交給 OpenCode</button>}
+              title="移到 Ticket 的 OpenCode 分頁，確認後才查案"
+              onClick={() => void routeToOpenCode()}>移到 OpenCode 草稿</button>}
             <button
               className={local || editing !== undefined ? "primary runCommand" : "primary"}
               aria-label={editing !== undefined ? "重新送出問題" : local ? "執行本機指令" : "送出追問"}
@@ -1514,7 +1518,9 @@ export function AgentChat({
           </div>
         </form>
         <small>{approval ? "OpenCode 待公司核准。仍可列出待辦及查狀態。"
-          : b.model.company ? "請勿輸入未核准的資料、個資或憑證。" : "請勿輸入公司資料、個資或憑證。"}</small>
+          : b.model.company ? "請勿輸入未核准的資料、個資或憑證。"
+          : cloud ? "個人 OpenCode 會依設定傳送查詢。請勿輸入公司資料、個資或憑證。"
+          : "請勿輸入公司資料、個資或憑證。"}</small>
       </div>
     </div></ReviewEditors>
   );

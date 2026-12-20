@@ -401,12 +401,38 @@ impl Drop for Runtime {
     }
 }
 
-fn label(s: &str) -> Option<&str> {
+pub(super) fn label(s: &str) -> Option<&str> {
     (!s.is_empty()
         && s.len() <= 160
         && !s.chars().any(char::is_control)
         && crate::privacy::check_text(s).is_ok())
     .then_some(s)
+}
+
+// On a personal installation OpenCode may choose the model at prompt time
+// from e.g. recent usage. Do not infer a default from the first provider.
+// Keep only safe identifiers advertised by connected providers.
+fn connected_models(providers: &Value) -> BTreeSet<String> {
+    let mut models = BTreeSet::new();
+    let Some(connected) = providers["connected"].as_array() else {
+        return models;
+    };
+    for row in providers["all"].as_array().into_iter().flatten() {
+        let Some(provider) = row["id"].as_str().and_then(label) else {
+            continue;
+        };
+        if provider.contains('/') || !connected.iter().any(|id| id == provider) {
+            continue;
+        }
+        if let Some(catalog) = row["models"].as_object() {
+            for (name, model) in catalog {
+                if model.is_object() && label(name).is_some() {
+                    models.insert(format!("{provider}/{name}"));
+                }
+            }
+        }
+    }
+    models
 }
 
 fn inspect(
@@ -456,6 +482,19 @@ fn inspect(
             format!("{provider}/{model}")
         })
         .unwrap_or_else(|| UNKNOWN.into());
+    // An invalid or disconnected explicit setting must never become an
+    // implicit selection. The company gate additionally requires a fixed
+    // effective route to be known in OpenCode before data leaves ADE.
+    if info.agent != UNKNOWN
+        && primary.is_some_and(|agent| agent["model"].is_null())
+        && config["model"].is_null()
+    {
+        info.dynamic_models = connected_models(providers).into();
+        if !info.dynamic_models.is_empty() {
+            info.connected = true;
+            info.model = "由 OpenCode 選擇".into();
+        }
+    }
     if config["share"] == "auto" || config["autoshare"] == true {
         info.connected = false;
         info.warnings
@@ -465,7 +504,7 @@ fn inspect(
             .push("無法確認預設 Agent、模型或供應商連線，請先核對 OpenCode 設定與登入".into());
     } else {
         info.warnings
-            .push("供應商已連線，帳號的實際查案權限待手動查案確認".into());
+            .push("供應商已連線，實際模型及工具使用情況可在調查完成後核對".into());
     }
     if let Some(rows) = skills.as_array() {
         info.skills = rows
@@ -531,6 +570,7 @@ impl Runtime {
         let mut files = BTreeSet::new();
         let home = location["home"].as_str().ok_or(INVALID)?;
         let dir = location["directory"].as_str().ok_or(INVALID)?;
+        info.directory = dir.into();
         let global = location["config"].as_str().ok_or(INVALID)?;
         let mut skill_ids = BTreeSet::new();
         for skill in skills.as_array().into_iter().flatten() {
@@ -555,6 +595,12 @@ impl Runtime {
         digest.update(stamp);
         for id in skill_ids {
             digest.update(id);
+        }
+        // Preserve existing fixed-model approvals. For dynamic selection,
+        // a changed set of connected models invalidates any continuation.
+        for model in info.dynamic_models.iter() {
+            digest.update(model.as_bytes());
+            digest.update([0]);
         }
         digest.update(
             serde_json::json!([
@@ -689,6 +735,43 @@ mod tests {
         fs::remove_file(file).unwrap();
         assert_ne!(active, file_stamp(&paths));
         fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn only_personal_profiles_can_defer_model_choice_to_connected_opencode_providers() {
+        let providers = json!({
+            "connected":["local"],
+            "all":[{"id":"local","models":{"a":{},"org/b":{},"bad":null}},
+                {"id":"other","models":{"not-connected":{}}}]
+        });
+        let agents = json!([{"mode":"primary","name":"build"}]);
+        let probe = |config: Value| {
+            let mut info = inspect(&config, &agents, &providers, &json!([]), &json!({})).unwrap();
+            info.fingerprint = "synthetic".into();
+            info
+        };
+        let dynamic = probe(json!({}));
+        assert_eq!(
+            *dynamic.dynamic_models,
+            BTreeSet::from(["local/a".into(), "local/org/b".into()])
+        );
+        assert!(!serde_json::to_string(&dynamic).unwrap().contains("local/a"));
+        assert!(super::super::authorized(false, &dynamic).is_ok());
+        assert!(super::super::authorized(true, &dynamic)
+            .unwrap_err()
+            .contains("預設模型"));
+        for invalid in [
+            json!({"share":"auto"}),
+            json!({"model":"unknown"}),
+            json!({"model":"other/not-connected"}),
+            json!({"model":"local/missing"}),
+            json!({"default_agent":"unknown"}),
+        ] {
+            assert!(super::super::authorized(false, &probe(invalid)).is_err());
+        }
+        let pinned = probe(json!({"model":"local/a"}));
+        assert!(pinned.dynamic_models.is_empty());
+        assert!(super::super::authorized(false, &pinned).is_ok());
     }
 
     #[test]

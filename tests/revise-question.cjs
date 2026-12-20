@@ -1,4 +1,4 @@
-// Exercise failed desktop questions with the test-only subscription denial.
+// Exercise failed desktop questions with the offline OpenCode denial.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -53,7 +53,7 @@ try {
     ]);
     for (const [i, m] of messages.entries()) {
       assert.deepEqual(m.sent.cases, ["REV-101"]);
-      assert.match(m.text, /訂閱查詢未取得有效回答/);
+      assert.match(m.text, /OpenCode 未取得本輪可核對的工具證據/);
       if (i < 2) assert.equal(m.retry, undefined);
       else {
         assert.equal(m.retry.scope, i === 2 ? null : "REV-101");

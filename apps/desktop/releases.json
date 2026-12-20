@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.84.0",
+    "title": "所有 AI 分析沿用既有 OpenCode",
+    "changes": [
+      "對話、Ticket、SOP 和監控異常共用日常 OpenCode。由 OpenCode 選擇模型和 Agent，按需使用既有 Skill 和 MCP。",
+      "設定可核對查案環境。沿用公司核准與唯讀限制，舊模型代理及個人訂閱專用通道停止使用。",
+      "保留無模型的來源摘要。工作總覽、查狀態、收單與巡檢不會為了查詢而啟動模型。"
+    ]
+  },
+  {
     "version": "2.83.1",
     "title": "Ubuntu 中文輸入時顯示組字",
     "changes": [

@@ -7,9 +7,14 @@ export async function testOpenCode(
   read: () => Promise<Board>,
   enter: (el: HTMLInputElement, value: string) => void,
 ) {
-  if ((await read()).model.company) {
+  const {model} = await read();
+  if (model.company) {
     const {testCompanyOpenCode} = await import("./testCompanyOpenCode");
     return testCompanyOpenCode(wait, read, enter);
+  }
+  if (model.cloud_chat) {
+    const {testPersonalOpenCode} = await import("./testPersonalOpenCode");
+    return testPersonalOpenCode(wait, read, enter);
   }
   const first = "CI-3142", second = "REL-4827";
   const pane = () => document.querySelector<HTMLElement>("[data-native-case]");

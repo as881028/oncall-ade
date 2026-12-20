@@ -8,12 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{
-    io::{BufRead, BufReader, Write},
-    process::{Child, ChildStdout, Command, Stdio},
-    sync::Arc,
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 mod analysis;
 #[cfg(test)]
 mod assignment_tests;
@@ -249,18 +244,19 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.model.follows_sop = false;
     b.model.progress = None;
     b.model.subscription = false;
-    let active = !cfg!(test) && !crate::testing();
+    // There is one AI transport. The company profile changes authorization
+    // and inventory scope only, including profiles migrated from gateway.
     b.model.company = crate::profile::company().is_some();
-    b.model.analysis_engine = crate::profile::company()
-        .map(|c| c.analysis_engine.clone())
-        .unwrap_or_default();
-    b.model.opencode_approved = ticket::native_mode(b)
-        && std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
-            .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
-    b.model.initial_paused &= ticket::native_mode(b);
+    // Isolated workspaces have no provider. Selecting chat there must not
+    // authorize native sessions or claim a real Ticket for an offline stub.
+    let connected = !cfg!(test) && (!crate::testing() || crate::native::native_ui_test());
+    b.model.analysis_engine = if connected { "opencode" } else { "" }.into();
+    b.model.opencode_approved = connected
+        && (!b.model.company
+            || std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
+                .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())));
     company::assigned::prepare(b);
-    b.model.cloud_chat = (active && (b.model.company || crate::profile::current().chatgpt))
-        || (crate::native::native_ui_test() && ticket::native_mode(b));
+    b.model.cloud_chat = connected && (b.model.company || crate::profile::current().opencode);
     b.model.claimed = false;
     b.model.status = "等待調查".into();
     b.config.jira = if b.model.company {
@@ -654,7 +650,13 @@ fn incident_sources(
     let data = topics
         .iter()
         .map(|id| {
-            let (key, value) = crate::unified::evidence(b, &b.cases[id]);
+            let c = &b.cases[id];
+            // Personal preview cards have no live service readings. Keep
+            // synthetic GitLab/Harbor samples out of OpenCode evidence.
+            if b.kuma.is_none() && !b.model.company {
+                return (format!("範例案件 {id}"), json!(short(&c.title, 320)));
+            }
+            let (key, value) = crate::unified::evidence(b, c);
             (key, json!(value))
         })
         .collect();
@@ -668,8 +670,8 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     }
     let topics_for_chat = || match scope {
         Some(id) => vec![id.to_owned()],
-        // Only an explicit binding may attach company data to a question.
-        None if b.model.company => b
+        // Only explicit bindings may attach case data to a native question.
+        None if b.model.company || ticket::native_mode(b) => b
             .model
             .sent
             .as_ref()
@@ -691,7 +693,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             .and_then(|id| q.strip_prefix(id))
             .map_or(q.as_str(), str::trim_start);
         if let Some(intent) = manual_intent(prompt, b.model.follows_sop) {
-            if b.model.company {
+            if b.model.company || ticket::native_mode(b) {
                 return Some(Job {
                     target: Target::Chat(b.model.chat_id),
                     topics: topics_for_chat(),
@@ -710,7 +712,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             return Some(sop_job(Target::Chat(b.model.chat_id), topics, q, intent));
         }
     }
-    if b.kuma.is_some() || b.model.company {
+    if b.kuma.is_some() || b.model.company || (ticket::native_mode(b) && !q.is_empty()) {
         let (target, topics, question, kind) = if !q.is_empty() {
             let topics = topics_for_chat();
             (Target::Chat(b.model.chat_id), topics, q.as_str(), "chat")
@@ -732,7 +734,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         };
         let context = topics
             .iter()
-            .filter(|id| !b.model.company || b.cases[*id].alert)
+            .filter(|id| b.kuma.is_some() && (!b.model.company || b.cases[*id].alert))
             .map(|id| short(&card(&b.cases[id], t), 398))
             .collect::<Vec<_>>();
         if topics.is_empty() && !ticket::native_mode(b) {
@@ -863,51 +865,6 @@ struct Reply {
     answer: String,
     draft: String,
     evidence: Vec<String>,
-}
-struct Runtime {
-    child: Child,
-    reader: BufReader<ChildStdout>,
-}
-impl Runtime {
-    fn launch() -> Option<Self> {
-        let root = crate::profile::current().root();
-        let mut child = Command::new(root.join("node"))
-            .current_dir(root)
-            .env_clear()
-            .args(["-e", include_str!("model.cjs")])
-            .arg("subscription")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let reader = BufReader::new(child.stdout.take()?);
-        Some(Self { child, reader })
-    }
-    fn run(&mut self, input: &Value, delegated: &dyn Fn()) -> Option<Reply> {
-        validate(input).ok()?;
-        writeln!(self.child.stdin.as_mut()?, "{input}").ok()?;
-        let mut line = String::new();
-        self.reader.read_line(&mut line).ok()?;
-        if line.trim_end() == r#"{"event":"delegated"}"# {
-            if input["kind"] != "chat" {
-                return None;
-            }
-            delegated();
-            line.clear();
-            self.reader.read_line(&mut line).ok()?;
-        }
-        let v: Value = serde_json::from_str(&line).ok()?;
-        validate(&v).ok()?;
-        let r: Reply = serde_json::from_value(v).ok()?;
-        (!r.answer.is_empty() && (input["kind"] != "ticket" || !r.draft.is_empty())).then_some(r)
-    }
-}
-impl Drop for Runtime {
-    fn drop(&mut self) {
-        drop(self.child.stdin.take());
-        let _ = self.child.wait();
-    }
 }
 const ERROR: &str = "無法取得查證結果。請檢查來源資料後重試。";
 fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
@@ -1085,7 +1042,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     });
     match &j.target {
         Target::Chat(id) => {
-            let cloud = b.model.subscription && j.manual.is_none();
+            let cloud = b.model.subscription && (j.manual.is_none() || ticket::native_mode(b));
             let retry = (cloud && b.model.claimed && !ok).then(|| crate::agent::Retry {
                 scope: b.model.scope.clone(),
                 prefixed: b.model.scope_prefixed,
@@ -1104,40 +1061,26 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 }
                 j.topics.clone()
             };
-            let native = ticket::native_mode(b) && b.model.cloud_chat;
-            let title = if native && binding.is_some() {
+            let title = if cloud && binding.is_some() {
                 if sent.as_ref().is_some_and(|s| s.automatic) {
                     "OpenCode · 自動初查"
                 } else {
                     "OpenCode · Ticket 調查"
                 }
-            } else if native {
-                if j.manual.is_some() {
-                    "OpenCode · 公司 Skill"
-                } else {
-                    "OpenCode · 公司模型"
+            } else if cloud {
+                match (b.model.company, j.manual.is_some()) {
+                    (true, true) => "OpenCode · 公司 Skill",
+                    (true, false) => "OpenCode · 公司值班對話",
+                    (false, true) => "OpenCode · Skill",
+                    (false, false) => "OpenCode · 值班對話",
                 }
             } else if j.manual.is_some() {
-                if b.model.company {
-                    "公司 Skill"
-                } else {
-                    "本機 SOP"
-                }
-            } else if cloud {
-                if b.model.company {
-                    "公司主 Agent"
-                } else {
-                    "OpenCode · ChatGPT 主 Agent"
-                }
+                "本機 SOP"
             } else {
                 "平台"
             };
-            let answer = if native && !ok {
+            let answer = if cloud && !ok {
                 "OpenCode 未取得本輪可核對的工具證據。請確認 Skill、MCP 與授權後再查。".into()
-            } else if b.model.company && !ok {
-                "公司介面未取得有效結果，請核對設定、授權與連線。未改用其他模型。".into()
-            } else if cloud && !ok {
-                "訂閱查詢未取得有效回答。請核對 OpenCode 登入、模型權限及格式。已停止，不會自動重送。".into()
             } else {
                 r.answer
             };
@@ -1307,20 +1250,16 @@ pub fn start(app: Arc<App>, hub: Arc<crate::native::Hub>) {
             let waiting = pending.is_none() && ticket::waiting(&b, t);
             (pending, waiting)
         };
-        let Some(mut job) = pending else {
+        let Some(job) = pending else {
             if waiting {
                 let _ = app.change(|b| ticket::initial(b, now()));
             }
             continue;
         };
-        let mut native_mode = false;
-        let mut native_request = None;
-        let mut cloud = false;
-        let mut company_mode = false;
+        let mut request = None;
         if app
             .change(|b| {
-                company_mode = b.model.company;
-                cloud = claim(b, &job)?;
+                let use_ai = claim(b, &job)?;
                 if !next(b, now()).is_some_and(|current| {
                     current.target == job.target
                         && current.input["question"] == job.input["question"]
@@ -1329,97 +1268,39 @@ pub fn start(app: Arc<App>, hub: Arc<crate::native::Hub>) {
                     return Err("任務已變更".into());
                 }
                 progress::accepted(b, &job);
-                native_mode = ticket::native_mode(b);
-                if native_mode && cloud {
-                    native_request = Some(analysis::Request::from_job(b, &job, now()));
-                }
-                b.model.status = if native_request.is_some() {
-                    "OpenCode 調查中"
-                } else if cloud {
-                    if b.model.company {
-                        "公司模型查證中"
+                if use_ai {
+                    request = Some(if ticket::native_mode(b) {
+                        analysis::Request::from_job(b, &job, now())
                     } else {
-                        "ChatGPT 查證中"
-                    }
+                        analysis::Request::Separate
+                    });
+                    b.model.status = "OpenCode 調查中".into();
                 } else {
-                    "正在查詢"
+                    b.model.status = "正在查詢".into();
                 }
-                .into();
                 Ok(())
             })
             .is_err()
         {
             continue;
         }
-        let automatic = cloud && matches!(job.target, Target::Case(..));
-        if cloud {
-            job.input["single"] = json!(true);
+        let requested = request.is_some();
+        if let Some(request) = request {
+            // Offline desktop tests exercise pending/cancel/error paths without
+            // starting the user's OpenCode or consulting any provider.
+            if !crate::testing() || crate::native::native_ui_test() {
+                analysis::execute(&app, &hub, &job, request);
+                continue;
+            }
+            platform::hold_for_test("ADE_TEST_HOLD_CHAT", "release-chat");
         }
-        let delegated = |tool: Option<(&str, &str)>| {
-            // The hand-off may create a Ticket session. Commit it before the worker returns.
-            let _ = app.change(|board| {
-                progress::delegated(board, &job, tool, now());
-                Ok(())
-            });
-        };
-        if let Some(request) = native_request {
-            analysis::execute(&app, &hub, &job, request);
-            continue;
-        }
-        let mut reply = if native_mode {
-            // Source summaries and explicit local commands never call a model.
-            platform::local(&job)
-        } else if company_mode && (cloud || job.manual.is_some()) {
-            // Recheck authorization before each request in a multi-step
-            // company lookup. A cancelled coordinator must not start a child.
-            let active = || {
-                app.board.lock().is_ok_and(|b| {
-                    job.target == Target::Chat(b.model.chat_id)
-                        && b.model.claimed
-                        && !b.model.question.is_empty()
-                        && !dispatch::lost_scope(&b)
-                        && !dispatch::source_gap(&b, &job.topics, now())
-                        && ticket::current(&b, now())
-                        && b.model.progress.as_ref().is_some_and(|p| !p.stale)
-                })
-            };
-            company::execute(&job, &delegated, &active)
-        } else if cloud {
-            platform::execute(
-                &job,
-                &job.input["sources"],
-                &platform::Platform,
-                &platform::Subscription(&|| delegated(None)),
-            )
+        let reply = if requested {
+            None
         } else {
             platform::local(&job)
         };
-        let fallback = automatic && reply.is_none();
-        if fallback {
-            reply = platform::local(&job);
-            if let Some(r) = &mut reply {
-                r.answer
-                    .insert_str(0, "監控子 Agent 未取得有效回覆，已保留來源資料。\n");
-            }
-        }
-        // A temporary SQLite failure must only retry committing this result.
-        // Keep the original chat ID and never send another model request.
+        // Only retry the storage commit. Never resubmit a question.
         let commit = |b: &mut Board| {
-            if automatic && !fallback {
-                if let Target::Case(id, round, generation) = &job.target {
-                    if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
-                        if s.state == "running" && s.generation == *generation {
-                            if let Some(cfg) = &crate::profile::current().company {
-                                s.runtime = "公司監控子 Agent".into();
-                                s.model = cfg.model.clone();
-                            } else {
-                                s.runtime = "ChatGPT · 監控子 Agent".into();
-                                s.model = "gpt-6.1-sol".into();
-                            }
-                        }
-                    }
-                }
-            }
             finish(b, &job, reply.clone(), now());
             Ok(())
         };

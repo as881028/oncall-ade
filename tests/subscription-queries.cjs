@@ -1,13 +1,9 @@
-// Default to offline replay. Narrow live modes run only the requested group.
+// Replay the host query contract offline. Native tests use test-native-opencode.sh.
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
-const {spawn, spawnSync} = require("node:child_process");
+const {spawnSync} = require("node:child_process");
 
 const host = path.resolve(__dirname, "../apps/desktop/src-tauri");
-const runtime = path.join(os.homedir(), ".local/share/oncall-ade/runtime");
-
 function contract(replies, test = "routing_contract") {
   const env = {...process.env};
   delete env.ADE_QUERY_REPLIES;
@@ -21,63 +17,28 @@ function contract(replies, test = "routing_contract") {
   return run.stdout.split("\n");
 }
 
-function query(job) {
-  const bridge = fs.readFileSync(path.join(host, "src/model.cjs"), "utf8");
-  return new Promise((resolve, reject) => {
-    const child = spawn(path.join(runtime, "node"), ["-e", bridge, "subscription"], {
-      cwd:runtime, env:{}, stdio:["pipe","pipe","ignore"], timeout:175000
-    });
-    let stdout = "";
-    child.stdout.setEncoding("utf8").on("data", part => { stdout += part; });
-    child.once("error", reject);
-    child.stdin.once("error", reject);
-    child.once("close", code => {
-      if (code !== 0 || !stdout.trim()) return reject(Error("Subscription bridge stopped without a result"));
-      resolve(stdout.trim().split("\n"));
-    });
-    // The bridge treats EOF as cancellation and exits after its first answer.
-    child.stdin.write(JSON.stringify(job) + "\n");
-  });
-}
-
 const linkedGroups = {
   case: ["case_status","case_status","delegate","delegate"],
   reply: ["case_status","case_status","delegate"],
   comment: ["case_status","case_status","case_status","delegate"],
 };
 
-async function linkedCases(live, group) {
+function linkedCases(group) {
   const followup = group !== "case";
   const test = group + "_routing_contract";
   const jobs = contract(undefined,test).filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
   assert.deepEqual(jobs.map(j => j.expected),linkedGroups[group]);
   const replies = [];
-  for (const [index,{job,expected}] of jobs.entries()) {
+  for (const {job,expected} of jobs) {
     assert.deepEqual(job.required,["Jira LAB-101","Uptime Kuma KUMA-1"]);
     assert.deepEqual(Object.keys(job.sources),job.required);
     assert.equal(job.worker,"correlation");
     if (followup) assert.doesNotMatch(JSON.stringify(job),/reply_comment|comment_epoch|verifiedActor|lab-reporter|contact|登記回覆後/);
     const evidence = job.required.map(k => k + " · " + job.sources[k]);
     const delegated = expected === "delegate";
-    let result = delegated
+    const result = delegated
       ? {answer:"待查證", evidence, draft:""}
       : {query:expected, answer:"工作總覽", evidence:[], draft:""};
-    if (live) {
-      const events = (await query(job)).map(JSON.parse);
-      result = events.pop();
-      if (result.error) throw Error(result.error);
-      console.log(group,index+1,result.model,"calls",result.usage?.calls,
-        "delegations",events.length,"query",result.query ?? "none");
-      if (followup && delegated) {
-        console.log("Worker",result.answer,"Gap",result.advice?.gap,"Next",result.advice?.next);
-        assert.ok(result.advice?.gap.trim(), "The worker has no comment text or user impact data");
-      }
-      assert.deepEqual(events,delegated ? [{event:"delegated"}] : []);
-      assert.equal(result.usage?.calls,delegated ? 2 : 1);
-      assert.equal(result.query,delegated ? undefined : expected);
-      assert.deepEqual(result.evidence,delegated ? evidence : []);
-      assert.equal(result.draft,"");
-    }
     replies.push(result);
   }
   const output = contract(replies,test);
@@ -117,49 +78,29 @@ async function linkedCases(live, group) {
     assert.deepEqual(view.related.map(row=>[row.id,row.role,row.progress.label]),
       [["KUMA-1","共用調查","等待執行"]]);
   }
-  console.log(live ? "Subscription" : "Offline",group,checks.join(", "));
+  console.log("Offline",group,checks.join(", "));
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case", "--live-replies", "--live-comments"].includes(args[0]))) {
-    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case | --live-replies | --live-comments]");
-  }
-  const [mode] = args;
+  if (args.length) throw Error("Usage: node tests/subscription-queries.cjs");
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
   assert.deepEqual(jobs.map(row => row.expected),
     ["unfinished_edits","attention","return_view","first_task","investigations","investigations","investigations"]);
   assert.deepEqual(jobs.filter(row => row.expected === "investigations").map(row => row.job.question),
     ["還有哪些單在查？","剛才查的單，結果出來了嗎？","這批查完，哪些還要我處理？"]);
   const replies = [];
-  let liveCount = 0;
-  for (const [index, {job, expected}] of jobs.entries()) {
+  for (const {job, expected} of jobs) {
     assert.deepEqual(job, {question:job.question, kind:"chat", context:"", required:[],
       single:true, sources:{}, worker:"investigation"});
-    let reply = {query:expected, answer:"工作總覽", evidence:[], draft:""};
-    if (mode === "--live" || (mode === "--live-investigations" && expected === "investigations")) {
-      const lines = await query(job);
-      assert.equal(lines.length, 1, "Unexpected delegation or extra answer");
-      const result = JSON.parse(lines[0]);
-      if (result.error) throw Error(result.error);
-      console.log("Subscription", "#" + (index + 1), result.model, expected, result.query, "calls", result.usage?.calls);
-      assert.equal(result.usage?.calls, 1);
-      const {query:route, answer, evidence, draft} = result;
-      assert.deepEqual({query:route, answer, evidence, draft}, reply);
-      reply = {query:route, answer, evidence, draft};
-      liveCount++;
-    } else {
-      console.log("Offline", "#" + (index + 1), expected);
-    }
+    const reply = {query:expected, answer:"工作總覽", evidence:[], draft:""};
     replies.push(reply);
   }
   const checks = contract(replies).filter(s => s.startsWith("PASS host "));
   assert.equal(checks.length, jobs.length);
   assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
-  console.log("Host replay", liveCount, "subscription,", jobs.length - liveCount, "offline", checks.join(", "));
-  await linkedCases(mode === "--live" || mode === "--live-case","case");
-  await linkedCases(mode === "--live" || mode === "--live-replies","reply");
-  await linkedCases(mode === "--live" || mode === "--live-comments","comment");
+  console.log("Host replay", jobs.length, "offline", checks.join(", "));
+  for (const group of Object.keys(linkedGroups)) linkedCases(group);
 }
 
 main().catch(error => {console.error(error.message); process.exitCode = 1;});

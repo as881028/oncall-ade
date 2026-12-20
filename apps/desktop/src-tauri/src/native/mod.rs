@@ -34,9 +34,15 @@ const MAX_JOBS: usize = 5;
 #[derive(Clone, Default, Serialize)]
 pub(super) struct Environment {
     path: String,
+    directory: String,
     version: String,
     agent: String,
     model: String,
+    // Only populated for profiles that leave selection to OpenCode. The
+    // catalog is used to check receipts, never to choose a model or display
+    // a list of providers to the UI.
+    #[serde(skip)]
+    dynamic_models: Arc<std::collections::BTreeSet<String>>,
     skills: Vec<String>,
     mcp: Vec<String>,
     connected: bool,
@@ -150,8 +156,8 @@ pub(super) fn busy(b: &Board) -> bool {
         .records
         .values()
         .any(|e| e.record.state == "running")
-        || (b.model.company
-            && b.model.analysis_engine == "opencode"
+        || (b.model.analysis_engine == "opencode"
+            && b.model.cloud_chat
             && (!b.model.question.is_empty() || b.model.executing.is_some()))
 }
 
@@ -195,8 +201,7 @@ pub(super) fn source(b: &Board, id: &str, t: u64) -> Option<String> {
 pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
     let mut book = std::mem::take(&mut b.investigations);
     book.continuations.retain(|id, c| {
-        b.unconfirmed.cases.contains_key(id)
-            || (b.model.company && source(b, id, t).as_deref() == Some(&c.source))
+        b.unconfirmed.cases.contains_key(id) || source(b, id, t).as_deref() == Some(&c.source)
     });
     book.records.retain(|id, e| {
         let r = &mut e.record;
@@ -229,10 +234,17 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
 fn authorized(company: bool, env: &Environment) -> Result<(), String> {
     if !env.connected
         || env.agent.is_empty()
-        || !env.model.contains('/')
+        || (!env.model.contains('/') && env.dynamic_models.is_empty())
         || env.fingerprint.is_empty()
     {
         return Err("請先確認 OpenCode 的預設 Agent、模型及登入狀態".into());
+    }
+    // Approval must identify a single effective company route before a
+    // prompt is sent. OpenCode's personal defaults can depend on recent use.
+    if company && !env.dynamic_models.is_empty() {
+        return Err(
+            "請在公司 OpenCode 設定預設模型或 Agent 模型，核對後重新檢查。未傳送任何問題。".into(),
+        );
     }
     if company
         && std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").as_deref() != Ok(&env.fingerprint)

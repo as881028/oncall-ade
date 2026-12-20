@@ -4,7 +4,7 @@ const { revisionFor } = require("../apps/desktop/src/questionRevision.ts");
 
 const id = "REV-123";
 const board = (props = {}) => ({
-  model: {enabled: true, cloud_chat: true, company: false},
+  model: {enabled: true, cloud_chat: true, company: false, analysis_engine: "opencode"},
   cases: {[id]: {id, assignee: "demo", ...props}},
 });
 const message = {
@@ -39,11 +39,16 @@ test("reassignment hides the question and an inactive case or model blocks the a
   }
   const b = board();
   const company = {...message, retry: {...message.retry, company: true}};
-  assert.ok(revisionFor(b, company).reason);
-  b.model.company = true;
-  assert.equal(revisionFor(b, company).reason, undefined);
+  assert.match(revisionFor(b, company).reason, /公司/);
+  b.model.cloud_chat = false;
+  assert.match(revisionFor(b, message).reason, /OpenCode/);
+  b.model.cloud_chat = true;
+  b.model.analysis_engine = "";
+  assert.equal(revisionFor(b, message).reason, undefined);
+  b.model.analysis_engine = "gateway";
+  assert.match(revisionFor(b, message).reason, /OpenCode/);
   b.model.analysis_engine = "opencode";
-  b.config = {auto:true};
+  b.model.company = true;
   assert.match(revisionFor(b, company).reason, /OpenCode.*核准/);
   b.model.opencode_approved = true;
   assert.equal(revisionFor(b, company).reason, undefined);

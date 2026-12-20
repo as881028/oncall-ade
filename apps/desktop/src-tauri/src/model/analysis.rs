@@ -211,3 +211,97 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         std::thread::sleep(Duration::from_secs(1));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn personal(t: u64) -> Board {
+        let mut b = Board::default();
+        b.config.onboarded = true;
+        b.config.auto = false;
+        prepare(&mut b, t);
+        b.model.analysis_engine = "opencode".into();
+        b.model.opencode_approved = true;
+        dispatch::select_model(&mut b, "opencode").unwrap();
+        b
+    }
+
+    #[test]
+    fn unscoped_chat_and_sop_do_not_acquire_preview_sources() {
+        let t = now();
+        for (question, worker) in [
+            ("GitLab 排隊怎麼看？", "investigation"),
+            ("查 SOP", "manual"),
+        ] {
+            let mut b = personal(t);
+            b.agent.recent = vec!["CI-3142".into()];
+            dispatch::submit(&mut b, question, t).unwrap();
+            let j = next(&b, t).unwrap();
+            assert_eq!(j.input["worker"], worker);
+            assert_eq!(j.input["sources"], json!({}));
+            assert!(j.topics.is_empty());
+            assert!(claim(&mut b, &j).unwrap());
+            assert!(matches!(
+                Request::from_job(&mut b, &j, t),
+                Request::Separate
+            ));
+            assert!(active(&b, &j, t));
+        }
+    }
+
+    #[test]
+    fn personal_button_and_chat_require_the_same_ticket_and_real_tool_evidence() {
+        let t = now();
+        for button in [false, true] {
+            let mut b = personal(t);
+            if button {
+                ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
+            } else {
+                dispatch::submit(&mut b, "請協助分析 CI-3142 的影響", t).unwrap();
+            }
+            let j = next(&b, t).unwrap();
+            assert_eq!(j.input["investigate"], true);
+            assert_eq!(
+                j.input["sources"],
+                json!({"範例案件 CI-3142":b.cases["CI-3142"].title})
+            );
+            assert!(claim(&mut b, &j).unwrap());
+            assert!(
+                matches!(Request::from_job(&mut b, &j, t), Request::Ticket {id,..} if id == "CI-3142")
+            );
+            assert!(active(&b, &j, t));
+            let mut analysis = native::Analysis {
+                answer: "等待排程".into(),
+                next: "查看可用節點".into(),
+                evidence: vec![],
+                gap: String::new(),
+                tools: vec![],
+                model: "fixture/analyst".into(),
+                agent: "watcher".into(),
+            };
+            assert!(reply(&j, &analysis).is_none());
+            analysis.evidence.push("等待時間 20 分鐘".into());
+            let response = reply(&j, &analysis).unwrap();
+            assert_eq!(
+                response.evidence.last().unwrap(),
+                "MCP OpenCode · 等待時間 20 分鐘"
+            );
+            b.cases.get_mut("CI-3142").unwrap().title.push_str("已更新");
+            assert!(!active(&b, &j, t));
+        }
+    }
+
+    #[test]
+    fn platform_and_local_commands_never_authorize_opencode() {
+        let t = now();
+        let mut b = personal(t);
+        dispatch::submit(&mut b, "工作總覽", t).unwrap();
+        assert!(b.model.question.is_empty());
+        dispatch::select_model(&mut b, "platform").unwrap();
+        dispatch::submit(&mut b, "GitLab 異常", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert!(!claim(&mut b, &j).unwrap());
+        assert!(!active(&b, &j, t));
+    }
+}

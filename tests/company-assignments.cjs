@@ -7,19 +7,17 @@ const {spawn} = require("node:child_process");
 const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const {DatabaseSync} = require("node:sqlite");
-const investigate = process.argv.includes("--investigate");
-const binary = path.resolve(process.argv.slice(2).find(arg => arg !== "--investigate") || "apps/desktop/src-tauri/target/debug/oncall-ade");
+const binary = path.resolve(process.argv[2] || "apps/desktop/src-tauri/target/debug/oncall-ade");
 const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ade assigned "));
 const profile = path.join(home, "profile.json");
 const workspace = "assigned-lab", tool = "my_open_tickets", protocolVersion = "2025-06-18";
-const token = investigate ? "fixture-mcp" : require("node:crypto").randomBytes(20).toString("hex");
+const token = require("node:crypto").randomBytes(20).toString("hex");
 const now = Math.floor(Date.now()/1000);
 const ticket = (id, title, service, severity) => ({
   id, title, service, severity, opened:now-600, updated:now-60, assigned_to_me:true, open:true,
 });
 const first = ticket("OPS-101", "付款失敗", "payments", 3);
 const second = ticket("OPS-102", "結帳重試", "checkout", 2);
-const ai = investigate && require("./company-investigation.cjs")(first, second);
 const dbPath = path.join(home, "company", "assigned-" + workspace, "investigations.sqlite");
 const complete = (...issues) => ({workspace, complete:true, total:issues.length, issues});
 const snapshots = [
@@ -64,10 +62,6 @@ const server = http.createServer(async (req, res) => {
     for await (const chunk of req) raw += chunk;
     if (req.url === "/v1/chat/completions") {
       modelCalls++;
-      if (ai) {
-        assert.equal(req.headers.authorization, "Bearer fixture-model");
-        return ai.complete(JSON.parse(raw), res);
-      }
     }
     assert.equal(req.url, "/mcp", "Unexpected model or non-MCP request");
     assert.ok(req.headers.authorization === "Bearer " + token, "Wrong MCP identity");
@@ -85,11 +79,9 @@ const server = http.createServer(async (req, res) => {
         return respond(res, id, {tools:[{
           name:tool, annotations:{readOnlyHint:true, destructiveHint:false},
           inputSchema:{type:"object", properties:{}, additionalProperties:false},
-        }, ...(ai ? [ai.tool] : [])]});
+        }]});
       case "tools/call":
-        if (ai && params.name === ai.tool.name) return respond(res, id, ai.read(params.arguments));
         assert.deepEqual(params, {name:tool, arguments:{}});
-        if (ai) return respond(res, id, {isError:false, structuredContent:complete(first, second)});
         assert.ok(!pending, "Multiple assignment reads in flight");
         pending = {res, id};
         return flush();
@@ -105,27 +97,15 @@ async function run() {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const {port} = server.address();
-  if (ai) {
-    fs.mkdirSync(path.dirname(dbPath), {recursive:true});
-    const seed = new DatabaseSync(dbPath);
-    try {
-      seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
-      seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
-        config:{ai:true,logs:true,auto:true,scenario:"company-investigation",jira:"company",skill:"oncall",onboarded:true,team:"平台",feedback:false},
-      }));
-    } finally { seed.close(); }
-  }
   fs.writeFileSync(profile, JSON.stringify({chatgpt:false, company:{
-    model:ai ? "investigation-fixture" : "fixture", model_port:port, mcp_port:port, assigned:{tool, workspace},
-    ...(ai && {analysis_engine:"gateway", read_tools:[ai.tool.name]}),
+    mcp_port:port, assigned:{tool, workspace},
   }}), {mode:0o600});
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !/^(ADE_|OPENAI_|OPENCODE_|ANTHROPIC_)/.test(name)));
   child = spawn(binary, [], {stdio:["ignore","pipe","pipe"], env:{
     ...env, HOME:home, XDG_DATA_HOME:home, XDG_CONFIG_HOME:home, XDG_CACHE_HOME:home,
     ADE_PROFILE:profile, ADE_TEST_HOME:home, ADE_PLATFORM_TEST:"1", ADE_PREVIEW_TEST:"1",
-    ADE_COMPANY_TEST:"1", ADE_COMPANY_MCP_TOKEN:token, ADE_COMPANY_MODEL_TOKEN:"fixture-model",
-    ...(ai && {ADE_INVESTIGATION_TEST:"1"}),
+    ADE_COMPANY_TEST:"1", ADE_COMPANY_MCP_TOKEN:token,
   }});
   deadline = setTimeout(() => fail(Error("Desktop timeout after " + served + " snapshots")), 65000);
   const output = createInterface({input:child.stdout});
@@ -133,10 +113,6 @@ async function run() {
     transcript += line + "\n";
     const m = line.match(/^ADE rendered (\d+)$/);
     if (!m) return;
-    if (ai) {
-      try { ai.release(Number(m[1])); } catch (error) { fail(error); }
-      return;
-    }
     if (Number(m[1]) !== 51 + released || released >= snapshots.length)
       return fail(Error("Unexpected desktop stage " + line));
     released++;
@@ -155,7 +131,6 @@ async function run() {
     const b = JSON.parse(data);
     assert.equal(b.model.company, true);
     assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
-    if (ai) return ai.verify(db, modelCalls);
     assert.equal(served, snapshots.length);
     assert.equal(modelCalls, 0);
     assert.equal(b.model.generation, 0);

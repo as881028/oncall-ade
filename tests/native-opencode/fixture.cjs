@@ -8,10 +8,12 @@ const fs = require("node:fs"), http = require("node:http"), path = require("node
 const { setTimeout: sleep } = require("node:timers/promises");
 
 const [mode = "--rust", desktop] = process.argv.slice(2);
+const personal = mode === "--personal";
 const company = mode === "--company" && require("./company.cjs");
-const ui = mode === "--desktop" || !!company;
-assert(["--cli", "--rust", "--desktop", "--company"].includes(mode) && (!ui || desktop),
-  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--company BINARY]");
+const analysisFixture = company || (personal && require("./company.cjs"));
+const ui = mode === "--desktop" || !!analysisFixture;
+assert(["--cli", "--rust", "--desktop", "--company", "--personal"].includes(mode) && (!ui || desktop),
+  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY]");
 const runtime = process.env.ADE_RUNTIME_DIR || path.join(process.env.HOME, ".local/share/oncall-ade/runtime");
 const exe = process.env.ADE_OPENCODE_BIN || path.join(runtime, "opencode-1.19.6");
 assert(path.isAbsolute(exe), "ADE_OPENCODE_BIN must be an absolute path");
@@ -36,9 +38,11 @@ const env = {
 };
 const files = new Map();
 const key = randomBytes(16).toString("hex"), skill = "review-evidence";
-const issue = mode === "--desktop" ? "CI-3142" : "OPS-401", second = mode === "--desktop" ? "REL-4827" : "OPS-402";
+const issue = personal || mode === "--desktop" ? "CI-3142" : "OPS-401", second = mode === "--desktop" ? "REL-4827" : "OPS-402";
 const question = "請用工單與監控工具核對 " + issue + " 的現況和處理建議。";
 const started = [], completed = [], resumed = [], cancelled = [], errors = [];
+const questions = [];
+let expectedModel = "analyst";
 
 function seed(name, data) {
   const file = path.join(home, name);
@@ -55,7 +59,9 @@ function setup(port) {
   const config = {
     $schema: "https://opencode.ai/config.json",
     enabled_providers: ["fixture"], provider: { fixture },
-    model: "fixture/analyst", small_model: "fixture/analyst", share: "disabled",
+    // The personal and CLI runs leave the first choice to OpenCode itself.
+    ...(personal || mode === "--cli" ? {} : {model: "fixture/analyst", small_model: "fixture/analyst"}),
+    share: "disabled",
     default_agent: "watcher", agent: { watcher, title: { disable: true }, summary: { disable: true } },
     mcp: { desk }, permission: { "*": "deny", skill: "allow", desk_ticket: "allow", desk_monitor: "allow" },
   };
@@ -86,7 +92,7 @@ function stream(res, content, tool, args) {
   const payload = tool ? { tool_calls: [call] } : { content };
   res.writeHead(200, { "content-type": "text/event-stream" });
   for (const [delta, finish_reason] of [[payload, null], [{}, tool ? "tool_calls" : "stop"]]) {
-    const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: "analyst",
+    const chunk = { id: "fixture", object: "chat.completion.chunk", created: 1, model: expectedModel,
       choices: [{ index: 0, delta, finish_reason }] };
     res.write("data: " + JSON.stringify(chunk) + "\n\n");
   }
@@ -99,15 +105,16 @@ async function model(req, res) {
   let body = "";
   for await (const chunk of req) body += chunk;
   const { messages, model, tools } = JSON.parse(body);
-  assert.equal(model, "analyst");
+  assert.equal(model, expectedModel, "provider saw a model other than the OpenCode default");
   const contains = (m, text) => JSON.stringify(m.content).includes(text);
   assert(messages.some(m => m.role === "system" && contains(m, "WATCHER-FIXTURE")), "wrong agent");
   const index = messages.findLastIndex(m => m.role === "user");
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
-  const analysis = company && company.analysis(messages, index, returned.length);
+  const analysis = analysisFixture && analysisFixture.analysis(messages, index, returned.length);
   if (analysis) {
-    assert(names.includes("skill"), "missing Skill on company analysis");
+    if (personal && !returned.length) questions.push(analysis.conclusion);
+    assert(names.includes("skill"), "missing Skill on OpenCode analysis");
     if (!returned.length) return stream(res, null, "skill", { name: skill });
     assert.equal(returned.length, 1);
     assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "Skill did not run");
@@ -121,7 +128,7 @@ async function model(req, res) {
     assert(names.includes(name), "missing " + name + " in " + names);
   if (!returned.length) {
     started.push(id);
-    if (!company) await requireConcurrent(id);
+    if (mode === "--rust" || mode === "--desktop") await requireConcurrent(id);
     const prior = messages.slice(0, index).some(m => m.role === "assistant" && contains(m, id + " 服務延遲"));
     if (prior) resumed.push(id);
     if (id === "OPS-403" || contains(messages[index], "請再次核對")) {
@@ -181,6 +188,11 @@ async function execute(file, args, cwd, extra = {}) {
 
 async function testAde(evidence) {
   const extra = ui ? { ADE_NATIVE_UI: "1", ADE_PLATFORM_TEST: "1", ADE_PREVIEW_TEST: "1" } : {};
+  if (ui) {
+    // The old opt-out must still allow an explicit manual OpenCode session.
+    seed("offline.json", JSON.stringify({chatgpt: false}));
+    extra.ADE_PROFILE = home + "/offline.json";
+  }
   const args = ui ? [] : ["native_opencode_e2e", "--ignored", "--nocapture"];
   const output = await execute(binary, args, home + "/desktop", {
     ADE_TEST_HOME: home + "/state", ADE_NATIVE_E2E: "1", ADE_CLI_EVIDENCE: JSON.stringify(evidence), ...extra,
@@ -193,6 +205,50 @@ async function testAde(evidence) {
   assert.deepEqual(resumed, [issue], "follow-up must see the earlier response exactly once");
   if (!ui) assert.deepEqual(cancelled, ["OPS-403"], "provider did not receive cancellation");
   assert.deepEqual(started.sort(), [...expected, ...cancelled].sort());
+}
+
+function projectProfile() {
+  const project = home + "/project";
+  execFileSync("git", ["init", "--quiet", "--template=", project], {
+    env: {...env, GIT_CONFIG_NOSYSTEM: "1"}, cwd: home,
+  });
+  seed("project/opencode.json", JSON.stringify({
+    $schema: "https://opencode.ai/config.json", agent: {watcher: {model: "fixture/watcher-model"}},
+    provider: {fixture: {models: {"watcher-model": {name: "watcher-model"}}}},
+  }));
+  return project;
+}
+
+async function testPersonal() {
+  // The second launch uses a project-specific Agent model. Both runs use
+  // the same global MCP, Skill and login, with no provider or model in ADE.
+  const {DatabaseSync} = require("node:sqlite");
+  const project = projectProfile();
+  for (const [phase, model] of ["analyst", "watcher-model"].entries()) {
+    expectedModel = model;
+    const state = home + "/personal-" + phase;
+    const output = await execute(binary, [], home + "/desktop", {
+      ADE_NATIVE_UI: "1", ADE_PLATFORM_TEST: "1", ADE_PREVIEW_TEST: "1", ADE_TEST_HOME: state,
+      ...(phase ? {ADE_OPENCODE_DIR: project, OPENCODE_DISABLE_PROJECT_CONFIG: undefined} : {}),
+    });
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    const count = phase + 1;
+    // A separate initial CLI call, then only the investigation and follow-up.
+    for (const calls of [started, completed]) assert.deepEqual(calls, Array(1 + count * 2).fill(issue));
+    assert.deepEqual(resumed, Array(count).fill(issue), "Only the follow-up may continue a case");
+    assert.deepEqual(questions, Array.from({length: count}, () =>
+      ["先確認受影響的服務與時間區間", "手冊建議先確認資料來源"]).flat());
+    const db = new DatabaseSync(state + "/investigations.sqlite", {readOnly: true});
+    try {
+      const rows = db.prepare("SELECT body FROM cases").all().map(r => JSON.parse(r.body));
+      const session = rows.find(c => c.id === issue).sessions.standard;
+      assert.equal(session.model, "fixture/" + model, "Persisted model differs from routed model");
+      assert.equal(session.runtime, "OpenCode · watcher");
+      assert.equal(session.turns.filter(t => t.chat_message).length, 2);
+      assert(!rows.some(c => JSON.stringify(c).includes(key)), "Credential persisted");
+    } finally { db.close(); }
+    console.log("PASS personal", model, "general, SOP, Ticket button, chat follow-up via Skill and MCP; no automatic preview dispatch");
+  }
 }
 function alive(pid) {
   try { process.kill(pid, 0); return true; }
@@ -229,16 +285,24 @@ async function main() {
   assert.deepEqual(answer.evidence, [issue + " 工單延遲", issue + " 監控 231ms"]);
   assert.deepEqual(completed, [issue]);
   console.log("PASS CLI", answer.evidence.join(" / "), "via watcher, review-evidence, desk_ticket, desk_monitor");
-  if (mode !== "--cli") {
+  if (mode === "--cli") {
+    expectedModel = "watcher-model";
+    await execute("opencode", ["run", "--format", "json", question], projectProfile(),
+      {OPENCODE_DISABLE_PROJECT_CONFIG: undefined});
+    assert.deepEqual(completed, [issue, issue]);
+    console.log("PASS project Agent model override", expectedModel, "with the global Skill and MCP");
+  } else {
     const readSession = () => cli("export", text.part.sessionID);
     const before = JSON.parse(await readSession());
     assert(before.messages.length > 0);
     if (company) {
       await company.check(home, provider.address().port,
         env => execute(binary, [], home + "/desktop", env), { started, completed, resumed, key });
+    } else if (personal) {
+      await testPersonal();
     } else await testAde(answer.evidence);
     assert.deepEqual(JSON.parse(await readSession()), before, "ADE changed the separate CLI conversation");
-    if (!company) console.log("PASS parallel cases, follow-up context, unchanged CLI conversation, no duplicate requests");
+    if (!analysisFixture) console.log("PASS parallel cases, follow-up context, unchanged CLI conversation, no duplicate requests");
   }
   for (const [file, data] of files)
     assert(fs.readFileSync(file, "utf8") === data, "fixture profile changed " + path.basename(file));

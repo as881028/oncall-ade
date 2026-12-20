@@ -7,7 +7,7 @@ import { Evidence, InvestigationBrief } from "./Activity";
 import "./openCode.css";
 
 type Environment = {
-  path: string; version: string; agent: string; model: string; skills: string[]; mcp: string[];
+  path: string; directory: string; version: string; agent: string; model: string; skills: string[]; mcp: string[];
   connected: boolean; warnings: string[]; fingerprint: string;
 };
 type Turn = {
@@ -32,10 +32,10 @@ function draftKey(c?: Item) {
 }
 
 // Status reads never launch OpenCode. The host can also check the installation
-// when accepting a company Ticket, independently of the settings panel.
+// when accepting a question, independently of the settings panel.
 export function useOpenCode(board?: Board) {
   const enabled = !!board?.model.enabled;
-  const companyStatus = board && ticketOpenCode(board) ? board.model.status : undefined;
+  const analysisStatus = board && ticketOpenCode(board) ? board.model.status : undefined;
   const assignmentsAt = board?.assignments?.at;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
@@ -83,7 +83,7 @@ export function useOpenCode(board?: Board) {
     // A reassignment can invalidate a completed investigation too.
     const timer = hasRecords || offline ? setInterval(read, running ? 650 : 3000) : undefined;
     return () => { alive = false; clearInterval(timer); };
-  }, [enabled, running, hasRecords, offline, companyStatus, assignmentsAt]);
+  }, [enabled, running, hasRecords, offline, analysisStatus, assignmentsAt]);
 
   // Hold the lock only until the host acknowledges the action. Workers for
   // different tickets can run concurrently. A failed request is never replayed.
@@ -162,8 +162,8 @@ export function OpenCodeQueue({client, board, open}: {
       {c.id} · {active ? openCodeStatus(r) : "草稿"}
     </button>;
   });
-  return rows.length ? <div className="ocQueue" role="group" aria-label="OpenCode 待處理工單">
-    {board.model.company ? "過往 OpenCode 紀錄" : "OpenCode"} {rows}
+  return rows.length ? <div className="ocQueue" role="group" aria-label="OpenCode 待處理 Ticket">
+    {board.model.company || board.model.cloud_chat ? "過往 OpenCode 紀錄" : "OpenCode 手動查案"} {rows}
   </div> : null;
 }
 
@@ -178,7 +178,7 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
       <span role="status">{state}</span>
       {env && <span>{env.agent || "Agent 待確認"} · {env.model || "模型待確認"}</span>}
       <button type="button" onClick={() => void check(env?.path || null)} disabled={checkingDisabled}>
-        <RefreshCw size={13} aria-hidden="true"/>重新檢查
+        <RefreshCw size={13} aria-hidden="true"/>{env ? "重新檢查" : "檢查環境"}
       </button>
     </div>
     {error && <p className="warning" role="alert">{error}</p>}
@@ -187,11 +187,12 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
       <summary>查看查案環境與指定路徑</summary>
       {env && <dl>
         <dt>OpenCode</dt><dd>{env.version} · {env.path}</dd>
+        <dt>工作目錄</dt><dd>{env.directory || "待確認"}</dd>
         <dt>Skill</dt><dd>{env.skills.join("、") || "待確認"}</dd>
         <dt>MCP</dt><dd>{env.mcp.join("、") || "待確認"}</dd>
         <dt>環境識別</dt><dd>{env.fingerprint || "待確認"}</dd>
       </dl>}
-      <small>沿用本機的模型、工具與登入身分。如需安裝或重新授權，請依公司流程完成後再檢查。</small>
+      <small>檢查只核對環境，不送出查案問題。若缺少預期的 Skill 或 MCP，可用 ADE_OPENCODE_DIR 指定日常工作目錄後重啟 ADE。</small>
       <form onSubmit={e => { e.preventDefault(); void check(path.trim() || null); }}>
         <input aria-label="OpenCode 執行檔絕對路徑" placeholder="既有執行檔的絕對路徑，留空自動偵測"
           autoComplete="off" spellCheck={false} value={path} disabled={checkingDisabled}
@@ -207,14 +208,11 @@ export function OpenCodeSettings({client, board}: {client: Client; board: Board}
   const ticketAI = ticketOpenCode(board);
   return <section aria-labelledby="openCodeTitle">
     <h2 id="openCodeTitle">查案環境 · OpenCode</h2>
-    {ticketAI ? <>
-      <p>值班對話、Ticket 初查與追問、跨案分析、手冊和監控異常分析都沿用這套 OpenCode。Agent 會依需要選用既有 Skill 與 MCP。</p>
-      {ticketAI.approval
-        ? <p className="warning">等待公司核准。請檢查環境，將環境識別交給管理者核對唯讀權限。完成核准設定後，請重新啟動。</p>
-        : ticketAI.paused ? <p className="warning">{ticketAI.paused}</p>
-        : <small>已設定核准環境，每次派工前會再次核對。</small>}
-    </> : <p>{board.model.company ? "僅用於核對過往 OpenCode 查案紀錄。"
-      : "在 Ticket 的「OpenCode」分頁手動提問。這個入口與值班對話分開，不會自動切換模型。"}</p>}
+    <p>對話、Ticket 調查與追問、跨案分析、手冊和告警分析都使用日常的 OpenCode。由 OpenCode 選擇模型，依需要使用既有 Skill 與 MCP。</p>
+    {ticketAI?.approval
+      ? <p className="warning">等待公司核准。請檢查環境，將環境識別交給管理者核對唯讀權限。完成核准設定後，請重新啟動。</p>
+      : ticketAI?.paused ? <p className="warning">{ticketAI.paused}</p>
+      : board.model.company && <small>每次派工前會核對公司核准的環境。</small>}
     <EnvironmentPanel client={client} settings/>
   </section>;
 }

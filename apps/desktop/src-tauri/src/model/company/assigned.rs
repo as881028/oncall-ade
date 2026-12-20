@@ -1,6 +1,6 @@
 //! The assignment feed is host-owned. No free-form question, agent output
 //! or incoming MCP text can change the selected tool or the active principal.
-use super::Gateway;
+use super::Inventory;
 use crate::domain::{Board, Case};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -256,7 +256,7 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
     Ok(rows)
 }
 
-fn poll(g: &Gateway<'_>, cfg: &Config) -> Result<List, Failure> {
+fn poll(g: &Inventory<'_>, cfg: &Config) -> Result<List, Failure> {
     let schema = g.read_tool(&cfg.tool)?;
     if schema["type"] != "object"
         || schema
@@ -268,11 +268,8 @@ fn poll(g: &Gateway<'_>, cfg: &Config) -> Result<List, Failure> {
     {
         return Err(Failure::Denied);
     }
-    let result = g.request(
-        true,
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
-        "params":{"name":cfg.tool,"arguments":{}}}),
-    )?;
+    let result = g.request(json!({"jsonrpc":"2.0","id":3,"method":"tools/call",
+        "params":{"name":cfg.tool,"arguments":{}}}))?;
     decode(result, &cfg.workspace, crate::now())
 }
 
@@ -388,7 +385,7 @@ pub(crate) fn start(app: Arc<crate::App>, cfg: &'static super::Config) {
     };
     std::thread::spawn(move || {
         let test = crate::testing();
-        let client = Gateway::with_timeout(cfg, Duration::from_secs(if test { 15 } else { 5 }));
+        let client = Inventory::with_timeout(cfg, Duration::from_secs(if test { 15 } else { 5 }));
         loop {
             // Network I/O never holds the board lock. One poller per workspace.
             let result = poll(&client, source);

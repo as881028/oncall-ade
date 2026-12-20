@@ -56,7 +56,7 @@ exports.analysis = (messages, index, tools) => {
       assert(["investigation", "manual"].includes(worker), "Unexpected worker " + worker);
       assert.deepEqual(sources, {});
       assert.equal(context, "");
-      assert.doesNotMatch(JSON.stringify(messages), /OPS-40[12]|付款異常|訂單異常/);
+      assert.doesNotMatch(JSON.stringify(messages), /OPS-40[12]|付款異常|訂單異常|CI-3142|REL-4827|HARBOR-403|SOP-STAGE-7/);
       if (worker === "manual") {
         assert.equal(kind, "sop");
         assert.equal(question, "查 SOP");
@@ -107,11 +107,13 @@ exports.assignments = async (req, res) => {
 
 exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   const profile = home + "/profile.json", state = home + "/state";
-  // Deliberately leave analysis_engine and auto unset. A gateway request to
-  // this same port fails the OpenCode login and agent assertions in model().
-  fs.writeFileSync(profile, JSON.stringify({chatgpt: false, company: {
+  // Keep the old gateway settings on disk. A direct request to this port
+  // fails the OpenCode login, default Agent and model assertions in model().
+  const legacy = {
     model: "investigation-fixture", model_port: port, mcp_port: port, assigned: {tool, workspace},
-  }}), {mode: 0o600});
+    analysis_engine: "gateway",
+  };
+  fs.writeFileSync(profile, JSON.stringify({chatgpt: false, company: legacy}), {mode: 0o600});
   const env = {
     ADE_PLATFORM_TEST: "1", ADE_PREVIEW_TEST: "1", ADE_COMPANY_TEST: "1", ADE_NATIVE_UI: "1",
     ADE_INVESTIGATION_TEST: "1", ADE_COMPANY_MODEL_TOKEN: "fixture-model", ADE_COMPANY_MCP_TOKEN: "fixture-mcp",
@@ -123,7 +125,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   assert.ok(fingerprint, "No isolated OpenCode environment to approve");
   assert.deepEqual(started, ["OPS-401"], "Unexpected investigation before approval");
   assert.ok(polls >= 2, "The unapproved desktop did not see an assignment replay");
-  console.log("PASS unapproved environment received two assignments without sending either to a model");
+  console.log("PASS legacy gateway settings received two assignments without bypassing OpenCode approval");
 
   const database = dir => new DatabaseSync(dir + "/company/assigned-" + workspace + "/investigations.sqlite", {readOnly: true});
   const mismatch = home + "/changed";

@@ -578,6 +578,10 @@ fn route(b: &mut Board, q: &str, t: u64, ai: bool) -> Result<bool, String> {
                 ticket::investigate(b, &id, "", t)?;
                 return Ok(true);
             }
+            if ai && c.alert && b.kuma.is_some() && ticket::native_mode(b) {
+                request_alert(b, &id, "重新查證", t)?;
+                return Ok(true);
+            }
             b.schedule(&id, "standard", "重新查證", t)?;
             format!("{id} 已排入重新查證。")
         }

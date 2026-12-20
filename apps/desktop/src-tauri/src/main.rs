@@ -132,8 +132,9 @@ fn action(
             return Err("公司模式請經人工覆核，於 Jira 回覆 User 後登記跟進".into());
         }
         if op == "standard"
-            && b.model.company
+            && b.model.enabled
             && b.model.cloud_chat
+            && (b.kuma.is_some() || !b.cases.get(&id).is_some_and(|c| c.alert))
             && b.model.analysis_engine == "opencode"
         {
             if b.cases.get(&id).is_some_and(|c| c.alert) {

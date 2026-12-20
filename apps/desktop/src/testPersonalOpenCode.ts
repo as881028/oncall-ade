@@ -1,0 +1,100 @@
+import type {Board} from "./main";
+
+// Only the isolated --personal fixture starts a personal UI test with AI on.
+// The host fixture compares the actual model at the provider with SQLite.
+export async function testPersonalOpenCode(
+  poll: (check: () => boolean) => Promise<void>,
+  read: () => Promise<Board>,
+  enter: (input: HTMLInputElement, value: string) => void,
+) {
+  const id = "CI-3142";
+  const initial = await read();
+  if (initial.model.company || initial.model.analysis_engine !== "opencode" ||
+      !initial.model.cloud_chat || initial.model.initial_queue?.length)
+    throw Error("Personal OpenCode default or preview isolation is incorrect");
+
+  const chat = () => document.querySelector<HTMLInputElement>(".composer input")!;
+  const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');
+  const investigate = () => document.querySelector<HTMLButtonElement>('[data-investigate="' + id + '"]:enabled');
+  const header = () => document.querySelector(".chatTop")?.textContent ?? "";
+  async function wait(label: string, check: () => boolean) {
+    try { await poll(check); }
+    catch { throw Error("Timed out waiting for " + label + " (" + header() + ")"); }
+  }
+  async function observe(label: string, check: (b: Board) => boolean) {
+    for (let n = 0; n < 300; n++) {
+      const b = await read();
+      if (!b.model.question && check(b)) return b;
+      if (n === 299 || b.model.initial_paused || b.agent.messages.at(-1)?.retry)
+        throw Error(label + " failed: " + b.model.status + " " + (b.agent.messages.at(-1)?.text ?? ""));
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw Error(label);
+  }
+  async function ask(question: string) {
+    // A completed backend turn can still be shown as pending. Typing in that
+    // interval deliberately creates a local command rather than an AI draft.
+    await wait("chat before " + question, () => !!document.querySelector('.composer button[aria-label="送出追問"]'));
+    enter(chat(), question);
+    await wait("send " + question, () => chat().value === question && !!send());
+    send()!.click();
+    await wait("clear " + question, () => !chat().value);
+    return observe(question, b => b.agent.messages.at(-1)?.question === question);
+  }
+  async function mode(value: "platform" | "opencode") {
+    function page(name: string) {
+      const button = Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar button"))
+        .find(b => b.innerText.includes(name));
+      if (!button) throw Error("Missing page " + name);
+      button.click();
+    }
+    page("設定");
+    await wait("mode menu", () => !!document.querySelector(".chatModel"));
+    const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
+    if (Array.from(selector.options, o => o.value).sort().join() !== "opencode,platform" ||
+        selector.value === value) throw Error("Unexpected personal model selection");
+    selector.value = value;
+    selector.dispatchEvent(new Event("change", {bubbles:true}));
+    await observe("mode " + value, b => b.model.cloud_chat === (value === "opencode"));
+    page("值班對話");
+    await wait("mode " + value, () => header().includes(value === "platform" ? "來源摘要" : "OpenCode"));
+  }
+
+  if (!header().includes("OpenCode") || document.querySelector(".composer .ocRoute"))
+    throw Error("Main chat did not use the personal OpenCode route");
+  for (const [text, answer] of [
+    ["如何判斷服務延遲的影響範圍？", "先確認受影響的服務與時間區間"],
+    ["查 SOP", "手冊建議先確認資料來源"],
+  ]) {
+    const last = (await ask(text)).agent.messages.at(-1)!;
+    if (last.retry || !last.text.includes(answer) || (text === "查 SOP" && !last.sop))
+      throw Error("Missing OpenCode analysis " + text + " " + last.text);
+    await wait("reply " + text, () => !!document.querySelector('.msg[data-line="agent-' + last.number + '"]')?.textContent?.includes(answer));
+  }
+
+  async function verify(b: Board) {
+    const session = b.cases[id].sessions.standard;
+    const turn = session.turns.at(-1)!;
+    if (session.state !== "done" || !session.agent_dispatch || session.runtime !== "OpenCode · watcher" ||
+        !session.model?.startsWith("fixture/") || turn.automatic || !turn.chat_message ||
+        !["skill", "desk_ticket", "desk_monitor"].every(name => session.events.includes(name)) ||
+        !turn.answer.includes(id + " 服務延遲") || !turn.evidence.some(s => s.includes(id + " 監控 231ms")) ||
+        !b.agent.messages.some(m => m.number === turn.chat_message && m.text === turn.answer))
+      throw Error("Expected a single OpenCode result in the Ticket and chat");
+    await wait("runtime " + session.model, () => document.querySelector('.msg[data-current][data-case="' + id + '"] [data-runtime]')
+      ?.textContent === session.runtime + " · " + session.model);
+  }
+  await wait("Ticket button", () => !!investigate());
+  investigate()!.click();
+  const result = await observe("Ticket button", b => !!b.cases[id].sessions.standard?.turns.at(-1)?.chat_message);
+  await verify(result);
+  const follow = await ask("請分析 CI-3142 延遲原因及影響");
+  await verify(follow);
+  if (follow.cases[id].sessions.standard.turns.at(-1)?.chat_message ===
+      result.cases[id].sessions.standard.turns.at(-1)?.chat_message)
+    throw Error("Chat follow-up did not reach the Ticket");
+  await mode("platform");
+  const local = await ask("查狀態 CI-3142");
+  if (!local.agent.messages.at(-1)?.case_status) throw Error("Local status did not stay on device");
+  await mode("opencode");
+}

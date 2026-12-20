@@ -12,6 +12,9 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     }
     b.model.cloud_chat = match value {
         "platform" => false,
+        "opencode" => true,
+        // V2.83 clients may still send the original mode names. Both only
+        // enable the same native integration, without choosing a model.
         "company" if b.model.company => true,
         "subscription" if !b.model.company => true,
         _ => return Err("未知的對話模式".into()),
@@ -33,7 +36,7 @@ pub(super) fn available(b: &Board, id: &str) -> bool {
         .is_some_and(|c| control::visible(c) && !c.closed && !c.unlisted)
 }
 
-pub(crate) const ASSIGNMENT_GAP: &str = "公司工單清單尚待確認，請更新後再查證";
+pub(crate) const ASSIGNMENT_GAP: &str = "公司 Ticket 清單尚待確認，請更新後再查證";
 
 // A cached assignment remains visible during a gap, but cannot supply evidence.
 pub(crate) fn source_current(b: &Board, c: &Case, t: u64) -> bool {
@@ -363,7 +366,8 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
         Target::Chat(_) if b.unified && job.topics.len() > 1 => "correlation",
         _ if b.kuma.is_some()
             && !b.unified
-            && (!b.model.company || (job.topics.is_empty() && !ticket::native_mode(b))) =>
+            && !ticket::native_mode(b)
+            && (!b.model.company || job.topics.is_empty()) =>
         {
             "monitor"
         }

@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 
-// The held platform worker denies this subscription in test mode. Its delayed
+// The held platform worker denies OpenCode access in test mode. Its delayed
 // failure must still be reachable as the reply to this particular question.
 export async function testQuestionReturn(
   initial: Board, until: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
@@ -103,11 +103,11 @@ export async function testQuestionReturn(
     return;
   }
 
-  await wait("isolated chat", () => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+  await wait("isolated chat", () => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
   enterText(input, question);
   await wait("question", () => input.value === question && !!button(".composer button.primary:enabled"));
   button(".composer button.primary")!.click();
-  await done(async () => (await read()).model.status === "ChatGPT 查證中");
+  await done(async () => (await read()).model.status === "OpenCode 調查中");
   await wait("progress", () => !input.value && !!pending() && !!row("waiting")?.querySelector(".checking"));
   enterText(input, draft);
   await wait("draft", () => input.value === draft && !!document.querySelector(".composer .localMode"));

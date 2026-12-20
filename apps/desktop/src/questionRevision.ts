@@ -25,8 +25,10 @@ export function revisionFor(b: Board, m: Message): Revision | undefined {
   const opencode = ticketOpenCode(b);
   const reason = cases.some(id => b.cases[id].closed || b.cases[id].unlisted)
     ? "案件已結束或不在清單，請先核對現況。"
-    : !b.model.cloud_chat || retry.company !== b.model.company
-      ? "請先切回" + (retry.company ? opencode?.provider ?? "公司模型" : " ChatGPT 訂閱") + "再編輯。"
+    : retry.company !== b.model.company
+      ? "請回到原本的" + (retry.company ? "公司" : "個人") + "工作區再編輯。"
+    : !b.model.cloud_chat || (!opencode && (b.model.company || b.model.analysis_engine))
+      ? "請先切回 OpenCode 再編輯。"
       : opencode?.approval;
   const text = retry.prefixed ? question.slice(scope.length + 1) : question;
   return {number, scope, text, reason};

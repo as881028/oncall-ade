@@ -93,9 +93,9 @@ export async function testInvestigations(
         /INV-101|INV-105|改派工單|接下來想問/.test(card().outerHTML))
       throw Error("Incorrect grouping, status or scope in investigation list");
   };
-  await wait("subscription mode", () => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+  await wait("OpenCode mode", () => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
   await submit(question);
-  await done(async () => (await read()).model.status === "ChatGPT 查證中");
+  await done(async () => (await read()).model.status === "OpenCode 調查中");
   await submit("重查 INV-102");
   await submit("重查 INV-103");
   const queued = await read();

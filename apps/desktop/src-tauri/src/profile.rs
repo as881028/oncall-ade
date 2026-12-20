@@ -11,7 +11,10 @@ use std::{
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profile {
-    pub chatgpt: bool,
+    // Existing opt-outs remain offline. This flag only enables the native
+    // integration, it never selects a provider or a model.
+    #[serde(alias = "chatgpt")]
+    pub opencode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updates: Option<crate::updates::Config>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -26,7 +29,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
-            chatgpt: true,
+            opencode: true,
             updates: None,
             company: None,
             runtime_dir: None,
@@ -55,11 +58,6 @@ fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").expect("需要 HOME"))
 }
 impl Profile {
-    pub fn root(&self) -> PathBuf {
-        self.runtime_dir
-            .clone()
-            .unwrap_or_else(|| home().join(".local/share/oncall-ade/runtime"))
-    }
     fn parse(data: &str) -> Result<Self, String> {
         let p: Self = serde_json::from_str(data)
             .map_err(|e| format!("設定格式或欄位錯誤，行 {} 欄 {}", e.line(), e.column()))?;
@@ -135,22 +133,21 @@ pub fn startup() -> Result<bool, String> {
         println!("OK 平台 · SQLite {version}");
         println!("桌面更新{}，未測試連線", crate::updates::diagnose(&profile));
         if let Some(company) = &profile.company {
-            if company.analysis_engine == "opencode" {
-                let approval = env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
-                    .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
-                println!(
-                    "公司分析經由 OpenCode，{}。派工前才核對環境",
-                    if approval {
-                        "已設定核准指紋"
-                    } else {
-                        "尚未設定有效核准指紋"
-                    }
-                );
-            } else {
-                println!("公司分析使用舊版模型代理，未啟用 OpenCode 自動初查");
+            if company.analysis_engine == "gateway" {
+                println!("舊 gateway 設定已改由 OpenCode 分析，不會連線至舊模型代理");
             }
+            let approval = env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
+                .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
             println!(
-                "公司工單清單{}，未測試連線",
+                "公司分析經由 OpenCode，{}。派工前才核對環境",
+                if approval {
+                    "已設定核准指紋"
+                } else {
+                    "尚未設定有效核准指紋"
+                }
+            );
+            println!(
+                "公司 Ticket 清單{}，未測試連線",
                 if company.assigned.is_some() {
                     "已設定"
                 } else {
@@ -162,9 +159,9 @@ pub fn startup() -> Result<bool, String> {
         println!(
             "預設模式 {}，未測試連線",
             if profile.company.is_some() {
-                "公司模型"
-            } else if profile.chatgpt {
-                "ChatGPT 訂閱"
+                "公司 OpenCode（由 OpenCode 選擇模型）"
+            } else if profile.opencode {
+                "OpenCode（由 OpenCode 選擇模型）"
             } else {
                 "來源摘要"
             }
@@ -205,7 +202,12 @@ mod tests {
             .unwrap()
             .get("local_model")
             .is_none());
-        assert_eq!(p.root(), Path::new("/tmp/my tools"));
+        assert_eq!(p.runtime_dir.as_deref(), Some(Path::new("/tmp/my tools")));
+        assert!(p.opencode);
+        assert!(!Profile::parse(r#"{"chatgpt":false}"#).unwrap().opencode);
+        assert!(Profile::parse(r#"{"chatgpt":true}"#).unwrap().opencode);
+        assert!(!Profile::parse(r#"{"opencode":false}"#).unwrap().opencode);
+        assert!(Profile::parse(r#"{"opencode":true,"chatgpt":false}"#).is_err());
         for bad in [
             r#"{"kuma_port":0}"#,
             r#"{"kuma_interval":61}"#,

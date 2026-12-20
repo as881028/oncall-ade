@@ -1,4 +1,4 @@
-// The hidden desktop holds its test worker without opening a real subscription.
+// The hidden desktop holds its test worker without opening an OpenCode session.
 const assert = require("node:assert/strict");
 const {execFileSync, spawn} = require("node:child_process");
 const {once} = require("node:events");
@@ -62,7 +62,7 @@ async function run(home,scenario) {
     assert.match(output,/ADE rendered 4/);
     const held = snapshot();
     assert.equal(held.model.subscription,!queue);
-    if (!queue) assert.equal(held.model.status,"ChatGPT 查證中");
+    if (!queue) assert.equal(held.model.status,"OpenCode 調查中");
     assert.equal(held.model.question,"ASK-101 目前進度如何？");
     assert.deepEqual(held.model.sent,{time:held.model.since,after_message:0,cases:["ASK-101"]});
     assert.equal(held.agent.messages.length,queue ? 0 : 23);
@@ -98,7 +98,7 @@ async function run(home,scenario) {
     const [answer,last] = b.agent.messages.slice(23);
     assert.equal(answer.question,held.model.question);
     assert.deepEqual(answer.sent,held.model.sent);
-    assert.match(answer.text,/訂閱查詢未取得有效回答/);
+    assert.match(answer.text,/OpenCode 未取得本輪可核對的工具證據/);
     assert.equal(last.case_status,true);
     assert.equal(last.question,"查狀態 ASK-102");
     assert.equal(last.sent,undefined);

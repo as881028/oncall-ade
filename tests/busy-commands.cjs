@@ -66,7 +66,7 @@ async function run(dir) {
     assert.equal(held.model.subscription, true);
     assert.equal(held.model.question, question);
     assert.deepEqual(held.model.sent, { time: held.model.since, after_message: 0, cases: ["BUSY-101"] });
-    assert.equal(held.model.status, "ChatGPT 查證中");
+    assert.equal(held.model.status, "OpenCode 調查中");
     assert.deepEqual(held.model.queued, []);
     assert.deepEqual(held.agent.messages.map(m => m.question), commands);
     for (const m of held.agent.messages) assert.equal(m.sent, undefined);
@@ -84,7 +84,7 @@ async function run(dir) {
     assert.equal(b.agent.messages.at(-1).question, question);
     assert.deepEqual(b.agent.messages.at(-1).sent, held.model.sent);
     assert.ok(b.agent.messages.at(-1).time >= held.agent.messages.at(-1).time);
-    assert.match(b.agent.messages.at(-1).text, /訂閱查詢未取得有效回答/);
+    assert.match(b.agent.messages.at(-1).text, /OpenCode 未取得本輪可核對的工具證據/);
     assert.equal(b.model.question, "");
     assert.equal(b.model.subscription, false);
     assert.deepEqual(b.model.queued, []);

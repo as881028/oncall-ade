@@ -7,7 +7,7 @@ node --test tests/release-feed.cjs tests/publish-gitlab.cjs
 node --check tests/gitlab-desktop.cjs
 node --test tests/question-return-values.cjs tests/company-assignments-ui.cjs tests/ticket-investigation-ui.cjs
 node --test tests/daily-details.cjs tests/daily-reply-values.cjs tests/daily-answers.cjs tests/later-updates.cjs tests/recent-checks.cjs tests/reminder-values.cjs tests/schedule.cjs tests/work-priority.cjs tests/return-cases.cjs tests/return-status-values.cjs tests/work-overview-values.cjs tests/case-status-values.cjs tests/investigation-results.cjs
-node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.test.mjs
+node --test tests/phase0.test.cjs tests/feedback.test.mjs
 (
  cd apps/desktop
  npm ci --ignore-scripts --no-audit --no-fund
@@ -18,7 +18,7 @@ node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.t
  cargo test --locked
  cargo build --locked
 )
-# Host query replay stays offline unless a developer explicitly opts in.
+# Host query replay is offline. Real OpenCode integration uses the isolated fixture.
 node tests/subscription-queries.cjs
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
@@ -52,11 +52,16 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/return-status.cjs
  node tests/work-overview.cjs
  node tests/company-assignments.cjs
- node tests/company-assignments.cjs --investigate
  node tests/work-sequence.cjs
  node tests/case-status.cjs
  node tests/schedule-desk.cjs
  node tests/clean-workspace.cjs
  node tests/desktop-smoke.cjs
  node tests/feedback-smoke.mjs
+fi
+if [ "${ADE_OPENCODE_TESTS:-0}" = 1 ]; then
+ sh scripts/test-native-opencode.sh
+ for mode in --desktop --personal --company; do
+  sh scripts/test-native-opencode.sh "$mode" apps/desktop/src-tauri/target/debug/oncall-ade
+ done
 fi

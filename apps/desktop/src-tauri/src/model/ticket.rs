@@ -16,7 +16,7 @@ pub(crate) fn reserved(b: &Board, id: &str) -> bool {
 }
 
 pub(super) fn native_mode(b: &Board) -> bool {
-    b.model.company && b.model.analysis_engine == "opencode"
+    b.model.cloud_chat && b.model.analysis_engine == "opencode"
 }
 
 pub(crate) fn owns_chat(b: &Board, id: &str, chat_id: u64, t: u64) -> bool {
@@ -30,7 +30,7 @@ pub(crate) fn owns_chat(b: &Board, id: &str, chat_id: u64, t: u64) -> bool {
             .is_some_and(|p| !p.stale && p.delegated)
 }
 
-// In company OpenCode mode an explicit single-Ticket chat is a delegation
+// In OpenCode mode an explicit single-Ticket chat is a delegation
 // by the host coordinator. Status/management commands already returned locally.
 pub(super) fn route(b: &mut Board, t: u64) -> Result<(), String> {
     if native_mode(b) {
@@ -144,30 +144,15 @@ fn reserve(b: &mut Board, t: u64) -> Result<(), String> {
         .unwrap();
     s.agent_dispatch = true;
     s.question = b.model.question.clone();
-    if b.model.company && b.model.analysis_engine == "opencode" {
-        s.runtime = "OpenCode".into();
-        s.skill.clear();
-        b.model.ticket.as_mut().unwrap().generation = Some(s.generation);
-        return Ok(());
-    }
-    s.runtime = if b.model.company {
-        "公司主 Agent"
-    } else {
-        "ChatGPT 主 Agent"
-    }
-    .into();
-    if b.model.company {
-        if let Some(cfg) = crate::profile::company() {
-            s.model.clone_from(&cfg.model);
-        }
-    }
+    s.runtime = "OpenCode".into();
+    s.skill.clear();
     b.model.ticket.as_mut().unwrap().generation = Some(s.generation);
     Ok(())
 }
 
 pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Result<(), String> {
     if !b.model.enabled || !b.model.cloud_chat || !b.config.onboarded {
-        return Err("請先啟用核准的主 Agent 模型，未送出調查".into());
+        return Err("請先啟用 OpenCode，未送出調查".into());
     }
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
         return Err("主 Agent 正在處理問題，請先查看進度".into());
@@ -330,7 +315,7 @@ pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
     let m = b.agent.messages.last().unwrap();
     if !valid || m.evidence.is_empty() || m.text.trim().is_empty() {
         s.state = "blocked".into();
-        b.model.status = "調查受阻，請核對來源與模型設定".into();
+        b.model.status = "調查受阻，請核對來源與 OpenCode 設定".into();
         b.notice(format!("{} 調查受阻，請核對資料後重試", link.id));
         return;
     }

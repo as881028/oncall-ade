@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.84.0 | [所有 AI 分析沿用既有 OpenCode](docs/reports/v2.84.html) | macOS arm64 與 OpenCode 1.19.6。使用合成服務驗證自選模型、專案 Agent 覆寫、全域 Skill 和 MCP、舊設定升級、初查與重啟去重。公司正式環境待驗。[規格與升級](docs/specs/Oncall-ADE-Spec-v2.84.md) |
 | v2.83.1 | [Ubuntu 中文組字預覽](docs/reports/v2.83.1.html) | Ubuntu 24.04 ARM64、X11 虛擬桌面。新酷音與兩種拼音實測，確認主對話與找案可組字、選字及貼上。公司桌面和 Wayland 待驗。[輸入法排查](docs/validation/ubuntu.md#中文輸入) |
 | v2.83.0 | [公司 Ticket 和監控事件自動初查](docs/reports/v2.83.html) | 已用 OpenCode 1.19.6、合成公司模型、Skill 與 MCP 驗證接單、告警、單案、跨案、一般問答、SOP、重啟及撤權。公司正式權限待驗。[規格](docs/specs/Oncall-ADE-Spec-v2.83.md) |
 | v2.82.0 | [對話和按鈕共用 Ticket 調查](docs/reports/v2.82.html) | macOS arm64 合成公司服務。四個入口各一筆主 Agent 派工、MCP 取證與子 Agent 回覆。核對 Ticket 進度、覆核、取消、重啟及重複提交。公司路由與正式資料待驗。[規格](docs/specs/Oncall-ADE-Spec-v2.82.md) |

@@ -217,8 +217,7 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                     m.active = Some(key);
                 }
                 let key = m.active.as_ref().unwrap();
-                let waiting_for_approval = b.model.company
-                    && b.model.analysis_engine == "opencode"
+                let waiting_for_approval = b.model.analysis_engine == "opencode"
                     && b.model.cloud_chat
                     && (!b.model.opencode_approved || b.model.initial_paused);
                 if !b.unified
@@ -253,7 +252,7 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
     b.kuma = Some(state);
     // Company dispatch validates the monitor source when reserving work.
     // Publish the current snapshot before reserving the newly observed alerts.
-    if gap && b.model.company && b.model.analysis_engine == "opencode" && b.model.cloud_chat {
+    if gap && b.model.analysis_engine == "opencode" && b.model.cloud_chat {
         return;
     }
     for key in schedule {

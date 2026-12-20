@@ -19,6 +19,20 @@ try {
   assert.equal(run(["--init-profile"]).status,0);
   assert.equal(fs.statSync(profile).mode & 0o777,0o600);
   assert.ok(!("local_model" in JSON.parse(fs.readFileSync(profile))));
+  assert.equal(JSON.parse(fs.readFileSync(profile)).opencode,true);
+  assert.match(run(["--doctor"]).stdout,/預設模式 OpenCode（由 OpenCode 選擇模型）/);
+  for (const key of ["opencode","chatgpt"]) {
+    fs.writeFileSync(profile,JSON.stringify({[key]:false}));
+    assert.match(run(["--doctor"]).stdout,/預設模式 來源摘要/);
+  }
+  fs.writeFileSync(profile, JSON.stringify({chatgpt:false,company:{
+    analysis_engine:"gateway",model:"legacy-model",model_port:1,
+  }}));
+  const migrated = run(["--doctor"]);
+  assert.equal(migrated.status,0,migrated.stderr);
+  assert.match(migrated.stdout,/舊 gateway 設定已改由 OpenCode/);
+  assert.match(migrated.stdout,/預設模式 公司 OpenCode/);
+  assert.doesNotMatch(migrated.stdout,/legacy-model/);
   fs.writeFileSync(profile, JSON.stringify({runtime_dir:root,local_model:"personal:7b",kuma_interval:45}));
   assert.equal(run(["--init-profile"]).status,2);
   const check=run(["--doctor"]);

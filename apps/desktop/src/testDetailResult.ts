@@ -17,11 +17,11 @@ export async function testDetailResult(
     catch { throw Error(mode + " timeout at " + step); }
   };
   const input = document.querySelector<HTMLInputElement>(".composer input")!;
-  await wait("subscription", () => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+  await wait("OpenCode", () => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
   enterText(input, question);
   await wait("send", () => input.value === question && !!button(".composer button.primary:enabled"));
   button(".composer button.primary")!.click();
-  await done(async () => (await read()).model.status === "ChatGPT 查證中");
+  await done(async () => (await read()).model.status === "OpenCode 調查中");
   await wait("local mode", () => !input.value && !!document.querySelector(".composer .localMode"));
   enterText(input, command);
   await wait("command draft", () => input.value === command);
@@ -60,7 +60,7 @@ export async function testDetailResult(
   await done(async () => !(await read()).model.question);
   const before = await read(), reply = before.agent.messages.at(-1)!;
   const row = () => document.querySelector<HTMLElement>(`.msg[data-line="agent-${reply.number}"]`);
-  await wait("delayed reply", () => !!row()?.textContent?.includes("訂閱查詢未取得有效回答"));
+  await wait("delayed reply", () => !!row()?.textContent?.includes("OpenCode 未取得本輪可核對的工具證據"));
   if (reply.question !== question || !reply.sent) throw Error("Lost the original question");
   if (!baseline) await wait("detail shortcut", () => !!link()?.getClientRects().length);
   checkDetail();

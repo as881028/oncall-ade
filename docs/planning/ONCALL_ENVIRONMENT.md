@@ -1,6 +1,6 @@
 # 值班系統架構與 OpenCode 查案
 
-**[V2.83 公司模式](../specs/Oncall-ADE-Spec-v2.83.md)**　ADE 主動收件、管理進度與證據。新 Ticket 或 Kuma 異常符合條件就自動初查。單案、跨案、手冊、監控與一般提問都預設交給公司核准的 OpenCode，使用現有的公司模型、Skill 和唯讀 MCP。
+**[V2.84 公司模式](../specs/Oncall-ADE-Spec-v2.84.md)**　ADE 主動收件、管理進度與證據。新 Ticket 或 Kuma 異常符合條件就自動初查。單案、跨案、手冊、監控與一般提問都預設交給公司核准的 OpenCode，使用現有的公司模型、Skill 和唯讀 MCP。
 
 **公司導入基準為 V2.80。** Jira 提供 Ticket，Uptime Kuma 提供監控狀態。設定完成後，ADE 主動讀取這兩個來源，值班人員在工作區查證及覆核，並在 Jira 公開回覆 User。本文以提出 Ticket、需要收到處理結果的人為 User。實際收件人與結案規則要和公司 Jira 管理者確認。
 
@@ -12,7 +12,7 @@
 
 ### 系統如何發現需要處理的事
 
-下圖顯示 V2.83 公司模式的預設資料流。實際連線、模型及工具範圍仍須公司驗證。
+下圖顯示 V2.84 公司模式的預設資料流。實際連線、模型及工具範圍仍須公司驗證。
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
     Staff -->|查狀態| View["平台從工作區列出結果"]
     Board -->|首次取得可調查的 Ticket 或新告警| Agent
     Agent -->|核對指派、版本、去重、核准| Worker["OpenCode 獨立任務"]
-    Worker --> AI["公司模型依 Skill 按需讀取唯讀 MCP"]
+    Worker -->|依原有設定選擇 Agent 與模型| AI["公司模型依 Skill 按需讀取唯讀 MCP"]
     Staff -->|來源摘要模式| Summary["平台讀取已載入資料"]
     Summary --> Human["值班人員核對影響與處理狀態"]
     AI -->|本輪可核對的依據| Report["調查結果、證據、缺口與下一步"]
@@ -75,11 +75,11 @@ flowchart TD
 
 **結案以 Jira 為準**　Ticket 移出本人未結清單可能是改派、撤權或結案。若轉回 User 後仍需追蹤，應向 Jira 管理者確認可查的狀態與通知來源。現在的清單不能單獨證明公開回覆已送達或 Ticket 已結案。若自己留言也會改變 `updated`，下一輪同步可能讓原本的覆核、草稿或跟進期限失效。試點時應分別核對值班人員留言與 User 回覆後的結果。
 
-## V2.83 如何分派與核對結果
+## V2.84 如何分派與核對結果
 
 - [排程與單案綁定](../../apps/desktop/src-tauri/src/model/ticket.rs)在當前工作區選出符合條件的待查 Ticket，先保存調查狀態，再送出單一任務。Kuma 先完成整輪狀態更新，再安排新異常初查。
 - [執行與採用結果](../../apps/desktop/src-tauri/src/model/analysis.rs)在送出、等待及回傳時核對任務、指派和來源。[OpenCode 介面](../../apps/desktop/src-tauri/src/native/ticket.rs)核對環境與實際模型，單案才可接續該案 Session。一般、跨案、手冊與監控各用獨立 Session。
-- 公司模式不再顯示兩個送查入口。選擇來源摘要或使用本機管理指令不啟動 AI。舊版公司代理僅在管理者明確選用相容模式時處理分析。核准失敗不自動切換路徑。跨機協同、端點唯讀與正式帳號權限仍須另外驗證。
+- 個人與公司 AI 都經由 OpenCode。[送查內容](../../apps/desktop/src-tauri/src/native/protocol.rs)只指定訊息識別與任務文字。模型及 Agent 由 OpenCode 選擇。舊 gateway 和訂閱專用環境停止使用。核准失敗便停止派工，來源摘要和本機指令仍可使用。跨機協同、端點唯讀與正式帳號權限仍須另外驗證。
 
 ## 歷史版本怎麼查案
 

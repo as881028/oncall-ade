@@ -59,7 +59,7 @@ async function run(home) {
     const held = read();
     assert.equal(held.model.question, "INV-101 目前進度如何？");
     assert.equal(held.model.subscription, true);
-    assert.equal(held.model.status, "ChatGPT 查證中");
+    assert.equal(held.model.status, "OpenCode 調查中");
     assert.deepEqual(held.model.sent.cases, ["INV-101"]);
     assert.deepEqual(held.model.queued, []);
     assert.equal(held.model.generation, 2);

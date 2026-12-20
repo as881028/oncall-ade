@@ -60,7 +60,7 @@ async function run(home,scenario) {
     assert.match(log,/ADE rendered 4/);
     const held = snapshot();
     assert.equal(held.model.subscription,true);
-    assert.equal(held.model.status,"ChatGPT 查證中");
+    assert.equal(held.model.status,"OpenCode 調查中");
     assert.equal(held.model.question,"ASK-101 目前進度如何？");
     assert.deepEqual(held.model.sent,{time:held.model.since,after_message:0,cases:["ASK-101"]});
     assert.deepEqual(held.agent.messages,[]);
@@ -75,7 +75,7 @@ async function run(home,scenario) {
     const [reply] = b.agent.messages;
     assert.equal(reply.question,held.model.question);
     assert.deepEqual(reply.sent,held.model.sent);
-    assert.match(reply.text,/訂閱查詢未取得有效回答/);
+    assert.match(reply.text,/OpenCode 未取得本輪可核對的工具證據/);
     const steps = [...log.matchAll(/ADE rendered (\d+)/g)].map(m => Number(m[1]));
     assert.deepEqual(steps,[4,scenario === "detail-result" ? 1 : 2]);
     console.log("PASS",scenario,steps[1],"click(s) to the reply, no extra work, persisted draft or outbox");

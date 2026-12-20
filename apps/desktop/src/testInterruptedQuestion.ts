@@ -26,14 +26,14 @@ export async function testInterruptedQuestion(
   };
   if (mode === "interrupted-reopen") {
     const reply = initial.agent.messages.at(-1)!;
-    await wait("saved reply", () => !!row(reply.number)?.textContent?.includes("訂閱查詢未取得有效回答"));
+    await wait("saved reply", () => !!row(reply.number)?.textContent?.includes("OpenCode 未取得本輪可核對的工具證據"));
     if (reply.question !== question || input.value || pending() || result() || initial.model.question_links)
       throw Error("Restart restored a temporary shortcut or draft");
     return;
   }
-  await wait("test subscription", () => !!document.querySelector(".chatTop")?.textContent?.includes("使用額度"));
+  await wait("test OpenCode", () => !!document.querySelector(".chatTop")?.textContent?.includes("主 Agent · OpenCode"));
   await send(question);
-  await done(async () => (await read()).model.status === "ChatGPT 查證中");
+  await done(async () => (await read()).model.status === "OpenCode 調查中");
   await wait("local mode", () => !!pending() && !input.value && !!document.querySelector(".composer .localMode"));
 
   if (away) {
@@ -56,7 +56,7 @@ export async function testInterruptedQuestion(
   await rendered(4);
   await done(async () => !(await read()).model.question);
   const before = await read(), reply = before.agent.messages.at(-1)!;
-  await wait("delayed reply", () => !pending() && !!row(reply.number)?.textContent?.includes("訂閱查詢未取得有效回答"));
+  await wait("delayed reply", () => !pending() && !!row(reply.number)?.textContent?.includes("OpenCode 未取得本輪可核對的工具證據"));
   if (reply.question !== question || !reply.sent) throw Error("Lost the original question");
   if (away) {
     if (!document.querySelector(".detail .hero small")?.textContent?.includes("ASK-102"))

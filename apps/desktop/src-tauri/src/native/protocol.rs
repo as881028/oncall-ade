@@ -143,13 +143,13 @@ impl Binding {
         );
         Ok(())
     }
-    pub fn send(&self, rt: &Runtime, prompt: &str, env: &Environment) -> Result<()> {
-        let (provider, model) = env
-            .model
-            .split_once('/')
-            .ok_or_else(|| Stop(DIFFERENT.into()))?;
-        let body = json!({"messageID":self.message,"agent":env.agent,"model":{"providerID":provider,"modelID":model},"parts":[{"type":"text","text":prompt}]});
-        rt.post(&self.path("/prompt_async"), &body)
+    fn prompt_body(&self, prompt: &str) -> Value {
+        // The operator's OpenCode chooses its default Agent and model. ADE
+        // checks the actual receipt below and never pins either in a prompt.
+        json!({"messageID":self.message,"parts":[{"type":"text","text":prompt}]})
+    }
+    pub fn send(&self, rt: &Runtime, prompt: &str) -> Result<()> {
+        rt.post(&self.path("/prompt_async"), &self.prompt_body(prompt))
             .map_err(|_| Unknown)?;
         Ok(())
     }
@@ -183,6 +183,8 @@ pub(super) struct Answer<'a> {
     inputs: Vec<&'a Value>,
     outputs: Vec<&'a str>,
     text: String,
+    model: String,
+    agent: String,
     tools: Vec<String>,
     failed: bool,
 }
@@ -199,13 +201,7 @@ impl Answer<'_> {
                 raw.len() <= 16384 && within(&raw)
             })
     }
-    pub fn turn(
-        self,
-        question: &str,
-        round: u64,
-        env: &Environment,
-        sources: Option<&[String]>,
-    ) -> Result<Turn> {
+    pub fn turn(self, question: &str, round: u64, sources: Option<&[String]>) -> Result<Turn> {
         let text = self.text.trim();
         let plain = text
             .strip_prefix("```json")
@@ -271,8 +267,8 @@ impl Answer<'_> {
             tools: self.tools,
             round,
             at: now(),
-            model: env.model.clone(),
-            agent: env.agent.clone(),
+            model: self.model,
+            agent: self.agent,
         })
     }
 }
@@ -294,6 +290,7 @@ pub(super) fn inspect<'a>(
     let mut tools = Vec::new();
     let mut failed = false;
     let mut note = String::new();
+    let mut selected = None;
     if list[index]["info"]["sessionID"] != binding.session {
         return Err(Stop(UNBOUND.into()));
     }
@@ -310,14 +307,23 @@ pub(super) fn inspect<'a>(
                 "OpenCode 查案失敗，請核對授權、模型及工具狀態".into(),
             ));
         }
-        let model = format!(
-            "{}/{}",
-            m["providerID"].as_str().unwrap_or_default(),
-            m["modelID"].as_str().unwrap_or_default()
-        );
-        if model != env.model || m["agent"] != env.agent {
+        let identity = |field: &str| {
+            m[field]
+                .as_str()
+                .and_then(runtime::label)
+                .ok_or_else(|| Unavailable(DIFFERENT.into()))
+        };
+        let provider = identity("providerID")?;
+        let model = format!("{provider}/{}", identity("modelID")?);
+        let agent = identity("agent")?;
+        if provider.contains('/')
+            || agent != env.agent
+            || (model != env.model && !env.dynamic_models.contains(&model))
+            || selected.as_ref().is_some_and(|previous| previous != &model)
+        {
             return Err(Unavailable(DIFFERENT.into()));
         }
+        selected = Some(model.clone());
         let mut text = String::new();
         for part in row["parts"].as_array().ok_or(Unknown)? {
             if part["sessionID"] != binding.session || part["messageID"] != m["id"] {
@@ -365,6 +371,8 @@ pub(super) fn inspect<'a>(
             }
             return Ok((
                 Some(Answer {
+                    model,
+                    agent: agent.to_owned(),
                     inputs,
                     outputs,
                     text,
@@ -425,7 +433,7 @@ impl Request<'_> {
             self.current()?;
             (self.checkpoint)(binding).map_err(Stop)?;
             self.current()?;
-            binding.send(rt, prompt, env)?;
+            binding.send(rt, prompt)?;
         } else {
             binding.verify(rt)?;
         }
@@ -441,7 +449,7 @@ impl Request<'_> {
                 if !answer.scoped(self.scoped) {
                     return Err(Stop("工具查詢範圍無法核對，已捨棄本輪結果".into()));
                 }
-                let turn = answer.turn(self.question, self.round, env, self.sources)?;
+                let turn = answer.turn(self.question, self.round, self.sources)?;
                 for text in std::iter::once(&turn.conclusion)
                     .chain(&turn.evidence)
                     .chain(&turn.gaps)
@@ -485,32 +493,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prompt_lets_opencode_select_agent_provider_model_and_tools() {
+        let binding = Binding {
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            binding.prompt_body("請查詢"),
+            json!({"messageID":"msg_1","parts":[{"type":"text","text":"請查詢"}]})
+        );
+        for permission in ["bash", "edit", "task", "question"] {
+            assert!(deny_rules()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|rule| rule["permission"] == permission && rule["action"] == "deny"));
+        }
+    }
+
+    #[test]
+    fn dynamic_choice_records_the_actual_model_without_accepting_foreign_or_mixed_steps() {
+        let binding = Binding {
+            session: "ses_1234".into(),
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        let env = Environment {
+            agent: "ops".into(),
+            model: "由 OpenCode 選擇".into(),
+            dynamic_models: Arc::new(["local/a".into(), "local/b".into()].into()),
+            ..Default::default()
+        };
+        let mut rows = json!([{"info":{"id":"msg_1","sessionID":"ses_1234","role":"user"}},
+            {"info":{"id":"msg_2","role":"assistant","parentID":"msg_1","sessionID":"ses_1234",
+                "providerID":"local","modelID":"b","agent":"ops","finish":"tool-calls"},"parts":[]},
+            {"info":{"id":"msg_3","role":"assistant","parentID":"msg_1","sessionID":"ses_1234",
+                "providerID":"local","modelID":"b","agent":"ops","finish":"stop","time":{"completed":1}},
+             "parts":[{"type":"text","sessionID":"ses_1234","messageID":"msg_3","text":"完成"}]}]);
+        let answer = inspect(&rows, &binding, &env).unwrap().0.unwrap();
+        let turn = answer.turn("一般問題", 1, Some(&[])).unwrap();
+        assert_eq!(turn.model, "local/b");
+        assert_eq!(turn.agent, "ops");
+        rows[2]["info"]["modelID"] = json!("a");
+        assert!(inspect(&rows, &binding, &env).is_err());
+        rows.as_array_mut().unwrap().remove(1);
+        assert!(inspect(&rows, &binding, &env).unwrap().0.is_some());
+        rows[1]["info"]["providerID"] = json!("other");
+        assert!(inspect(&rows, &binding, &env).is_err());
+    }
+
+    #[test]
     fn only_authorized_readings_and_live_tool_observations_can_support_a_comparison() {
         let summary = json!({"conclusion":"延遲","evidence":["231ms","608ms","999ms"],"gaps":[],"next":"追蹤"});
         let answer = Answer {
             text: summary.to_string(),
+            model: "local/test".into(),
+            agent: "ops".into(),
             inputs: vec![],
             outputs: vec!["608ms"],
             tools: vec!["monitor".into()],
             failed: false,
         };
         let sources = ["Uptime Kuma KUMA-1 · 231ms".to_string()];
-        let turn = answer
-            .turn("比較", 1, &Environment::default(), Some(&sources))
-            .unwrap();
+        let turn = answer.turn("比較", 1, Some(&sources)).unwrap();
         assert_eq!(turn.evidence, ["231ms", "608ms"]);
         assert!(turn.gaps[0].contains("排除"));
         let direct = Answer {
             text: json!({"conclusion":"請依值班手冊核對","evidence":[],"gaps":[],"next":""})
                 .to_string(),
+            model: "local/test".into(),
+            agent: "ops".into(),
             inputs: vec![],
             outputs: vec![],
             tools: vec!["skill".into()],
             failed: false,
         };
-        let turn = direct
-            .turn("SOP", 1, &Environment::default(), Some(&[]))
-            .unwrap();
+        let turn = direct.turn("SOP", 1, Some(&[])).unwrap();
         assert!(turn.evidence.is_empty() && turn.gaps.is_empty() && turn.next.is_empty());
     }
 
@@ -521,37 +579,37 @@ mod tests {
             json!({"conclusion":"請核對","evidence":[observed,unseen],"gaps":[],"next":"請追蹤"});
         let answer = Answer {
             text: summary.to_string(),
+            model: "local/test".into(),
+            agent: "ops".into(),
             inputs: vec![],
             outputs: vec![observed],
             tools: vec!["monitor".into()],
             failed: false,
         };
-        let turn = answer
-            .turn("查證", 1, &Environment::default(), None)
-            .unwrap();
+        let turn = answer.turn("查證", 1, None).unwrap();
         assert_eq!(turn.evidence, [observed]);
         assert!(turn.gaps[0].contains("排除"));
         let skill = Answer {
             text: summary.to_string(),
+            model: "local/test".into(),
+            agent: "ops".into(),
             inputs: vec![],
             outputs: vec![],
             tools: vec!["skill".into()],
             failed: false,
         };
-        let turn = skill
-            .turn("查證", 1, &Environment::default(), None)
-            .unwrap();
+        let turn = skill.turn("查證", 1, None).unwrap();
         assert!(turn.evidence.is_empty() && !turn.gaps.is_empty());
         let unsafe_text = Answer {
             text: "Bearer should-not-be-stored".into(),
+            model: "local/test".into(),
+            agent: "ops".into(),
             inputs: vec![],
             outputs: vec![],
             tools: vec![],
             failed: false,
         };
-        assert!(unsafe_text
-            .turn("查證", 1, &Environment::default(), None)
-            .is_err());
+        assert!(unsafe_text.turn("查證", 1, None).is_err());
     }
 
     #[test]

@@ -14,16 +14,30 @@ export function initialTicketLabel(b: Board, c: Item) {
 // compare it to the effective OpenCode environment immediately before a job.
 export function ticketOpenCode(b: Board) {
   const m = b.model;
-  if (!m.company || m.analysis_engine !== "opencode") return;
-  const approval = m.opencode_approved ? undefined : "OpenCode 待公司核准，請查看「設定 → 查案環境」";
-  const paused = m.initial_paused && b.config.auto
-    ? "自動初查已暫停。修正環境後重查一張 Ticket，或關閉再開啟自動調查。"
+  if (m.analysis_engine !== "opencode") return;
+  const auto = b.config?.auto;
+  const approval = m.company && !m.opencode_approved
+    ? "OpenCode 待公司核准，請查看「設定 → 查案環境」" : undefined;
+  const paused = m.initial_paused && auto && (m.company || b.kuma)
+    ? m.company
+      ? "自動初查已暫停。修正環境後重查一張 Ticket，或關閉再開啟自動調查。"
+      : "告警自動調查已暫停。核對環境後，請關閉再開啟告警自動調查。"
     : undefined;
+  if (!m.company) {
+    // Personal preview Tickets are never sent just because the app opened.
+    const status = !b.kuma ? (m.cloud_chat ? "Ticket 手動調查" : "來源摘要") : !m.cloud_chat || paused ? "告警 AI 調查暫停"
+      : auto ? "告警自動調查開啟" : "告警自動調查關閉";
+    const hint = !m.cloud_chat ? "目前只更新來源摘要。"
+      : paused ?? (auto && b.kuma
+        ? "新 Uptime Kuma 異常會交給 OpenCode，範例 Ticket 僅在你要求時送查。"
+        : "可從值班對話或 Ticket 詳情手動請 OpenCode 調查。");
+    return {provider:"OpenCode", approval, paused, status, hint};
+  }
   const status = !m.cloud_chat || paused ? "Ticket 初查暫停" : approval ? "Ticket 初查待核准"
-    : b.config.auto ? "Ticket 自動初查開啟" : "Ticket 手動調查";
+    : auto ? "Ticket 自動初查開啟" : "Ticket 手動調查";
   const hint = !m.cloud_chat ? "使用來源摘要時暫停 AI 初查。選擇公司 OpenCode 後才可派工。"
     : approval ? "公司核准 OpenCode 前暫停初查。"
-    : paused ?? (b.config.auto
+    : paused ?? (auto
       ? "收到本人未結的 Jira Ticket 後，主 Agent 會先查一次，在值班對話和 Ticket 顯示結果。取消或失敗後需手動重查。"
       : "自動初查已關閉。可從值班對話或 Ticket 詳情請 AI 調查。");
   return {provider:"公司 OpenCode", approval, paused, status, hint};
@@ -35,18 +49,19 @@ export function ticketInvestigation(b: Board, c: Item, nativeRunning: boolean, q
   if (!b.model.enabled || !b.model.cloud_chat || c.closed || c.unlisted) return;
   const s = c.sessions.standard;
   const opencode = ticketOpenCode(b);
-  if (c.alert && !opencode) return;
-  const reason = nativeRunning ? "OpenCode 正在調查這張 Ticket"
+  if (c.alert && !b.model.company && !b.kuma) return;
+  const reason = !opencode ? "請先確認「設定 → 查案環境」的 OpenCode 設定"
+    : nativeRunning ? "OpenCode 正在調查這張 Ticket"
     : s?.state === "running" ? c.alert ? "這項告警正在調查" : "這張 Ticket 正在調查"
     : c.contact?.next != null ? "已登記回覆，請先查看跟進狀態"
-    : opencode?.approval ? opencode.approval
+    : opencode.approval ? opencode.approval
     : b.model.question || b.model.queued.length ? "請等主 Agent 完成本次提問"
     : c.alert ? (!b.kuma || b.unknown || b.monitor_error ? "請等監控來源更新" : undefined)
     : companyAssignments(b)?.ready === false ? "請等 Jira 清單更新"
     : undefined;
   const label = question.trim() ? s?.turns.length ? "追問 AI" : "請 AI 調查"
     : s ? "請 AI 重新調查" : "請 AI 調查";
-  const provider = opencode?.provider ?? (b.model.company ? "公司模型" : "ChatGPT 訂閱");
+  const provider = opencode?.provider ?? "OpenCode";
   return {label, reason, provider};
 }
 

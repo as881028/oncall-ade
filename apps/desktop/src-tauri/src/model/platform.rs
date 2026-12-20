@@ -22,7 +22,7 @@ pub(super) trait Worker {
 pub(super) struct Platform;
 // The isolated desktop can pause a worker after the host accepts its job.
 // This only controls timing. The worker still produces its normal result.
-fn hold_for_test(flag: &str, file: &str) {
+pub(super) fn hold_for_test(flag: &str, file: &str) {
     if crate::testing() && std::env::var_os(flag).is_some() {
         if let Some(root) = std::env::var_os("ADE_TEST_HOME") {
             let release = std::path::PathBuf::from(root).join(file);
@@ -88,27 +88,6 @@ impl Worker for Platform {
             draft,
             evidence,
         })
-    }
-}
-
-pub(super) struct Subscription<'a>(pub &'a dyn Fn());
-impl Worker for Subscription<'_> {
-    fn run(&self, input: &Value) -> Option<Reply> {
-        // The hidden desktop can exercise commands after a claim without a
-        // provider. Keep the ordinary test denial below, even on timeout.
-        if input["kind"] == "chat" {
-            hold_for_test("ADE_TEST_HOLD_CHAT", "release-chat");
-        }
-        if cfg!(test)
-            || crate::testing()
-            || crate::profile::current().company.is_some()
-            || input["single"] != true
-            || !(input["kind"] == "chat"
-                || (input["kind"] == "alert" && input["worker"] == "monitor"))
-        {
-            return None;
-        }
-        Runtime::launch()?.run(input, self.0)
     }
 }
 
@@ -250,9 +229,6 @@ mod tests {
                 .answer,
             "handbook"
         );
-        assert!(Subscription(&|| {})
-            .run(&json!({"kind":"ticket","single":true}))
-            .is_none());
     }
 
     #[test]

@@ -92,8 +92,7 @@ impl Outcome {
         else {
             return;
         };
-        if !b.model.company
-            || !s.agent_dispatch
+        if !s.agent_dispatch
             || s.generation != self.generation
             || s.state != "done"
             || self.evidence.is_empty()
@@ -111,7 +110,6 @@ impl Outcome {
 
 fn owns(b: &Board, id: &str, question: &str, chat_id: u64) -> bool {
     b.model.enabled
-        && b.model.company
         && b.model.cloud_chat
         && b.model.analysis_engine == "opencode"
         && b.model.opencode_approved
@@ -120,22 +118,28 @@ fn owns(b: &Board, id: &str, question: &str, chat_id: u64) -> bool {
         && !active_ticket(b, id)
 }
 
-// Do not launch a binary until the host has provided an approved fingerprint.
+// Company requests require an approved fingerprint before launching a binary.
 // Never replace an operator-selected environment with another installation.
-fn environment(hub: &Hub) -> Result<(Arc<Runtime>, Environment), String> {
-    if !std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").is_ok_and(|v| !v.trim().is_empty()) {
+fn environment(hub: &Hub, company: bool) -> Result<(Arc<Runtime>, Environment), String> {
+    if company
+        && !std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT").is_ok_and(|v| !v.trim().is_empty())
+    {
         return Err("請先由公司核准 OpenCode 環境，未傳送 Ticket".into());
     }
     let closing = hub.closing.lock().map_err(|_| LOCK)?;
     if *closing {
         return Err("程式即將關閉".into());
     }
-    if hub.link.lock().map_err(|_| LOCK)?.current.is_none() {
+    let unchecked = {
+        let link = hub.link.lock().map_err(|_| LOCK)?;
+        link.current.is_none() && link.error.is_empty()
+    };
+    if unchecked {
         hub.detect(None)?;
     }
     let link = hub.link.lock().map_err(|_| LOCK)?;
     let (rt, env) = link.current.as_ref().ok_or_else(|| link.error.clone())?;
-    authorized(true, env)?;
+    authorized(company, env)?;
     Ok((rt.clone(), env.clone()))
 }
 
@@ -167,10 +171,18 @@ fn analysis_prompt(
         input["worker"].as_str().ok_or(INVALID)?,
     );
     let task = match (kind, worker) {
-        ("sop", "manual") if sources.is_empty() => "依已授權的公司 Skill 說明手冊或 SOP，找不到相關規定時說明缺口。禁止查詢未指定的 Ticket。",
-        ("chat", "investigation") if sources.is_empty() => "回答一般值班問題，不得查詢未指定的 Ticket 或捏造即時狀況。",
-        ("chat", "correlation") if !sources.is_empty() => "比較本輪已指定的案件，分開列出相同點、差異及仍待確認的關聯。",
-        ("alert" | "chat" | "runner", "monitor") if !sources.is_empty() => "依提供的監控讀值，說明異常影響、缺口及安全下一步。",
+        ("sop", "manual") if sources.is_empty() => {
+            "依已授權的 Skill 說明手冊或 SOP，找不到相關規定時說明缺口。禁止查詢未指定的 Ticket。"
+        }
+        ("chat", "investigation") if sources.is_empty() => {
+            "回答一般值班問題，不得查詢未指定的 Ticket 或捏造即時狀況。"
+        }
+        ("chat", "correlation") if !sources.is_empty() => {
+            "比較本輪已指定的案件，分開列出相同點、差異及仍待確認的關聯。"
+        }
+        ("alert" | "chat" | "runner", "monitor") if !sources.is_empty() => {
+            "依提供的監控讀值，說明異常影響、缺口及安全下一步。"
+        }
         ("chat", "investigation") => "依本輪提供的範圍分析問題，未指定的 Ticket 不得查詢。",
         _ => return Err(INVALID.into()),
     };
@@ -222,13 +234,14 @@ pub(crate) fn analyze(
         return Err(CHANGED.into());
     }
     let (prompt, sources) = analysis_prompt(input, scoped)?;
-    let (rt, env) = environment(hub).map_err(Failure::unavailable)?;
+    let company = crate::profile::company().is_some();
+    let (rt, env) = environment(hub, company).map_err(Failure::unavailable)?;
     let mut binding = protocol::Binding::new()?;
     let request = protocol::Request {
         question: input["question"].as_str().ok_or(CHANGED)?,
         round: 1,
         prompt: Some(&prompt),
-        company: true,
+        company,
         sources: Some(&sources),
         active,
         scoped,
@@ -286,10 +299,14 @@ pub(crate) fn investigate(
             .lock()
             .is_ok_and(|b| owns(&b, id, question, chat_id))
     };
-    if !active() {
-        return Err(CHANGED.into());
-    }
-    let (rt, env) = environment(hub).map_err(Failure::unavailable)?;
+    let company = {
+        let b = app.board.lock().map_err(|_| LOCK)?;
+        if !owns(&b, id, question, chat_id) {
+            return Err(CHANGED.into());
+        }
+        b.model.company
+    };
+    let (rt, env) = environment(hub, company).map_err(Failure::unavailable)?;
     let (mut c, generation, prompt) = {
         let b = app.board.lock().map_err(|_| LOCK)?;
         if !owns(&b, id, question, chat_id) {
@@ -312,7 +329,7 @@ pub(crate) fn investigate(
         question,
         round: 1,
         prompt: Some(&prompt),
-        company: true,
+        company,
         sources: None,
         active: &active,
         scoped: &|text| {
@@ -351,6 +368,14 @@ mod tests {
     use super::*;
     use crate::model::company::assigned;
     const ID: &str = "OPS-410";
+
+    #[test]
+    fn failed_operator_path_is_not_replaced_by_automatic_detection() {
+        let hub = Hub::default();
+        hub.link.lock().unwrap().error = "指定環境不可用".into();
+        assert!(matches!(environment(&hub, false), Err(msg) if msg == "指定環境不可用"));
+        assert!(hub.link.lock().unwrap().current.is_none());
+    }
 
     #[test]
     fn general_and_manual_questions_exclude_old_context_and_history() {
@@ -483,6 +508,18 @@ mod tests {
         };
         assert_eq!(session(&b, true, &env), "ses_private");
         assert!(session(&b, false, &env).is_empty());
+        // The same Ticket number in two workspaces is still two distinct
+        // scopes. Personal follow-ups work without a company approval.
+        let mut personal = b.clone();
+        personal.model.company = false;
+        assert!(session(&personal, true, &env).is_empty());
+        let personal_source = source(&personal, ID, now()).unwrap();
+        outcome.continuation.source = personal_source;
+        outcome.adopt(&mut personal);
+        reconcile(&mut personal, now(), false);
+        assert_eq!(session(&personal, true, &env), "ses_private");
+        personal.model.company = true;
+        assert!(session(&personal, true, &env).is_empty());
         assert!(session(&b, true, &Environment::default()).is_empty());
         let mut expired = b.clone();
         expired.cases.get_mut(ID).unwrap().updated += 1;
