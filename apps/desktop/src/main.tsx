@@ -72,6 +72,7 @@ export type Item = {
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
   reply_comment?: {registered:number; from:string; through:string; at:number};
+  comment_epoch?: number;
   follow_result?: FollowResult;
   source_version?: string;
   source_check?: "pending" | "retry" | "running" | "tracked";
@@ -938,7 +939,7 @@ function App() {
         void call("quit_desktop");
         return;
       }
-      if (document.querySelector("dialog.reminderDialog[open]")) return;
+      if (document.querySelector("dialog.reminderDialog[open], dialog.replyCommentDialog[open]")) return;
       if (e.key.toLowerCase() === "f") {
         e.preventDefault();
         if (page === "值班對話" && chatSearch.current) {
@@ -2748,7 +2749,7 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     if (initial.unified) {
-      const {watchShift, watchReplyCheck, checkReplyComment} = await import("./testShiftWorkload");
+      const {watchShift, watchReplyCheck, checkReplyComment, checkCommentViews} = await import("./testShiftWorkload");
       const {checkReplyProgress} = await import("./testCaseStatus");
       const finishShift = watchShift();
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
@@ -3355,6 +3356,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("rendered",{step:37});
       await call("rendered",{step:38});
       await call("rendered",{step:39});
+      await checkCommentViews("LAB-101", unsent, readWorkspace, wait, done);
+      await call("rendered",{step:40});
       await call("smoke_done");
       return;
     }

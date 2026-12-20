@@ -5,6 +5,7 @@ import type {ScheduleRow} from "./schedule";
 import {caseStatus, type Investigation} from "./caseStatus";
 import {resultSummary, type InvestigationResult, type ResultTasks, type nextResultTask} from "./investigationResults";
 import {Deadline} from "./ReminderDialog";
+import {ReplyCommentButton} from "./ReplyComment";
 import "./caseStatus.css";
 
 const times = {follow_up:"跟進", reminder:"提醒", compare:"下次比對", end:"定時追蹤結束"};
@@ -111,8 +112,8 @@ export function InvestigationList({rows, results, queue, gap, visit, sources, cl
   </section>;
 }
 
-export function CaseStatusCard({b, id, now, schedule, target, visit, sources}: {
-  b: Board; id: string; now: number; schedule: ScheduleRow[];
+export function CaseStatusCard({b, id, now, schedule, target, visit, sources, visible}: {
+  b: Board; id: string; now: number; schedule: ScheduleRow[]; visible:boolean;
   target: (c: Item) => string; visit: (id: string) => void; sources: () => void;
 }) {
   const status = caseStatus(b, id, now);
@@ -123,7 +124,7 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources}: {
     {[main, ...related].map(row => {
       const timesDue = schedule.filter(s => s.id === row.id && s.at > 0);
       const progress = row.progress;
-      return <button type="button" key={row.id} className="caseStatusJump" data-status-id={row.id}
+      return <React.Fragment key={row.id}><button type="button" className="caseStatusJump" data-status-id={row.id}
         data-target-kind={target(b.cases[row.id])} onClick={() => visit(row.id)}>
         <span className="statusObject"><small>{row.role}</small><b>{row.id}</b>{row.title}
           {row === main && reply && <span className="replyProgress" data-reply-state={reply.state}>
@@ -136,7 +137,10 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources}: {
           {timesDue.map(s => <span key={s.kind}>{times[s.kind]} · <Deadline at={s.at}/></span>)}
         </span>
         <ChevronRight size={15} aria-hidden="true"/>
-      </button>;
+      </button>
+      {row === main && visible && b.unified && reply?.state === "comment" &&
+        <ReplyCommentButton item={b.cases[id]}/>}
+      </React.Fragment>;
     })}
     {unavailable && <div className="statusNote">目前無法核對原關聯，請查看本案。</div>}
   </section>;

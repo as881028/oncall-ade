@@ -24,6 +24,9 @@ pub struct Case {
     pub reply_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_comment: Option<crate::unified::ReplyComment>,
+    // Identifies one uninterrupted opportunity to read the public comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment_epoch: Option<u64>,
     pub unlisted: bool,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,
@@ -93,6 +96,9 @@ pub struct Turn {
 #[serde(default)]
 pub struct Board {
     pub unified: bool,
+    // Revoke outstanding local previews even if the source recovers in flight.
+    #[serde(skip)]
+    pub comment_epoch: u64,
     pub kuma: Option<crate::kuma::State>,
     pub model: crate::model::State,
     pub agent: crate::agent::Agent,

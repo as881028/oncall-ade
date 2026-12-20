@@ -2,6 +2,7 @@ import {flushSync} from "react-dom";
 import {createRoot} from "react-dom/client";
 import type {Board} from "./main";
 import {NextAction} from "./NextAction";
+import {ReplyCommentButton} from "./ReplyComment";
 import {overviewCounts, taskPriority} from "./workOverview";
 
 // Replay changes to the same mounted bar without advancing the host clock.
@@ -75,5 +76,58 @@ export function testReplyChecks(initial: Board, ids: string[]) {
   } finally {
     root.unmount();
     example.remove();
+  }
+}
+
+// Hold reads until after dismissal or revocation, without changing the live
+// workspace or the global Tauri bridge.
+export async function testCommentReader(initial: Board, id:string, wait:(test:()=>boolean)=>Promise<void>) {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const item = structuredClone(initial.cases[id]);
+  const at = item.updated;
+  const pending: {resolve:(text:string)=>void; reject:(error:string)=>void}[] = [];
+  const load = () => new Promise<string>((resolve,reject) => pending.push({resolve,reject}));
+  const render = (epoch?:number, through="second") => {
+    const reply_comment = {registered:at-1, at, from:"first", through};
+    flushSync(() => root.render(<ReplyCommentButton
+      item={{...item, reply_comment, comment_epoch:epoch}} load={load}/>));
+  };
+  const dialog = () => document.querySelector<HTMLDialogElement>("dialog.replyCommentDialog[open]");
+  const open = () => flushSync(() => el.querySelector<HTMLButtonElement>("button")!.click());
+  const closed = () => {
+    if (dialog() || document.querySelector(".replyCommentBody")) throw Error("Revoked comment still visible");
+  };
+  try {
+    render(1);
+    open();
+    flushSync(() => dialog()!.dispatchEvent(new Event("cancel", {cancelable:true})));
+    closed();
+    open();
+    render(1);
+    if (pending.length !== 2) throw Error("An ordinary poll initiated a new read");
+    pending[1].resolve("current");
+    await wait(() => dialog()?.querySelector(".replyCommentBody")?.textContent === "current");
+    pending[0].resolve("dismissed");
+    await new Promise(resolve => setTimeout(resolve, 40));
+    if (dialog()?.querySelector(".replyCommentBody")?.textContent !== "current")
+      throw Error("A dismissed read replaced the active preview");
+    render(2);
+    closed();
+    open();
+    render(3, "next");
+    closed();
+    pending[2].resolve("revoked");
+    open();
+    pending[3].reject("raw source detail");
+    await wait(() => !!dialog()?.textContent?.includes("無法核對"));
+    if (/raw source detail|revoked/.test(dialog()!.textContent!)) throw Error("Unsafe preview error");
+    render();
+    closed();
+    if (el.querySelector("button")) throw Error("Offered a preview during a gap");
+  } finally {
+    root.unmount();
+    el.remove();
   }
 }

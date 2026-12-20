@@ -38,6 +38,8 @@ let last429 = 0,
 // poll cannot safely treat this as a complete history back to an older version.
 const comments = {operator:0, reporter:0};
 const labActors = new Map([["lab-user","operator"], ["lab-reporter","reporter"]]);
+const commentReads = [];
+const commentBody = "送出付款後畫面仍停在轉圈。\n畫面顯示 <b>結帳重試</b>。";
 function updateTicket(...actors) {
   for (const actor of actors) {
     const role = labActors.get(actor);
@@ -77,19 +79,36 @@ const service = http.createServer((req, res) => {
     res.setHeader("Content-Type", "text/plain; version=0.0.4");
     return res.end('ade_runner_queue{pool="lab"} ' + queue + "\n");
   }
-  if (
-    u.pathname === "/rest/api/3/search/jql" &&
-    u.searchParams.get("jql") ===
-      "project = LAB AND assignee = currentUser() AND resolution = Unresolved" &&
-    req.headers.authorization === basic("fixture", jp)
-  ) {
-    if (last429 && !resumed) resumed = Date.now();
+  const preview = shared && u.pathname === "/oncall/jira/LAB-101/public-comment" && !u.search;
+  const search = u.pathname === "/rest/api/3/search/jql" &&
+    u.searchParams.get("jql") === "project = LAB AND assignee = currentUser() AND resolution = Unresolved";
+  if (preview) commentReads.push(jiraPolls);
+  if ((preview || search) && req.headers.authorization === basic("fixture", jp)) {
+    if (search && last429 && !resumed) resumed = Date.now();
     if (limited) {
-      last429 = Date.now();
+      if (search) last429 = Date.now();
       res.writeHead(429, { "Retry-After": "2" });
       return res.end();
     }
-    jiraPolls++;
+    let activity = u.searchParams.get("expand") === "oncallActivity" ? oncallActivity : undefined;
+    if (preview) {
+      if (offline || !assigned || !oncallActivity?.complete) {
+        res.writeHead(offline ? 503 : 404);
+        return res.end();
+      }
+      // Preserve the same snapshot for polling. Never attach text to the
+      // operator's own event, even if it is last and shares the timestamp.
+      activity = structuredClone(oncallActivity);
+      const latest = activity.events.findLast(e => e.kind === "comment_added" && e.public &&
+        e.verifiedActor && labActors.get(e.actor) === "reporter");
+      if (!latest) {
+        res.writeHead(404);
+        return res.end();
+      }
+      latest.body = commentBody;
+    } else {
+      jiraPolls++;
+    }
     res.setHeader("Content-Type", "application/json");
     return res.end(
       JSON.stringify({
@@ -99,10 +118,10 @@ const service = http.createServer((req, res) => {
               {
                 id: "101",
                 key: "LAB-101",
-                oncallActivity: u.searchParams.get("expand") === "oncallActivity" ? oncallActivity : undefined,
+                oncallActivity: activity,
                 fields: {
                   summary: "付款 API 回報服務異常",
-                  updated: u.searchParams.get("fields")?.split(",").includes("updated") ? revision : undefined,
+                  updated: preview || u.searchParams.get("fields")?.split(",").includes("updated") ? revision : undefined,
                   service:"ade-payment",environment:"lab",symptom:"availability",
                   assignee: { accountId: "lab-user" },
                   status: { name: "Open" },
@@ -433,12 +452,17 @@ async function run() {
     limited=false;
     await rendered(34, "Mixed comments with same title and operator last return Jira to attention");
     assert.ok(jiraPolls>pollsBeforeRecovery);
+    assert.equal(commentReads.length,0,"Premature comment fetch");
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     assert.match(app.log,/ADE rendered 36\b/);
     assert.match(app.log,/ADE rendered 37\b/);
     assert.match(app.log,/ADE rendered 38\b/);
     assert.match(app.log,/ADE rendered 39\b/);
+    assert.match(app.log,/ADE rendered 40\b/);
+    assert.equal(commentReads.length,2);
+    assert.ok(commentReads[1] > commentReads[0], "No successful Jira poll between previews");
+    assert.ok(!JSON.stringify(oncallActivity).includes("結帳重試"));
     assert.ok(jiraPolls >= pollsBeforeRecovery + 2);
     const {DatabaseSync}=require("node:sqlite");
     const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
@@ -532,6 +556,10 @@ async function run() {
       ["LAB-101", {registered:edited.contact.at, from:oncallActivity.from, through:revision, at}],
     ]);
     const history = db.prepare("SELECT entry FROM audit UNION ALL SELECT body FROM history").all();
+    const outbox = db.prepare("SELECT body FROM outbox").all();
+    assert.ok(!/結帳重試|送出付款後畫面仍停在轉圈/.test(JSON.stringify([cases,board,history,outbox])),
+      "Comment preview leaked into the workspace or history");
+    console.log("PASS public comment from case and status, 2 clicks, 2 GETs across a Jira refresh, preserved focus, scroll, draft and work, no text persisted");
     assert.ok(!/lab-user|lab-reporter|oncallActivity|comment_added|verifiedActor/.test(JSON.stringify([cases,board,history])),
       "Stored account ID or raw Jira activity");
     console.log("PASS one verified public comment after registration, same revision polled again, no duplicate prompt, account ID or raw event stored");

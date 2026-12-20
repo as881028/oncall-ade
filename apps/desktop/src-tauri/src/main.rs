@@ -41,6 +41,7 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
+    sources::comments::reconcile(before, after, t, restart);
     observation::reconcile(before, after, t, restart);
     model::recovery::group(after, t);
     let mut brief = model::changes::record(before, after, t);
@@ -406,6 +407,9 @@ fn main() {
                 dir
             };
             let kuma = kuma::Config::read()?;
+            app.manage(sources::comments::Reader::new(
+                kuma.as_ref().and_then(|cfg| cfg.workspace.as_ref()),
+            ));
             let path = if let Some(cfg) = &kuma {
                 if cfg.workspace.is_some() {
                     dir.join(format!("workspace-{}.sqlite", cfg.port))
@@ -478,6 +482,7 @@ fn main() {
             send_preview,
             sources::source_lab,
             sources::rendered,
+            sources::comments::preview_reply,
             requests::inbox,
             history_page,
             testing,

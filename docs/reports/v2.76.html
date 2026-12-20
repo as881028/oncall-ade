@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.76 在原單和狀態卡查看最新公開留言｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.76.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.76</small><em>macOS arm64</em></div>
+<h1>在原單和狀態卡查看最新公開留言</h1><p class="lead">點「查看留言」才讀取這次更新中其他人最新一則公開留言。關閉後可接著寫原本的草稿，無須切換工作區。</p><h2>本階段結果</h2><p>從原單或狀態卡按一次即可看見他人的公開留言。演練中最後留言的人是值班者本人，預覽仍顯示先前由回報者新增的內容。關閉後回到原處，保留草稿、捲動位置與未讀狀態。</p><p>使用本機 Uptime Kuma、Grafana、Prometheus 搭配合成 Jira、GitLab 與 Harbor。點擊前沒有抓取原文。兩個入口各開一次，共送出兩次唯讀請求，中途完成一次 Jira 巡檢。資料庫的案件、工作區、稽核、歷史與待送資料都沒有留言原文。</p><p>測試發現讀取期間若工單改派再轉回，只比對前後快照會接受舊回應。修正後，每張工單會追蹤能否連續讀取。中斷後即使回到原版本，舊畫面及舊請求也會失效。另以桌面測試確認關閉後重開時，較晚回來的舊資料不能覆蓋目前內容。</p><p>共用工作區演練有五筆事件、三次調查、兩筆關聯和兩次恢復。待辦列、工作總覽與每日總結均列出三張待處理工單，沒有漏列、重複派工或外部寫入。此結果只代表合成情境，尚未量測實際輪值節省的時間。</p><p>預覽不會把原文交給模型。正式來源須能可靠辨識事件或保證版本隨內容變更。下一步讓主 Agent 在只需閱讀時直接提供入口，需要判斷影響時再派工。查證速度延後處理。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 167 項、原型 9 項、Rust 257 項、十四題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。測試程序已關閉。本輪未呼叫 ChatGPT，未驗證 Ubuntu、公司模型、Skill、MCP 或正式 Jira。</p></main></body></html>

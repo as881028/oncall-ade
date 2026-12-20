@@ -124,11 +124,12 @@ pub enum Activity {
 
 // A reason for this revision only. Never retain the author, text or event list.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReplyComment {
-    from: String,
-    through: String,
+    pub(crate) from: String,
+    pub(crate) through: String,
     registered: u64,
-    at: u64,
+    pub(crate) at: u64,
 }
 impl ReplyComment {
     pub(crate) fn current(&self, c: &Case, t: u64) -> bool {

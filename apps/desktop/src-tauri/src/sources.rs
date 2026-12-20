@@ -6,6 +6,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub mod comments;
 #[derive(Deserialize)]
 struct Endpoints {
     service: u16,
@@ -360,7 +361,12 @@ pub struct Workspace {
 // Normalized metadata from the local read-only adapter. Never infer the
 // author from timing, or trust a last-comment view as a complete change set.
 const LAB_PRINCIPAL: &str = "lab-user";
-fn public_comments(metadata: &Value, updated: &str) -> Option<crate::unified::Activity> {
+// The index is meaningful only in this exact response. The persisted
+// second-resolution timestamp cannot select between simultaneous comments.
+fn public_comments(
+    metadata: &Value,
+    updated: &str,
+) -> Option<(crate::unified::Activity, Option<usize>)> {
     use crate::unified::Activity as Finding;
     use time::{format_description::well_known::Rfc3339, OffsetDateTime};
     #[derive(Deserialize)]
@@ -421,10 +427,11 @@ fn public_comments(metadata: &Value, updated: &str) -> Option<crate::unified::Ac
             public: true
         }]
     ) {
-        return Some(Finding::OwnComment { from });
+        return Some((Finding::OwnComment { from }, None));
     }
     let mut latest = None;
-    for event in activity.events {
+    let mut index = None;
+    for (i, event) in activity.events.into_iter().enumerate() {
         let Change::Timed {
             kind: "comment_added",
             public: true,
@@ -443,21 +450,39 @@ fn public_comments(metadata: &Value, updated: &str) -> Option<crate::unified::Ac
             return None;
         }
         if actor != LAB_PRINCIPAL {
-            latest = Some(latest.map_or(created, |prior: OffsetDateTime| prior.max(created)));
+            match latest {
+                Some(previous) if previous > created => (),
+                Some(previous) if previous == created => index = None,
+                _ => {
+                    latest = Some(created);
+                    index = Some(i);
+                }
+            }
         }
     }
     match latest {
-        Some(when) => Some(Finding::OtherPublic {
-            from,
-            at: when.unix_timestamp().try_into().ok()?,
-            end: end.unix_timestamp().try_into().ok()?,
-        }),
-        None if single => Some(Finding::OwnComment { from }),
+        Some(when) => Some((
+            Finding::OtherPublic {
+                from,
+                at: when.unix_timestamp().try_into().ok()?,
+                end: end.unix_timestamp().try_into().ok()?,
+            },
+            index,
+        )),
+        None if single => Some((Finding::OwnComment { from }, None)),
         None => None,
     }
 }
 fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
     let page: Value = serde_json::from_str(text).ok()?;
+    Some(
+        issue_page(&page)?
+            .into_iter()
+            .map(|(ticket, _)| ticket)
+            .collect(),
+    )
+}
+fn issue_page(page: &Value) -> Option<Vec<(crate::unified::Ticket, Option<usize>)>> {
     if page["isLast"] != true || !page["nextPageToken"].is_null() {
         return None;
     }
@@ -493,20 +518,23 @@ fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
                 s.to_owned()
             }
         };
-        out.push(crate::unified::Ticket {
-            id: key.into(),
-            activity: match v.get("oncallActivity") {
-                None => crate::unified::Activity::Absent,
-                Some(metadata) => {
-                    public_comments(metadata, &updated).unwrap_or(crate::unified::Activity::Other)
-                }
+        let (activity, index) = match v.get("oncallActivity") {
+            None => (crate::unified::Activity::Absent, None),
+            Some(metadata) => public_comments(metadata, &updated)
+                .unwrap_or((crate::unified::Activity::Other, None)),
+        };
+        out.push((
+            crate::unified::Ticket {
+                id: key.into(),
+                activity,
+                updated,
+                title: field("summary")?,
+                service: field("service")?,
+                env: field("environment")?,
+                symptom: field("symptom")?,
             },
-            updated,
-            title: field("summary")?,
-            service: field("service")?,
-            env: field("environment")?,
-            symptom: field("symptom")?,
-        });
+            index,
+        ));
     }
     Some(out)
 }

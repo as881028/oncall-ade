@@ -36,6 +36,7 @@ import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./la
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
 import { replyComment, replyDays } from "./dailyReplies";
+import { ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
@@ -1067,7 +1068,7 @@ export function AgentChat({
                     ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
                         onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>
                     : row.statusId
-                    ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources}
+                    ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources} visible={visible}
                         target={item => currentTarget(item, sourcesReady).kind}
                         visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"case"}, true)}/>
                     : row.returnTicket
@@ -1179,6 +1180,7 @@ export function AgentChat({
                   {row.current && c?.contact?.next === null && <small className="reviewBlock">
                     {new Date(c.contact.at * 1000).toLocaleString("zh-TW")} 曾記錄已在外部回覆
                     {comment && c.reply_comment && <> · {time(c.reply_comment.at)} {comment}</>}
+                    {comment && visible && b.unified && b.cases[c.id] === c && <ReplyCommentButton item={c}/>}
                   </small>}
                   {row.reply && c && (b.model.enabled ? (
                     <details className="draftPreview" onToggle={e => {
