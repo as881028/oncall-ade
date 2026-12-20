@@ -94,3 +94,13 @@ test("standalone assistant must have an explicit matching case, independent of r
   assert.deepEqual(checkedTopics(b, {...m, question:"目前呢？"}), []);
   assert.deepEqual(checkedTopics(b, {...m, question:"比較 lab-10、LAB-1"}), [id, peer]);
 });
+
+
+test("a polling delay can put the changed revision before the previous check on the source clock", () => {
+  const b = board({[id]: {...jira, changed:true}});
+  const check = turn("last",100,1);
+  assert.deepEqual(laterUpdates(b,[check]).get("last"), [{id, at:90, kind:"updated"}]);
+  const {checkWarnings} = require("../apps/desktop/src/recentChecks.ts");
+  b.cases[id].sessions = {};
+  assert.deepEqual(checkWarnings(b,id,{topics:[id],time:100},false),["工單已更新"]);
+});

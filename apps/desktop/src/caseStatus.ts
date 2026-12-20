@@ -3,7 +3,7 @@ import {visibleCase} from "./laterUpdates.ts";
 import {lastInvestigation} from "./reviewFacts.ts";
 import {workStage} from "./workOverview.ts";
 import {sourceGap} from "./workPriority.ts";
-import {registeredReply, replyComment} from "./dailyReplies.ts";
+import {assignmentComment, registeredReply, replyComment} from "./dailyReplies.ts";
 
 // Read a standard investigation only. Its completion says nothing about
 // whether the alert cleared or who still needs to respond to a ticket.
@@ -78,6 +78,8 @@ function replyProgress(c: Item, gap: boolean, now: number) {
   if (c.alert || c.closed) return;
   if (c.unlisted) return {state:"unlisted", text:"工單已移出清單，無法核對新留言。"};
   if (gap) return {state:"gap", text:"來源待確認，暫時無法核對新留言。"};
+  const event = assignmentComment(c, gap, now);
+  if (event) return {state:"assignment", text:event.label + "，請核對內容。", at:event.at};
   const contact = registeredReply(c, now);
   if (!contact) return {state:"missing", text:c.contact
     ? "無法核對回覆登記時間及後續留言。" : "本機尚無回覆登記，無法確認後續留言。"};

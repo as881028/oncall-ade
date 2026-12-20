@@ -490,7 +490,7 @@ fn assigned_comments_require_complete_public_activity_and_a_current_wait() {
     let mut b = opencode_board();
     sync(&mut b, complete(vec![ticket(ID)]), TIME);
     let row = comment("other", TIME - 20, TIME + 1);
-    assert_eq!(notification(&mut b, row.clone(), TIME + 1), "內容更新 1 件");
+    assert_eq!(notification(&mut b, row.clone(), TIME + 1), "公開留言 1 件");
     assert!(b.cases[ID].reply_comment.is_none());
     assert_eq!(crate::model::ticket::queue(&b, TIME + 1), [ID]);
     crate::model::ticket::initial(&mut b, TIME + 1).unwrap();
@@ -550,4 +550,132 @@ fn assigned_comments_deadline_and_corrections_are_not_lost_or_repeated() {
     assert_eq!(b.cases[ID].source_version, (TIME + 60).to_string());
     assert_eq!(notification(&mut b, ticket(ID), TIME + 64), "來源異常 1 件");
     assert_eq!(b.cases[ID].updated, TIME + 60);
+}
+
+#[test]
+fn unregistered_comment_is_identified_by_revision_even_when_delivered_late() {
+    let mut b = opencode_board();
+    sync(&mut b, complete(vec![ticket(ID)]), TIME);
+    let mut row = comment("other", TIME - 20, TIME - 1);
+    row["activity"]["events"][0]["created"] = json!(TIME - 5);
+    row["activity"]["events"]
+        .as_array_mut()
+        .unwrap()
+        .push(comment("self", TIME - 20, TIME - 1)["activity"]["events"][0].clone());
+    assert_eq!(notification(&mut b, row.clone(), TIME + 3), "公開留言 1 件");
+    let case = &b.cases[ID];
+    let proof = serde_json::to_value(case).unwrap()["assignment_comment"].clone();
+    assert_eq!(proof["at"], TIME - 5);
+    assert_eq!(proof["received"], TIME + 3);
+    assert!(
+        case.changed
+            && case.contact.is_none()
+            && case.reply_comment.is_none()
+            && case.comment_epoch.is_none()
+    );
+    let seq = b.model.update_seq;
+    prepare(&mut b);
+    for mut replay in [row.clone(), row.clone()] {
+        if b.cases.contains_key(ID) {
+            replay.as_object_mut().unwrap().remove("activity");
+        }
+        assert_eq!(notification(&mut b, replay, TIME + 4), "");
+        assert_eq!(
+            serde_json::to_value(&b.cases[ID]).unwrap()["assignment_comment"],
+            proof
+        );
+    }
+    row["activity"]["events"][0]["public"] = json!(false);
+    assert_eq!(notification(&mut b, row, TIME + 5), "");
+    assert!(serde_json::to_value(&b.cases[ID]).unwrap()["assignment_comment"].is_null());
+    assert_eq!(b.model.update_seq, seq);
+}
+
+#[test]
+fn corrected_or_unverified_activity_never_establishes_a_comment_before_registration() {
+    let mut base = opencode_board();
+    sync(&mut base, complete(vec![ticket(ID)]), TIME);
+    for (path, value) in [
+        ("/activity/from", json!(TIME - 21)),
+        ("/activity/complete", json!(false)),
+        ("/activity/events/0/actor", json!("self")),
+        ("/activity/events/0/verified_actor", json!(false)),
+        ("/activity/events/0/public", json!(false)),
+        ("/activity/events/0/kind", json!("comment_edited")),
+        ("/service", json!("orders")),
+        ("/severity", json!(4)),
+        ("/title", json!("不同標題")),
+    ] {
+        let mut b = base.clone();
+        let mut row = comment("other", TIME - 20, TIME + 2);
+        *row.pointer_mut(path).unwrap() = value;
+        assert_eq!(
+            notification(&mut b, row, TIME + 3),
+            if path == "/severity" {
+                "升級 1 件"
+            } else {
+                "內容更新 1 件"
+            },
+            "{path}"
+        );
+        assert!(b.cases[ID].assignment_comment.is_none());
+    }
+    let mut b = opencode_board();
+    let row = comment("other", TIME - 20, TIME + 1);
+    assert_eq!(notification(&mut b, row.clone(), TIME + 1), "新派單 1 件");
+    assert!(b.cases[ID].assignment_comment.is_none());
+    notification(&mut base, row, TIME + 1);
+    assert!(base.cases[ID].assignment_comment.is_some());
+    sync(&mut base, complete(vec![]), TIME + 2);
+    assert!(!base.cases.contains_key(ID));
+}
+
+#[test]
+fn an_unsuccessful_recheck_does_not_hide_the_comment_or_requeue_the_ticket() {
+    use crate::model::{self, ticket as route};
+    let mut b = opencode_board();
+    b.unknown = false;
+    sync(&mut b, complete(vec![ticket(ID)]), TIME);
+    let row = comment("other", TIME - 20, TIME + 1);
+    notification(&mut b, row.clone(), TIME + 1);
+    for (t, success) in [(TIME + 2, false), (TIME + 4, true)] {
+        route::investigate(&mut b, ID, "核對這張單的最新範圍", t).unwrap();
+        crate::review::reconcile(&mut b, t);
+        assert!(b.cases[ID].assignment_comment.is_some());
+        let job = model::next(&b, t).unwrap();
+        assert!(model::claim(&mut b, &job).unwrap());
+        model::analysis::Request::from_job(&mut b, &job, t);
+        let reply = if success {
+            model::platform::local(&job)
+        } else {
+            None
+        };
+        model::finish(&mut b, &job, reply, t);
+        crate::review::reconcile(&mut b, t);
+        assert_eq!(notification(&mut b, row.clone(), t + 1), "");
+        assert_eq!(b.cases[ID].assignment_comment.is_some(), !success);
+        assert!(route::queue(&b, t + 1).is_empty());
+    }
+}
+
+#[test]
+fn new_comment_and_another_tickets_deadline_survive_the_same_poll() {
+    let mut b = followup();
+    let other = "OPS-42";
+    sync(&mut b, complete(vec![ticket(ID), ticket(other)]), TIME + 59);
+    assert_eq!(b.cases[ID].followup(), Some(TIME + 60));
+    let mut note = comment("other", TIME - 20, TIME + 60);
+    note["id"] = json!(other);
+    let data = complete(vec![ticket(ID), note]);
+    for (t, count) in [(TIME + 60, 1), (TIME + 61, 0)] {
+        let previous = b.clone();
+        apply(&mut b, decode(data.clone(), SCOPE, t), t);
+        let brief = crate::reconcile_board(&previous, &mut b, t, false);
+        let notices = crate::notify::take(&mut b, brief);
+        assert_eq!(notices.matches("待辦提醒 1 件").count(), count);
+        assert_eq!(notices.matches("公開留言 1 件").count(), count);
+        assert_eq!(b.cases[ID].followup(), Some(0));
+        assert!(b.cases[ID].assignment_comment.is_none());
+        assert!(b.cases[other].assignment_comment.is_some() && b.cases[other].contact.is_none());
+    }
 }

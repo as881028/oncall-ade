@@ -8,10 +8,12 @@ export async function testShiftReplay(
   enter: (input: HTMLInputElement, value: string) => void,
 ) {
   const first = "OPS-401", second = "OPS-402", alarm = "KUMA-1";
-  const draft = "請核對補件後的影響範圍與下一步";
+  const draft = "請核對最新資料，說明影響範圍與下一步";
+  const otherDraft = "請核對訂單延遲的時段";
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
   const input = () => document.querySelector<HTMLInputElement>(".composer input")!;
-  const scoped = () => !!document.querySelector('.routing[data-scope="' + first + '"]');
+  const scoped = (id: string) => !!document.querySelector('.routing[data-scope="' + id + '"]');
+  const resume = (id: string) => document.querySelector<HTMLButtonElement>('.resumeDrafts [data-resume="' + id + '"]');
   const done = (b: Board, id: string) => b.cases[id]?.sessions.standard?.state === "done";
   const advance = (step: number) => window.__TAURI__.core.invoke("rendered", {step});
   function page(name: string) {
@@ -26,7 +28,7 @@ export async function testShiftReplay(
     throw Error("Expected exactly one automatic investigation before leaving");
   await wait(() => !!document.querySelector(card(first) + " .askCase:enabled"));
   document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!.click();
-  await wait(scoped);
+  await wait(() => scoped(first));
   enter(input(), draft);
   await wait(() => input().value === draft);
   page("設定");
@@ -54,10 +56,61 @@ export async function testShiftReplay(
     throw Error("Lost or duplicate work during the simulated interruption");
 
   page("值班對話");
-  await wait(() => !!input().getClientRects().length && scoped() && input().value === draft);
+  await wait(() => !!input().getClientRects().length && scoped(first) && input().value === draft);
   const originalRow = '.msg[data-line="agent-' + original.chat_message + '"]';
   await wait(() => !!document.querySelector(originalRow)?.textContent?.includes(original.answer) &&
     [first, second, alarm].every(id => document.querySelectorAll(card(id)).length === 1));
+
+  const note = "其他人新增公開留言";
+  if (!original.answer.includes("Modify，尚需確認影響時段") ||
+      !document.querySelector(card(second))?.textContent?.includes("Adopt，延遲數據與初判相符"))
+    throw Error("Missing the original evaluation or the second Ticket's independent reason");
+  const expectedAt = update.cases[first].updated - 60;
+  if (update.cases[first].contact || update.cases[first].reply_comment || update.cases[first].comment_epoch ||
+      update.cases[first].assignment_comment?.at !== expectedAt ||
+      !document.querySelector(card(first) + ' [data-comment-at="' + expectedAt + '"]')?.textContent?.includes(note) ||
+      !document.querySelector(originalRow + ' [data-kind="updated"][data-later="' + first + '"]') ||
+      document.querySelector(card(second) + " [data-comment-at]"))
+    throw Error("The new public comment was lost, attributed to another case, or treated as a reply receipt");
+
+  // A second healthy reading must not reopen the alert or repeat its notification.
+  await advance(93);
+  const recovery = await observe("Kuma recovery", b => b.cases[alarm]?.closed);
+  const stable = await observe("Repeated healthy reading", b =>
+    b.sample > recovery.sample && b.jira_at > recovery.jira_at);
+  if (!stable.cases[alarm].closed || !stable.cases[alarm].update?.events.includes("Recovered") ||
+      stable.notices.filter(n => n === alarm + " 已恢復").length !== 1)
+    throw Error("Missing or repeated recovery notice");
+  const closed = '.msg[data-line="' + alarm + '-closed"]';
+  await wait(() => document.querySelectorAll(closed).length === 1 &&
+    !!document.querySelector(closed)?.textContent?.includes("已回報正常"));
+  const changes = document.querySelector<HTMLButtonElement>(".workStrip .changesButton")!;
+  changes.click();
+  await wait(() => !!document.querySelector('.briefJump[data-target="' + alarm + '"] .briefEvents')
+    ?.textContent?.includes("告警解除"));
+  if (!document.querySelector('.briefJump[data-target="' + first + '"]')?.textContent?.includes(note))
+    throw Error("Missing the public comment in the unread list");
+  changes.click();
+
+  // Take the same path as the operator, including the link into the second Ticket.
+  const overview = '.workOverview[data-query="open"]';
+  document.querySelector<HTMLButtonElement>('.workStrip button[title="列出待辦與目前進度"]')!.click();
+  await wait(() => !!document.querySelector(overview));
+  const list = document.querySelector(overview)!;
+  const links = Array.from(list.querySelectorAll<HTMLButtonElement>("[data-topic]"));
+  if (list.querySelector(".overviewNow b")?.textContent !== "目前共 2 件" ||
+      links.length !== 2 || ![first, second].every(id => links.some(link => link.dataset.topic === id)) ||
+      !links.find(link => link.dataset.topic === first)?.textContent?.includes(note) ||
+      !scoped(first) || input().value !== draft)
+    throw Error("Work overview lost the draft or listed the wrong open Tickets");
+  links.find(link => link.dataset.topic === second)!.click();
+  await wait(() => !!document.querySelector(card(second) + " .overviewActions"));
+  document.querySelector<HTMLButtonElement>(card(second) + " .askCase")!.click();
+  await wait(() => scoped(second) && input().value === "" && !!resume(first));
+  enter(input(), otherDraft);
+  await wait(() => input().value === otherDraft);
+  resume(first)!.click();
+  await wait(() => scoped(first) && input().value === draft && !!resume(second));
   const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');
   await wait(() => !!send());
   send()!.click();
@@ -65,7 +118,12 @@ export async function testShiftReplay(
     b.cases[first].sessions.standard.turns.length === 2 && !b.model.question);
   const [prior, answer] = result.cases[first].sessions.standard.turns;
   if (prior.answer !== original.answer || answer.automatic || !answer.question.includes(draft) ||
-      !answer.answer.includes("補件指出付款頁受影響") || result.cases[first].changed)
+      !answer.answer.includes("補件指出付款頁受影響") || !answer.answer.includes("Reject，付款頁仍受影響，暫緩結案") ||
+      result.cases[first].changed || result.cases[first].assignment_comment)
     throw Error("The resumed investigation lost the original answer or the supplement");
-  await wait(() => !!document.querySelector(card(first))?.textContent?.includes(answer.answer));
+  await wait(() => !!document.querySelector(card(first))?.textContent?.includes(answer.answer) && !!resume(second));
+  if (JSON.stringify(result.cases).includes(otherDraft) || JSON.stringify(result.agent.messages).includes(otherDraft))
+    throw Error("The second Ticket's unsent draft leaked into saved work");
+  resume(second)!.click();
+  await wait(() => scoped(second) && input().value === otherDraft && !resume(first));
 }

@@ -223,7 +223,11 @@ pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief
         } else if events.contains(&Event::Reviewable) {
             Some("待覆核")
         } else if events.contains(&Event::Edited) && c.changed {
-            Some("內容更新")
+            Some(if c.assignment_comment.is_some() {
+                "公開留言"
+            } else {
+                "內容更新"
+            })
         } else if completed
             && previous.is_some_and(|p| {
                 p.sessions

@@ -178,6 +178,12 @@ pub fn reconcile(b: &mut Board, t: u64) {
         if c.review.at == 0 && c.followup().is_none() {
             c.reply_base = None;
         }
+        if c.assignment_comment
+            .as_ref()
+            .is_some_and(|reason| !b.model.company || !reason.current(c, t))
+        {
+            c.assignment_comment = None;
+        }
         if c.reply_comment
             .as_ref()
             .is_some_and(|reason| !reason.current(c, t))

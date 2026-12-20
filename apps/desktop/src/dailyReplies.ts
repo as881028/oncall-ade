@@ -29,8 +29,20 @@ export function replyComment(c: Item, gap: boolean) {
   if (contact?.next === null && contact.at === reason.registered) return "其他人新增公開留言";
 }
 
+// This is a revision of an assigned Ticket, not a reply to a registration.
+// "other" can also be a colleague. Never use this to request a body preview.
+export function assignmentComment(c: Item, gap: boolean, now = Math.floor(Date.now() / 1000)) {
+  const event = c.assignment_comment;
+  if (!event || gap || c.contact || !visibleCase(c) || c.alert || c.closed || c.unlisted ||
+      c.signal?.origin !== "Jira" || c.updated !== event.through || c.source_version !== String(event.through) ||
+      ![event.from, event.at, event.through, event.received].every(Number.isSafeInteger) ||
+      !(c.opened <= event.from && event.from < event.at && event.at <= event.through &&
+        event.through <= event.received && event.received <= now)) return;
+  return {at:event.at, label:"其他人新增公開留言"};
+}
+
 export function taskTitle(c: Item, gap: boolean) {
-  const reason = replyComment(c, gap);
+  const reason = replyComment(c, gap) ?? assignmentComment(c, gap)?.label;
   return reason ? reason + " · " + c.title : c.title;
 }
 

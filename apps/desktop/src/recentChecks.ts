@@ -78,7 +78,7 @@ export function checkWarnings(b: Board, id: string, check: RecentCheck, gap: boo
         c.closed_after_message * 2 + 1 > check.order);
       if (key === id || later) notices.push(prefix + (c.alert ? "告警已解除" : "工單已結束"));
     } else if (c.unlisted) notices.push(prefix + "清單未列出，待核對");
-    else if (!c.alert && (c.updated > check.time || (c.changed && c.updated === check.time)))
+    else if (!c.alert && (c.changed || c.assignment_comment || c.updated > check.time))
       notices.push(prefix + "工單已更新");
   }
   const c = b.cases[id];

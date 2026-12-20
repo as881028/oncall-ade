@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.94　中斷後找回新留言與原案｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.94.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.94.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>中斷後找回新留言與原案</h1>
+    <p class="lead">已收進來、尚未登記回覆的 Ticket 有他人新增公開留言時，可從異動摘要和工作總覽回到原案，核對時間與上次判斷。</p>
+
+    <h2>為何離座後容易漏看留言</h2>
+    <p>先前只有登記過外部回覆的 Ticket 能把新留言和一般編輯分開。若 Jira 延遲同步，留言的來源時間還可能早於本機初查，原答旁就缺少更新入口。現在依版本確認變化，顯示他人留言的實際時間，並保留原答與追問草稿。清單不帶留言正文，作者可能是同事。</p>
+    <h2>十分鐘中斷演練</h2>
+    <p>兩邊使用 OpenCode 1.19.6、watcher、同一個合成模型、Skill、唯讀 MCP 和相同的合成事件。腳本快轉來源時間，直接路徑逐案提問。工程師的實際操作時間、日常通知送達及下一班偏好都還沒有測量。</p>
+    <table><thead><tr><th>觀察</th><th>直接 OpenCode</th><th>ADE</th></tr></thead><tbody>
+      <tr><td>腳本發起查案</td><td>4 次</td><td>1 次追問，另有 3 次自動初查</td></tr>
+      <tr><td>結論、依據、缺口與下一步</td><td>4 份對照答案</td><td>4 份吻合</td></tr>
+      <tr><td>監控連續異常後恢復</td><td>調查 1 次</td><td>調查 1 次，恢復提醒 1 次</td></tr>
+      <tr><td>第一代建議與理由</td><td>原案 Modify，另一案 Adopt，原案補件後 Reject</td><td>三次均保留，外送佇列為空</td></tr>
+    </tbody></table>
+    <p>兩條路徑查案總數相同。ADE 在操作者離開時接下新單和告警。恢復後總覽只列兩張未結 Ticket。切到第二張再回原案送出追問，第二案草稿仍在，沒有寫入案件或對話紀錄。重查受阻時仍看得到留言提示。另一案跟進到期和此次留言同時到達的情境另由主機測試覆蓋。</p>
+    <h2>驗證範圍</h2>
+    <p>macOS 開發版與本機簽署的安裝包均通過多案演練。另驗公司清單、人工覆核與登記、精簡介面、回覆後待辦、案件狀態、優先順序、已讀與重啟。Rust 374 項通過，7 項預設略過。Node 182 項、原型、六個值班情境、離線查詢回放、TypeScript 與正式程式 Clippy 通過。測試程式保留 11 項既有的初始化風格警告。</p>
+    <p><a href="../handoff/V2.93_SHIFT_REVIEW.md">依兩組合成班次交換試用順序並記錄結果</a>。尚待 Ubuntu 與公司環境複驗。</p>
+    <h2>後續驗收</h2>
+    <p>公司端須確認 Jira 清單能否提供完整留言事件、OpenCode 是否實際讀到補件，以及第一代是否已有評價回執。真人接續時間與下一班的選擇仍待實測。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.93.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

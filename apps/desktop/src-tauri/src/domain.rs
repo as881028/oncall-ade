@@ -24,6 +24,8 @@ pub struct Case {
     pub reply_base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_comment: Option<crate::unified::ReplyComment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) assignment_comment: Option<crate::model::company::assigned::AssignmentComment>,
     // Identifies one uninterrupted opportunity to read the public comment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comment_epoch: Option<u64>,

@@ -38,7 +38,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
-import { localMidnight, replyComment, replyDays } from "./dailyReplies";
+import { assignmentComment, localMidnight, replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
@@ -290,7 +290,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         });
       const pending: Line = {
         id: c.id + "-pending",
-        time: s?.started || c.opened,
+        time: Math.max(s?.started || c.opened, c.assignment_comment?.received ?? 0),
         title: turns.length ? "重新查證 · " + c.title : title,
         item: c,
         text: status,
@@ -1074,6 +1074,7 @@ export function AgentChat({
             const c = row.item, page = row.page;
             const investigation = row.current && c
               ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
+            const activity = row.current && c && assignmentComment(c, !sourcesReady, now);
             const comment = row.current && c && replyComment(c, !sourcesReady);
             const work = row.overview && overviewPage(b, row.overview, now, totals);
             const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
@@ -1136,6 +1137,10 @@ export function AgentChat({
                     <b>{original.text}</b>
                   </button>}
                   {row.title && <h3>{row.title}</h3>}
+                  {activity && <small className="reviewBlock" data-comment-at={activity.at}>
+                    {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
+                      ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}
+                  </small>}
                   {later && <div className="laterUpdates" role="group" aria-label="查證後的變化">
                     <span>後續進度</span>
                     {later.map(change => change.kind === "closed"

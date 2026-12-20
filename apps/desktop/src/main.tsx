@@ -20,7 +20,8 @@ import { AnswerText } from "./AnswerText";
 import { useRequests } from "./Requests";
 import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
 import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./OpenCode";
-import { unreadCase } from "./workPriority";
+import { sourceGap, unreadCase } from "./workPriority";
+import { assignmentComment } from "./dailyReplies";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
 import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
@@ -86,6 +87,7 @@ export type Item = {
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
   reply_comment?: {registered:number; from:string; through:string; at:number};
+  assignment_comment?: {from:number; through:number; at:number; received:number; prior_turns:number};
   comment_epoch?: number;
   follow_result?: FollowResult;
   source_version?: string;
@@ -284,6 +286,7 @@ function Details({
     [tab, show] = useState("調查"),
     [reply, setReply] = useState("");
   const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", drafts.standard.get(c.id)?.text);
+  const comment = assignmentComment(c, sourceGap(b));
   const handback = b.model.company && !c.alert ? ticketReturnStatus(b, c) : undefined;
   const [submitting, setSubmitting] = useState(false);
   const advanced = b.config.advanced_ui;
@@ -354,6 +357,8 @@ function Details({
         <button onClick={() => open(c.previous)}>上次事件 {c.previous}</button>
       )}
       {c.unlisted ? <p className="warning">{c.review?.reason}</p>
+        : comment ? <p className="warning">{new Date(comment.at * 1000).toLocaleString("zh-TW")} {comment.label}。
+          {c.sessions.standard?.state === "running" ? "正在核對最新資料。" : "請核對留言後再回覆。"}</p>
         : c.changed && <p className="warning">案件已更新，可手動重新查證。</p>}
       <nav className="tabs">
         {!nativeTicket && !related && tab === "調查" ? <strong className="detailHeading">告警調查</strong> : (

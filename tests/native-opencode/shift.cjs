@@ -17,9 +17,11 @@ const update = {...a, updated: start + 600, activity: {
   from: start, through: start + 600, complete: true,
   events: [{kind: "comment_added", actor: "other", verified_actor: true, public: true, created: start + 540}],
 }};
-const pages = [[a], [a, b], [update, b]];
+const pages = [[a], [a, b], [update, b], [update, b]];
+const monitor = [1, 0, 0, 1];
+const minimumSamples = [1, 3, 1, 2];
 const reading = "checkout 目前狀態異常 (0)";
-const question = "請核對補件後的影響範圍與下一步";
+const question = "請核對最新資料，說明影響範圍與下一步";
 const evidence = row => ({
   ticket: row.id + " " + row.title + (row.activity ? "，補件指出付款頁受影響" : ""),
   monitor: row.id + " 監控 " + (row.id === first ? 231 : 608) + "ms",
@@ -34,7 +36,7 @@ function publish(step) {
 }
 function begin() {
   snapshots = new Set();
-  samples = [0, 0, 0];
+  samples = pages.map(() => 0);
   calls = [];
   publish(0);
 }
@@ -42,7 +44,7 @@ exports.advance = step => {
   // Each transition needs a receipt. Polls keep returning the same page until then.
   assert.equal(step, 91 + phase, "Unexpected desktop checkpoint");
   assert(snapshots.has(phase), "Missing assignment poll before moving on");
-  assert(samples[phase] >= (phase === 1 ? 3 : 1), "Missing monitor samples");
+  assert(samples[phase] >= minimumSamples[phase], "Missing monitor samples");
   publish(phase + 1);
 };
 exports.assignments = (req, res) => company.assignments(req, res, () => {
@@ -54,7 +56,7 @@ exports.metrics = async (req, res) => {
   assert.equal(req.headers.authorization, "Bearer fixture-kuma");
   samples[phase]++;
   res.writeHead(200, {"Content-Type": "text/plain"});
-  res.end('monitor_status{monitor_id="71",monitor_name="checkout"} ' + (phase ? 0 : 1) + "\n");
+  res.end('monitor_status{monitor_id="71",monitor_name="checkout"} ' + monitor[phase] + "\n");
 };
 
 // Both routes use the same provider. The completion depends on the current
@@ -64,7 +66,11 @@ exports.ticket = (id, [item, metric]) => {
   assert(row, "Not assigned to this operator");
   assert.deepEqual({ticket: item, monitor: metric}, evidence(row));
   calls.push([phase, id]);
-  return {conclusion: item + "，" + metric, evidence: [item, metric],
+  // The synthetic provider supplies the verdict. Neither route should
+  // recreate it or turn a changed recommendation into another submission.
+  const verdict = row.activity ? "Reject，付款頁仍受影響，暫緩結案"
+    : id === first ? "Modify，尚需確認影響時段" : "Adopt，延遲數據與初判相符";
+  return {conclusion: item + "，" + metric + "。第一代建議 " + verdict, evidence: [item, metric],
     gaps: ["尚無完整影響人數"], next: row.activity ? "核對付款頁紀錄" : "請確認發生時段"};
 };
 exports.analysis = (messages, index, tools) => {
@@ -91,9 +97,9 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
     });
     const {issues} = (await res.json()).result.structuredContent;
     assert.deepEqual(issues, pages[phase]);
-    for (let n = 0; n < (phase === 1 ? 3 : 1); n++) {
+    for (let n = 0; n < minimumSamples[phase]; n++) {
       const result = await fetch(url + "/metrics", {headers: {authorization: "Bearer fixture-kuma"}});
-      assert.equal(await result.text(), 'monitor_status{monitor_id="71",monitor_name="checkout"} ' + (phase ? 0 : 1) + "\n");
+      assert.equal(await result.text(), 'monitor_status{monitor_id="71",monitor_name="checkout"} ' + monitor[phase] + "\n");
     }
   }
   const direct = [];
@@ -105,10 +111,10 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
     direct.push({id, answer: JSON.parse(last.part.text), session: last.part.sessionID});
   }
   function receipts() {
-    assert.deepEqual([...snapshots], [0, 1, 2]);
-    assert(samples[0] > 0 && samples[1] >= 3 && samples[2] > 0);
-    assert.deepEqual(calls.slice().sort(), [[0, first], [1, second], [1, alarm], [2, first]].sort());
-    return {calls: calls.slice(), repeatedDownSamples: samples[1]};
+    assert.deepEqual([...snapshots], [0, 1, 2, 3]);
+    assert(minimumSamples.every((min, i) => samples[i] >= min));
+    assert.deepEqual(calls.slice().sort(), [[0, first], [1, second], [1, alarm], [3, first]].sort());
+    return {calls: calls.slice(), repeatedDownSamples: samples[1], recoverySamples: samples[3]};
   }
   begin();
   await feed();
@@ -118,6 +124,8 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
   await ask(second, "請查此案的現況、限制與下一步");
   await ask(alarm, "請查監控異常，" + reading);
   exports.advance(92);
+  await feed();
+  exports.advance(93);
   await feed();
   await ask(first, question);
   const baseline = receipts();
@@ -154,7 +162,8 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
     assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
     for (const [id, count] of [[first, 2], [second, 1], [alarm, 1]]) {
       const item = cases.get(id);
-      assert(!item.closed && !item.contact);
+      assert.equal(!!item.closed, id === alarm);
+      assert(!item.contact && !item.assignment_comment);
       const session = item.sessions.standard;
       assert.equal(session.model, "fixture/analyst");
       assert.equal(session.runtime, "OpenCode · watcher");

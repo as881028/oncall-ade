@@ -253,6 +253,75 @@ impl Ticket {
     }
 }
 
+// Before the first local reply, there is neither a contact nor a right to
+// preview the body. Keep only the current revision and the check it superseded.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AssignmentComment {
+    from: u64,
+    through: u64,
+    at: u64,
+    received: u64,
+    prior_turns: usize,
+}
+
+impl AssignmentComment {
+    fn observe(c: &Case, row: &Ticket, activity: &Activity, t: u64) -> Option<Self> {
+        let Activity::OtherPublic { from, at, end } = activity else {
+            return None;
+        };
+        if c.updated == 0
+            || c.contact.is_some()
+            || c.title != row.title
+            || c.source_version != *from
+        {
+            return None;
+        }
+        Some(Self {
+            from: c.updated,
+            through: *end,
+            at: *at,
+            received: t,
+            prior_turns: c.sessions.get("standard").map_or(0, |s| s.turns.len()),
+        })
+    }
+
+    // Starting, cancelling or failing a check doesn't mean the operator has
+    // received a new answer. Ignore SOP lookups in the same session too.
+    pub(crate) fn current(&self, c: &Case, t: u64) -> bool {
+        c.contact.is_none()
+            && !c.alert
+            && !c.closed
+            && !c.unlisted
+            && crate::model::control::visible(c)
+            && c.signal.as_ref().is_some_and(|s| s.origin == "Jira")
+            && c.opened <= self.from
+            && self.from < self.at
+            && self.at <= self.through
+            && self.through == c.updated
+            && self.through.to_string() == c.source_version
+            && self.through <= self.received
+            && self.received <= t
+            && c.sessions
+                .get("standard")
+                .map_or(self.prior_turns == 0, |s| {
+                    s.turns
+                        .get(self.prior_turns..)
+                        .is_some_and(|added| added.iter().all(|turn| turn.sop))
+                })
+    }
+
+    fn matches(&self, activity: &Activity) -> bool {
+        match activity {
+            Activity::Absent => true,
+            Activity::OtherPublic { from, at, end } => {
+                *from == self.from.to_string() && *at == self.at && *end == self.through
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(crate) fn valid_id(value: &str) -> bool {
     let Some((project, n)) = value.split_once('-') else {
         return false;
@@ -414,6 +483,17 @@ fn merge(b: &mut Board, rows: List, t: u64) -> Result<(), Failure> {
         } else {
             Activity::Other
         };
+        // A corrected interval can revoke the classification without creating
+        // another notification. A replay cannot rearm an already handled one.
+        if row.updated != c.updated {
+            c.assignment_comment = AssignmentComment::observe(c, &row, &activity, t);
+        } else if c
+            .assignment_comment
+            .as_ref()
+            .is_some_and(|m| !m.matches(&activity))
+        {
+            c.assignment_comment = None;
+        }
         // Unlike the lab feed, updated is also the monotonic polling cursor.
         // Advance it for an operator comment, not just for material changes.
         if activity.apply_activity(c, &row.title, &version, row.updated) {

@@ -133,7 +133,9 @@ async function model(req, res) {
   if (!returned.length) {
     started.push(id);
     if (mode === "--rust" || mode === "--desktop") await requireConcurrent(id);
-    const prior = messages.slice(0, index).some(m => m.role === "assistant" && contains(m, id + " 服務延遲"));
+    const prior = messages.slice(0, index).some(m => shift
+      ? m.role === "assistant" || m.role === "user"
+      : m.role === "assistant" && contains(m, id + " 服務延遲"));
     if (prior) resumed.push(id);
     if (id === "OPS-403" || contains(messages[index], "請再次核對")) {
       assert(!prior, "new case or round reused the old session");

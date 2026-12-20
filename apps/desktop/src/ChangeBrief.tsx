@@ -3,6 +3,7 @@ import {Check, ChevronRight, X} from "lucide-react";
 import type {Action, Board} from "./main";
 import {labels, sourceGap} from "./NextAction";
 import {active, firstAction, matchingGroups, selectedUnread, unreadAtVisit, unreadGroups, type BriefVisit, type Unread, type UnreadVersion} from "./workPriority";
+import {taskTitle} from "./dailyReplies";
 import {Deadline} from "./ReminderDialog";
 
 export function groupUnread(b: Board) {
@@ -11,15 +12,16 @@ export function groupUnread(b: Board) {
   const review = needs.filter(c => c.prompt?.kind === "review").length;
   const recovered = rows.filter(c => c.alert && c.closed).length;
   const due = rows.filter(c => c.update.reminder_due_at).length;
+  const gap = sourceGap(b);
   const counts = [
     "未讀 " + rows.length + " 筆",
     groups.length < rows.length && groups.length + " 組",
     needs.length > review && needs.length + " 件待處理",
     review > 0 && (review < needs.length ? "其中 " : "") + review + " 件待覆核",
     recovered > 0 && recovered + " 件告警解除",
-    sourceGap(b) && "來源不完整",
+    gap && "來源不完整",
   ].filter(Boolean).join(" · ");
-  return {groups, newest, total: rows.length, counts, due, first};
+  return {groups, newest, total: rows.length, counts, due, first, gap};
 }
 export type Brief = ReturnType<typeof groupUnread>;
 export type {BriefVisit} from "./workPriority";
@@ -69,7 +71,7 @@ export function PriorityUpdate({id, shown, brief, act, refresh}: {
           onClick={() => refresh(current.version)}>查看最新異動</button>
       </> : <>
         <div className="priorityDetails" tabIndex={-1} role="group" aria-label={id + " 未讀異動"}>
-          <UnreadDetails item={current.item} owner={current.version.owner}/>
+          <UnreadDetails gap={brief.gap} item={current.item} owner={current.version.owner}/>
         </div>
         <ReadOne className="ackPriority" id={id} act={act} key={JSON.stringify(current.version)}
           shown={{source:"group", owner:current.version.owner, seq:current.version.seq}}/>
@@ -95,7 +97,7 @@ export function ViewedChange({visit, brief, act, back, advance}: {
         onClick={() => advance(refresh)}>查看最新異動</button>
     </> : current ? <>
       {visit.refreshed && <span className="latestUnread" tabIndex={-1} role="group" aria-label={id + " 最新未讀異動"}>
-        <UnreadDetails item={current.item} owner={owner}/>
+        <UnreadDetails gap={brief.gap} item={current.item} owner={owner}/>
       </span>}
       <ReadOne className="ackViewedCase" id={id} act={act} shown={{source: "group", owner, seq}}
         onRead={() => setConfirmed(visit)}/>
@@ -176,7 +178,7 @@ export function ReturnHint({brief, open, dismiss, visit, priority}: {
       onClick={() => {dismiss(); visit(briefVisit(first.item, first.owner));}}>
       <strong>未讀先看 {first.item.id}</strong>
       <span className="priorityReason">{first.reason}</span>
-      <span className="priorityDetail">{unreadChanges(first.item)}{first.item.title}</span>
+      <span className="priorityDetail">{unreadChanges(first.item)}{taskTitle(first.item, brief.gap)}</span>
       <b>{status(first.item)}</b><ChevronRight size={14} aria-hidden="true"/>
     </button>}
   </div>;
@@ -208,9 +210,9 @@ export function unreadChanges(c: Unread) {
   return events.length ? events.join("、") + " · " : "";
 }
 
-function UnreadDetails({item: c, owner}: {item: Unread; owner?: string}) {
+function UnreadDetails({item: c, owner, gap}: {item: Unread; owner?: string; gap: boolean}) {
   return <>
-    <span className="briefTitle"><b>{c.id}</b> {c.title}
+    <span className="briefTitle"><b>{c.id}</b> {taskTitle(c, gap)}
       {owner && owner !== c.id && <small>關聯 {owner}</small>}
     </span>
     <span className="briefEvents">
@@ -294,7 +296,7 @@ export function ChangePanel({brief, act, select, history, close, restore}: {
             <div className="briefRow" key={c.id}>
               <button className="briefJump" data-target={c.id} data-owner={group.key}
                 onClick={() => select(briefVisit(c, group.key, limit, filtered))}>
-                <UnreadDetails item={c} owner={multiple ? undefined : group.key}/>
+                <UnreadDetails gap={brief.gap} item={c} owner={multiple ? undefined : group.key}/>
               </button>
               {multiple && <ReadOne act={act} disabled={pending} id={c.id} className="ackCase"
                 shown={{source: "group", owner: group.key, seq: c.update.seq}}/>}

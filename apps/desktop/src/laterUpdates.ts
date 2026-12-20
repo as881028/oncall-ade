@@ -62,7 +62,9 @@ function later(c: Item, row: RecordLine, newest: RecordLine): LaterUpdate | unde
   }
   const edited = !c.alert && at > row.time;
   if (c.unlisted) return edited ? {id, at, kind: "unlisted"} : undefined;
-  if (edited && (c.changed || at > newest.time)) return {id, at, kind: "updated"};
+  // A newer revision can reach the poller after a check even though Jira
+  // timestamps the edit before that local check.
+  if (!c.alert && (c.changed || c.assignment_comment || at > newest.time)) return {id, at, kind: "updated"};
   // For old data the relative order of a turn and a chat message in the
   // same second is unknown. Within one case, turn array order is stable.
   if (row !== newest && (newest.time > row.time ||

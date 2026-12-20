@@ -263,3 +263,28 @@ test("status and return queries have independent lifetimes and invalid reference
   assert.equal(index().latest.size,0);
   assert.equal(caseStatus(b,"T",30),undefined);
 });
+
+
+test("an assignment comment is neither a reply receipt nor proof of who sent it", () => {
+  const {taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
+  const c = item("PAY"), b = board(c);
+  b.model.company = true;
+  b.assignments = {state:"ready",count:1,at:30};
+  Object.assign(c, {opened:2, updated:18, source_version:"18", changed:true,
+    assignment_comment:{from:12, through:18, at:15, received:29, prior_turns:0}});
+  const progress = () => caseStatus(b,"PAY",30).reply;
+  assert.equal(progress().at, 15);
+  assert.match(progress().text,/其他人新增公開留言/);
+  assert.doesNotMatch(progress().text,/User|登記回覆後/);
+  assert.match(taskTitle(c,false),/其他人新增公開留言/);
+  assert.equal(taskTitle(c,true),c.title);
+  for (const fields of [{source_version:"19"},{closed:true},{unlisted:true},{alert:true},
+    {contact:{at:14,next:null}},{signal:{origin:"GitLab"}},{assignee:"hidden"}]) {
+    assert.equal(taskTitle({...c,...fields},false),c.title);
+  }
+  for (const at of [12,19,15.5]) {
+    assert.equal(taskTitle({...c,assignment_comment:{...c.assignment_comment,at}},false),c.title);
+  }
+  b.jira_error = "offline";
+  assert.equal(progress().state, "gap");
+});

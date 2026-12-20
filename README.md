@@ -2,7 +2,9 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
-[V2.93 規格書](docs/specs/Oncall-ADE-Spec-v2.93.md) · [V2.93 階段報告](docs/reports/v2.93.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.94 規格書](docs/specs/Oncall-ADE-Spec-v2.94.md) · [V2.94 階段報告](docs/reports/v2.94.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**V2.94 中斷後找回新留言與原案**　已收進來、尚未登記回覆的 Ticket 有他人新增公開留言時，可從異動摘要和工作總覽回到原案，核對時間與上次判斷。
 
 **V2.93 每日總結接回跨日待辦**　今天最新的每日總結會提醒先前登記、現在仍需處理的 Ticket。點「查看全部回覆後待辦」可回原案，無須重新查詢模型。
 
@@ -16,7 +18,7 @@
 
 **V2.88 公司分支更新**　請內部 Agent 先讀[本次任務單](docs/handoff/V2.88_INTERNAL_AGENT.md)，自行從核准的 OpenCode 紀錄辨認唯讀歷史搜尋和 SOP，設定 ADE 的啟動環境，複驗一張曾受阻的 Ticket。更新程式後仍須完成本機分類。搜尋結果只供參考，符合條件的初判與未送出草稿可在原案閱讀。
 
-**公司內部接手**　[V2.93 公司驗收與試用紀錄](docs/handoff/V2.93_SHIFT_REVIEW.md)涵蓋留言事件、第一代評價和中斷後接續。請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
+**公司內部接手**　[公司驗收與兩組試用班次](docs/handoff/V2.93_SHIFT_REVIEW.md)涵蓋留言事件、第一代評價和中斷後接續。請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 
 **收到就開始初查**　公司模式預設由 ADE 讀取本人未結 Jira Ticket 和已設定的 Uptime Kuma。新項目先顯示提醒。已開啟自動調查且來源有效時，主 Agent 自動派工，每張 Ticket 或新異常先查一次。工作區顯示等待、進度、查證結論、依據和下一步。在同一個對話追問或按「請 AI 重新調查」即可。實際回覆 User 仍須值班人員在 Jira 公開送出。
 
