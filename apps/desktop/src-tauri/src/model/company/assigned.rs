@@ -2,6 +2,7 @@
 //! or incoming MCP text can change the selected tool or the active principal.
 use super::Inventory;
 use crate::domain::{Board, Case};
+use crate::unified::Activity;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -186,6 +187,70 @@ struct Ticket {
     updated: u64,
     assigned_to_me: bool,
     open: bool,
+    activity: Option<Interval>,
+}
+
+// The read-only adapter attests to authorship relative to its authenticated
+// principal. No name, account identifier, comment body or tool text is needed.
+#[derive(Debug, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Interval {
+    from: u64,
+    through: u64,
+    complete: bool,
+    events: Vec<Event>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct Event {
+    kind: String,
+    actor: String,
+    verified_actor: bool,
+    public: bool,
+    created: u64,
+}
+
+impl Ticket {
+    fn activity(&self) -> Activity {
+        let Some(window) = &self.activity else {
+            return Activity::Absent;
+        };
+        if !window.complete
+            || window.events.is_empty()
+            || window.from < self.opened
+            || window.from >= window.through
+            || window.through != self.updated
+        {
+            return Activity::Other;
+        }
+        let mut latest = 0;
+        for event in &window.events {
+            if !event.verified_actor
+                || !event.public
+                || event.kind != "comment_added"
+                || event.created <= window.from
+                || event.created > window.through
+            {
+                return Activity::Other;
+            }
+            match event.actor.as_str() {
+                "self" => (),
+                "other" => latest = latest.max(event.created),
+                _ => return Activity::Other,
+            }
+        }
+        let from = window.from.to_string();
+        if latest == 0 {
+            Activity::OwnComment { from }
+        } else {
+            Activity::OtherPublic {
+                from,
+                at: latest,
+                end: window.through,
+            }
+        }
+    }
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
@@ -222,6 +287,19 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
     }
     if !result["nextCursor"].is_null() {
         return Err(Partial);
+    }
+    // Serde also accepts positional arrays for structs. Attestations require
+    // named fields so booleans cannot accidentally trade places.
+    for row in data["issues"].as_array().ok_or(Partial)? {
+        let a = &row["activity"];
+        if !row.is_object()
+            || (!a.is_null() && !a.is_object())
+            || a["events"]
+                .as_array()
+                .is_some_and(|events| events.iter().any(|e| !e.is_object()))
+        {
+            return Err(Partial);
+        }
     }
     let page: Snapshot = serde_json::from_value(data.clone()).map_err(|_| Partial)?;
     if page.workspace != workspace {
@@ -325,10 +403,30 @@ fn merge(b: &mut Board, rows: List, t: u64) -> Result<(), Failure> {
             sources: vec!["Jira".into()],
             ..Default::default()
         });
-        if c.updated == row.updated {
+        // This feed is metadata-only. It never authorizes a body preview.
+        c.comment_epoch = None;
+        let version = row.updated.to_string();
+        let activity = if c.severity == row.severity
+            && c.service == row.service
+            && c.source_version == c.updated.to_string()
+        {
+            row.activity()
+        } else {
+            Activity::Other
+        };
+        // Unlike the lab feed, updated is also the monotonic polling cursor.
+        // Advance it for an operator comment, not just for material changes.
+        if activity.apply_activity(c, &row.title, &version, row.updated) {
+            c.updated = row.updated;
+            if !c.changed {
+                continue;
+            }
+        } else if c.updated == row.updated {
             continue;
         }
         if c.updated != 0 {
+            c.reply_comment = activity.reply_comment(c, &row.title, &version, t);
+            c.reply_base = None;
             c.changed = true;
             b.model.follows.remove(&id);
             for session in c.sessions.values_mut().filter(|s| s.state == "running") {
@@ -337,7 +435,7 @@ fn merge(b: &mut Board, rows: List, t: u64) -> Result<(), Failure> {
             }
         }
         c.updated = row.updated;
-        c.source_version = row.updated.to_string();
+        c.source_version = version;
         c.title = row.title;
         c.service = row.service;
         c.severity = row.severity;

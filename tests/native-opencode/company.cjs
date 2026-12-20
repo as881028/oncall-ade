@@ -79,7 +79,7 @@ exports.analysis = (messages, index, tools) => {
   return {conclusion, evidence, gaps: [], next: "核對資料"};
 };
 
-exports.assignments = async (req, res) => {
+exports.assignments = async (req, res, list = () => monitoring ? [] : issues) => {
   assert.equal(req.method, "POST");
   assert.equal(req.headers.authorization, "Bearer fixture-mcp");
   let body = "";
@@ -103,8 +103,9 @@ exports.assignments = async (req, res) => {
     case "tools/call":
       assert.deepEqual(params, {name: tool, arguments: {}});
       polls++;
+      const rows = list();
       result = {isError: false, structuredContent: {
-        workspace, complete: true, total: monitoring ? 0 : issues.length, issues: monitoring ? [] : issues,
+        workspace, complete: true, total: rows.length, issues: rows,
       }};
       break;
     default: throw Error("Unexpected assignment method " + method);

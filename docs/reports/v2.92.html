@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.92　辨認公司公開留言與中斷後的待辦｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.92.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.92.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>辨認公司公開留言與中斷後的待辦</h1>
+    <p class="lead">公司清單可選擇附上公開留言事件。本人留言保留既有跟進，能核對的其他人公開留言提醒回原案。原本的清單格式仍可使用。</p>
+    <h2>同一班次，兩條查案路徑</h2>
+    <table><thead><tr><th>事件</th><th>直接使用 OpenCode</th><th>透過 ADE</th></tr></thead>
+    <tbody>
+      <tr><td>第一張付款 Ticket</td><td>腳本送出第一題</td><td>自動初查，留下未送出的追問後切到設定</td></tr>
+      <tr><td>第二張訂單 Ticket 與結帳告警</td><td>腳本各送一題</td><td>離開對話時各自完成一次調查。連續四輪異常共派工一次</td></tr>
+      <tr><td>付款案補件</td><td>腳本再送一題</td><td>回到原案，保留追問，送出一次取得新資料</td></tr>
+    </tbody></table>
+    <p>四次查案的結論、缺口、下一步和引文都吻合。引文依既有全半形規則逐行核對。沒有重複派工、漏案、跨案內容或外送紀錄。兩邊各查四次，差別在誰發起調查。直接路徑按演練腳本逐案提問，未比較其他自動化配置。</p>
+    <h2>這次測到哪裡</h2>
+    <p>開發版與安裝包均通過。使用 OpenCode 1.19.6、同一套隔離的模型、Skill、唯讀 MCP 與合成事件。十分鐘中斷以來源時間模擬。沒有量測人工耗時、視窗切換次數或訂閱成本。</p>
+    <p>另驗證本人留言、其他人留言、重播、更正、無權限及到期提醒。Rust 370 項通過，7 項預設略過。Node 179 項、原型、六個值班情境、離線回放、公司收單、跟進、TypeScript、正式程式 Clippy、macOS 打包與簽章檢查通過。</p>
+    <h2>後續驗收</h2>
+    <p>內部 Agent 先依公司登入身分確認清單能否提供完整的留言事件。無法確認時保持原格式。正式通知送達、人工接案時間及下一班的選擇須由值班人員實測。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.91.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

@@ -9,11 +9,12 @@ const { setTimeout: sleep } = require("node:timers/promises");
 
 const [mode = "--rust", desktop] = process.argv.slice(2);
 const personal = mode === "--personal";
-const company = mode === "--company" && require("./company.cjs");
+const shift = mode === "--shift" && require("./shift.cjs");
+const company = shift || (mode === "--company" && require("./company.cjs"));
 const analysisFixture = company || (personal && require("./company.cjs"));
 const ui = mode === "--desktop" || !!analysisFixture;
-assert(["--cli", "--rust", "--desktop", "--company", "--personal"].includes(mode) && (!ui || desktop),
-  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY]");
+assert(["--cli", "--rust", "--desktop", "--company", "--personal", "--shift"].includes(mode) && (!ui || desktop),
+  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY|--shift BINARY]");
 const runtime = process.env.ADE_RUNTIME_DIR || path.join(process.env.HOME, ".local/share/oncall-ade/runtime");
 const exe = process.env.ADE_OPENCODE_BIN || path.join(runtime, "opencode-1.19.6");
 assert(path.isAbsolute(exe), "ADE_OPENCODE_BIN must be an absolute path");
@@ -109,7 +110,7 @@ async function model(req, res) {
   assert.equal(model, expectedModel, "provider saw a model other than the OpenCode default");
   const contains = (m, text) => JSON.stringify(m.content).includes(text);
   assert(messages.some(m => m.role === "system" && contains(m, "WATCHER-FIXTURE")), "wrong agent");
-  if (company && company.rejectModel(res)) return;
+  if (company && company.rejectModel?.(res)) return;
   const index = messages.findLastIndex(m => m.role === "user");
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
@@ -149,6 +150,12 @@ async function model(req, res) {
   if (returned.length === 1) return stream(res, null, "desk_ticket", { id });
   if (returned.length === 2) return stream(res, null, "desk_monitor", { id });
   const evidence = returned.slice(1, 3).map(m => m.content);
+  if (shift) {
+    assert.equal(returned.length, 3);
+    const answer = shift.ticket(id, evidence);
+    completed.push(id);
+    return stream(res, JSON.stringify(answer));
+  }
   assert.equal(evidence[0], id + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
   let conclusion = id + " 服務延遲";
@@ -200,6 +207,15 @@ function stop() {
 }
 async function execute(file, args, cwd, extra = {}) {
   child = spawn(file, args, { cwd, env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  if (shift && extra.ADE_NATIVE_UI) {
+    const lines = require("node:readline").createInterface({input: child.stdout});
+    lines.on("line", line => {
+      const step = line.match(/^ADE rendered (\d+)$/);
+      if (!step) return;
+      try { shift.advance(Number(step[1])); }
+      catch (error) { errors.push(error); stop(); }
+    });
+  }
   let output = "", diagnostic = "";
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { diagnostic += chunk; });
@@ -303,12 +319,7 @@ async function cleanupAfterFailure() {
     await sleep(500);
   }
 }
-async function main() {
-  provider.listen(0, "127.0.0.1");
-  await once(provider, "listening");
-  setup(provider.address().port);
-  const cli = (...args) => execute("opencode", args, home + "/manual");
-  console.log("OpenCode", (await cli("--version")).trim());
+async function single(cli) {
   const events = (await cli("run", "--format", "json", question)).trim().split("\n").map(JSON.parse);
   const text = events.find(event => event.type === "text");
   assert(text, "no CLI response");
@@ -342,6 +353,17 @@ async function main() {
     assert.deepEqual(JSON.parse(await readSession()), before, "ADE changed the separate CLI conversation");
     if (!analysisFixture) console.log("PASS parallel cases, follow-up context, unchanged CLI conversation, no duplicate requests");
   }
+}
+async function main() {
+  provider.listen(0, "127.0.0.1");
+  await once(provider, "listening");
+  setup(provider.address().port);
+  const cli = (...args) => execute("opencode", args, home + "/manual");
+  console.log("OpenCode", (await cli("--version")).trim());
+  if (shift) await shift.run({home, port: provider.address().port, cli,
+    desktop: extra => execute(binary, [], home + "/desktop", extra),
+    started, completed, resumed, key, pids});
+  else await single(cli);
   for (const [file, data] of files)
     assert(fs.readFileSync(file, "utf8") === data, "fixture profile changed " + path.basename(file));
   const workers = new Set(fs.readFileSync(pids, "utf8").trim().split(/\s+/).map(Number));

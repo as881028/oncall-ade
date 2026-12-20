@@ -62,7 +62,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
 fi
 if [ "${ADE_OPENCODE_TESTS:-0}" = 1 ]; then
  sh scripts/test-native-opencode.sh
- for mode in --desktop --personal --company; do
+ for mode in --desktop --personal --company --shift; do
   sh scripts/test-native-opencode.sh "$mode" apps/desktop/src-tauri/target/debug/oncall-ade
  done
 fi

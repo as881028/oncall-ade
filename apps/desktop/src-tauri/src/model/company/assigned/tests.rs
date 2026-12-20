@@ -337,3 +337,217 @@ fn two_cold_starts_restore_only_reconfirmed_assignments_without_new_alerts() {
     assert!(!serde_json::to_string(&saved).unwrap().contains("OPS-10"));
     std::fs::remove_file(db).unwrap();
 }
+
+const ID: &str = "OPS-41";
+fn followup() -> Board {
+    use crate::model::{self, ticket as route};
+    let mut b = opencode_board();
+    b.unknown = false;
+    sync(&mut b, complete(vec![ticket(ID)]), TIME);
+    assert_eq!(route::queue(&b, TIME), [ID]);
+    route::initial(&mut b, TIME).unwrap();
+    let job = model::next(&b, TIME).unwrap();
+    assert!(model::claim(&mut b, &job).unwrap());
+    model::analysis::Request::from_job(&mut b, &job, TIME);
+    model::finish(&mut b, &job, model::platform::local(&job), TIME);
+    crate::review::reconcile(&mut b, TIME);
+    let rev = b.cases[ID].review.revision;
+    crate::review::confirm(
+        &mut b,
+        ID,
+        &json!({"revision":rev,"note":"已核對服務狀態"}).to_string(),
+        TIME,
+    )
+    .unwrap();
+    crate::review::track_reply(
+        &mut b,
+        ID,
+        &json!({"revision":rev+1,"action":"record","minutes":1}).to_string(),
+        TIME,
+    )
+    .unwrap();
+    crate::review::reconcile(&mut b, TIME);
+    b.cases.get_mut(ID).unwrap().update = None;
+    b
+}
+
+fn comment(actor: &str, from: u64, through: u64) -> Value {
+    let mut row = ticket(ID);
+    row["updated"] = json!(through);
+    row["activity"] = json!({"from":from, "through":through, "complete":true,
+        "events":[{"kind":"comment_added", "actor":actor, "verified_actor":true,
+            "public":true, "created":through}]});
+    row
+}
+
+fn notification(b: &mut Board, row: Value, t: u64) -> String {
+    let previous = b.clone();
+    apply(b, decode(complete(vec![row]), SCOPE, t), t);
+    let brief = crate::reconcile_board(&previous, b, t, false);
+    crate::notify::take(b, brief)
+}
+
+#[test]
+fn assigned_comments_follow_the_bound_account_without_duplicate_work() {
+    let mut b = followup();
+    let revision = b.cases[ID].review.revision;
+    let own = comment("self", TIME - 20, TIME + 1);
+    for t in [TIME + 2, TIME + 3] {
+        assert_eq!(notification(&mut b, own.clone(), t), "");
+        let c = &b.cases[ID];
+        assert_eq!(c.updated, TIME + 1);
+        assert_eq!(c.source_version, (TIME + 1).to_string());
+        assert_eq!(c.reply_base, Some((TIME - 20).to_string()));
+        assert_eq!(c.followup(), Some(TIME + 60));
+        assert_eq!(c.review.revision, revision);
+        assert!(!c.changed && c.reply_comment.is_none() && c.update.is_none());
+    }
+    let mut other = comment("other", TIME + 1, TIME + 4);
+    other["activity"]["events"][0]["created"] = json!(TIME + 3);
+    other["activity"]["events"]
+        .as_array_mut()
+        .unwrap()
+        .push(comment("self", TIME + 1, TIME + 4)["activity"]["events"][0].clone());
+    assert_eq!(
+        notification(&mut b, other.clone(), TIME + 5),
+        "內容更新 1 件"
+    );
+    let c = &b.cases[ID];
+    assert!(c.changed && c.reply_base.is_none() && c.followup().is_none());
+    assert!(
+        c.comment_epoch.is_none() && crate::sources::comments::readable(&b, ID, TIME + 5).is_none()
+    );
+    assert_eq!(
+        serde_json::to_value(c).unwrap()["reply_comment"],
+        json!({
+        "registered":TIME,"from":(TIME+1).to_string(),"through":(TIME+4).to_string(),"at":TIME+3})
+    );
+    let seq = b.model.update_seq;
+    prepare(&mut b);
+    assert_eq!(notification(&mut b, other.clone(), TIME + 6), "");
+    assert!(b.cases[ID].reply_comment.is_some());
+    assert_eq!(b.model.update_seq, seq);
+    assert!(crate::model::ticket::queue(&b, TIME + 6).is_empty());
+    assert!(crate::model::ticket::initial(&mut b, TIME + 6).is_err());
+    assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 1);
+    other["activity"]["complete"] = json!(false);
+    assert_eq!(notification(&mut b, other, TIME + 7), "");
+    assert!(b.cases[ID].reply_comment.is_none());
+}
+
+#[test]
+fn assigned_comments_require_complete_public_activity_and_a_current_wait() {
+    let original = followup();
+    let mut rows = vec![];
+    for actor in ["self", "other"] {
+        let valid = comment(actor, TIME - 20, TIME + 1);
+        for (pointer, value) in [
+            ("/activity/complete", json!(false)),
+            ("/activity/from", json!(TIME - 21)),
+            ("/activity/through", json!(TIME)),
+            ("/activity/events", json!([])),
+            ("/activity/events/0/actor", json!("unknown")),
+            ("/activity/events/0/verified_actor", json!(false)),
+            ("/activity/events/0/public", json!(false)),
+            ("/activity/events/0/created", json!(TIME - 20)),
+            ("/activity/events/0/created", json!(TIME + 2)),
+            ("/activity/events/0/kind", json!("comment_edited")),
+            ("/title", json!("內容異動")),
+            ("/service", json!("refunds")),
+            ("/severity", json!(2)),
+        ] {
+            let mut row = valid.clone();
+            *row.pointer_mut(pointer).unwrap() = value;
+            rows.push(row);
+        }
+        let mut mixed = valid;
+        mixed["activity"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"kind":"changed"}));
+        rows.push(mixed);
+    }
+    let mut old = ticket(ID);
+    old["updated"] = json!(TIME + 1);
+    rows.push(old);
+    rows.push(comment("other", TIME - 20, TIME));
+    for row in rows {
+        let mut b = original.clone();
+        assert_eq!(
+            notification(&mut b, row.clone(), TIME + 3),
+            "內容更新 1 件",
+            "{row}"
+        );
+        let c = &b.cases[ID];
+        assert!(
+            c.changed
+                && c.reply_base.is_none()
+                && c.reply_comment.is_none()
+                && c.followup().is_none(),
+            "{row}"
+        );
+    }
+    let mut b = opencode_board();
+    sync(&mut b, complete(vec![ticket(ID)]), TIME);
+    let row = comment("other", TIME - 20, TIME + 1);
+    assert_eq!(notification(&mut b, row.clone(), TIME + 1), "內容更新 1 件");
+    assert!(b.cases[ID].reply_comment.is_none());
+    assert_eq!(crate::model::ticket::queue(&b, TIME + 1), [ID]);
+    crate::model::ticket::initial(&mut b, TIME + 1).unwrap();
+    assert_eq!(notification(&mut b, row, TIME + 2), "");
+    assert!(crate::model::ticket::queue(&b, TIME + 2).is_empty());
+    assert_eq!(b.cases[ID].sessions["standard"].state, "running");
+}
+
+#[test]
+fn assigned_comments_never_capture_bodies_or_enable_a_preview() {
+    let row = comment("other", TIME - 20, TIME + 1);
+    let mut b = followup();
+    b.unified = true;
+    let mut extra = row.clone();
+    extra["activity"]["events"][0]["body"] = json!("not for this tool");
+    assert_eq!(
+        decode(complete(vec![extra]), SCOPE, TIME + 1).unwrap_err(),
+        Failure::Partial
+    );
+    let mut unnamed = row.clone();
+    unnamed["activity"]["events"][0] = json!(["comment_added", "other", true, true, TIME + 1]);
+    assert_eq!(
+        decode(complete(vec![unnamed]), SCOPE, TIME + 1).unwrap_err(),
+        Failure::Partial
+    );
+    notification(&mut b, row, TIME + 1);
+    let c = &b.cases[ID];
+    assert!(c.reply_comment.is_some() && c.comment_epoch.is_none());
+    assert!(crate::sources::comments::readable(&b, ID, TIME + 1).is_none());
+    let saved = serde_json::to_string(&b).unwrap();
+    for key in ["comment_added", "verified_actor", "not for this tool"] {
+        assert!(!saved.contains(key));
+    }
+}
+
+#[test]
+fn assigned_comments_deadline_and_corrections_are_not_lost_or_repeated() {
+    let mut b = followup();
+    let mut own = comment("self", TIME - 20, TIME + 60);
+    assert_eq!(
+        notification(&mut b, own.clone(), TIME + 60),
+        "待辦提醒 1 件"
+    );
+    assert_eq!(b.cases[ID].followup(), Some(0));
+    let mut snapshot = own.clone();
+    snapshot.as_object_mut().unwrap().remove("activity");
+    assert_eq!(notification(&mut b, snapshot, TIME + 61), "");
+    assert_eq!(b.cases[ID].followup(), Some(0));
+    own["activity"]["events"][0]["verified_actor"] = json!(false);
+    assert_eq!(
+        notification(&mut b, own.clone(), TIME + 62),
+        "內容更新 1 件"
+    );
+    assert!(b.cases[ID].changed && b.cases[ID].followup().is_none());
+    assert_eq!(notification(&mut b, own, TIME + 63), "");
+    assert_eq!(b.cases[ID].updated, TIME + 60);
+    assert_eq!(b.cases[ID].source_version, (TIME + 60).to_string());
+    assert_eq!(notification(&mut b, ticket(ID), TIME + 64), "來源異常 1 件");
+    assert_eq!(b.cases[ID].updated, TIME + 60);
+}

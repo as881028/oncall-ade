@@ -92,7 +92,11 @@ fn parse(raw: &str) -> Option<(Ticket, String)> {
 }
 
 fn available(b: &Board, t: u64) -> bool {
-    b.unified && b.model.enabled && !b.model.awaiting_poll && !crate::review::source_gap(b, t)
+    b.unified
+        && !b.model.company
+        && b.model.enabled
+        && !b.model.awaiting_poll
+        && !crate::review::source_gap(b, t)
 }
 
 // A source can recover or the same ticket can return between two UI polls.

@@ -24,6 +24,11 @@ export async function testCompanyOpenCode(
     throw Error(label);
   }
   if ((await read()).kuma) {
+    const initial = await observe("Kuma desk assignments", b => b.assignments?.state === "ready");
+    if (initial.cases[first]) {
+      const {testShiftReplay} = await import("./testShiftReplay");
+      return testShiftReplay(wait, observe, enter);
+    }
     const alert = await observe("Kuma investigation", b => b.cases["KUMA-1"]?.sessions.standard?.state === "done");
     const session = alert.cases["KUMA-1"].sessions.standard;
     const result = "結帳探測異常，請核對服務狀態";

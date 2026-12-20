@@ -165,11 +165,17 @@ pub struct Ticket {
     pub activity: Activity,
 }
 
-impl Ticket {
+impl Activity {
     // Compare against the cursor before register advances it. A poll can cover
     // changes on both sides of registration, and contact.at has second precision.
-    fn reply_comment(&self, old: &Case, t: u64) -> Option<ReplyComment> {
-        let Activity::OtherPublic { from, at, end } = &self.activity else {
+    pub(crate) fn reply_comment(
+        &self,
+        old: &Case,
+        title: &str,
+        updated: &str,
+        t: u64,
+    ) -> Option<ReplyComment> {
+        let Activity::OtherPublic { from, at, end } = self else {
             return None;
         };
         let contact = old.contact.as_ref()?;
@@ -182,54 +188,57 @@ impl Ticket {
             || old.alert
             || old.closed
             || old.changed
-            || old.title != self.title
+            || old.title != title
             || !crate::model::control::visible(old)
         {
             return None;
         }
         Some(ReplyComment {
             from: from.clone(),
-            through: self.updated.clone(),
+            through: updated.to_owned(),
             registered: contact.at,
             at: *at,
         })
     }
 
     // Only called after key, service, environment and symptom validation.
-    fn apply_activity(&self, old: &mut Case, t: u64) -> bool {
+    pub(crate) fn apply_activity(
+        &self,
+        old: &mut Case,
+        title: &str,
+        updated: &str,
+        t: u64,
+    ) -> bool {
         // A later poll can correct an earlier activity report without advancing
         // the timestamp. An ordinary snapshot with no activity is not a correction.
         if let Some(reason) = &old.reply_comment {
-            let replay = matches!(&self.activity, Activity::OtherPublic {from, at, ..}
+            let replay = matches!(self, Activity::OtherPublic {from, at, ..}
                 if *from == reason.from && *at == reason.at);
-            if !matches!(self.activity, Activity::Absent) && !replay {
+            if !matches!(self, Activity::Absent) && !replay {
                 old.reply_comment = None;
             }
         }
         if old.reply_base.is_some()
-            && old.source_version == self.updated
-            && old.title == self.title
-            && matches!(
-                self.activity,
-                Activity::Other | Activity::OtherPublic { .. }
-            )
+            && old.source_version == updated
+            && old.title == title
+            && matches!(self, Activity::Other | Activity::OtherPublic { .. })
         {
             old.reply_base = None;
             old.changed = true;
             old.updated = t;
             return true;
         }
-        let Activity::OwnComment { from } = &self.activity else {
+        let Activity::OwnComment { from } = self else {
             return false;
         };
         if *from != old.source_version
             || old.source_version.is_empty()
-            || old.source_version == self.updated
+            || old.source_version == updated
             || old.closed
             || old.alert
             || old.unlisted
             || old.changed
-            || old.title != self.title
+            || old.title != title
             || !crate::model::control::visible(old)
             || (old.followup().is_none() && (old.review.at == 0 || old.review.draft.is_empty()))
         {
@@ -237,7 +246,7 @@ impl Ticket {
         }
         // Advance the poll cursor, but keep the evidence, local deadline and
         // review revision stable even for back-to-back operator comments.
-        let prior = std::mem::replace(&mut old.source_version, self.updated.clone());
+        let prior = std::mem::replace(&mut old.source_version, updated.to_owned());
         old.reply_base.get_or_insert(prior);
         true
     }
@@ -374,7 +383,7 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
             for row in rows {
                 if b.cases
                     .get_mut(&row.id)
-                    .is_some_and(|c| row.apply_activity(c, t))
+                    .is_some_and(|c| row.activity.apply_activity(c, &row.title, &row.updated, t))
                 {
                     continue;
                 }
@@ -382,10 +391,9 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
                     b.notice(format!("本輪 1 件新派單 · {}", row.id));
                 }
                 let ticket = Case {
-                    reply_comment: b
-                        .cases
-                        .get(&row.id)
-                        .and_then(|old| row.reply_comment(old, t)),
+                    reply_comment: b.cases.get(&row.id).and_then(|old| {
+                        row.activity.reply_comment(old, &row.title, &row.updated, t)
+                    }),
                     id: row.id,
                     source_version: row.updated,
                     title: row.title,

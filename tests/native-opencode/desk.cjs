@@ -34,6 +34,12 @@ lines.on("line", line => {
       const issue = params.arguments.id;
       const duration = ["OPS-402", "REL-4827"].includes(issue) ? 608 : 231;
       text = params.name === "ticket" ? issue + " 工單延遲" : issue + " 監控 " + duration + "ms";
+      const file = process.argv[2] + ".shift";
+      if (require("node:fs").existsSync(file)) {
+        const row = JSON.parse(require("node:fs").readFileSync(file, "utf8"))[issue];
+        assert(row && typeof row[params.name] === "string", "Not assigned in this snapshot");
+        text = row[params.name];
+      }
     }
     result = { content: [{ type: "text", text }] };
   } else if (method === "ping") result = {};
