@@ -436,6 +436,67 @@ fn assigned_comments_follow_the_bound_account_without_duplicate_work() {
 }
 
 #[test]
+fn later_public_comment_survives_an_ended_wait_without_reopening_it() {
+    let mut b = followup();
+    let first = comment("other", TIME - 20, TIME + 1);
+    assert_eq!(notification(&mut b, first, TIME + 2), "內容更新 1 件");
+    assert!(b.cases[ID].reply_comment.is_some());
+    assert!(b.cases[ID].assignment_comment.is_none());
+    assert!(b.cases[ID].followup().is_none());
+
+    let second = comment("other", TIME + 1, TIME + 3);
+    let notice = notification(&mut b, second.clone(), TIME + 4);
+    let c = &b.cases[ID];
+    assert_eq!(c.assignment_comment.as_ref().map(|m| m.at), Some(TIME + 3));
+    assert_eq!(notice, "公開留言 1 件");
+    assert_eq!(c.contact.as_ref().unwrap().at, TIME);
+    assert!(c.followup().is_none() && c.reply_comment.is_none() && c.comment_epoch.is_none());
+    assert!(crate::sources::comments::readable(&b, ID, TIME + 4).is_none());
+    assert!(crate::model::ticket::queue(&b, TIME + 4).is_empty());
+    let seq = b.model.update_seq;
+    prepare(&mut b);
+    assert_eq!(notification(&mut b, second.clone(), TIME + 5), "");
+    assert_eq!(b.model.update_seq, seq);
+    let c = &b.cases[ID];
+    assert_eq!(
+        c.assignment_comment.as_ref().unwrap().prior_registration,
+        Some(TIME)
+    );
+    let mut denied = second;
+    denied["assigned_to_me"] = json!(false);
+    sync(&mut b, complete(vec![denied]), TIME + 6);
+    assert!(!b.cases.contains_key(ID));
+    assert_eq!(b.assignments.as_ref().unwrap().state, Phase::Denied);
+}
+
+#[test]
+fn ended_wait_rejects_delayed_earlier_comments_and_unverified_updates() {
+    let mut b = followup();
+    // A delayed edit ends the wait, but predates the operator's registration.
+    let mut edit = ticket(ID);
+    edit["updated"] = json!(TIME - 10);
+    notification(&mut b, edit, TIME + 1);
+    assert!(b.cases[ID].followup().is_none());
+    for (actor, at, public, verified) in [
+        ("other", TIME - 1, true, true),
+        ("other", TIME, true, true),
+        ("self", TIME + 1, true, true),
+        ("other", TIME + 1, false, true),
+        ("other", TIME + 1, true, false),
+    ] {
+        let mut test = b.clone();
+        let mut next = comment(actor, TIME - 10, TIME + 2);
+        let event = &mut next["activity"]["events"][0];
+        event["created"] = json!(at);
+        event["public"] = json!(public);
+        event["verified_actor"] = json!(verified);
+        assert_eq!(notification(&mut test, next, TIME + 2), "內容更新 1 件");
+        let c = &test.cases[ID];
+        assert!(c.assignment_comment.is_none() && c.reply_comment.is_none());
+    }
+}
+
+#[test]
 fn assigned_comments_require_complete_public_activity_and_a_current_wait() {
     let original = followup();
     let mut rows = vec![];

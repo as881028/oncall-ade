@@ -288,3 +288,22 @@ test("an assignment comment is neither a reply receipt nor proof of who sent it"
   b.jira_error = "offline";
   assert.equal(progress().state, "gap");
 });
+
+test("a second public comment retains the event time after an earlier reply wait ends", () => {
+  const {taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
+  const c = item("PAY"), b = board(c);
+  b.model.company = true;
+  b.assignments = {state:"ready",count:1,at:30};
+  Object.assign(c, {opened:2, updated:18, source_version:"18", changed:true,
+    contact:{at:10,next:null},
+    assignment_comment:{from:12, through:18, at:15, received:29, prior_turns:1, prior_registration:10}});
+  const progress = () => caseStatus(b,c.id,30).reply;
+  assert.equal(progress().at,15);
+  assert.equal(progress().state,"assignment");
+  assert.match(progress().text,/其他人新增公開留言/);
+  assert.doesNotMatch(progress().text,/User|登記回覆後/);
+  assert.match(taskTitle(c,false),/其他人新增公開留言/);
+  for (const contact of [undefined,{at:9,next:null},{at:10,next:0},{at:10,next:35}]) {
+    assert.equal(taskTitle({...c,contact},false),c.title);
+  }
+});

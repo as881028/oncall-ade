@@ -1,6 +1,7 @@
 import React, { useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
 import type { Action, Board, Item } from "./main";
+import { JiraTicket } from "./JiraTicket";
 import { Evidence } from "./Activity";
 import { sourceGap } from "./NextAction";
 import { hasReturnDraft } from "./returnCases";
@@ -76,11 +77,13 @@ export function Reply({
   draft,
   edit,
   modified = false,
+  action,
 }: {
   c: Item;
   draft: string;
   edit: (s: string) => void;
   modified?: boolean;
+  action?: React.ReactNode;
 }) {
   const [copied, set] = useState(false),
     [manual, fallback] = useState(false);
@@ -107,6 +110,7 @@ export function Reply({
           {copied ? <Check size={14} /> : <Copy size={14} />}
           {copied ? "已複製" : "複製"}
         </button>
+        {action}
       </div>
       <textarea
         ref={ref}
@@ -173,7 +177,7 @@ function FollowupControls({c, act, follow}: {
       className={active ? "extendReply" : follow ? "recordReply switchFollow" : "recordReply"}
       disabled={!valid || saving || active && (!live || stale)}
       onClick={() => change(active ? "extend" : "record")}>
-      {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "已在外部回覆，等待更新"}
+      {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "已在外部回覆，登記跟進"}
     </button>
     {!!live?.expected.next && <button key={"now" + JSON.stringify(live)}
       disabled={saving || stale} onClick={() => change("now")}>提前跟進</button>}
@@ -253,18 +257,20 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     <small>{when(c.contact.at)} 記錄已在外部回覆</small>
     {c.reply_base && <small className="ownComment">Jira 最近一次更新只有你的公開留言，已保留原跟進時間。</small>}
     {review.reason && <small role="status">{review.reason}</small>}
+    <JiraTicket b={b} c={c}/>
     <FollowupControls c={c} act={act}/>
   </div>;
   if (review.reason) return <small className="reviewBlock">暫不建議轉回 · {review.reason}</small>;
   if (!canReview(c)) return null;
   if (sourceGap(b)) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
   if (review.at) return <div className="reviewPanel" onChangeCapture={edited}>
-    <strong>{c.reply_base ? "確認是否已回覆" : "可轉回給報單人"}</strong>
+    <strong>{c.reply_base ? "確認是否已回覆" : b.model.company ? "可回覆 User" : "可轉回給報單人"}</strong>
     {c.reply_base
       ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
-      : <small>{b.model.company ? "影響已確認解除。請核對草稿，到 Jira 公開回覆 User，再依公司流程轉回或結案。"
+      : <small>{b.model.company ? "影響已確認解除。請核對草稿，在 Jira 公開回覆後再登記跟進。"
         : "已確認影響解除 · 尚未轉單"}</small>}
     <Reply c={c} draft={entry?.kind === "draft" ? entry.text : review.draft}
+      action={<JiraTicket b={b} c={c}/>}
       modified={entry?.kind === "draft" && !!resumeKind(c, entry)} edit={text => edit(c, text)}/>
     <FollowupControls c={c} act={act} follow={b.model.follows[c.id]}/>
   </div>;

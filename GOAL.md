@@ -35,4 +35,4 @@
 
 **這個改動能讓工程師少做哪一步，或避免漏掉哪件事？** 說不清楚的功能先往後排。
 
-[分階段結果](docs/reports/v2.94.html) · [真人班次對照表](docs/handoff/V2.93_SHIFT_REVIEW.md) · [開發順序](docs/planning/ROADMAP.md) · [查案分工](docs/planning/ONCALL_ENVIRONMENT.md) · [公司驗收入口](docs/handoff/INTERNAL_HANDOFF.md)
+[分階段結果](docs/reports/v2.95.html) · [真人班次對照表](docs/handoff/V2.93_SHIFT_REVIEW.md) · [開發順序](docs/planning/ROADMAP.md) · [查案分工](docs/planning/ONCALL_ENVIRONMENT.md) · [公司驗收入口](docs/handoff/INTERNAL_HANDOFF.md)

@@ -1,5 +1,17 @@
 import type {Board} from "./main";
 
+// Both fixtures receive structured but ungrounded general and SOP replies.
+// They must preserve Markdown instructions without turning them into evidence.
+export function checkDirectAnswer(m: Board["agent"]["messages"][number]) {
+  const row = document.querySelector('.msg[data-line="agent-' + m.number + '"]')!;
+  const gap = m.sop ? "尚未核對手冊版本" : "缺少受影響的時段";
+  const step = m.sop ? "適用版本" : "影響範圍";
+  if (m.advice || m.evidence.length || m.topics.length || row.querySelector(".investigationBrief, .proofList") ||
+      !row.textContent?.includes(gap) || row.querySelector("ol li")?.textContent !== "核對資料" ||
+      row.querySelector("ol strong")?.textContent !== step)
+    throw Error("Direct OpenCode instructions lost or shown as verified evidence");
+}
+
 // Only the isolated --personal fixture starts a personal UI test with AI on.
 // The host fixture compares the actual model at the provider with SQLite.
 export async function testPersonalOpenCode(
@@ -70,6 +82,7 @@ export async function testPersonalOpenCode(
     if (last.retry || !last.text.includes(answer) || (text === "查 SOP" && !last.sop))
       throw Error("Missing OpenCode analysis " + text + " " + last.text);
     await wait("reply " + text, () => !!document.querySelector('.msg[data-line="agent-' + last.number + '"]')?.textContent?.includes(answer));
+    checkDirectAnswer(last);
   }
 
   async function verify(b: Board) {

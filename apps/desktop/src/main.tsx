@@ -22,6 +22,7 @@ import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
 import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./OpenCode";
 import { sourceGap, unreadCase } from "./workPriority";
 import { assignmentComment } from "./dailyReplies";
+import { JiraTicket } from "./JiraTicket";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
 import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
@@ -87,7 +88,7 @@ export type Item = {
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
   reply_comment?: {registered:number; from:string; through:string; at:number};
-  assignment_comment?: {from:number; through:number; at:number; received:number; prior_turns:number};
+  assignment_comment?: {from:number; through:number; at:number; received:number; prior_turns:number; prior_registration?:number};
   comment_epoch?: number;
   follow_result?: FollowResult;
   source_version?: string;
@@ -121,6 +122,7 @@ type QuestionPosition = {time: number; after_message: number; cases?: string[]; 
 export type Board = {
   unified:boolean;
   assignments?: AssignmentSnapshot;
+  can_open_jira?: boolean;
   kuma: null | {
     interval: number;
     monitors: Record<string, {name: string; up: boolean | null; active: string | null}>;
@@ -351,6 +353,7 @@ function Details({
               : "進行中"}　·　值班者　·　
             {clock(c.opened)}
           </span>
+          <JiraTicket b={b} c={c}/>
         </div>
       </div>
       {c.previous && (

@@ -61,6 +61,7 @@ export async function testShiftReplay(
   await wait(() => !!document.querySelector(originalRow)?.textContent?.includes(original.answer) &&
     [first, second, alarm].every(id => document.querySelectorAll(card(id)).length === 1));
 
+  if (document.querySelector("[data-jira]")) throw Error("Unconfigured Jira destination was offered");
   const note = "其他人新增公開留言";
   if (!original.answer.includes("Modify，尚需確認影響時段") ||
       !document.querySelector(card(second))?.textContent?.includes("Adopt，延遲數據與初判相符"))

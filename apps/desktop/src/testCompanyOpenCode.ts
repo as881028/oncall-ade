@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkDirectAnswer} from "./testPersonalOpenCode";
 
 // Only entered by the isolated --company fixture. A fresh installation
 // must deliver both results before the first simulated operator interaction.
@@ -142,12 +143,12 @@ export async function testCompanyOpenCode(
     throw Error("The chat question did not reach the Ticket");
 
   const snapshot = (b: Board) => JSON.stringify([first, second].map(id => b.cases[id].sessions));
-  for (const [text, expected] of [
+  for (const [text, expected, direct] of [
     ["比較 OPS-401 和 OPS-402 的延遲原因及影響", "尚無證據顯示兩起異常具有相同根因"],
-    ["如何判斷服務延遲的影響範圍？", "先確認受影響的服務與時間區間"],
-    ["查 SOP", "手冊建議先確認資料來源"],
+    ["如何判斷服務延遲的影響範圍？", "先確認受影響的服務與時間區間", true],
+    ["查 SOP", "手冊建議先確認資料來源", true],
     ["查狀態 OPS-401", ""],
-  ]) {
+  ] as const) {
     await ask(text);
     const b = await observe(text, next => !next.model.question && next.agent.messages.at(-1)?.question === text);
     const m = b.agent.messages.at(-1)!;
@@ -155,6 +156,7 @@ export async function testCompanyOpenCode(
         (text === "查 SOP" && !m.sop) || (!expected && (!m.case_status || m.sent)))
       throw Error("Unexpected analysis or Ticket mutation after " + text + " " + m.text);
     await wait(() => !!document.querySelector('.msg[data-line="agent-' + m.number + '"]')?.textContent?.includes(expected));
+    if (direct) checkDirectAnswer(m);
   }
   // Simulate the human steps on the synthetic company desk. This profile
   // has no Jira write tool. The local receipt must follow, never precede,
@@ -169,6 +171,14 @@ export async function testCompanyOpenCode(
   const reviewed = (await read()).cases[first];
   if (!reviewed.review?.draft?.includes("付款頁恢復") || reviewed.contact || reviewed.closed)
     throw Error("Review mistook a local draft for a public reply");
+  const originalLink = onFirst('.reviewPanel [data-jira="' + first + '"]');
+  if (!originalLink || originalLink.disabled) throw Error("Missing Jira shortcut beside reviewed draft");
+  originalLink.click();
+  await wait(() => originalLink.dataset.state === "requested");
+  const afterOpen = await read();
+  if (afterOpen.cases[first].contact || afterOpen.pending.length ||
+      afterOpen.cases[first].review?.draft !== reviewed.review.draft || snapshot(afterOpen) !== snapshot(last))
+    throw Error("Opening a Ticket changed the draft, follow-up, outbox or investigations");
   onFirst(".recordReply:enabled")!.click();
   const tracked = await observe("local registration", b => !!b.cases[first].contact?.next);
   const daily = document.querySelector<HTMLButtonElement>(".dailyShortcut");

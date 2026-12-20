@@ -1,6 +1,6 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {replyDays, replyPage, replyComment, taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
+const {assignmentComment, replyDays, replyPage, replyComment, taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
 
 const start = new Date(2026, 11, 19).getTime() / 1000;
 const now = start + 7200;
@@ -28,6 +28,22 @@ test("only a live Jira reason bound to this registration and revision explains a
   ]) {
     assert.equal(taskTitle({...current,...fields},false),current.title, JSON.stringify(fields));
   }
+});
+
+test("a later comment neither moves the registration day nor renews the old reminder", () => {
+  const prior = start - 1;
+  const proof = {prior_registration:prior, from:prior-10, through:now, at:now-3, received:now};
+  const c = ticket("T-9",null,prior,{opened:prior-100, title:"延遲", signal:{origin:"Jira"},
+    changed:true, updated:now, source_version:String(now), assignment_comment:proof});
+  const days = replyDays(board(c),now);
+  assert.equal(days.size,1);
+  assert.deepEqual([...days.values()][0].counts,{all:1,due:0,changed:1,waiting:0,closed:0});
+  assert.equal(assignmentComment(c,false,now).at,proof.at);
+  assert.equal(replyComment(c,false),undefined);
+  for (const event of [{at:prior}, {at:prior-1}, {prior_registration:prior-1}, {prior_registration:undefined}]) {
+    assert.equal(assignmentComment({...c, assignment_comment:{...proof,...event}},false,now),undefined);
+  }
+  assert.equal(assignmentComment(c,true,now),undefined);
 });
 
 test("only the latest retained registration counts, even with the same owner and title", () => {

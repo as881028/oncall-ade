@@ -33,6 +33,7 @@ import { NextAction, labels } from "./NextAction";
 import { FirstTaskActions, FirstTaskCard, priorityAnchor } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
+import { JiraTicket } from "./JiraTicket";
 import { AnswerText } from "./AnswerText";
 import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
@@ -1125,6 +1126,8 @@ export function AgentChat({
                     <b>{row.mine ? "你" : "ADE"}</b>
                     <small>{time(row.time)}</small>
                     {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
+                    {row.current && c && !c.review?.at && c.prompt?.kind !== "follow_up" &&
+                      <JiraTicket b={b} c={c}/>}
                     {(destination?.mode === "answer" || destination?.mode === "question" ||
                       destination?.mode === "proof" || destination?.id === c?.id) && back}
                   </div>

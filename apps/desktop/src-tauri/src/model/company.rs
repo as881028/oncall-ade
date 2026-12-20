@@ -36,6 +36,14 @@ fn tool_name(s: &str) -> bool {
 }
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
+        if self
+            .assigned
+            .as_ref()
+            .and_then(|a| a.jira_browse_url.as_deref())
+            .is_some_and(|url| !crate::jira::valid_base(url))
+        {
+            return Err("請核對公司設定的 jira_browse_url，使用 HTTPS 並以 /browse 結尾".into());
+        }
         let native_only =
             self.analysis_engine == "opencode" && self.model_port == 0 && self.model.is_empty();
         if !matches!(self.analysis_engine.as_str(), "opencode" | "gateway")

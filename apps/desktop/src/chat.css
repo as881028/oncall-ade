@@ -183,6 +183,21 @@
   background: #f0f5fb;
   font-size: 12px;
 }
+.jiraEntry, .jiraEntry button {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.jiraEntry button {
+  padding: 4px 8px;
+  border: 1px solid #cedcea;
+  border-radius: 6px;
+  background: #f0f5fb;
+  color: #215c92;
+  font-size: 12px;
+}
+.jiraEntry small[role="alert"] { color: #963e10; }
 .line h3 {
   margin: 5px 0;
   font-size: 16px;
@@ -237,6 +252,14 @@
   background: white;
   padding: 4px 9px;
 }
+.proposal > div:has(.jiraEntry) { flex-wrap: wrap; }
+.proposal .jiraEntry button {
+  background: #126d60;
+  color: white;
+  border-color: #126d60;
+  margin-left: 0;
+}
+.proposal .jiraEntry button:hover { background: #10594f; }
 .proposal textarea {
   display: block;
   color: inherit;
@@ -1276,6 +1299,11 @@
 }
 .followupControls button {font-size:13px; padding:7px 10px; background:var(--soft); color:#17564e}
 .followupControls .recordReply, .followupControls .extendReply {background:#126d60; color:white}
+.reviewPanel:has(.proposal .jiraEntry) .followupControls .recordReply {
+  color:#17564e;
+  background:white;
+  border:1px solid #a4c8bd;
+}
 .followupControls button:disabled {opacity:.5}
 .followupControls .undoReply {background:none; text-decoration:underline}
 .followupControls small {flex-basis:100%}

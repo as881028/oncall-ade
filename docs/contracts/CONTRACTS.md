@@ -103,6 +103,13 @@
 
 - [V2.94 登記回覆前的留言](../specs/Oncall-ADE-Spec-v2.94.md)沿用同一份公司清單。已收過這張 Ticket，且沒有本機回覆登記時，若區間可核對，顯示最後一則他人公開留言的時間。這項提示只適用於當版，與登記後跟進、預覽權限和第一代評價分開。首次收單、版本不連續及混有其他異動的區間不可套用。
 
+- [V2.95 連續留言](../specs/Oncall-ADE-Spec-v2.95.md)在先前的回覆跟進已結束、仍有本機登記時，則另外核對歷史登記時間一致，且最新他人公開留言嚴格晚於登記。沿用同一份 activity，僅顯示當版留言提示，不會重開等待或授予預覽權限。
+
+### V2.95 開啟 Jira 原案（公司本機選填）
+
+- 由本機設定 `company.assigned.jira_browse_url` 提供經核准的 HTTPS 前綴，例如 `https://jira.example.invalid/jira/browse`。不得把網址或帳號加進 MCP 清單。詳見[設定與驗證](../specs/Oncall-ADE-Spec-v2.95.md)。
+- 桌面只接收 `can_open_jira` 可用旗標。使用者按「開啟 Jira」時，`open_jira_ticket` 只收 `id`、`opened`、`version`。主機核對目前公司清單、指派、建立時間及目前版本後，啟動系統瀏覽器。不接受前端傳入目的網址。操作成功僅表示已要求系統開啟，不證明頁面可讀、已送出或已結案。
+
 ## V2.88 分析與收件分工
 
 - `company.assigned` 與 `mcp_port` 只供 ADE 讀取本人清單。所有分析經由現有 OpenCode。`analysis_engine: "gateway"` 只供升級讀取。傳入 OpenCode 的 `prompt_async` 僅含 `messageID` 及文字 `parts`，省略 `agent` 和 `model`。依回傳身分核對 Agent 和實際模型。個人和公司都可由 OpenCode 自行選模。ADE 只核對本輪回覆與工作階段，不另登記或比對環境指紋。[設定與升級](../specs/Oncall-ADE-Spec-v2.85.md)

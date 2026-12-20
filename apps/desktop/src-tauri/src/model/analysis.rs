@@ -92,16 +92,28 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
         check_text(&line).ok()?;
         evidence.push(line);
     }
+    // OpenCode can return three complete fields even for a general question
+    // or runbook. Check each one before adding display labels, just as for an
+    // unverified investigation. Advice is reserved for a grounded result.
+    for field in [&analysis.answer, &analysis.gap, &analysis.next] {
+        check_text(field).ok()?;
+    }
     let advice =
         (!evidence.is_empty() && !analysis.next.is_empty() && j.manual.is_none()).then(|| Advice {
             gap: analysis.gap.clone(),
             next: analysis.next.clone(),
         });
     let mut answer = analysis.answer.clone();
-    if advice.is_none() && !analysis.gap.is_empty() {
-        answer.push_str(&format!("\n待確認事項　{}", analysis.gap));
+    if advice.is_none() {
+        for (label, text) in [
+            ("待確認事項", &analysis.gap),
+            ("建議下一步", &analysis.next),
+        ] {
+            if !text.trim().is_empty() {
+                answer.push_str(&format!("\n\n{label}\n{text}"));
+            }
+        }
     }
-    check_text(&answer).ok()?;
     Some(Reply {
         answer,
         advice,
@@ -287,6 +299,68 @@ mod tests {
             ));
             assert!(active(&b, &j, t));
         }
+    }
+
+    #[test]
+    fn general_chat_and_sop_keep_the_unverified_next_step() {
+        let t = now();
+        for question in ["如何判斷服務延遲的影響範圍？", "查 SOP"] {
+            let mut b = personal(t);
+            dispatch::submit(&mut b, question, t).unwrap();
+            let j = next(&b, t).unwrap();
+            assert!(claim(&mut b, &j).unwrap());
+            Request::from_job(&mut b, &j, t);
+            let analysis = native::Analysis {
+                answer: "先確認受影響的服務與時間區間".into(),
+                next: "1. 核對資料\n2. 確認 **影響範圍**".into(),
+                evidence: vec![],
+                gap: "缺少監控資料".into(),
+                tools: vec!["skill".into()],
+                model: "fixture/analyst".into(),
+                agent: "watcher".into(),
+            };
+            finish_response(&mut b, &j, Ok(&analysis), t);
+            let m = b.agent.messages.last().unwrap();
+            assert_eq!(
+                m.text,
+                format!(
+                    "{}\n\n待確認事項\n{}\n\n建議下一步\n{}",
+                    analysis.answer, analysis.gap, analysis.next
+                )
+            );
+            assert_eq!(m.sop, question == "查 SOP");
+            assert!(m.advice.is_none());
+            assert!(m.evidence.is_empty() && m.topics.is_empty() && m.retry.is_none());
+        }
+    }
+
+    #[test]
+    fn direct_answers_keep_safe_fields_separate_from_limits_and_reject_unsafe_ones() {
+        let t = now();
+        let mut b = personal(t);
+        dispatch::submit(&mut b, "查 SOP", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let mut analysis = native::Analysis {
+            answer: "處理建議".repeat(340),
+            gap: "尚待查證".into(),
+            next: "請核對最新紀錄".into(),
+            evidence: vec![],
+            tools: vec!["skill".into()],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        let text = reply(&j, &analysis).unwrap().answer;
+        assert!(text.starts_with(&analysis.answer) && text.ends_with(&analysis.next));
+        analysis.answer = "手冊".into();
+        analysis.gap.clear();
+        analysis.next.clear();
+        assert_eq!(reply(&j, &analysis).unwrap().answer, "手冊");
+        analysis.next = "操作".repeat(700);
+        assert!(reply(&j, &analysis).is_none());
+        analysis.next = "token=private_fixture".into();
+        assert!(reply(&j, &analysis).is_none());
+        analysis.gap = std::mem::take(&mut analysis.next);
+        assert!(reply(&j, &analysis).is_none());
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
     } else {
         BTreeMap::new()
     };
+    b.can_open_jira = crate::jira::available(&b, now());
     b.model.initial_queue = ticket::queue(&b, now());
     let active = active_question(&b);
     let state = &mut b.model;

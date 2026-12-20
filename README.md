@@ -2,7 +2,9 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
-[V2.94 規格書](docs/specs/Oncall-ADE-Spec-v2.94.md) · [V2.94 階段報告](docs/reports/v2.94.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.95 規格書](docs/specs/Oncall-ADE-Spec-v2.95.md) · [V2.95 階段報告](docs/reports/v2.95.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**V2.95 從回覆草稿開啟 Jira 原案**　設定 Jira 入口後，工程師可從草稿直接開啟原案，核對後親自公開回覆。一般問答與 SOP 保留下一步，跟進結束後仍能辨認後續公開留言。
 
 **V2.94 中斷後找回新留言與原案**　已收進來、尚未登記回覆的 Ticket 有他人新增公開留言時，可從異動摘要和工作總覽回到原案，核對時間與上次判斷。
 

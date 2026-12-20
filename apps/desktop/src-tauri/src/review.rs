@@ -227,7 +227,7 @@ pub fn confirm(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), Strin
     let c = b.cases.get_mut(id).unwrap();
     c.review.at = t;
     c.review.note = note.into();
-    c.review.draft=format!("您好，關於工單 {id}，經值班人員確認：{note}。麻煩您再確認目前使用情況，若仍有異常，請提供發生時間及影響範圍，謝謝。");
+    c.review.draft=format!("您好，關於 Ticket {id}，經值班人員確認，{note}。麻煩您再確認目前使用情況，若仍有異常，請提供發生時間及影響範圍，謝謝。");
     c.review.revision += 1;
     // The conversation reads the live review. A separate message would survive
     // a recurrence or a source outage, incorrectly keeping the advice actionable.

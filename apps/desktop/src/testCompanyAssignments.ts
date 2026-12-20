@@ -64,11 +64,29 @@ export async function testCompanyAssignments(
   await overview(initial, [], "正在讀取公司工單");
   const first = await next(51, "ready", 2);
   await overview(first, both, "公司未結工單 2 件");
+  const c = first.cases[both[0]];
+  const shortcut = () => document.querySelector<HTMLButtonElement>('.msg[data-current] [data-jira="' + c.id + '"]');
+  const expectDenied = async (version = c.source_version) => {
+    try {
+      await window.__TAURI__.core.invoke("open_jira_ticket", {id:c.id, opened:c.opened, version});
+    } catch (err) {
+      if (String(err).includes("無法核對這張 Ticket")) return;
+      throw err;
+    }
+    throw Error("Stale or withdrawn assignment opened");
+  };
+  await wait(() => !!shortcut());
+  shortcut()!.click();
+  await wait(() => shortcut()?.dataset.state === "requested");
+  if (JSON.stringify(first).includes("jira.example.invalid")) throw Error("Jira hostname sent to the WebView");
+  await expectDenied("other-version");
   const again = await next(52, "ready", 2, first.assignments!.at);
   noDispatch(again);
   const at = again.assignments!.at;
   const partial = await next(53, "partial", 2);
   await overview(partial, both, "公司工單清單不完整");
+  if (shortcut()) throw Error("Jira shortcut remained after incomplete response");
+  await expectDenied();
   const offline = await next(54, "unavailable", 2);
   await overview(offline, both, "公司工單來源無法連線");
   for (const b of [again, partial, offline]) {
@@ -80,6 +98,7 @@ export async function testCompanyAssignments(
   await overview(restored, ["OPS-102"], "公司未結工單 1 件");
   if (document.querySelector(".messages")?.textContent?.includes("OPS-101"))
     throw Error("The reassigned ticket remained visible in an old message");
+  await expectDenied();
   const denied = await next(56, "denied", 0);
   await overview(denied, [], "公司工單存取已拒絕");
   if (denied.assignments!.at || /OPS-10[12]|結帳重試/.test(document.querySelector(".messages")!.textContent!))

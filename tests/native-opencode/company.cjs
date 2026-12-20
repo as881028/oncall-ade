@@ -76,6 +76,11 @@ exports.analysis = (messages, index, tools) => {
       }
   }
   if (!tools) analyses.push(worker);
+  if (worker === "manual" || worker === "investigation") {
+    const manual = worker === "manual";
+    return {conclusion, evidence, gaps: [manual ? "尚未核對手冊版本" : "缺少受影響的時段"],
+      next: "1. 核對資料\n2. 確認 **" + (manual ? "適用版本" : "影響範圍") + "**"};
+  }
   return {conclusion, evidence, gaps: [], next: "核對資料"};
 };
 
@@ -119,7 +124,8 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   // Keep the old gateway settings on disk. A direct request to this port
   // fails the OpenCode login, default Agent and model assertions in model().
   const legacy = {
-    model: "investigation-fixture", model_port: port, mcp_port: port, assigned: {tool, workspace},
+    model: "investigation-fixture", model_port: port, mcp_port: port,
+    assigned: {tool, workspace, jira_browse_url:"https://jira.example.invalid/jira/browse"},
     analysis_engine: "gateway",
   };
   fs.writeFileSync(profile, JSON.stringify({chatgpt: false, company: legacy}), {mode: 0o600});
@@ -181,6 +187,17 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
     const db = database(state);
     try {
       const {data} = db.prepare("SELECT data FROM workspace").get();
+      const messages = JSON.parse(data).agent.messages;
+      for (const [question, gap, step] of [
+        ["如何判斷服務延遲的影響範圍？", "缺少受影響的時段", "影響範圍"],
+        ["查 SOP", "尚未核對手冊版本", "適用版本"],
+      ]) {
+        const matches = messages.filter(m => m.question === question);
+        assert.equal(matches.length, 1, "Missing or duplicate direct answer on " + phase);
+        const [m] = matches;
+        assert(m.text.endsWith("\n\n待確認事項\n" + gap + "\n\n建議下一步\n1. 核對資料\n2. 確認 **" + step + "**"));
+        assert(!m.advice && !m.evidence.length && !m.topics.length && !m.retry);
+      }
       const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
       const book = db.prepare("SELECT data FROM investigations").get().data;
       for (const secret of [key, "fixture-mcp", "fixture-model"])
@@ -201,7 +218,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
     console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
   }
   console.log("PASS company review, manual registration, daily summary and restart without writeback or new dispatch");
-  console.log("PASS OpenCode selected analyst, correlation, general question, SOP via Skill, local status without extra dispatch");
+  console.log("PASS OpenCode selected analyst, correlation, general and SOP gaps and next steps retained on restart, local status without extra dispatch");
 
   exports.unverified = true;
   const unverified = home + "/unverified";

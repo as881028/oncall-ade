@@ -124,6 +124,9 @@ pub struct Board {
     pub(crate) unconfirmed: crate::model::company::assigned::Cache,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignments: Option<crate::model::company::assigned::Status>,
+    // Derived only for the WebView. The configured host never leaves the profile.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) can_open_jira: bool,
     pub unified: bool,
     // Revoke outstanding local previews even if the source recovers in flight.
     #[serde(skip)]

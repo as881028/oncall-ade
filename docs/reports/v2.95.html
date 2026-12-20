@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.95　從回覆草稿開啟 Jira 原案｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.95.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.95.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>從回覆草稿開啟 Jira 原案</h1>
+    <p class="lead">設定 Jira 入口後，工程師可從草稿直接開啟原案，核對後親自公開回覆。一般問答與 SOP 保留下一步，跟進結束後仍能辨認後續公開留言。</p>
+    <figure><img src="jira-v2.95.png" alt="已覆核草稿及開啟 Jira 按鈕，合成資料" width="1060" height="870" style="max-width:100%;height:auto"><figcaption>合成 Ticket 的草稿。複製、開啟原案及登記跟進各自獨立。</figcaption></figure>
+    <h2>從草稿到公開回覆</h2>
+    <p>公司端可在本機指定 <code>company.assigned.jira_browse_url</code>。沒設定就沿用原本畫面。按下按鈕後，主機再次核對指派、清單時效和版本。交給瀏覽器的網址只包含核准的前綴及單號。改派後不能從舊畫面開啟。工程師仍需核對帳號、原案和可見性，送出後再回 ADE 登記跟進。</p>
+    <h2>修正兩個會遺漏資訊的情境</h2>
+    <ul>
+      <li>一般問答與 SOP 缺少本案引文時，原先可能看不到 OpenCode 的下一步。現在分別檢查回答、缺口與下一步，保留安全的 Markdown 清單。建議不會變成已核對的證據。</li>
+      <li>第一則他人公開留言結束等待後，舊登記會擋掉下一次留言提示。現在核對連續的來源版本與登記時間，顯示後續留言時間，原等待保持結束。</li>
+    </ul>
+    <h2>相同事件的兩條查案路徑</h2>
+    <p>本機安裝包使用 OpenCode 1.19.6、同一個合成模型與 Skill、隔離的唯讀 MCP。來源時間快轉十分鐘，演練新單、重複告警、恢復和原案補件。沒有呼叫個人訂閱、公司模型或真實 Jira。</p>
+    <table><thead><tr><th>觀察</th><th>直接 OpenCode</th><th>ADE</th></tr></thead><tbody>
+      <tr><td>腳本提出的查案要求</td><td>4 次</td><td>1 次追問，另有 3 次自動初查</td></tr>
+      <tr><td>判斷、引文、缺口與下一步</td><td>4 份預設回答</td><td>4 份吻合</td></tr>
+      <tr><td>同一波監控異常</td><td>調查 1 次</td><td>調查 1 次，恢復提醒 1 次</td></tr>
+      <tr><td>第一代評價</td><td>Adopt、Modify、Reject 及理由</td><td>保留三次結果，沒有新增寫回</td></tr>
+    </tbody></table>
+    <p>兩案草稿各自保留。此演練能查出 ADE 是否漏顯示已知資訊，無法推論公司模型準確率、真人操作秒數或節省的視窗切換次數。</p>
+    <h2>本機驗證</h2>
+    <p>Rust 380 項通過，7 項預設略過。Node 184 項通過。另通過原型、六個值班情境、18 項離線查詢、桌面建置、Rust 格式與正式程式 Clippy。測試程式仍有 11 項既有初始化風格警告。</p>
+    <p>本機簽署的 macOS 安裝包通過公司與個人模式、跨案演練、介面偏好及回覆待辦。五種離線設定中，舊設定和兩個合法前綴通過，HTTP 和帶查詢參數的設定被拒絕。測試攔截瀏覽器啟動，未實際登入或送出留言。測試程序已退出。</p>
+    <p><a href="../handoff/V2.93_SHIFT_REVIEW.md">公司複驗與真人交替試用表</a>　<a href="../specs/Oncall-ADE-Spec-v2.95.md">欄位位置、限制及回退方式</a></p>
+    <h2>後續驗收</h2>
+    <p>請在公司 Ubuntu 核對瀏覽器登入、公開回覆可見性及第一代評價回執。真人接續時間、重複操作次數及下一班選擇仍待兩組交替試用。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.94.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

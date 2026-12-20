@@ -98,7 +98,7 @@ async function run() {
   await once(server, "listening");
   const {port} = server.address();
   fs.writeFileSync(profile, JSON.stringify({chatgpt:false, company:{
-    mcp_port:port, assigned:{tool, workspace},
+    mcp_port:port, assigned:{tool, workspace, jira_browse_url:"https://jira.example.invalid/jira/browse/"},
   }}), {mode:0o600});
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !/^(ADE_|OPENAI_|OPENCODE_|ANTHROPIC_)/.test(name)));

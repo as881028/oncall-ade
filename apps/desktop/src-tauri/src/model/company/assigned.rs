@@ -12,6 +12,8 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 pub struct Config {
     pub tool: String,
     pub workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jira_browse_url: Option<String>,
 }
 
 impl Config {
@@ -253,8 +255,8 @@ impl Ticket {
     }
 }
 
-// Before the first local reply, there is neither a contact nor a right to
-// preview the body. Keep only the current revision and the check it superseded.
+// Outside an active wait, a new public comment is an assignment update.
+// It cannot reopen a completed wait or authorize a body preview.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AssignmentComment {
@@ -263,6 +265,8 @@ pub(crate) struct AssignmentComment {
     at: u64,
     received: u64,
     prior_turns: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior_registration: Option<u64>,
 }
 
 impl AssignmentComment {
@@ -271,7 +275,7 @@ impl AssignmentComment {
             return None;
         };
         if c.updated == 0
-            || c.contact.is_some()
+            || c.followup().is_some()
             || c.title != row.title
             || c.source_version != *from
         {
@@ -283,13 +287,18 @@ impl AssignmentComment {
             at: *at,
             received: t,
             prior_turns: c.sessions.get("standard").map_or(0, |s| s.turns.len()),
+            prior_registration: c.contact.as_ref().map(|r| r.at),
         })
     }
 
     // Starting, cancelling or failing a check doesn't mean the operator has
     // received a new answer. Ignore SOP lookups in the same session too.
     pub(crate) fn current(&self, c: &Case, t: u64) -> bool {
-        c.contact.is_none()
+        c.followup().is_none()
+            && self.prior_registration == c.contact.as_ref().map(|r| r.at)
+            && self
+                .prior_registration
+                .is_none_or(|registered| registered > 0 && registered < self.at)
             && !c.alert
             && !c.closed
             && !c.unlisted

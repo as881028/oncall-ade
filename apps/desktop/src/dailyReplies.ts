@@ -33,7 +33,9 @@ export function replyComment(c: Item, gap: boolean) {
 // "other" can also be a colleague. Never use this to request a body preview.
 export function assignmentComment(c: Item, gap: boolean, now = Math.floor(Date.now() / 1000)) {
   const event = c.assignment_comment;
-  if (!event || gap || c.contact || !visibleCase(c) || c.alert || c.closed || c.unlisted ||
+  if (!event || gap || c.reply_comment || !visibleCase(c) || c.alert || c.closed || c.unlisted ||
+      event.prior_registration !== c.contact?.at ||
+      (c.contact && (c.contact.next !== null || !registeredReply(c, event.at) || c.contact.at >= event.at)) ||
       c.signal?.origin !== "Jira" || c.updated !== event.through || c.source_version !== String(event.through) ||
       ![event.from, event.at, event.through, event.received].every(Number.isSafeInteger) ||
       !(c.opened <= event.from && event.from < event.at && event.at <= event.through &&

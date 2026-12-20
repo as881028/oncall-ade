@@ -4,6 +4,7 @@ mod attention;
 mod commands;
 mod domain;
 mod feedback;
+mod jira;
 mod kuma;
 mod model;
 mod native;
@@ -541,6 +542,7 @@ fn main() {
             sources::comments::preview_reply,
             requests::inbox,
             history_page,
+            jira::open_jira_ticket,
             testing,
             test_feedback,
             fixtures,
