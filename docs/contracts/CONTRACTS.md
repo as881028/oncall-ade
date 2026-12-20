@@ -44,6 +44,22 @@
 
 ## 桌面合成介面
 
+### Jira 公開留言的異動證據
+
+本機[來源演練](../../services/source-lab/run.cjs)在查詢結果的每張工單上選擇性提供 `oncallActivity`。此欄位由唯讀介面整理。正式公司來源仍須確認能取得完整的異動區間、可信的登入者與公開範圍。
+
+| 欄位 | 約定 |
+| --- | --- |
+| `from`、`through` | 同一張工單上次成功讀取的版本及本次 `updated`，以原始字串比對。時刻必須前進 |
+| `complete`、`events` | `true` 和完整非空的區間事件。只提供最後一筆、部分頁面或變更種類不明時，無法證明他人留言 |
+| 事件的 `kind`、`public` | 每筆均為 `comment_added`、`true`。任一筆為內部備註、編輯或包含未定義欄位，沿用一般更新 |
+| `actor`、`verifiedActor` | 與登入帳號同一識別空間的穩定帳號 ID，且來源已核對身分才給 `true`。演練只核對合成帳號。不得以顯示名稱或內文填補 |
+| `created` | 每筆留言的實際新增時間，必須在 `(from, through]`。時間用 RFC 3339，也接受 Jira 緊湊時區偏移 |
+
+保留原有單筆本人公開留言格式。缺少逐筆時間和身分核對的舊格式無法證明他人曾留言。桌面端只保存登記秒數、可核對的最近一筆他人公開留言秒數和版本區間。詳細判定與撤下條件見 [V2.74 規格書](../specs/Oncall-ADE-Spec-v2.74.md)。
+
+### 來源與回饋
+
 [桌面 Rust](../../apps/desktop/src-tauri/src/adapters.rs) 以 Jira.page、Monitor.snapshot、Investigator.ask 分離合成來源。這些同步介面限定演練，正式版需要可取消的串流及獨立工具事件。監控來源約定只有完整、新鮮且範圍相符的清單才可回成功。舊原型 health 判斷不適用正式告警決策。
 
 [本機 API](../../services/feedback/server.mjs) 僅接受帶演練身分的 /v1/records。POST 使用 key、id、time、kind、data，回傳相同 key 的 ack。每個身分及 key 對應一份內容，重送相同內容可重取 ack，不同內容回 409。GET 依演練身分回傳 events、scores、revisions、metrics。時間為 Unix 秒。預設停用。金鑰僅供 loopback 演練，禁止填公司憑證。

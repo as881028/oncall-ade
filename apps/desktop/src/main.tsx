@@ -71,6 +71,7 @@ export type Item = {
   update?: {seq:number;at:number;events:string[];reminder_due_at?:number};
   prompt?: import("./NextAction").Prompt;
   contact?: {at:number; next:number|null; stopped_follow?:boolean};
+  reply_comment?: {registered:number; from:string; through:string; at:number};
   follow_result?: FollowResult;
   source_version?: string;
   source_check?: "pending" | "retry" | "running" | "tracked";
@@ -2747,7 +2748,7 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     if (initial.unified) {
-      const {watchShift, watchReplyCheck} = await import("./testShiftWorkload");
+      const {watchShift, watchReplyCheck, checkReplyComment} = await import("./testShiftWorkload");
       const finishShift = watchShift();
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -3116,7 +3117,7 @@ void call<boolean>("testing").then(async (enabled) => {
         const c = board.cases["LAB-101"];
         if (!c.source_version || c.source_version===waiting.source_version || c.reply_base!==waiting.reply_base ||
             c.contact?.stopped_follow !== true || board.model.follows["LAB-101"] ||
-            c.changed || c.prompt?.kind!=="follow_up" || c.prompt.until!==waiting.prompt?.until ||
+            c.changed || c.reply_comment || c.prompt?.kind!=="follow_up" || c.prompt.until!==waiting.prompt?.until ||
             c.contact?.at!==waiting.contact?.at || c.contact?.next!==waiting.contact?.next ||
             c.update?.seq!==waiting.update?.seq || c.review?.draft!==waiting.review?.draft ||
             c.sessions.standard || board.model.generation!==baseline.model.generation || board.pending.length)
@@ -3179,7 +3180,8 @@ void call<boolean>("testing").then(async (enabled) => {
       const interrupted = await readWorkspace();
       const held = interrupted.cases["LAB-101"];
       if (statusState() !== "waiting" || !returnStatus()?.textContent?.includes("來源待確認") ||
-          !interrupted.jira_error || sourceToggle() || replyTasks() || held.source_version !== own.cases["LAB-101"].source_version ||
+          !interrupted.jira_error || sourceToggle() || replyTasks() || held.reply_comment ||
+          held.source_version !== own.cases["LAB-101"].source_version ||
           held.contact?.next !== waiting.contact.next || held.prompt?.kind !== "follow_up")
         throw Error("Jira gap lost the follow-up or exposed a premature check");
       await call("rendered", {step:35});
@@ -3236,6 +3238,10 @@ void call<boolean>("testing").then(async (enabled) => {
           mixed.prompt?.kind!=="retry" || mixed.contact?.at!==waiting.contact.at || mixed.contact?.next!==null ||
           !mixed.update || mixed.update.seq<=waiting.update.seq || !mixed.update.events.includes("Edited"))
         throw Error("An operator comment hid another user's update");
+      const comment = mixed.reply_comment;
+      if (!comment || comment.registered !== waiting.contact.at || comment.at <= comment.registered ||
+          comment.from !== own.cases["LAB-101"].source_version || comment.through !== mixed.source_version)
+        throw Error("The public comment did not match this registration and Jira revision");
       await call("rendered",{step:34});
       document.querySelector<HTMLButtonElement>(".moreTools")!.click();
       await wait(() => !!find("每日總結"));
@@ -3314,9 +3320,25 @@ void call<boolean>("testing").then(async (enabled) => {
       if (question().value !== unsent || afterReplies.model.generation !== afterJump.model.generation ||
           afterReplies.pending.length || afterReplies.cases["LAB-101"].update?.seq !== mixed.update.seq)
         throw Error("Reviewing reply tasks altered the active draft, unread state or dispatch count");
+      // Wait for a committed repeat of the mixed revision, not just another UI tick.
+      await done(async () => {
+        const repeat = await readWorkspace();
+        if (repeat.jira_at <= afterReplies.jira_at) return false;
+        const c = repeat.cases["LAB-101"];
+        if (repeat.jira_error || c.source_version !== mixed.source_version ||
+            JSON.stringify(c.reply_comment) !== JSON.stringify(comment) || c.update?.seq !== mixed.update?.seq ||
+            c.source_check !== "retry" || c.prompt?.kind !== "retry" || c.contact?.next !== null ||
+            repeat.agent.messages.at(-1)?.number !== afterReplies.agent.messages.at(-1)?.number ||
+            repeat.model.generation !== afterReplies.model.generation || repeat.model.question ||
+            repeat.model.queued.length || repeat.pending.length || question().value !== unsent)
+          throw Error("Repeated Jira revision changed evidence, unread state, work or conversation");
+        return true;
+      });
       await finishShift(afterReplies, overview, recap.number, wait);
+      checkReplyComment("LAB-101", mixed.contact.at >= recap.daily_start);
       await call("rendered",{step:36});
       await call("rendered",{step:37});
+      await call("rendered",{step:38});
       await call("smoke_done");
       return;
     }

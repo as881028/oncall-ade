@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.74 回覆後有其他人留言，直接在待辦看見｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.74.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.74</small><em>macOS arm64</em></div>
+<h1>回覆後有其他人留言，直接在待辦看見</h1><p class="lead">在原單登記外部回覆後，只要能核對時間、身分與公開範圍，助手就會標明「其他人新增公開留言」。</p><h2>本階段結果</h2><p>在 Jira 限流期間，合成工單 LAB-101 先由報單人留言，值班人員隨後也留言。標題保持不變。來源恢復後，待辦列和優先建議都能直接看出「其他人新增公開留言」，無須先逐筆翻查紀錄。原單同時顯示回覆登記時間與留言時間。</p><p>實際桌面檢查涵蓋待辦列、優先建議、原單、回覆後待辦和當日登記清單。只有 LAB-101 顯示原因。本人單獨留言或來源中斷時不顯示。已讀工單在來源恢復後仍能顯示可核對的原因，換版即撤下。</p><p>等待下一次成功巡檢，同一版本沒有增加未讀、重複派工或送出問題。SQLite 只保存提示所需的兩個時間和版本區間。檢查工單、工作區、稽核與歷史資料，未見合成留言帳號或原始留言事件。</p><p>本機 Uptime Kuma、Grafana、Prometheus 搭配合成 Jira、GitLab 和 Harbor，五筆來源共三次標準調查。三張未結工單在待辦列、工作總覽和每日總結一致，漏列、重複派工與外部寫入均為零。</p><p>登記時間只有秒級精度。同秒新增、無法核對帳號、區間缺漏、私密留言或同版證據矛盾時保留一般更新。未登記回覆的草稿失效時，保留「請重新確認」通知。實測未讀只增加一次。</p><p>目前依賴合成 Jira 介面提供逐筆時間及已核對的帳號。未確認公司介面是否支援。系統不判定留言者角色、留言內容、回覆是否送達或問題是否解決。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 165 項、原型 9 項、Rust 251 項、十一題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

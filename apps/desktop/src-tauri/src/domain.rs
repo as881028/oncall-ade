@@ -22,6 +22,8 @@ pub struct Case {
     // The last substantive revision before the operator's public replies.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_base: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_comment: Option<crate::unified::ReplyComment>,
     pub unlisted: bool,
     pub signal: Option<crate::unified::Signal>,
     pub kuma_id: u64,

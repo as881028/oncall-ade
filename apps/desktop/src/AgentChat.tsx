@@ -35,7 +35,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
-import { replyDays } from "./dailyReplies";
+import { replyComment, replyDays } from "./dailyReplies";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
@@ -972,6 +972,7 @@ export function AgentChat({
           )}
           {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            const comment = row.current && c && replyComment(c, !sourcesReady);
             const work = row.overview && overviewPage(b, row.overview, now, totals);
             const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
             const later = updates.get(row.id);
@@ -1177,6 +1178,7 @@ export function AgentChat({
                   {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
                   {row.current && c?.contact?.next === null && <small className="reviewBlock">
                     {new Date(c.contact.at * 1000).toLocaleString("zh-TW")} 曾記錄已在外部回覆
+                    {comment && c.reply_comment && <> · {time(c.reply_comment.at)} {comment}</>}
                   </small>}
                   {row.reply && c && (b.model.enabled ? (
                     <details className="draftPreview" onToggle={e => {

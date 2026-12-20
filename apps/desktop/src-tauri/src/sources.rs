@@ -360,7 +360,8 @@ pub struct Workspace {
 // Normalized metadata from the local read-only adapter. Never infer the
 // author from timing, or trust a last-comment view as a complete change set.
 const LAB_PRINCIPAL: &str = "lab-user";
-fn own_comment_from(metadata: &Value, updated: &str) -> Option<String> {
+fn public_comments(metadata: &Value, updated: &str) -> Option<crate::unified::Activity> {
+    use crate::unified::Activity as Finding;
     use time::{format_description::well_known::Rfc3339, OffsetDateTime};
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -369,23 +370,27 @@ fn own_comment_from(metadata: &Value, updated: &str) -> Option<String> {
         through: &'a str,
         complete: bool,
         #[serde(borrow)]
-        events: [Change<'a>; 1],
+        events: Vec<Change<'a>>,
     }
     #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Change<'a> {
-        kind: &'a str,
-        actor: &'a str,
-        public: bool,
+    #[serde(untagged, deny_unknown_fields)]
+    enum Change<'a> {
+        Timed {
+            kind: &'a str,
+            actor: &'a str,
+            public: bool,
+            #[serde(rename = "verifiedActor")]
+            verified: bool,
+            created: &'a str,
+        },
+        Legacy {
+            kind: &'a str,
+            actor: &'a str,
+            public: bool,
+        },
     }
     let activity = Activity::deserialize(metadata).ok()?;
-    let [change] = activity.events;
-    if !activity.complete
-        || activity.through != updated
-        || change.kind != "comment_added"
-        || change.actor != LAB_PRINCIPAL
-        || !change.public
-    {
+    if !activity.complete || activity.through != updated || activity.events.is_empty() {
         return None;
     }
     // Jira also emits compact offsets (+0800). Compare instants, retaining
@@ -402,7 +407,54 @@ fn own_comment_from(metadata: &Value, updated: &str) -> Option<String> {
     }
     let start = instant(activity.from)?;
     let end = instant(updated)?;
-    (start < end).then(|| activity.from.to_owned())
+    if start >= end {
+        return None;
+    }
+    let single = activity.events.len() == 1;
+    let from = activity.from.to_owned();
+    // The original adapter can attest only to one comment by the operator.
+    if matches!(
+        activity.events.as_slice(),
+        [Change::Legacy {
+            kind: "comment_added",
+            actor: LAB_PRINCIPAL,
+            public: true
+        }]
+    ) {
+        return Some(Finding::OwnComment { from });
+    }
+    let mut latest = None;
+    for event in activity.events {
+        let Change::Timed {
+            kind: "comment_added",
+            public: true,
+            verified: true,
+            actor,
+            created,
+        } = event
+        else {
+            return None;
+        };
+        if actor.is_empty() || actor.chars().any(|v| v.is_control() || v.is_whitespace()) {
+            return None;
+        }
+        let created = instant(created)?;
+        if created <= start || created > end {
+            return None;
+        }
+        if actor != LAB_PRINCIPAL {
+            latest = Some(latest.map_or(created, |prior: OffsetDateTime| prior.max(created)));
+        }
+    }
+    match latest {
+        Some(when) => Some(Finding::OtherPublic {
+            from,
+            at: when.unix_timestamp().try_into().ok()?,
+            end: end.unix_timestamp().try_into().ok()?,
+        }),
+        None if single => Some(Finding::OwnComment { from }),
+        None => None,
+    }
 }
 fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
     let page: Value = serde_json::from_str(text).ok()?;
@@ -445,10 +497,9 @@ fn issues(text: &str) -> Option<Vec<crate::unified::Ticket>> {
             id: key.into(),
             activity: match v.get("oncallActivity") {
                 None => crate::unified::Activity::Absent,
-                Some(metadata) => match own_comment_from(metadata, &updated) {
-                    Some(from) => crate::unified::Activity::OwnComment { from },
-                    None => crate::unified::Activity::Other,
-                },
+                Some(metadata) => {
+                    public_comments(metadata, &updated).unwrap_or(crate::unified::Activity::Other)
+                }
             },
             updated,
             title: field("summary")?,
@@ -846,5 +897,175 @@ mod ticket_activity {
         let mut b = draft();
         b.cases.get_mut(ID).unwrap().review = Default::default();
         assert_reopened_once(&mut b, &own());
+    }
+
+    const FROM: &str = "1970-01-01T00:00:11Z";
+    const THROUGH: &str = "1970-01-01T00:00:20Z";
+    fn waiting() -> Board {
+        let mut b = draft();
+        b.cases.get_mut(ID).unwrap().source_version = FROM.into();
+        record(&mut b);
+        b
+    }
+    fn comments() -> Value {
+        let mut p = page(THROUGH);
+        p["issues"][0]["oncallActivity"] = json!({
+            "from":FROM,"through":THROUGH,"complete":true,
+            "events":[
+                {"kind":"comment_added","actor":"account-47","verifiedActor":true,
+                 "public":true,"created":"1970-01-01T08:00:17+0800"},
+                {"kind":"comment_added","actor":"lab-user","verifiedActor":true,
+                 "public":true,"created":THROUGH}
+            ]
+        });
+        p
+    }
+    fn comment(b: &Board) -> Value {
+        serde_json::to_value(&b.cases[ID]).unwrap()["reply_comment"].clone()
+    }
+    #[test]
+    fn reply_comment_explains_a_single_update_even_if_operator_is_last() {
+        let mut b = waiting();
+        let p = comments();
+        assert_reopened_once(&mut b, &p);
+        assert_eq!(
+            comment(&b),
+            json!({"from":FROM,"through":THROUGH,"registered":14,"at":17})
+        );
+        assert!(!serde_json::to_string(&b.cases[ID])
+            .unwrap()
+            .contains("account-47"));
+        let seq = b.model.update_seq;
+        let mut saved: Board = serde_json::from_value(serde_json::to_value(&b).unwrap()).unwrap();
+        for snapshot in [page(THROUGH), p.clone()] {
+            assert!(ingest(&mut saved, &snapshot, 23).is_empty());
+            assert_eq!(comment(&saved), comment(&b));
+            assert_eq!(saved.model.update_seq, seq);
+        }
+        let mut correction = p.clone();
+        correction["issues"][0]["oncallActivity"]["events"][0]["public"] = json!(false);
+        assert!(ingest(&mut saved, &correction, 24).is_empty());
+        assert!(comment(&saved).is_null());
+        assert!(ingest(&mut saved, &p, 25).is_empty());
+        assert!(comment(&saved).is_null());
+        assert_eq!(saved.model.update_seq, seq);
+        assert!(saved.cases[ID].changed);
+        assert_eq!(saved.model.generation, 0);
+        assert!(saved.pending.is_empty());
+    }
+    #[test]
+    fn reply_comment_needs_verified_public_activity_strictly_after_registration() {
+        for (key, value) in [
+            ("verifiedActor", json!(false)),
+            ("verifiedActor", json!(null)),
+            ("actor", json!("")),
+            ("actor", json!(" account-47")),
+            ("actor", json!("lab-user")),
+            ("public", json!(false)),
+            ("kind", json!("comment_edited")),
+            ("body", json!("ignored")),
+            ("created", json!("1970-01-01T00:00:13Z")),
+            ("created", json!("1970-01-01T00:00:14.900Z")),
+            ("created", json!("1970-01-01T00:00:21Z")),
+            ("created", json!("invalid")),
+        ] {
+            let mut p = comments();
+            p["issues"][0]["oncallActivity"]["events"][0][key] = value;
+            let mut b = waiting();
+            assert_reopened_once(&mut b, &p);
+            assert!(comment(&b).is_null(), "{p}");
+        }
+        for (key, value) in [
+            ("from", json!("1970-01-01T00:00:12Z")),
+            ("through", json!(FROM)),
+            ("complete", json!(false)),
+            ("extra", json!(true)),
+        ] {
+            let mut p = comments();
+            p["issues"][0]["oncallActivity"][key] = value;
+            let mut b = waiting();
+            assert_reopened_once(&mut b, &p);
+            assert!(comment(&b).is_null(), "{p}");
+        }
+    }
+
+    #[test]
+    fn reply_comment_is_limited_to_the_active_registration_and_current_revision() {
+        let mut p = comments();
+        p["issues"][0]["oncallActivity"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+        let mut b = waiting();
+        b.cases.get_mut(ID).unwrap().contact.as_mut().unwrap().next = Some(0);
+        assert_reopened_once(&mut b, &p);
+        assert_eq!(comment(&b)["at"], 17);
+        let mut replacement = b.clone();
+        ingest(&mut replacement, &page("1970-01-01T00:00:23Z"), 24);
+        assert!(comment(&replacement).is_null());
+        let mut missing = b.clone();
+        ingest(&mut missing, &json!({"isLast":true,"issues":[]}), 24);
+        assert!(comment(&missing).is_null());
+        ingest(&mut missing, &p, 25);
+        assert!(comment(&missing).is_null());
+        for change in [
+            "closed",
+            "reassigned",
+            "removed",
+            "different",
+            "investigating",
+        ] {
+            let mut changed = b.clone();
+            let c = changed.cases.get_mut(ID).unwrap();
+            match change {
+                "closed" => c.closed = true,
+                "reassigned" => c.assignee = "other".into(),
+                "removed" => c.contact = None,
+                "different" => c.contact.as_mut().unwrap().at += 1,
+                _ => changed.schedule(ID, "standard", "重新查證", 24).unwrap(),
+            }
+            crate::reconcile_board(&b, &mut changed, 24, false);
+            assert!(comment(&changed).is_null(), "{change}");
+        }
+        for mut old in [draft(), waiting()] {
+            let c = old.cases.get_mut(ID).unwrap();
+            c.source_version = FROM.into();
+            if let Some(contact) = &mut c.contact {
+                contact.next = None;
+            }
+            // An outstanding draft without an active follow-up is invalidated.
+            // That notification takes precedence over the ordinary edit.
+            let seq = old.model.update_seq;
+            assert_eq!(ingest(&mut old, &p, 21), "請重新確認 1 件");
+            let c = &old.cases[ID];
+            assert!(c.changed && c.review.draft.is_empty() && c.reply_base.is_none());
+            assert_eq!(
+                c.prompt.as_ref().unwrap().kind,
+                crate::attention::Kind::Retry
+            );
+            assert_eq!(old.model.update_seq, seq + 1);
+            assert!(ingest(&mut old, &p, 22).is_empty());
+            assert_eq!(old.model.update_seq, seq + 1);
+            assert!(comment(&old).is_null());
+        }
+    }
+
+    #[test]
+    fn reply_comment_does_not_guess_when_an_interval_is_corrected_or_in_the_future() {
+        let mut b = waiting();
+        let mut own = comments();
+        own["issues"][0]["oncallActivity"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        assert!(ingest(&mut b, &own, 20).is_empty());
+        assert_eq!(b.cases[ID].followup(), Some(914));
+        assert_reopened_once(&mut b, &comments());
+        assert!(comment(&b).is_null());
+        let mut b = waiting();
+        assert!(ingest(&mut b, &comments(), 18).contains("內容更新"));
+        assert!(comment(&b).is_null());
+        assert!(ingest(&mut b, &comments(), 21).is_empty());
+        assert!(comment(&b).is_null());
     }
 }

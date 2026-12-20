@@ -26,7 +26,8 @@ let last429 = 0,
   socket,
   down = false,
   assigned = false,
-  revision = "2026-12-19T08:00:00.000Z",
+  // The adapter rejects future evidence. Start before any local registration.
+  revision = new Date(Date.now() - 60_000).toISOString(),
   oncallActivity,
   jiraPolls = 0,
   queue = 2,
@@ -36,13 +37,19 @@ let last429 = 0,
 // Expose only the changes since the immediately preceding revision. A skipped
 // poll cannot safely treat this as a complete history back to an older version.
 const comments = {operator:0, reporter:0};
+const labActors = new Map([["lab-user","operator"], ["lab-reporter","reporter"]]);
 function updateTicket(...actors) {
-  for (const actor of actors) comments[actor === "lab-user" ? "operator" : "reporter"]++;
+  for (const actor of actors) {
+    const role = labActors.get(actor);
+    if (role) comments[role]++;
+  }
   const from = revision;
   revision = new Date(Math.max(Date.now(), Date.parse(from) + 1)).toISOString();
   oncallActivity = actors.length ? {
     from, through: revision, complete: true,
-    events: actors.map(actor => ({kind: "comment_added", actor, public: true})),
+    events: actors.map(actor => ({
+      kind: "comment_added", actor, public: true, verifiedActor: labActors.has(actor), created: revision,
+    })),
   } : undefined;
 }
 const service = http.createServer((req, res) => {
@@ -430,6 +437,8 @@ async function run() {
     assert.equal(app.exitCode,0);
     assert.match(app.log,/ADE rendered 36\b/);
     assert.match(app.log,/ADE rendered 37\b/);
+    assert.match(app.log,/ADE rendered 38\b/);
+    assert.ok(jiraPolls >= pollsBeforeRecovery + 2);
     const {DatabaseSync}=require("node:sqlite");
     const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
     const cases=db.prepare("SELECT body FROM cases").all().map(r=>JSON.parse(r.body));
@@ -516,6 +525,15 @@ async function run() {
     assert.equal(edited.source_version,revision);
     assert.ok(!edited.reply_base);
     assert.ok(edited.contact.at>0 && edited.contact.next===null && edited.changed);
+    const at = Math.floor(Date.parse(revision) / 1000);
+    assert.ok(at > edited.contact.at);
+    assert.deepEqual(cases.filter(c => c.reply_comment).map(c => [c.id, c.reply_comment]), [
+      ["LAB-101", {registered:edited.contact.at, from:oncallActivity.from, through:revision, at}],
+    ]);
+    const history = db.prepare("SELECT entry FROM audit UNION ALL SELECT body FROM history").all();
+    assert.ok(!/lab-user|lab-reporter|oncallActivity|comment_added|verifiedActor/.test(JSON.stringify([cases,board,history])),
+      "Stored account ID or raw Jira activity");
+    console.log("PASS one verified public comment after registration, same revision polled again, no duplicate prompt, account ID or raw event stored");
     assert.equal(edited.contact.stopped_follow,true);
     assert.ok(edited.update.events.includes("Edited") && !edited.update.events.includes("FollowupDue"));
     assert.ok(edited.update.events.includes("Invalidated"));

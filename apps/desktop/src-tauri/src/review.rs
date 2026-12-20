@@ -177,6 +177,12 @@ pub fn reconcile(b: &mut Board, t: u64) {
         if c.review.at == 0 && c.followup().is_none() {
             c.reply_base = None;
         }
+        if c.reply_comment
+            .as_ref()
+            .is_some_and(|reason| !reason.current(c, t))
+        {
+            c.reply_comment = None;
+        }
         if let Some(expired) = crate::attention::refresh(c, state, t) {
             crate::model::changes::deadline(c, &mut b.model.update_seq, expired, t);
             due.push(id)
@@ -354,6 +360,7 @@ pub fn track_reply(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), S
     }
     let c = b.cases.get_mut(id).unwrap();
     c.contact = contact;
+    c.reply_comment = None;
     c.review.revision += 1;
     Ok(())
 }

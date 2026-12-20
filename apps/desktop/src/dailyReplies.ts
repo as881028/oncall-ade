@@ -18,6 +18,22 @@ export function registeredReply(c: Item, now: number) {
   if (Number.isSafeInteger(at) && at > 0 && at <= now) return c.contact;
 }
 
+// Only the adapter can attest to an author and a public comment. The generic
+// unread "Edited" event can outlive this registration or describe other work.
+export function replyComment(c: Item, gap: boolean) {
+  const reason = c.reply_comment;
+  if (gap || !reason || !c.changed || c.closed || c.unlisted || c.signal?.origin !== "Jira" ||
+      !reason.from || !reason.through || reason.from === reason.through || reason.through !== c.source_version ||
+      !Number.isSafeInteger(reason.at) || !(reason.at > reason.registered && reason.at <= c.updated)) return;
+  const contact = registeredReply(c,c.updated);
+  if (contact?.next === null && contact.at === reason.registered) return "其他人新增公開留言";
+}
+
+export function taskTitle(c: Item, gap: boolean) {
+  const reason = replyComment(c, gap);
+  return reason ? reason + " · " + c.title : c.title;
+}
+
 // A contact is the operator's latest registration, never a delivery receipt.
 // Its deadline can change independently. Only the host can expire a deadline.
 export function replyDays(b: Board, now: number) {

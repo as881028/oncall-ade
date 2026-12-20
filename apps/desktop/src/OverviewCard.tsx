@@ -3,6 +3,7 @@ import {ChevronRight, RefreshCw} from "lucide-react";
 import type {Item} from "./main";
 import type {nextOverviewTask, overviewPage} from "./workOverview";
 import {Deadline} from "./ReminderDialog";
+import {taskTitle} from "./dailyReplies";
 import "./overview.css";
 
 export function OverviewActions({page, next, gap, back, advance, sources}: {
@@ -64,7 +65,7 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
             <span className="overviewIndex">{index + 1}</span>
             <span className="overviewTicket">
               <b>{c.id}</b>{changed && <strong>已更新</strong>}
-              <span>{c.title}</span>
+              <span>{taskTitle(c, gap)}</span>
               {registered && <small className="replyRegistration"><Deadline at={registered}/> 登記外部回覆</small>}
               {inactive && <small className="replyInactive">已移出回覆後待辦</small>}
               {owner && <small>關聯 {owner}</small>}

@@ -1,5 +1,25 @@
 import type {Board} from "./main";
 
+const comment = "其他人新增公開留言";
+
+// Check every visible copy after the next successful poll, including the
+// unrelated rows in the expanded task bar and the linked incident owner.
+export function checkReplyComment(id:string, today:boolean) {
+  const locations = [
+    [".taskRow .jumpTask > span", "data-task"],
+    [".firstTask [data-priority-id]", "data-priority-id"],
+    [".msg[data-current] .reviewBlock", "data-case"],
+    ['.workOverview[data-query="reply_tasks"] [data-topic]', "data-topic"],
+  ];
+  if (today) locations.push([".dailyReply", "data-reply-id"]);
+  for (const [selector, attr] of locations) {
+    const matches = Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .filter(el => el.getClientRects().length && el.innerText.includes(comment));
+    if (matches.length !== 1 || matches[0].closest("[" + attr + "]")?.getAttribute(attr) !== id)
+      throw Error("Expected only " + id + " to show the public comment in " + selector);
+  }
+}
+
 // Compare recognizing the same ticket in the collapsed bar with opening
 // each list to check its ID. Count navigation to the recheck separately.
 export function watchReplyCheck(id:string) {
@@ -14,6 +34,7 @@ export function watchReplyCheck(id:string) {
   const label = "回覆後待補查";
   return {
     absent() {
+      if (document.body.innerText.includes(comment)) throw Error("Unverified public comment during wait or outage");
       if (document.querySelector(".nextAction")?.textContent?.includes(label) ||
           document.querySelector(".firstTask")?.textContent?.includes(label))
         throw Error("Premature reply recheck while waiting or disconnected");
@@ -25,7 +46,8 @@ export function watchReplyCheck(id:string) {
           document.querySelector(".toggleTasks")?.getAttribute("aria-expanded") !== "false" ||
           !row?.getClientRects().length || row.querySelector("b")?.innerText !== id ||
           row.querySelector("strong")?.innerText !== label || first?.dataset.firstId !== id ||
-          first.querySelector(":scope > b")?.textContent !== label)
+          first.querySelector(":scope > b")?.textContent !== label ||
+          !row.querySelector("span")?.innerText.includes(comment) || !first.innerText.includes(comment))
         throw Error("Expected the collapsed task and live priority to identify the same reply recheck before opening either list");
       row.focus();
       row.click();

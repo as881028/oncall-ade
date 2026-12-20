@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import type { Item } from "./main";
 import { priorityContext, type taskPriority } from "./workOverview";
 import { unreadCase } from "./workPriority";
+import { taskTitle } from "./dailyReplies";
 import { unreadChanges } from "./ChangeBrief";
 import { useUnfinishedEdits } from "./Review";
 import type { ScheduleRow } from "./schedule";
@@ -25,11 +26,11 @@ export function priorityAnchor(source: HTMLElement, id: string, related: boolean
     ?? source.querySelector<HTMLElement>(".firstTask, .askFirstAgain");
 }
 
-function TaskTitle({item, edit, unread}: {item: Item; edit: EditKind; unread: boolean}) {
+function TaskTitle({item, edit, unread, gap}: {item: Item; edit: EditKind; unread: boolean; gap: boolean}) {
   return <span className="priorityTitle">
     <strong>{item.id}</strong>{" "}
     {unread && unreadCase(item) && <small className="priorityUnread">未讀 · {unreadChanges(item)}</small>}
-    {item.title}
+    {taskTitle(item, gap)}
     {edit && <small className="priorityEdit">{edit === "review" ? "筆記未完成" : "草稿已改寫"}</small>}
   </span>;
 }
@@ -79,7 +80,7 @@ export function FirstTaskCard({priority, schedule, target, visit, sources}: {
         key={pickKey(pick, primaryEdit)} data-priority-id={pick.item.id}
         data-unread={unread.has(pick.item.id) || undefined} data-edit-kind={primaryEdit}
         data-target-kind={target(pick.item)} onClick={() => visit(pick.item.id, false)}>
-        <TaskTitle item={pick.item} edit={primaryEdit} unread={unread.has(pick.item.id)}/>
+        <TaskTitle item={pick.item} edit={primaryEdit} unread={unread.has(pick.item.id)} gap={gap}/>
         <b>{pick.label}</b>
         <ChevronRight size={16} aria-hidden="true"/>
       </button>
@@ -96,7 +97,7 @@ export function FirstTaskCard({priority, schedule, target, visit, sources}: {
           data-priority-id={row.item.id} data-target-kind={target(row.item)}
           data-unread={row.unread || undefined} data-edit-kind={row.edit}
           onClick={() => visit(row.item.id, true)}>
-          <TaskTitle item={row.item} edit={row.edit} unread={row.unread}/>
+          <TaskTitle item={row.item} edit={row.edit} unread={row.unread} gap={gap}/>
           <span className="priorityAction">{row.label}
             {row.item.prompt.until > 0 && <small>稍後提醒 · <Deadline at={row.item.prompt.until}/></small>}
           </span>

@@ -3,6 +3,7 @@ import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
 import { replyCheckLabel, type taskPriority } from "./workOverview";
+import { taskTitle } from "./dailyReplies";
 export { sourceGap } from "./workPriority";
 
 export const labels = {
@@ -60,7 +61,7 @@ function SourceChecks({items, replyChecks, jump}: {
         return <button key={c.id} data-source-check={c.id} data-state={state}
           onClick={() => {setOpen(false); jump(c.id);}}>
           <strong>{replyChecks.has(c.id) ? replyCheckLabel : label}</strong>
-          <span><b>{c.id}</b> {c.title}
+          <span><b>{c.id}</b> {taskTitle(c, false)}
             {others.length > 0 && <small>關聯 {others.join("、")}</small>}
           </span>
           <ArrowDown size={14}/>
@@ -149,14 +150,15 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
         const {kind, until} = c.prompt;
         const later = until > 0;
         const obs = c.observation;
+        const title = taskTitle(c, gap);
         const label = obs.since ? "助手觀察中" : later
           ? <><Deadline at={until} compact/>{kind === "follow_up" ? " 跟進" : " 提醒"}</>
           : replyChecks.has(c.id) ? replyCheckLabel
           : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
-          <button className="jumpTask" title={"前往對話 · " + c.title}
+          <button className="jumpTask" title={"前往對話 · " + title}
             onClick={() => {if (returnPanel) toggleReturns(); setExpanded(false); jump(c.id);}}>
-            <strong>{label}</strong><b>{c.id}</b><span>{c.title}</span><ArrowDown size={14}/>
+            <strong>{label}</strong><b>{c.id}</b><span>{title}</span><ArrowDown size={14}/>
           </button>
           {kind === "follow_up" ? null : obs.since > 0 ?
             <button className="takeBack" onClick={() => void act("take_back", c.id, String(obs.version))}>

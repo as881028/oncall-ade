@@ -54,6 +54,24 @@ export function testReplyChecks(initial: Board, ids: string[]) {
     if (example.querySelector(".jumpTask strong")?.textContent !== "回覆後待補查" ||
         example.innerText.includes(urgent.id) || example.innerText.includes(other.id))
       throw Error("Unexpected labels after reassignment");
+
+    read.signal = {origin:"Jira", symptom:"build", owner:read.id};
+    read.reply_comment = {registered:read.contact!.at, at:read.updated - 1,
+      from:"previous", through:read.source_version!};
+    const reason = (expected:boolean) => {
+      render("",read.id);
+      const row = example.querySelector<HTMLButtonElement>(".jumpTask")!;
+      if (row.innerText.includes("其他人新增公開留言") !== expected ||
+          row.title.includes("其他人新增公開留言") !== expected || read.update)
+        throw Error("Read reply reason stale or missing: " + row.innerText);
+    };
+    reason(true);
+    b.jira_error = "來源暫停";
+    reason(false);
+    b.jira_error = "";
+    reason(true);
+    read.source_version = "replacement";
+    reason(false);
   } finally {
     root.unmount();
     example.remove();

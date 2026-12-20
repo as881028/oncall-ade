@@ -1,6 +1,6 @@
 const {test} = require("node:test");
 const assert = require("node:assert/strict");
-const {replyDays, replyPage} = require("../apps/desktop/src/dailyReplies.ts");
+const {replyDays, replyPage, replyComment, taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
 
 const start = new Date(2026, 11, 19).getTime() / 1000;
 const now = start + 7200;
@@ -11,6 +11,24 @@ const board = (...cases) => ({
   model:{enabled:true}, cases:Object.fromEntries(cases.map(c => [c.id, c])),
 });
 const ids = day => day.rows.map(r => r.c.id);
+
+test("only a live Jira reason bound to this registration and revision explains an update", () => {
+  const proof = {registered:now-10, from:"before", through:"after", at:now-3};
+  const current = ticket("T-9", null, proof.registered, {signal:{origin:"Jira"}, changed:true,
+    title:"新版本", source_version:"after", updated:now, reply_comment:proof});
+  assert.equal(replyComment(current,false),"其他人新增公開留言");
+  assert.equal(taskTitle(current,false),"其他人新增公開留言 · 新版本");
+  assert.equal(taskTitle(current,true),current.title);
+  for (const fields of [
+    {assignee:"other"}, {unlisted:true}, {closed:true}, {alert:true}, {changed:false},
+    {source_version:"older"}, {signal:{origin:"GitLab"}}, {contact:undefined},
+    {contact:{at:now-9,next:null}}, {contact:{at:proof.registered,next:0}},
+    {reply_comment:undefined}, {reply_comment:{...proof,at:now+1}},
+    {reply_comment:{...proof,at:proof.registered}}, {reply_comment:{...proof,from:"after"}},
+  ]) {
+    assert.equal(taskTitle({...current,...fields},false),current.title, JSON.stringify(fields));
+  }
+});
 
 test("only the latest retained registration counts, even with the same owner and title", () => {
   const own = {title:"服務異常", signal:{owner:"K-1"}, reply_base:"comment"};

@@ -35,6 +35,7 @@ fn register(b: &mut Board, mut c: Case, origin: &str, symptom: &str, t: u64) {
         {
             old.unlisted = false;
             old.reply_base = None;
+            old.reply_comment = c.reply_comment;
             old.source_version = c.source_version;
             old.description = c.description;
             old.title = c.title;
@@ -113,7 +114,40 @@ pub enum Activity {
     OwnComment {
         from: String,
     },
+    OtherPublic {
+        from: String,
+        at: u64,
+        end: u64,
+    },
     Other,
+}
+
+// A reason for this revision only. Never retain the author, text or event list.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplyComment {
+    from: String,
+    through: String,
+    registered: u64,
+    at: u64,
+}
+impl ReplyComment {
+    pub(crate) fn current(&self, c: &Case, t: u64) -> bool {
+        c.changed
+            && !c.closed
+            && !c.alert
+            && !c.unlisted
+            && crate::model::control::visible(c)
+            && c.signal.as_ref().is_some_and(|s| s.origin == "Jira")
+            && c.contact
+                .as_ref()
+                .is_some_and(|r| r.at == self.registered && r.next.is_none())
+            && self.registered > 0
+            && self.registered < self.at
+            && self.at <= t
+            && !self.from.is_empty()
+            && self.from != self.through
+            && self.through == c.source_version
+    }
 }
 
 #[derive(Deserialize)]
@@ -131,14 +165,53 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    // Compare against the cursor before register advances it. A poll can cover
+    // changes on both sides of registration, and contact.at has second precision.
+    fn reply_comment(&self, old: &Case, t: u64) -> Option<ReplyComment> {
+        let Activity::OtherPublic { from, at, end } = &self.activity else {
+            return None;
+        };
+        let contact = old.contact.as_ref()?;
+        if contact.next.is_none()
+            || contact.at == 0
+            || contact.at >= *at
+            || *end > t
+            || *from != old.source_version
+            || old.unlisted
+            || old.alert
+            || old.closed
+            || old.changed
+            || old.title != self.title
+            || !crate::model::control::visible(old)
+        {
+            return None;
+        }
+        Some(ReplyComment {
+            from: from.clone(),
+            through: self.updated.clone(),
+            registered: contact.at,
+            at: *at,
+        })
+    }
+
     // Only called after key, service, environment and symptom validation.
     fn apply_activity(&self, old: &mut Case, t: u64) -> bool {
         // A later poll can correct an earlier activity report without advancing
         // the timestamp. An ordinary snapshot with no activity is not a correction.
+        if let Some(reason) = &old.reply_comment {
+            let replay = matches!(&self.activity, Activity::OtherPublic {from, at, ..}
+                if *from == reason.from && *at == reason.at);
+            if !matches!(self.activity, Activity::Absent) && !replay {
+                old.reply_comment = None;
+            }
+        }
         if old.reply_base.is_some()
             && old.source_version == self.updated
             && old.title == self.title
-            && matches!(self.activity, Activity::Other)
+            && matches!(
+                self.activity,
+                Activity::Other | Activity::OtherPublic { .. }
+            )
         {
             old.reply_base = None;
             old.changed = true;
@@ -289,6 +362,7 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
             }) {
                 c.unlisted = true;
                 c.reply_base = None;
+                c.reply_comment = None;
                 c.changed = true;
                 c.updated = t;
                 b.model.follows.remove(&c.id);
@@ -307,6 +381,10 @@ pub fn update(b: &mut Board, sample: Sample, t: u64) {
                     b.notice(format!("本輪 1 件新派單 · {}", row.id));
                 }
                 let ticket = Case {
+                    reply_comment: b
+                        .cases
+                        .get(&row.id)
+                        .and_then(|old| row.reply_comment(old, t)),
                     id: row.id,
                     source_version: row.updated,
                     title: row.title,
