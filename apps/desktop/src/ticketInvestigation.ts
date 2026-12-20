@@ -79,6 +79,15 @@ export function ticketReplies(b: Board) {
     ? t.chat_message : undefined;
 }
 
+// A blocked attempt has no Turn. If its original reply is still in the
+// bounded chat, reuse that row without adding evidence or review actions.
+export function ticketIssueMessage(b: Board, c: Item) {
+  const s = c.sessions.standard;
+  const number = s?.state === "blocked" && s.issue?.chat_message;
+  if (number && b.agent.messages.some(m => m.number === number && m.retry &&
+    m.sent?.cases?.length === 1 && m.sent.cases[0] === c.id)) return number;
+}
+
 export function currentTicketQuestion(b: Board, c: Item) {
   const s = c.sessions.standard;
   const ids = b.model.sent?.cases;

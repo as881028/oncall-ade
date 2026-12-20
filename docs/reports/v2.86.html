@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.86　保留 AI 初判與查證原因｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.86.md">查證規格</a>　<a href="../handoff/INTERNAL_HANDOFF.md">單案複驗</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.86.0　/　2026.12.20</small><em>macOS arm64 · 公司環境待驗</em></div>
+    <h1>查案後看得到回答，也看得出證據缺口</h1>
+    <p class="lead">本機重現兩種不同結果。六段原文只有排版和 JSON 跳脫差異時，修正後可核對六段。另兩張測試 Ticket 的六則引文全都沒有出處，桌面仍保留安全初判和原因，兩張都不能直接覆核。</p>
+    <h2>回答在哪裡被擋下</h2>
+    <table>
+      <thead><tr><th>位置</th><th>本版怎麼處理</th><th>驗收重點</th></tr></thead>
+      <tbody>
+        <tr><td>引文核對</td><td>解碼 JSON，核對單一來源的連續片段，容許空白及全形 ASCII 差異。</td><td>排除跨欄拼接、數值片段和改寫。保留本輪輸出、引用及可核對的數量。</td></tr>
+        <tr><td>隱私檢查</td><td>用中性中文呈現部分授權說明，隱藏網址。其他資料沿用原檢查。</td><td>一般到期說明可讀，敏感值、個資和被擋的引文不寫入初判。</td></tr>
+        <tr><td>案件範圍</td><td>嚴格核對輸入與目標。明確可分離的歷史欄位只允許顯示其餘本案引文。</td><td>不保留混合案件的模型推論。無法區分案件時顯示原因。</td></tr>
+        <tr><td>結果與紀錄</td><td>在主對話及 Ticket 區分安全初判、查證結果與失敗原因。</td><td>無引文的初判不進入覆核和轉回流程。重啟未重派，清除對話後原 Ticket 仍保留原因。</td></tr>
+        <tr><td>OpenCode 啟動</td><td>初次取得 MCP 清單可等 180 秒，其他請求維持 10 秒。接受可執行的 opencode.exe。</td><td>縮時測試涵蓋慢啟動、一般請求逾時、初始化中關閉及檔案檢查。實際公司工具啟動時間待驗。</td></tr>
+      </tbody>
+    </table>
+    <h2>本機驗證</h2>
+    <ul>
+      <li>以 OpenCode 1.19.6 搭配合成登入、模型、Skill 與 MCP。公司模式兩次自動初查、一次人工重查、一次單案追問，重啟保留四份結果。另一工作區兩張無引文 Ticket 重開後都維持待核對。三輪 Kuma 探測只派工一次。</li>
+      <li>個人模式、公司模式、舊手動入口及七組桌面回歸通過。沒有使用公司或個人模型額度。測試用 OpenCode 和 MCP 程序均已關閉。</li>
+      <li>Rust 一般測試 344 項、Node 171 項、原型 9 項、六個值班情境及 18 題離線回放通過。Rust 預設略過的六項中另跑四組回放與原生 OpenCode 整合，舊外部待答介面測試未執行。</li>
+      <li>TypeScript、Rust 格式、正式程式嚴格 Clippy、macOS 發行版建置與本機簽章通過。測試程式仍有 11 則既有的預設值初始化提示。未在 Ubuntu 或正式內網執行。</li>
+    </ul>
+    <h2>公司複驗順序</h2>
+    <p>整合時比對分支上的啟動腳本、MCP 等待及範圍修改，避免沿用全域放寬檢查。先關閉自動調查或限縮測試清單，核對公司模型及服務端唯讀權限，再手動重查一張舊案。記錄結果類型與引用數量即可。自動調查預設維持開啟，第一批符合條件的新案可能立即使用模型。既有失敗案不會因升級重送。</p>
+    <p><a href="../planning/ONCALL_ENVIRONMENT.md">查看來源與回覆 User 的分工</a>　<a href="v2.85.html">上一版 OpenCode 接入</a></p>
+  </main>
+</body>
+</html>

@@ -179,6 +179,8 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
       const sessions = rows.map(r => JSON.parse(r.body).sessions.standard);
       assert.deepEqual(sessions.map(s => s.turns.length), [3, 1]);
+      const answer = sessions[1].turns[0].answer;
+      assert(answer.includes("已過期") && !/token|example.invalid/.test(answer));
       assert.deepEqual(sessions.map(s => s.model), ["fixture/analyst", "fixture/analyst"]);
       assert.deepEqual(Object.keys(JSON.parse(book).records ?? {}), [], "Created separate manual records");
     } finally { db.close(); }
@@ -188,6 +190,25 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   }
   console.log("PASS OpenCode selected analyst, correlation, general question, SOP via Skill, local status without extra dispatch");
 
+  exports.unverified = true;
+  const unverified = home + "/unverified";
+  for (const phase of ["unmatched", "unmatched-restart"]) {
+    const output = await run({...env, ADE_TEST_HOME: unverified});
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    assert.equal(started.length, 7, "Unverified result triggered a retry");
+    const db = database(unverified);
+    try {
+      for (const row of db.prepare("SELECT body FROM cases").all()) {
+        const session = JSON.parse(row.body).sessions.standard;
+        assert.equal(session.state, "blocked");
+        assert.equal(session.turns.length, 0);
+        assert.match(session.issue.text, /AI 初判.*服務延遲.*6 則引用.*0 則/s);
+        assert(!row.body.includes("未取得的量測"));
+      }
+    } finally { db.close(); }
+    console.log("PASS", phase, "two visible provisional answers, no reviewable evidence, no retries");
+  }
+  exports.unverified = false;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
@@ -198,6 +219,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 5, "Alert also dispatched a Ticket");
+  assert.equal(started.length, 7, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

@@ -1,0 +1,134 @@
+use super::super::{Hub, Startup};
+use super::*;
+use serde_json::json;
+use std::io::Write;
+use std::os::unix::{fs::symlink, fs::PermissionsExt};
+use std::sync::Arc;
+
+#[test]
+fn npm_executable_and_trusted_links() {
+    let dir = env::temp_dir().join(format!("ade-opencode-bin-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let bin = dir.join("opencode.exe");
+    let link = dir.join("opencode");
+    fs::write(&bin, "").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let found = find_in(dir.as_os_str(), &dir);
+    symlink(&bin, &link).unwrap();
+    let direct = find(bin.to_str(), &dir);
+    let linked = find(link.to_str(), &dir);
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(!executable(&link));
+    fs::remove_file(&link).unwrap();
+    symlink("/bin/sh", &link).unwrap();
+    assert!(!executable(&link));
+    fs::remove_file(&link).unwrap();
+    fs::remove_file(&bin).unwrap();
+    fs::remove_dir(dir).unwrap();
+    assert_eq!(found.unwrap(), bin);
+    assert_eq!(direct.unwrap(), bin);
+    assert!(!binary_name("opencode.exe.sh"));
+    assert_eq!(linked.unwrap(), link);
+}
+
+fn fixture() -> (TcpListener, Arc<Runtime>) {
+    // Scale down the ordinary HTTP deadline so a cold MCP load exceeds it.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let child = Command::new("/bin/sleep")
+        .arg("15")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let rt = Runtime {
+        endpoint: format!("http://{}", listener.local_addr().unwrap()),
+        child: Mutex::new(Some(child)),
+        path: "/tmp/opencode".into(),
+        authorization: "fixture".into(),
+        directory: "/tmp".into(),
+        http: ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_millis(100)))
+            .build()
+            .into(),
+    };
+    (listener, Arc::new(rt))
+}
+
+#[test]
+fn shutdown_interrupts_startup_before_waiting_for_the_check() {
+    let (_listener, rt) = fixture();
+    let hub = Hub::default();
+    let closing = hub.closing.lock().unwrap();
+    *hub.startup.lock().unwrap() = Startup::Checking(rt.clone());
+    thread::scope(|scope| {
+        scope.spawn(|| hub.shutdown());
+        for _ in 0..200 {
+            if rt.child.lock().unwrap().is_none() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let stopped = rt.child.lock().unwrap().is_none();
+        drop(closing);
+        assert!(stopped);
+    });
+    assert!(matches!(*hub.startup.lock().unwrap(), Startup::Stopped));
+    assert!(hub.inspect_startup(rt).is_err());
+}
+
+#[test]
+fn slow_mcp_ready_before_session_and_not_loaded_twice() {
+    let (listener, rt) = fixture();
+    let server = thread::spawn(move || {
+        let mut starts = 0;
+        for conn in listener.incoming() {
+            let mut stream = conn.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap();
+            for header in reader.lines() {
+                if header.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let response = match path {
+                "/global/health" => json!({"healthy":true,"version":"1.19.6"}),
+                "/path" => json!({"directory":"/tmp"}),
+                "/config" => json!({"model":"fixture/local"}),
+                "/agent" => json!([{"name":"watcher","mode":"primary"}]),
+                "/provider" => {
+                    json!({"connected":["fixture"],"all":[{"id":"fixture","models":{"local":{}}}]})
+                }
+                "/skill" => json!([]),
+                "/mcp" => {
+                    starts += 1;
+                    thread::sleep(Duration::from_millis(300));
+                    json!({"desk":{"status":"connected"}})
+                }
+                "/session" => {
+                    thread::sleep(Duration::from_millis(300));
+                    json!([])
+                }
+                _ => panic!("unexpected request"),
+            }
+            .to_string();
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}", response.len(), response);
+            if path == "/session" {
+                break;
+            }
+        }
+        starts
+    });
+    let hub = Hub::default();
+    let (_, first) = hub.inspect_startup(rt.clone()).unwrap();
+    assert!(matches!(*hub.startup.lock().unwrap(), Startup::Idle));
+    let second = rt.probe();
+    let ordinary = rt.get("session");
+    rt.shutdown();
+    assert_eq!(first.mcp, ["desk (connected)"]);
+    assert!(second.unwrap().ready().is_ok());
+    assert!(ordinary.is_err());
+    assert_eq!(server.join().unwrap(), 1);
+}

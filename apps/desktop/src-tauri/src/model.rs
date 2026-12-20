@@ -1,7 +1,7 @@
 use crate::{
     adapters::STAGE_SOP,
     agent::Sent,
-    domain::{Board, Case, Turn},
+    domain::{Board, Case, InvestigationIssue, Turn},
     now,
     privacy::{check_text, validate},
     App,
@@ -859,6 +859,16 @@ struct Reply {
 }
 const ERROR: &str = "無法取得查證結果。請檢查來源資料後重試。";
 fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
+    finish_with_issue(b, j, result, None, t);
+}
+
+fn finish_with_issue(
+    b: &mut Board,
+    j: &Job,
+    result: Option<Reply>,
+    issue: Option<InvestigationIssue>,
+    t: u64,
+) {
     if let Target::Chat(id) = j.target {
         if b.model.chat_id != id || b.model.question.is_empty() {
             return;
@@ -1018,8 +1028,11 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         }
     }
     let ok = result.is_some();
+    let issue = issue.filter(|_| !ok);
     b.model.status = if ok {
         "上次調查成功"
+    } else if let Some(problem) = &issue {
+        &problem.summary
     } else {
         "無法取得回覆"
     }
@@ -1070,7 +1083,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 "平台"
             };
-            let answer = if cloud && !ok {
+            let answer = if let Some(problem) = &issue {
+                problem.text.clone()
+            } else if cloud && !ok {
                 "OpenCode 未取得本輪可核對的工具證據。請確認 Skill、MCP 與授權後再查。".into()
             } else {
                 r.answer
@@ -1088,7 +1103,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 m.advice = r.advice;
                 m.evidence = r.evidence
             }
-            ticket::settle(b, binding, t);
+            ticket::settle(b, binding, issue, t);
         }
         Target::Case(id, round, generation) => {
             let Some(c) = b.cases.get_mut(id) else { return };
@@ -1121,7 +1136,10 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 b.notice(format!("查證完成 1 件 · {id}"))
             } else {
                 s.state = "blocked".into();
-                b.notice(format!("{id} 調查受阻，請重試"))
+                let reason = issue.as_ref().map_or("請重試", |p| p.summary.as_str());
+                let notice = format!("{id} 調查受阻，{reason}");
+                s.issue = issue;
+                b.notice(notice)
             }
         }
         Target::Runner(start) if b.watch.samples.first().is_some_and(|s| s.at == *start) => {

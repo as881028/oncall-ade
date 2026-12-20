@@ -30,7 +30,7 @@ pub(super) struct Runtime {
 }
 
 fn binary_name(name: &str) -> bool {
-    name == "opencode"
+    matches!(name, "opencode" | "opencode.exe")
         || name.strip_prefix("opencode-").is_some_and(|v| {
             v.split('.').count() == 3
                 && v.split('.')
@@ -61,26 +61,26 @@ fn find(path: Option<&str>, home: &Path) -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("ADE_OPENCODE_BIN").map(PathBuf::from))
     {
-        return executable(&p)
-            .then_some(p)
-            .ok_or_else(|| "請提供本機可信的 opencode 或 opencode-版本號執行檔絕對路徑".into());
+        return executable(&p).then_some(p).ok_or_else(|| {
+            "請提供本機可信的 opencode、opencode.exe 或 opencode-版本號執行檔絕對路徑".into()
+        });
     }
-    let search = env::var_os("PATH").unwrap_or_default();
-    let mut candidates = env::split_paths(&search)
-        .map(|p| p.join("opencode"))
-        .collect::<Vec<_>>();
-    candidates.extend([
-        home.join(".opencode/bin/opencode"),
-        home.join(".local/bin/opencode"),
-        home.join(".bun/bin/opencode"),
-        PathBuf::from("/opt/homebrew/bin/opencode"),
-        PathBuf::from("/usr/local/bin/opencode"),
-        PathBuf::from("/usr/bin/opencode"),
+    find_in(&env::var_os("PATH").unwrap_or_default(), home)
+}
+
+fn find_in(search: &std::ffi::OsStr, home: &Path) -> Result<PathBuf, String> {
+    env::split_paths(search)
+        .chain([
+            home.join(".opencode/bin"),
+            home.join(".local/bin"),
+            home.join(".bun/bin"),
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+            PathBuf::from("/usr/bin"),
+        ])
+        .flat_map(|dir| ["opencode", "opencode.exe"].map(|name| dir.join(name)))
         // Reuse only the executable, never the separate subscription profile.
-        home.join(".local/share/oncall-ade/runtime/opencode-1.19.6"),
-    ]);
-    candidates
-        .into_iter()
+        .chain([home.join(".local/share/oncall-ade/runtime/opencode-1.19.6")])
         .find(|p| executable(p))
         .ok_or_else(|| "找不到 OpenCode，請確認既有安裝或指定執行檔".into())
 }
@@ -270,7 +270,9 @@ impl Runtime {
         {
             return Err(OFF.into());
         }
-        let url = format!("{}/{}", self.endpoint, path.trim_start_matches('/'));
+        let path = path.trim_start_matches('/');
+        let url = format!("{}/{path}", self.endpoint);
+        let loading_mcp = path == "mcp" && body.is_none();
         let auth = self.authorization.as_str();
         let mut response = match body {
             Some(v) => self
@@ -278,11 +280,27 @@ impl Runtime {
                 .post(url)
                 .header("Authorization", auth)
                 .send_json(v),
+            // The first MCP inventory may start every configured server.
+            // Preserve the short deadline for all other reads and writes.
+            None if loading_mcp => self
+                .http
+                .get(url)
+                .header("Authorization", auth)
+                .config()
+                .timeout_global(Some(Duration::from_secs(180)))
+                .build()
+                .call(),
             None => self.http.get(url).header("Authorization", auth).call(),
         }
-        .map_err(|_| OFF)?;
+        .map_err(|error| match error {
+            ureq::Error::Timeout(_) if loading_mcp => {
+                "OpenCode 初始化 MCP 超過 180 秒，請檢查工具連線後重新檢查環境"
+            }
+            _ => OFF,
+        })?;
         match response.status().as_u16() {
             204 => Ok(Value::Null),
+            404 if loading_mcp => Ok(Value::Null),
             200..=203 => response
                 .body_mut()
                 .with_config()
@@ -384,7 +402,6 @@ fn inspect(
     agents: &Value,
     providers: &Value,
     skills: &Value,
-    mcp: &Value,
 ) -> Result<Environment, String> {
     let agents = agents.as_array().ok_or(INVALID)?;
     let mut info = Environment::default();
@@ -461,6 +478,10 @@ fn inspect(
     } else {
         info.warnings.push("Skill 清單待確認".into());
     }
+    Ok(info)
+}
+
+fn inspect_mcp(info: &mut Environment, mcp: &Value) {
     if let Some(rows) = mcp.as_object() {
         for (name, row) in rows {
             let status = match row["status"].as_str() {
@@ -485,10 +506,18 @@ fn inspect(
     } else {
         info.warnings.push("MCP 連線狀態待確認".into());
     }
-    Ok(info)
 }
 
 impl Runtime {
+    // The Hub owns this snapshot until the next explicit environment check.
+    // A cold start must finish before the first session can be created.
+    pub(super) fn inspect_installation(&self) -> Result<Environment, String> {
+        let mut info = self.probe()?;
+        inspect_mcp(&mut info, &self.get("mcp")?);
+        Ok(info)
+    }
+
+    // Retain the live model, agent and sharing checks on every turn.
     pub(super) fn probe(&self) -> Result<Environment, String> {
         let version = self.health()?;
         let location = self.get("path")?;
@@ -496,8 +525,7 @@ impl Runtime {
         let agents = self.get("agent")?;
         let providers = self.get("provider")?;
         let skills = self.get("skill").unwrap_or(Value::Null);
-        let mcp = self.get("mcp").unwrap_or(Value::Null);
-        let mut info = inspect(&config, &agents, &providers, &skills, &mcp)?;
+        let mut info = inspect(&config, &agents, &providers, &skills)?;
         info.version = version;
         info.path = self.path.to_string_lossy().into_owned();
 
@@ -551,15 +579,19 @@ mod tests {
 
     #[test]
     fn prefers_effective_primary_and_discloses_only_public_names() {
-        let info = inspect(
+        let mut info = inspect(
             &json!({"model":"personal/another","default_agent":"ops"}),
             &json!([{"name":"build","mode":"primary"},{"name":"ops","mode":"primary",
                 "model":{"providerID":"internal","modelID":"analyst"}}]),
             &json!({"all":[{"id":"internal","key":"private-value","models":{"analyst":{}}}],
                 "connected":["internal"]}),
             &json!([{"name":"read-case","content":"private-value"},{"name":"secret"}]),
-            &json!({"docs":{"status":"connected"},"jira":{"status":"needs_auth","error":"private-value"}})
-        ).unwrap();
+        )
+        .unwrap();
+        inspect_mcp(
+            &mut info,
+            &json!({"docs":{"status":"connected"},"jira":{"status":"needs_auth","error":"private-value"}}),
+        );
         assert!(info.connected);
         assert_eq!(info.agent, "ops");
         assert_eq!(info.model, "internal/analyst");
@@ -579,7 +611,7 @@ mod tests {
             json!({"model":"internal/analyst","share":"auto"}),
             json!({"model":"internal/analyst","autoshare":true}),
         ] {
-            let env = inspect(&config, &agents, &providers, &json!([]), &json!({})).unwrap();
+            let env = inspect(&config, &agents, &providers, &json!([])).unwrap();
             assert!(!env.connected);
             assert!(env.warnings.iter().any(|s| s.contains("自動分享")));
         }
@@ -593,8 +625,7 @@ mod tests {
                 {"id":"other","models":{"not-connected":{}}}]
         });
         let agents = json!([{"mode":"primary","name":"build"}]);
-        let probe =
-            |config: Value| inspect(&config, &agents, &providers, &json!([]), &json!({})).unwrap();
+        let probe = |config: Value| inspect(&config, &agents, &providers, &json!([])).unwrap();
         let dynamic = probe(json!({}));
         assert_eq!(
             *dynamic.dynamic_models,
@@ -627,9 +658,12 @@ mod tests {
             json!({"model":"bad"}),
             json!({"default_agent":"worker"}),
         ] {
-            let info = inspect(&config, &agents, &providers, &Value::Null, &Value::Null).unwrap();
+            let info = inspect(&config, &agents, &providers, &Value::Null).unwrap();
             assert!(!info.connected);
             assert!(!info.warnings.is_empty());
         }
     }
 }
+
+#[cfg(test)]
+mod startup_tests;

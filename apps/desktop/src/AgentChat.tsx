@@ -40,7 +40,7 @@ import { replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
-import { cancelDispatchHint, currentTicketQuestion, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode, ticketReplies } from "./ticketInvestigation";
+import { cancelDispatchHint, currentTicketQuestion, initialTicketLabel, investigationRequest, ticketInvestigation, ticketIssueMessage, ticketOpenCode, ticketReplies } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { OpenCodeQueue, openCodeStatus, type useOpenCode } from "./OpenCode";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
@@ -273,6 +273,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           : s.state === "interrupted" ? "調查已中斷，可重新查證。"
           : c.changed
             ? "案件內容有更新，請重新查證。"
+            : s.state === "blocked" && s.issue ? s.issue.text
             : "這次調查沒有完成。請在設定裡核對連線狀態後重試。";
       if (
         !activeQuestion && s?.state === "running" &&
@@ -295,7 +296,9 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         topics: shared ? [shared.id] : undefined,
         current: true,
       };
+      const issueMessage = ticketIssueMessage(b, c);
       if (activeQuestion) waiting = pending;
+      else if (issueMessage && status === s?.issue?.text) joined.set(issueMessage, pending);
       else rows.push(pending);
     }
     // A closed ticket still needs a stable place for its unread version, even

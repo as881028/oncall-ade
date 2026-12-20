@@ -7,11 +7,25 @@ use unicode_normalization::UnicodeNormalization;
 const DENIED: &str = "欄位可能含憑證、個資或無法安全判讀的內容，已停止處理";
 static SENSITIVE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(include_str!("sensitive.regex").trim()).unwrap());
+
+fn normalized(value: &str) -> String {
+    value
+        .nfkc()
+        .filter(|c| {
+            !matches!(*c,
+                '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
+                '\u{2060}'..='\u{206f}' | '\u{feff}'
+            )
+        })
+        .collect::<String>()
+        .to_lowercase()
+}
+
 pub fn check_text(value: &str) -> Result<(), String> {
     if value.len() > 4096 {
         return Err(DENIED.into());
     }
-    let text=value.nfkc().filter(|c|!matches!(*c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')).collect::<String>().to_lowercase();
+    let text = normalized(value);
     if SENSITIVE.is_match(&text) || text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
         return Err(DENIED.into());
     }
@@ -41,3 +55,6 @@ pub fn validate(v: &Value) -> Result<(), String> {
     }
     walk(v, 0)
 }
+
+mod answer;
+pub(crate) use answer::answer_text;

@@ -383,7 +383,11 @@ fn short_quote_cannot_hide_another_ticket_in_the_mcp_request_or_response() {
             .unwrap()
             .0
             .unwrap()
-            .scoped(&|text| model::dispatch::within_ticket(&b, "OPS-401", text, now()))
+            .constrain(
+                &|text| model::dispatch::within_ticket(&b, "OPS-401", text, now()),
+                Some("OPS-401"),
+            )
+            .is_ok()
     };
     assert!(!ok(&rows));
     rows[1]["parts"][0]["state"]["output"] = json!("608ms");

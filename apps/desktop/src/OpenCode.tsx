@@ -218,7 +218,7 @@ function Result({turn, status}: {turn: Turn; status?: string}) {
   return <article data-round={turn.round}>
     <small>{status && <b role="status">{status} · </b>}第 {turn.round} 輪 · {new Date(turn.at * 1000).toLocaleString("zh-TW")} · {turn.agent} · {turn.model}</small>
     <p>{turn.question}</p>
-    <InvestigationBrief conclusion={turn.conclusion}
+    <InvestigationBrief conclusion={turn.evidence.length ? turn.conclusion : "AI 初判，引用待核對\n" + turn.conclusion}
       advice={{gap:turn.gaps.join("\n") || "未列出資訊缺口", next:turn.next}}/>
     <small data-tools="">OpenCode 工具紀錄　{turn.tools.join("、") || "未取得工具事件"}</small>
     {turn.evidence.length ? <Evidence rows={turn.evidence} raw expanded={!!status}/> : <p>未取得查證依據</p>}
@@ -236,7 +236,9 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
   const running = record?.state === "running";
   const complete = record?.state === "done";
   const turns = record?.turns ?? [];
-  const latest = complete ? turns.at(-1) : undefined;
+  const last = turns.at(-1);
+  const provisional = record?.state === "failed" && last?.round === record.round && !last.evidence.length;
+  const latest = complete || provisional ? last : undefined;
   const previous = latest ? turns.slice(0, -1) : turns;
   const limit = turns.filter(t => t.round === record?.round).length >= 6;
   const follow = complete && !limit && !fresh;
@@ -275,7 +277,7 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
         </>}
         {latest && record && <>
           <Result turn={latest} status={openCodeStatus(record)}/>
-          {!record.reviewed && <div className="ocRow">
+          {complete && !!latest.evidence.length && !record.reviewed && <div className="ocRow">
             <button data-native="review" disabled={!allowed || busy !== undefined}
               onClick={() => void action(id, "review")}>確認已覆核</button>
             <small>只在工作區記錄，不會回寫工單。</small>

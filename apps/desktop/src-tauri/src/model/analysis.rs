@@ -81,7 +81,10 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
     }
     let readings = evidence.len();
     for quote in &analysis.evidence {
-        if j.input["investigate"] != true && evidence[..readings].iter().any(|s| s.contains(quote))
+        if j.input["investigate"] != true
+            && evidence[..readings]
+                .iter()
+                .any(|s| native::source_contains(s, quote))
         {
             continue;
         }
@@ -106,6 +109,65 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
         query: None,
         draft: String::new(),
     })
+}
+
+fn failure(reason: &str) -> InvestigationIssue {
+    let reason = if !reason.trim().is_empty() && check_text(reason).is_ok() {
+        reason.trim_end_matches('。')
+    } else {
+        "OpenCode 失敗原因含受限資料或無法安全顯示"
+    };
+    InvestigationIssue {
+        summary: short(reason, 160),
+        text: format!("{reason}。未改用其他模型。"),
+        chat_message: None,
+    }
+}
+
+// Only an already scoped, privacy-checked result with a completed lookup
+// can be shown as provisional. It never enters the verified Reply path.
+fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
+    if info.answer.trim().is_empty() {
+        return failure("OpenCode 未回傳分析結論");
+    }
+    if j.input["sources"].as_object().is_none_or(|s| s.is_empty()) {
+        return failure("本輪缺少可核對的查案來源，請更新資料");
+    }
+    if info.tools.iter().all(|name| name == "skill") {
+        return failure("本輪沒有成功的查詢工具紀錄，請確認 MCP 與授權後再查");
+    }
+    let rejected = "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入";
+    if !info.evidence.is_empty()
+        || [&info.answer, &info.gap, &info.next]
+            .iter()
+            .any(|field| check_text(field).is_err())
+    {
+        return failure(rejected);
+    }
+    let summary = "AI 初判，引用待核對";
+    let mut text = format!("{summary}\n{}", info.answer);
+    if !info.gap.is_empty() {
+        text.push_str(&format!("\n待確認事項　{}", info.gap));
+    }
+    if !info.next.is_empty() {
+        text.push_str(&format!("\n建議下一步　{}", info.next));
+    }
+    InvestigationIssue {
+        summary: summary.into(),
+        text,
+        chat_message: None,
+    }
+}
+
+fn finish_response(b: &mut Board, j: &Job, response: Result<&native::Analysis, &str>, t: u64) {
+    let issue = match response {
+        Ok(info) => match reply(j, info) {
+            Some(result) => return finish(b, j, Some(result), t),
+            None => unverified(j, info),
+        },
+        Err(reason) => failure(reason),
+    };
+    finish_with_issue(b, j, None, Some(issue), t);
 }
 
 enum Output {
@@ -145,10 +207,6 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         )
         .map(Output::Separate),
     };
-    let response = result
-        .as_ref()
-        .ok()
-        .and_then(|out| reply(j, out.analysis()));
     // Retry only the SQLite commit. A retried commit cannot resend the prompt.
     let commit = |b: &mut Board| {
         let t = now();
@@ -158,16 +216,20 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             (_, Target::Case(id, _, _)) => Some(id),
             _ => None,
         };
-        let previous = b.agent.serial;
-        finish(b, j, if current { response.clone() } else { None }, t);
         if !current {
+            finish(b, j, None, t);
             return Ok(());
         }
+        let response = result
+            .as_ref()
+            .map(Output::analysis)
+            .map_err(|f| f.reason.as_str());
+        finish_response(b, j, response, t);
         let session = case
             .and_then(|id| b.cases.get_mut(id))
             .and_then(|c| c.sessions.get_mut("standard"));
         match &result {
-            Ok(out) if response.is_some() => {
+            Ok(out) => {
                 if let Some(s) = session.filter(|s| s.state == "done") {
                     let info = out.analysis();
                     s.runtime = format!("OpenCode · {}", info.agent);
@@ -181,24 +243,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             }
             Err(failure) => {
                 b.model.initial_paused |= failure.pause;
-                let reason = format!(
-                    "{}　{}。未改用其他模型。",
-                    case.map_or("OpenCode", String::as_str),
-                    failure.reason.trim_end_matches('。')
-                );
-                if let Some(m) = b
-                    .agent
-                    .messages
-                    .last_mut()
-                    .filter(|m| m.number > previous && m.retry.is_some())
-                {
-                    m.text = reason;
-                } else if matches!(j.target, Target::Case(..)) {
-                    b.model.status = reason.clone();
-                    b.notice(reason);
-                }
             }
-            _ => {}
         }
         Ok(())
     };
@@ -284,6 +329,145 @@ mod tests {
             b.cases.get_mut("CI-3142").unwrap().title.push_str("已更新");
             assert!(!active(&b, &j, t));
         }
+    }
+
+    #[test]
+    fn tool_answer_with_unmatched_quotes_stays_visible_but_unverified() {
+        let t = now();
+        let mut b = personal(t);
+        let id = "CI-3142";
+        ticket::investigate(&mut b, id, "", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        Request::from_job(&mut b, &j, t);
+        assert!(active(&b, &j, t));
+        let analysis = native::Analysis {
+            answer: "等待排程".into(),
+            next: "查看可用節點".into(),
+            evidence: vec![],
+            gap: "提出 6 段引用，核對成功 0 段".into(),
+            tools: vec!["desk_monitor".into()],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        finish_response(&mut b, &j, Ok(&analysis), t);
+        let message = b.agent.messages.last().unwrap();
+        assert!(message.text.contains(&analysis.answer), "{}", message.text);
+        assert!(message.text.contains("AI 初判，引用待核對"));
+        assert!(message.text.contains(&analysis.gap));
+        assert!(message.evidence.is_empty());
+        let session = &b.cases[id].sessions["standard"];
+        assert_eq!(session.state, "blocked");
+        assert!(session.turns.is_empty());
+        let issue = session.issue.as_ref().unwrap();
+        assert_eq!(issue.text, message.text);
+        assert_eq!(issue.chat_message, Some(message.number));
+        assert_eq!(message.sent.as_ref().unwrap().cases, [id]);
+        assert!(message.retry.is_some());
+        assert!(b.notices[0].contains("AI 初判，引用待核對"));
+        assert!(!b.notices[0].contains(&analysis.answer));
+        let confirmation = json!({"revision":b.cases[id].review.revision, "note":"已確認"});
+        assert!(crate::review::confirm(&mut b, id, &confirmation.to_string(), t).is_err());
+        assert!(b.cases[id].review.draft.is_empty());
+        assert!(next(&b, t).is_none());
+        ticket::investigate(&mut b, id, "", t + 1).unwrap();
+        assert!(b.cases[id].sessions["standard"].issue.is_none());
+        finish_response(&mut b, &j, Ok(&analysis), t + 1);
+        assert_eq!(b.cases[id].sessions["standard"].state, "running");
+    }
+
+    #[test]
+    fn failed_chat_and_alert_retain_only_safe_reasons_on_reopen() {
+        let t = now();
+        let mut b = personal(t);
+        dispatch::submit(&mut b, "請查 CI-3142", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        Request::from_job(&mut b, &j, t);
+        let reason = "OpenCode 回覆含受限資料，已停止匯入";
+        finish_response(&mut b, &j, Err(reason), t);
+        assert!(b.agent.messages.last().unwrap().text.contains(reason));
+        assert!(b.notices[0].contains(reason));
+        b.agent.messages.clear();
+        b.kuma = Some(Default::default());
+        crate::kuma::apply(
+            &mut b,
+            Some([(1, ("checkout".into(), Some(false)))].into()),
+            t,
+        );
+        request_alert(&mut b, "KUMA-1", "請核對影響", t).unwrap();
+        let alert = next(&b, t).unwrap();
+        assert!(claim(&mut b, &alert).unwrap());
+        assert!(active(&b, &alert, t));
+        let timeout = "讀取 MCP 狀態逾時";
+        finish_response(&mut b, &alert, Err(timeout), t);
+        assert!(b.notices[0].contains(timeout));
+        assert!(next(&b, t).is_none());
+
+        let dir = std::env::temp_dir().join(format!("ade-issue-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("case.sqlite");
+        crate::storage::load(&path).unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let reopened = crate::storage::load(&path).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        for (id, expected) in [("CI-3142", reason), ("KUMA-1", timeout)] {
+            let session = &reopened.cases[id].sessions["standard"];
+            assert_eq!(session.state, "blocked");
+            assert!(session.turns.is_empty());
+            assert_eq!(session.issue.as_ref().unwrap().summary, expected);
+        }
+        assert!(!failure("token=private_fixture")
+            .text
+            .contains("private_fixture"));
+    }
+
+    #[test]
+    fn a_normalized_monitor_reading_is_not_an_extra_mcp_lookup() {
+        let j = Job {
+            manual: None,
+            target: Target::Case("KUMA-1".into(), "standard".into(), 1),
+            topics: vec!["KUMA-1".into()],
+            input: json!({"sources":{"Uptime Kuma":"延遲　２３１ms"}}),
+        };
+        let info = native::Analysis {
+            answer: "觀察延遲".into(),
+            next: String::new(),
+            evidence: vec!["延遲 231ms".into()],
+            gap: String::new(),
+            tools: vec![],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        assert_eq!(
+            reply(&j, &info).unwrap().evidence,
+            ["Uptime Kuma · 延遲　２３１ms"]
+        );
+    }
+
+    #[test]
+    fn only_a_successful_lookup_can_offer_an_unverified_conclusion() {
+        let t = now();
+        let mut b = personal(t);
+        ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
+        let j = next(&b, t).unwrap();
+        let mut info = native::Analysis {
+            answer: "等待排程".into(),
+            next: String::new(),
+            evidence: vec![],
+            gap: String::new(),
+            tools: vec!["skill".into()],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        let issue = unverified(&j, &info);
+        assert!(issue.text.contains("沒有成功的查詢工具"));
+        assert!(!issue.text.contains(&info.answer));
+        info.tools.push("desk_monitor".into());
+        info.next = "token=private_fixture".into();
+        let issue = unverified(&j, &info);
+        assert!(issue.text.contains("含受限資料"));
+        assert!(!issue.text.contains("private_fixture"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
+pub(crate) use protocol::source_contains;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -142,8 +143,16 @@ struct Link {
     error: String,
 }
 #[derive(Default)]
+enum Startup {
+    #[default]
+    Idle,
+    Checking(Arc<Runtime>),
+    Stopped,
+}
+#[derive(Default)]
 pub(super) struct Hub {
     link: Mutex<Link>,
+    startup: Mutex<Startup>,
     // Serializes the short reservation against environment replacement.
     // Network requests never hold the board lock.
     closing: Mutex<bool>,
@@ -243,8 +252,15 @@ impl Environment {
 
 impl Hub {
     pub(super) fn shutdown(&self) {
-        // Wait for a probe already spawning a server. No queued check may
-        // publish another service after the desktop has started exiting.
+        // Interrupt a cold MCP inventory before waiting for the check to
+        // release the closing guard. Never hold both locks while waiting.
+        let pending = {
+            let mut state = self.startup.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *state, Startup::Stopped)
+        };
+        if let Startup::Checking(rt) = pending {
+            rt.shutdown();
+        }
         let mut closing = self.closing.lock().unwrap_or_else(|e| e.into_inner());
         *closing = true;
         self.disconnect();
@@ -293,11 +309,27 @@ impl Hub {
         self.detect(path)?;
         self.status(app)
     }
+    fn inspect_startup(&self, rt: Arc<Runtime>) -> Result<(Arc<Runtime>, Environment), String> {
+        {
+            let mut state = self.startup.lock().map_err(|_| LOCK)?;
+            if matches!(*state, Startup::Stopped) {
+                return Err("程式即將關閉".into());
+            }
+            *state = Startup::Checking(rt.clone());
+        }
+        let info = rt.inspect_installation();
+        let mut state = self.startup.lock().map_err(|_| LOCK)?;
+        if matches!(*state, Startup::Stopped) {
+            return Err("程式即將關閉".into());
+        }
+        *state = Startup::Idle;
+        info.map(|env| (rt, env))
+    }
+
     // The closing guard serializes startup, explicit reprobes and shutdown.
     fn detect(&self, path: Option<&str>) -> Result<(), String> {
         self.disconnect();
-        let detected =
-            Runtime::start(path).and_then(|rt| rt.probe().map(|env| (Arc::new(rt), env)));
+        let detected = Runtime::start(path).and_then(|rt| self.inspect_startup(Arc::new(rt)));
         *self.link.lock().map_err(|_| LOCK)? = match detected {
             Ok(pair) => Link {
                 current: Some(pair),
@@ -517,8 +549,13 @@ impl Job {
                     if r.turns.len() > 24 {
                         r.turns.remove(0);
                     }
-                    r.note = "查案完成，請核對證據".into();
-                    r.state = "done".into();
+                    if r.turns.last().is_some_and(|t| t.evidence.is_empty()) {
+                        r.note = "僅有 AI 初判，缺少可核對的證據，請查看本輪說明".into();
+                        r.state = "failed".into();
+                    } else {
+                        r.note = "查案完成，請核對證據".into();
+                        r.state = "done".into();
+                    }
                 }
                 Err(protocol::Failure::Stop(reason) | protocol::Failure::Unavailable(reason)) => {
                     r.state = "failed".into();
@@ -548,6 +585,7 @@ impl Job {
             round: self.round,
             prompt: self.prompt.as_deref(),
             sources: None,
+            ticket: Some(&self.id),
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
             scoped: &|text| {
                 app.board

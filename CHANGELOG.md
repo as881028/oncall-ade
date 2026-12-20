@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.86.0 | [區分 AI 初判、證據與失敗原因](docs/reports/v2.86.html) | 合成 OpenCode 驗證引文正規化、受限資料、跨案保護、零引文顯示、重啟及 MCP 初始化。[規格](docs/specs/Oncall-ADE-Spec-v2.86.md) |
 | v2.85.0 | [公司工作區直接使用 OpenCode](docs/reports/v2.85.html) | 移除 ADE 環境指紋與人工核准。驗證公司自動派工、OpenCode 選模、來源保護、追問與舊紀錄升級。[規格](docs/specs/Oncall-ADE-Spec-v2.85.md) |
 | v2.84.0 | [所有 AI 分析沿用既有 OpenCode](docs/reports/v2.84.html) | macOS arm64 與 OpenCode 1.19.6。使用合成服務驗證自選模型、專案 Agent 覆寫、全域 Skill 和 MCP、舊設定升級、初查與重啟去重。公司正式環境待驗。[規格與升級](docs/specs/Oncall-ADE-Spec-v2.84.md) |
 | v2.83.1 | [Ubuntu 中文組字預覽](docs/reports/v2.83.1.html) | Ubuntu 24.04 ARM64、X11 虛擬桌面。新酷音與兩種拼音實測，確認主對話與找案可組字、選字及貼上。公司桌面和 Wayland 待驗。[輸入法排查](docs/validation/ubuntu.md#中文輸入) |

@@ -1,10 +1,12 @@
 # Oncall ADE 值班工作平台
 
-[V2.85 規格書](docs/specs/Oncall-ADE-Spec-v2.85.md) · [V2.85 階段報告](docs/reports/v2.85.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.86 規格書](docs/specs/Oncall-ADE-Spec-v2.86.md) · [V2.86 階段報告](docs/reports/v2.86.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 
 **收到就開始初查**　公司模式預設由 ADE 讀取本人未結 Jira Ticket 和已設定的 Uptime Kuma。新項目先顯示提醒。已開啟自動調查且來源有效時，主 Agent 自動派工，每張 Ticket 或新異常先查一次。工作區顯示等待、進度、查證結論、依據和下一步。在同一個對話追問或按「請 AI 重新調查」即可。實際回覆 User 仍須值班人員在 Jira 公開送出。
+
+**V2.86 查案回答**　有成功查詢但引文無法核對時，對話和 Ticket 會保留可安全顯示的 AI 初判與原因，需再查證才可覆核。若模型或工具出錯，回到 Ticket 查閱受阻說明。升級後可挑一張失敗的 Ticket 手動重查。
 
 **V2.85 直接使用現有 OpenCode**　ADE 已移除環境指紋，不需要預先檢查或人工核准。個人與公司工作區的一般對話、SOP、Ticket 按鈕、追問、跨案和監控初查使用同一套介面。OpenCode 選擇模型和預設 Agent，按任務使用已啟用的 Skill 與 MCP。ADE 不指定模型，不再啟動訂閱專用環境或呼叫舊模型代理。
 

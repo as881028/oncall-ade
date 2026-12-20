@@ -45,6 +45,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
+  issue?: {summary: string; text: string; chat_message: number | null};
   agent_dispatch?: boolean;
   generation: number;
   model?: string;
@@ -398,6 +399,12 @@ function Details({
                   </small>
                 </p>
                 {round === "standard" && <FollowControl c={c} b={b} act={act}/>}
+                {s?.state === "blocked" && s.issue && (
+                  <article aria-live="polite">
+                    <small>本次調查未完成　{s.question}</small>
+                    <p style={{whiteSpace: "pre-wrap"}}>{s.issue.text}</p>
+                  </article>
+                )}
                 {s?.turns.map((t, i) => (
                   <article
                     key={i}

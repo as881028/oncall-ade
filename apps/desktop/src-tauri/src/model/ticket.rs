@@ -293,7 +293,12 @@ pub(crate) fn reconcile(b: &mut Board, t: u64) {
     .into();
 }
 
-pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
+pub(super) fn settle(
+    b: &mut Board,
+    binding: Option<Binding>,
+    issue: Option<InvestigationIssue>,
+    t: u64,
+) {
     let Some(link) = binding else { return };
     let Some(generation) = link.generation else {
         return;
@@ -313,6 +318,13 @@ pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
     let m = b.agent.messages.last().unwrap();
     if !valid || m.evidence.is_empty() || m.text.trim().is_empty() {
         s.state = "blocked".into();
+        if let Some(mut issue) = issue.filter(|_| valid) {
+            issue.chat_message = Some(m.number);
+            let notice = format!("{} 調查受阻，{}", link.id, issue.summary);
+            s.issue = Some(issue);
+            b.notice(notice);
+            return;
+        }
         b.model.status = "調查受阻，請核對來源與 OpenCode 設定".into();
         b.notice(format!("{} 調查受阻，請核對資料後重試", link.id));
         return;

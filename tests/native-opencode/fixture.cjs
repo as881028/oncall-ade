@@ -150,7 +150,14 @@ async function model(req, res) {
   assert.equal(evidence[0], id + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
   completed.push(id);
-  stream(res, JSON.stringify({ conclusion: id + " 服務延遲", evidence, gaps: ["未確認影響人數"], next: "確認影響範圍" }));
+  let conclusion = id + " 服務延遲";
+  if (company && company.unverified) {
+    evidence.splice(0, evidence.length, ...Array.from({length: 6}, (_, n) => "未取得的量測 " + n));
+  } else if (company && id === "OPS-402") {
+    evidence[1] = id + "　監控  ６０８ms";
+    conclusion += "，GitLab token 已過期，請參考 https://example.invalid/help";
+  }
+  stream(res, JSON.stringify({ conclusion, evidence, gaps: ["未確認影響人數"], next: "確認影響範圍" }));
 }
 const provider = http.createServer((req, res) => {
   const handle = company && req.url === "/mcp" ? company.assignments :

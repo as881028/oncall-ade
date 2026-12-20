@@ -16,7 +16,7 @@ export async function testCompanyOpenCode(
     for (let n = 0; n < 300; n++) {
       const b = await read();
       if (check(b)) return b;
-      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked"))) {
+      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初判")))) {
         throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -40,7 +40,9 @@ export async function testCompanyOpenCode(
   const initial = await observe("company assignments", ready);
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
-  const dispatch = await observe("first dispatch", b => !!b.model.initial_paused ||
+  const provisional = (b: Board) => [first, second].every(id =>
+    b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初判"));
+  const dispatch = await observe("first dispatch", b => !!b.model.initial_paused || provisional(b) ||
     Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
   if (dispatch.model.initial_paused) {
     const again = await replay(dispatch);
@@ -48,6 +50,18 @@ export async function testCompanyOpenCode(
     if (!again.model.initial_paused || again.model.question || reserved.length !== 1 ||
         reserved[0].state !== "blocked" || reserved[0].turns.length)
       throw Error("Disconnected OpenCode did not pause subsequent investigations");
+    return;
+  }
+  if (provisional(dispatch)) {
+    for (const id of [first, second]) {
+      const session = dispatch.cases[id].sessions.standard;
+      const msg = dispatch.agent.messages.find(m => m.number === session.issue?.chat_message);
+      if (session.state !== "blocked" || session.turns.length || !msg || msg.evidence.length ||
+          msg.text !== session.issue?.text || !msg.text.includes(id + " 服務延遲"))
+        throw Error("Unverified Ticket was lost or promoted");
+      await wait(() => !!document.querySelector(card(id))?.textContent?.includes("6 則引用"));
+    }
+    await replay(dispatch);
     return;
   }
   const restored = initial.cases[first].sessions.standard?.turns.length === 3;

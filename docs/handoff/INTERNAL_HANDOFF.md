@@ -4,7 +4,7 @@
 
 ## 首次接手
 
-本機最新交接基準為 [V2.85](../specs/Oncall-ADE-Spec-v2.85.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
+本機最新交接基準為 [V2.86](../specs/Oncall-ADE-Spec-v2.86.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
 
 **第一個目標**是用授權測試帳號確認新指派的 Jira Ticket 能出現在工作總覽，並用既有 OpenCode 手動查同一張 Ticket。接著驗證 ADE 能否取得相同證據。這兩條路徑可分開排查，缺少清單工具時仍可先用指定測試 Ticket 驗證 OpenCode。
 
@@ -13,6 +13,8 @@
 | Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。收件獨立於分析。V2.85 預設自動初查。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
 | OpenCode 查案 | [V2.81](../reports/v2.81.html) 已在本機驗證既有 OpenCode 1.19.6 及合成兩案。公司環境須先核對 Agent、模型、登入身分、Skill、MCP 和唯讀權限。 | [D13](../planning/ONCALL_ENVIRONMENT.md)、[設定與驗收](../specs/Oncall-ADE-Spec-v2.81.md)、[原生入口](../../apps/desktop/src-tauri/src/native/mod.rs) |
 | 桌面更新 | V2.80 已在本機 GitLab CE 驗證 macOS Apple 晶片流程。公司 HTTPS、Runner、正式簽章與目標機仍待驗 | [GitLab 更新手冊](GITLAB_UPDATES.md)、[Ubuntu 驗收](../validation/ubuntu.md) |
+
+**V2.86 單案複驗**　整合前比對公司分支的 MCP 逾時、啟動腳本及案件範圍修改。使用本版的範圍檢查，移除臨時輸出原文的診斷碼。保留公司核准的目錄、身分和唯讀工具設定。新工作區先限縮清單，原工作區可先關閉自動調查。重啟後手動重查一張核准的失敗 Ticket，核對工具輸出與引文數、狀態、原因和重開結果。只有安全計數及去識別摘要可帶出。見[複驗規格](../specs/Oncall-ADE-Spec-v2.86.md)。
 
 **V2.85 第一輪驗收**　公司工作區直接使用現有 OpenCode，啟用自動調查後第一批符合條件的 Ticket 就會送查。先以合成資料確認工作目錄、公司模型與工具權限。啟動後先不按調查，確認兩張新 Ticket 和一件新 Kuma 異常各有一次分析。重播、重啟後不應重複派工。再驗單案追問、跨案、一般問答及 SOP 的模型與證據。確認對 User 的公開回覆仍由值班人員送出。[規格](../specs/Oncall-ADE-Spec-v2.85.md)
 
@@ -75,3 +77,4 @@
 | 2026-12-20 · V2.83.0 | D02、D03、D04、D05、D13 | 本機完成，公司待驗 | 合成 Ticket 及監控自動初查、原生 OpenCode 統一分析、撤權重播、無指紋和錯指紋均已測 | [階段報告](../reports/v2.83.html) | 內部團隊核准公司模型路由與唯讀 MCP，驗證新單首輪資料及 User 收到回覆 |
 | 2026-12-20 · V2.84.0 | D03、D04、D13 | 本機完成，公司待驗 | 所有 AI 分析交給既有 OpenCode，已驗證選模、合成 Skill 與 MCP、舊設定升級 | [階段報告](../reports/v2.84.html) | 公司平台管理者核對目錄、模型與唯讀權限 |
 | 2026-12-20 · V2.85.0 | D02、D03、D04、D13 | 本機完成，公司待驗 | 無預先核准自動派工、OpenCode 自選、專案選模、無可用模型、401 暫停及重啟去重 | [階段報告](../reports/v2.85.html) | 公司平台與值班人員核對日常模型、工具權限及首輪收單量 |
+| 2026-12-20 · V2.86.0 | D03、D04、D13 | 本機完成，公司待驗 | 已驗證引文排版、初判顯示、範圍、隱私、MCP 等待與重開去重 | [階段報告](../reports/v2.86.html) | 值班與 AI 平台核對一張失敗 Ticket 的回覆、引文與唯讀工具 |

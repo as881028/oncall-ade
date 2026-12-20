@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {initialTicketLabel, investigationRequest, ticketInvestigation, currentTicketQuestion, ticketOpenCode, ticketReplies} =
+const {initialTicketLabel, investigationRequest, ticketInvestigation, currentTicketQuestion, ticketOpenCode, ticketReplies, ticketIssueMessage} =
   require("../apps/desktop/src/ticketInvestigation.ts");
 const {recentChecks} = require("../apps/desktop/src/recentChecks.ts");
 const {workStage, actionable} = require("../apps/desktop/src/workOverview.ts");
@@ -17,6 +17,21 @@ function board() {
   };
   return {b,c};
 }
+
+test("a blocked answer has one chat row, survives eviction and never joins a verified turn", () => {
+  const {b,c} = board();
+  const issue = {chat_message:12, text:"AI 初判，引用待核對", summary:"AI 初判，引用待核對"};
+  c.sessions.standard = {state:"blocked", turns:[], issue};
+  const m = {number:12, sent:{cases:[c.id]}, question:"查案", retry:{}, topics:[], text:issue.text};
+  b.agent.messages.push(m);
+  assert.equal(ticketIssueMessage(b,c), 12);
+  assert.equal(ticketReplies(b)(c, {chat_message:12}), undefined);
+  m.sent.cases = ["OTHER-42"];
+  assert.equal(ticketIssueMessage(b,c), undefined);
+  b.agent.messages = [];
+  assert.equal(ticketIssueMessage(b,c), undefined);
+  assert.match(c.sessions.standard.issue.text, /引用待核對/);
+});
 
 test("manual AI dispatch only appears for open Tickets with a model and never selects a fallback", () => {
   const {b,c} = board();

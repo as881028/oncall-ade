@@ -54,9 +54,18 @@ pub struct Case {
     pub changed: bool,
     pub comparison: String,
 }
+// A blocked attempt is visible after a restart but cannot serve as a Turn.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct InvestigationIssue {
+    pub summary: String,
+    pub text: String,
+    pub chat_message: Option<u64>,
+}
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue: Option<InvestigationIssue>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub agent_dispatch: bool,
     pub draft: String,
@@ -531,6 +540,7 @@ impl Board {
         session.requested_alert = false;
         session.automatic_alert = false;
         session.agent_dispatch = false;
+        session.issue = None;
         session.partial.clear();
         session.events.clear();
         session.stream = None;
