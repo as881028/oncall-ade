@@ -260,7 +260,9 @@ impl Runtime {
         Ok(service)
     }
 
-    fn call(&self, path: &str, body: Option<&Value>) -> Result<Value, String> {
+    // A slow local read does not establish that a dispatched model turn
+    // failed. Only the active message poll may treat it as still pending.
+    fn call(&self, path: &str, body: Option<&Value>) -> Result<Option<Value>, String> {
         if self
             .child
             .lock()
@@ -274,7 +276,7 @@ impl Runtime {
         let url = format!("{}/{path}", self.endpoint);
         let loading_mcp = path == "mcp" && body.is_none();
         let auth = self.authorization.as_str();
-        let mut response = match body {
+        let response = match body {
             Some(v) => self
                 .http
                 .post(url)
@@ -291,33 +293,46 @@ impl Runtime {
                 .build()
                 .call(),
             None => self.http.get(url).header("Authorization", auth).call(),
-        }
-        .map_err(|error| match error {
-            ureq::Error::Timeout(_) if loading_mcp => {
-                "OpenCode 初始化 MCP 超過 180 秒，請檢查工具連線後重新檢查環境"
+        };
+        let polling = body.is_none() && path.starts_with("session/") && path.ends_with("/message");
+        let mut response = match response {
+            Ok(response) => response,
+            Err(ureq::Error::Timeout(_)) if polling => return Ok(None),
+            Err(ureq::Error::Timeout(_)) if loading_mcp => {
+                return Err("OpenCode 初始化 MCP 超過 180 秒，請檢查工具連線後重新檢查環境".into())
             }
-            _ => OFF,
-        })?;
+            Err(_) => return Err(OFF.into()),
+        };
         match response.status().as_u16() {
-            204 => Ok(Value::Null),
-            404 if loading_mcp => Ok(Value::Null),
-            200..=203 => response
+            204 => Ok(Some(Value::Null)),
+            404 if loading_mcp => Ok(Some(Value::Null)),
+            200..=203 => match response
                 .body_mut()
                 .with_config()
                 .limit(32 * 1024 * 1024)
                 .read_json()
-                .map_err(|_| INVALID.into()),
+            {
+                Ok(value) => Ok(Some(value)),
+                Err(ureq::Error::Timeout(_)) if polling => Ok(None),
+                Err(_) => Err(INVALID.into()),
+            },
             401 | 403 => Err("OpenCode 未授權此次操作，請重新檢查".into()),
             _ => Err(OFF.into()),
         }
     }
 
+    pub(super) fn poll_messages(&self, path: &str) -> Result<Option<Value>, String> {
+        self.call(path, None)
+    }
+
     pub(super) fn get(&self, path: &str) -> Result<Value, String> {
         self.call(path, None)
+            .and_then(|v| v.ok_or_else(|| OFF.into()))
     }
 
     pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
         self.call(path, Some(body))
+            .and_then(|v| v.ok_or_else(|| OFF.into()))
     }
 
     fn health(&self) -> Result<String, String> {

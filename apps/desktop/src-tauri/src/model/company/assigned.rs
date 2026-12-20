@@ -188,7 +188,7 @@ struct Ticket {
     open: bool,
 }
 
-pub(in crate::model) fn valid_id(value: &str) -> bool {
+pub(crate) fn valid_id(value: &str) -> bool {
     let Some((project, n)) = value.split_once('-') else {
         return false;
     };

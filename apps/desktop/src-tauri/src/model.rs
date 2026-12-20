@@ -19,6 +19,8 @@ pub(crate) mod daily;
 pub mod dispatch;
 #[cfg(test)]
 mod live_queries;
+#[cfg(test)]
+mod paired_test;
 mod platform;
 pub(crate) mod progress;
 pub(crate) mod recovery;

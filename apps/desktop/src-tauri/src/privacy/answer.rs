@@ -22,8 +22,10 @@ static PROSE: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+// The interrogative 是否 (whether) does not assign a value. PROSE must
+// still match, and the full display copy must pass the shared check.
 static ASSIGNMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:的)?(?:是|為|等於|值|如下|內容)").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:的)?(?:是(?:$|[^否])|為|等於|值|如下|內容)").unwrap());
 // GitLab access credentials may also appear without a field name.
 static GITLAB_CREDENTIAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"gl(?:pat|dt|rt|ft|cbt|soat|ptt)-[a-z0-9_-]+").unwrap());
@@ -73,6 +75,29 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn questions_about_credentials_are_not_value_assignments() {
+        for question in [
+            "請核對 token 是否已到期。",
+            "確認 API key 是否已經換發。",
+            "請確認授權 token是否就是目錄所記錄的到期授權。",
+        ] {
+            let text = answer_text(question).expect("plain question");
+            assert!(text.contains("是否"));
+            check_text(&text).unwrap();
+        }
+        for restricted in [
+            "token 是機密短值。",
+            "token 的值是測試。",
+            "token 是否為 abc123",
+            "token 是否=abc123",
+            "token 是 fixture",
+            "token 是：測試值",
+        ] {
+            assert!(answer_text(restricted).is_err());
+        }
+    }
 
     #[test]
     fn ordinary_credential_discussion_is_readable_in_answers() {

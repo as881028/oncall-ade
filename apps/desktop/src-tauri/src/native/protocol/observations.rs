@@ -128,19 +128,55 @@ pub(crate) fn source_contains(source: &str, quote: &str) -> bool {
     lines.matches(quote)
 }
 
-// Only an explicitly identified Ticket object can separate its historical
-// references from the current observation. Never drop an arbitrary ID or
-// project an unbound list of search results.
-pub(super) fn current_only(raw: &str, id: &str) -> Option<String> {
+// A summary can inform an unverified answer only if the same call
+// explicitly requested this Ticket and returned this Ticket. Full records,
+// unscoped search results and unknown history shapes stay quarantined.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum History {
+    None,
+    Summaries,
+    Mixed,
+}
+
+fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
+    ["key", "ticketId", "ticket_id", "issueKey", "id"]
+        .iter()
+        .any(|k| obj.get(*k).and_then(Value::as_str) == Some(id))
+}
+
+fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool) -> bool {
+    v.as_object().is_some_and(|row| {
+        row.len() == 2
+            && row
+                .get("key")
+                .and_then(Value::as_str)
+                .is_some_and(crate::model::company::assigned::valid_id)
+            && row.get("summary").and_then(Value::as_str).is_some_and(|s| {
+                !s.trim().is_empty()
+                    && s.len() <= 1024
+                    && crate::privacy::check_text(s).is_ok()
+                    && parse(s).is_none()
+                    && within(s)
+            })
+    })
+}
+
+pub(super) fn current_only(
+    raw: &str,
+    input: Option<&Value>,
+    id: &str,
+    within: &dyn Fn(&str) -> bool,
+) -> Option<(String, History)> {
     let mut value = parse(raw)?;
     let root = value.as_object_mut()?;
-    if !["key", "ticketId", "ticket_id", "issueKey", "id"]
-        .iter()
-        .any(|k| root.get(*k).and_then(Value::as_str) == Some(id))
-    {
+    if !targets(root, id) {
         return None;
     }
-    let strip = |obj: &mut serde_json::Map<String, Value>| {
+    let mut summaries = input
+        .and_then(Value::as_object)
+        .is_some_and(|o| o.len() == 1 && targets(o, id));
+    let mut stripped = false;
+    let mut strip = |obj: &mut serde_json::Map<String, Value>| {
         for key in [
             "history",
             "changelog",
@@ -149,14 +185,28 @@ pub(super) fn current_only(raw: &str, id: &str) -> Option<String> {
             "related",
             "relatedTickets",
         ] {
-            obj.remove(key);
+            if let Some(field) = obj.remove(key) {
+                stripped = true;
+                summaries &= key == "history"
+                    && field.as_array().is_some_and(|items| {
+                        !items.is_empty() && items.iter().all(|v| summary_only(v, within))
+                    });
+            }
         }
     };
     strip(root);
     if let Some(fields) = root.get_mut("fields").and_then(Value::as_object_mut) {
         strip(fields);
     }
-    Some(value.to_string())
+    let current = value.to_string();
+    (stripped && in_scope(&current, within)).then_some((
+        current,
+        if summaries {
+            History::Summaries
+        } else {
+            History::Mixed
+        },
+    ))
 }
 
 // Check decoded text too, since JSON escapes can hide a Ticket identifier.

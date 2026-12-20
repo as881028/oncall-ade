@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.87　OpenCode 與 ADE 同題查案｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.87.md">重跑方式</a>　<a href="../handoff/INTERNAL_HANDOFF.md">內部驗收</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.87.0　/　2026.12.20</small><em>ChatGPT 訂閱 · 虛構 Ticket · 本機 MCP</em></div>
+    <h1>同一張 Ticket，兩個入口能否給出一致建議</h1>
+    <p class="lead">修正前，直接查案三題都有回答，ADE 三題都在完成前受阻。修正後，ADE 三題都保留了判斷、限制、下一步及未送出的草稿。兩題有可覆核的本案依據，一題保留為初判。</p>
+    <h2>逐題判讀</h2>
+    <table>
+      <thead><tr><th>情境</th><th>直接使用 OpenCode</th><th>ADE 最後複驗</th></tr></thead>
+      <tbody>
+        <tr><td>LAB-701 歷史例外與目錄失敗</td><td>44 秒。前次僅限內部單次使用，不能沿用。須查明網段與修補版本，再決定升級或重新申請。</td><td>34 秒。相同判斷。保留目錄失敗的限制與兩條處理路徑。7 則引用中有 5 則本案片段，另有歷史參照及失敗工具訊息。狀態仍為初判，不能直接覆核。</td></tr>
+        <tr><td>LAB-702 已有合規映像</td><td>48 秒。應用程式升版未更新基底。目錄已有相容版本，應更新基底、重建和掃描。</td><td>51 秒。相同建議。列出 iris:5.4.3 與 reedpack 3.7.5，指出舊候選版本仍未達要求，未宣稱重建已成功。</td></tr>
+        <tr><td>LAB-703 上傳失敗</td><td>42 秒。兩次 HTTP 401 和授權到期時間吻合。歷史中斷為 HTTP 503。建議核對並換發授權後重試。</td><td>46 秒。相同判斷。保留更新前需核對實際憑證、重試後才能確認恢復的限制。網址與憑證值未出現在結果中。</td></tr>
+      </tbody>
+    </table>
+    <h2>哪些回答在途中消失</h2>
+    <ol>
+      <li>初次三題分別在 31、25、26 秒受阻。第三題診斷記錄顯示，單次讀取 OpenCode 訊息在 10 秒逾時後就停止了整輪。縮時回歸重現相同錯誤。改為繼續讀取原任務，未重送模型問題。前兩題沒有相同層級的診斷記錄。</li>
+      <li>改善等待後，第一題的模型已經答完，ADE 因歷史編號只顯示片段。現在僅在本案請求、輸出歸屬、摘要欄位及本案引文都符合限制時保留安全初判。其他案件全文仍隔離。</li>
+      <li>第三題有一次回答在缺口中使用「token 是否」而被誤判成賦值。用同一份實際回覆離線重播確認問題，修正後再用訂閱重查通過。真實憑證格式和賦值測試仍會阻擋。</li>
+    </ol>
+    <h2>如何解讀結果</h2>
+    <p>OpenCode 1.19.6 使用同一 ChatGPT 訂閱、openai/gpt-6.1-sol、oncall Agent、相同 Skill、問題與三個唯讀工具。每題各有一份直接查案基準。ADE 另加正式指令及回覆格式，從重新載入的 Ticket 與對話讀回。總共執行 13 輪查案，包含中斷及複驗。秒數為各題單次觀察，不能推算正式環境速度或整體準確率。</p>
+    <p>Rust 一般測試 347 項通過，7 項預設略過。另跑主 Agent 對照、原生 OpenCode 整合與四組離線回放。舊外部待答介面未測。Node 171 項、原型 9 項、六項值班情境、TypeScript、正式程式 Clippy、macOS 建置和簽章通過。個人、公司和手動入口另以隔離模型跑桌面測試。最後一項隱私修正再跑原文、實際訂閱單案、Rust 及建置檢查。</p>
+    <p>真實訂閱用於主 Agent 查案流程。桌面點擊、公司 Ubuntu、正式模型、正式 MCP 與真實 Jira 需分別驗證。測試程序已關閉，未送出任何 User 回覆。</p>
+    <p><a href="../planning/ONCALL_ENVIRONMENT.md">查案分工</a>　<a href="v2.86.html">上一版回答與查證</a></p>
+  </main>
+</body>
+</html>

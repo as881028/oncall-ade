@@ -132,3 +132,36 @@ fn slow_mcp_ready_before_session_and_not_loaded_twice() {
     assert!(ordinary.is_err());
     assert_eq!(server.join().unwrap(), 1);
 }
+
+#[test]
+fn slow_message_poll_keeps_the_same_investigation_without_resending() {
+    use super::super::protocol::Binding;
+    let (listener, rt) = fixture();
+    let binding: Binding = serde_json::from_value(json!({
+        "session":"ses_1234","title":"ADE test","message":"msg_1"
+    }))
+    .unwrap();
+    let server = thread::spawn(move || {
+        for i in 0..3 {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&conn);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /session/ses_1234/message "));
+            if i == 0 {
+                thread::sleep(Duration::from_millis(135));
+                continue;
+            }
+            let status = if i == 1 { "200 OK" } else { "403 Forbidden" };
+            write!(
+                conn,
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n[]"
+            )
+            .unwrap();
+        }
+    });
+    assert!(binding.poll_messages(&rt).unwrap().is_none());
+    assert_eq!(binding.poll_messages(&rt).unwrap(), Some(json!([])));
+    assert!(binding.poll_messages(&rt).is_err());
+    server.join().unwrap();
+}

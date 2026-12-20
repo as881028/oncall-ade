@@ -52,7 +52,7 @@ pub(crate) struct Analysis {
 
 impl Analysis {
     fn from_turn(turn: Turn) -> Result<Self, Failure> {
-        let gap = turn.gaps.join("、");
+        let gap = turn.gaps.join("\n");
         check_text(&gap)?;
         Ok(Self {
             answer: turn.conclusion,
