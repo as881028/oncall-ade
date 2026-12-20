@@ -194,6 +194,18 @@ test("the investigation list cannot dispatch again or persist a model's case lis
   await assert.rejects(simulate(job, JSON.stringify({query:"cancel_investigation"})), /invalid answer template/);
 });
 
+test("case progress uses only the host binding and discards proposed actions and sources", async () => {
+  const job = {kind:"chat", coordinator:true, worker:"correlation", required:["alert"],
+    sources:{alert:"sample"}, question:"工單的調查進度？"};
+  const reply = await simulate(job, JSON.stringify({query:"case_status", id:"FAKE-1", topics:["FAKE-2"],
+    answer:"fake", evidence:["fake"], delegate:true, action:"retry", draft:"fake"}));
+  assert.equal(reply.query,"case_status");
+  assert.equal(reply.usage.calls,1);
+  assert.deepEqual(Array.from(reply.evidence),[]);
+  assert.equal(reply.draft,"");
+  assert.doesNotMatch(JSON.stringify(reply),/fake|sample|retry|delegate/i);
+});
+
 test("an investigation outcome lookup can use an empty context and cannot supply the outcome", async () => {
   const job = {kind:"chat", coordinator:true, required:[], sources:{}, context:"",
     question:"剛才查的單，結果出來了嗎？"};

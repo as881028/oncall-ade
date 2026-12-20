@@ -82,8 +82,16 @@ export function caseStatus(b: Board, id: string, now: number) {
     !!c.signal?.owner && c.signal.owner !== id;
   const line = (item: Item, role: string) => {
     const stage = workStage(b, item, now);
-    const label = gap && item.alert && !item.closed ? "監控狀態待確認" : stage.label;
-    return {id:item.id, title:item.title, role, label, progress:investigation(item)};
+    let label = gap && item.alert && !item.closed ? "監控狀態待確認" : stage.label;
+    const session = item.sessions.standard, progress = investigation(item);
+    // A queued investigation also has state "running". Use the same host
+    // claim as the investigation list, keeping any source warning above it.
+    if (progress && session?.state === "running" && session.generation > 0 && !item.closed && !item.unlisted) {
+      const phase = executing(b,item) ? "查證執行中" : "等待執行";
+      if (label === progress.label) label = phase;
+      progress.label = phase;
+    }
+    return {id:item.id, title:item.title, role, label, progress};
   };
   const main = line(c, c.alert ? "告警" : "工單");
   const related = [];

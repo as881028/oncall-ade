@@ -39,6 +39,23 @@ test("one live worker, an older queued case, and two linked tickets never count 
   assert.deepEqual(investigations(b), []);
 });
 
+test("a status card distinguishes a shared queue entry from the actual executing generation", () => {
+  const alert = item("A","A",true), ticket = item("B","A"), other = item("C");
+  const b = board(alert,ticket,other);
+  alert.sessions.standard = running(10,2);
+  other.sessions.standard = running(11,3);
+  for (const worker of [undefined, ["C",3], ["A",1], ["A",2]]) {
+    b.model.executing = worker;
+    const status = caseStatus(b,"B",20);
+    const label = worker?.[0] === "A" && worker[1] === 2 ? "查證執行中" : "等待執行";
+    assert.equal(status.main.progress,undefined);
+    assert.equal(status.related[0].role,"共用調查");
+    assert.equal(status.related[0].progress.label,label);
+    assert.equal(status.related[0].label,label);
+    assert.equal(caseStatus(b,"C",20).main.progress.label,worker?.[0] === "C" ? "查證執行中" : "等待執行");
+  }
+});
+
 test("cancelled, complete, blocked and interrupted cases never reappear as shared work", () => {
   const root = item("ROOT"), child = item("CHILD","ROOT");
   const b = board(root, child);

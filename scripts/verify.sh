@@ -16,6 +16,8 @@ node --test tests/model-template.test.cjs tests/phase0.test.cjs tests/feedback.t
  cargo test --locked
  cargo build --locked
 )
+# Host query replay stays offline unless a developer explicitly opts in.
+node tests/subscription-queries.cjs
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs

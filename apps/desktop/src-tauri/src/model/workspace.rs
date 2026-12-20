@@ -509,6 +509,10 @@ pub(super) const ORDINAL: &str = r"第\s*(?:[0-9]+|[一二兩三四五六七八�
 static INDEX: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(ORDINAL).unwrap());
 
+pub(super) fn has_row_reference(q: &str) -> bool {
+    INDEX.is_match(q)
+}
+
 fn row<'a>(b: &'a Board, token: &str) -> Result<&'a Case, String> {
     let m = numbered_page(b)?;
     let n = match token

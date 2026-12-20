@@ -35,7 +35,9 @@ let last429 = 0,
   checks = 0;
 // Expose only the changes since the immediately preceding revision. A skipped
 // poll cannot safely treat this as a complete history back to an older version.
+const comments = {operator:0, reporter:0};
 function updateTicket(...actors) {
+  for (const actor of actors) comments[actor === "lab-user" ? "operator" : "reporter"]++;
   const from = revision;
   revision = new Date(Math.max(Date.now(), Date.parse(from) + 1)).toISOString();
   oncallActivity = actors.length ? {
@@ -426,6 +428,7 @@ async function run() {
     assert.ok(jiraPolls>pollsBeforeRecovery);
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
+    assert.match(app.log,/ADE rendered 36\b/);
     const {DatabaseSync}=require("node:sqlite");
     const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
     const cases=db.prepare("SELECT body FROM cases").all().map(r=>JSON.parse(r.body));
@@ -518,6 +521,33 @@ async function run() {
     assert.equal(bySource("Grafana").update,undefined);
     assert.equal(cases.filter(c=>c.update).length,3);
     console.log("PASS 5 unread, 3 incident groups, one group acknowledged, 3 other records still unread");
+    // Infer the workload from the source events, independently of unread flags,
+    // assistant text, and the work bar's eligibility calculation.
+    const expected = ["Jira","GitLab","Harbor"].map(origin =>
+      [bySource(origin).id, origin==="Jira" ? "retry" : "review"]).sort();
+    const due = cases.filter(c=>c.prompt && !c.prompt.until && !c.observation.since)
+      .map(c=>[c.id,c.prompt.kind]).sort();
+    const unique = new Set(due.map(([id])=>id));
+    const missed = expected.filter(([id])=>!unique.has(id)).length;
+    assert.deepEqual(due,expected);
+    assert.deepEqual(daily.page_state.rows.map(r=>[r.id,r.kind]).sort(),expected);
+    assert.deepEqual(pages[0].topics.slice().sort(),expected.map(([id])=>id));
+    console.log("PASS final workload",due,"missed",missed,"duplicate tasks",due.length-unique.size,
+      "task bar, live overview, daily summary, 0 main-page switches");
+    const owners = [...new Set(cases.map(c=>c.signal.owner))].sort();
+    const jobs = cases.filter(c=>c.sessions.standard);
+    assert.deepEqual(jobs.map(c=>c.id).sort(),owners);
+    assert.deepEqual(jobs.map(c=>c.sessions.standard.generation).sort((a,b)=>a-b),
+      Array.from({length:board.model.generation},(_,i)=>i+1));
+    const questions = board.agent.messages.filter(m=>m.sent);
+    assert.deepEqual(questions.map(m=>m.number),[answer.number]);
+    assert.equal(answer.title,"平台 · 跨案關聯");
+    console.log("PASS standard investigations",jobs.length,"repeat dispatches",board.model.generation-owners.length,
+      "platform questions",questions.length,"model sub-agent calls not measured");
+    const registrations = cases.filter(c=>c.contact?.at);
+    assert.deepEqual(registrations.map(c=>c.id),[edited.id]);
+    console.log("PASS simulated Jira comments",comments,"current reply registrations",registrations.length,
+      "external operator actions not measured");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n,0);
     assert.equal(wrong,0);
     db.close();

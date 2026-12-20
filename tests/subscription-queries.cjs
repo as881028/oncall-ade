@@ -1,4 +1,4 @@
-// Default to offline replay. --live opts in for all jobs, --live-investigations for that view only.
+// Default to offline replay. Narrow live modes run only the requested group.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -8,12 +8,12 @@ const {spawn, spawnSync} = require("node:child_process");
 const host = path.resolve(__dirname, "../apps/desktop/src-tauri");
 const runtime = path.join(os.homedir(), ".local/share/oncall-ade/runtime");
 
-function contract(replies) {
+function contract(replies, test = "routing_contract") {
   const env = {...process.env};
   delete env.ADE_QUERY_REPLIES;
   if (replies) env.ADE_QUERY_REPLIES = JSON.stringify(replies);
   const run = spawnSync("cargo", ["test", "--locked", "--offline",
-    "model::live_queries::routing_contract", "--", "--ignored", "--exact", "--nocapture"],
+    "model::live_queries::" + test, "--", "--ignored", "--exact", "--nocapture"],
     {cwd:host, env, encoding:"utf8"});
   if (run.error) throw run.error;
   assert.equal(run.status, 0, run.stderr + run.stdout);
@@ -40,10 +40,58 @@ function query(job) {
   });
 }
 
+async function linkedCases(live) {
+  const test = "case_routing_contract";
+  const jobs = contract(undefined,test).filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
+  assert.deepEqual(jobs.map(j => j.expected),["case_status","case_status","delegate","delegate"]);
+  const replies = [];
+  for (const [index,{job,expected}] of jobs.entries()) {
+    assert.deepEqual(job.required,["Jira LAB-101","Uptime Kuma KUMA-1"]);
+    assert.deepEqual(Object.keys(job.sources),job.required);
+    assert.equal(job.worker,"correlation");
+    const evidence = job.required.map(k => k + " · " + job.sources[k]);
+    const delegated = expected === "delegate";
+    let result = delegated
+      ? {answer:"待查證", evidence, draft:""}
+      : {query:expected, answer:"工作總覽", evidence:[], draft:""};
+    if (live) {
+      const events = (await query(job)).map(JSON.parse);
+      result = events.pop();
+      if (result.error) throw Error(result.error);
+      console.log("Case",index+1,result.model,"calls",result.usage?.calls,
+        "delegations",events.length,"query",result.query ?? "none");
+      assert.deepEqual(events,delegated ? [{event:"delegated"}] : []);
+      assert.equal(result.usage?.calls,delegated ? 2 : 1);
+      assert.equal(result.query,delegated ? undefined : expected);
+      assert.deepEqual(result.evidence,delegated ? evidence : []);
+      assert.equal(result.draft,"");
+    }
+    replies.push(result);
+  }
+  const output = contract(replies,test);
+  const checks = output.filter(s=>s.startsWith("PASS host "));
+  assert.deepEqual(checks,jobs.map(({expected},i) => `PASS host ${expected} #${i+1}`));
+  // Pass the host's actual receipt into the same live view as the desktop.
+  const {statusQueries} = require("../apps/desktop/src/returnStatus.ts");
+  const {caseStatus} = require("../apps/desktop/src/caseStatus.ts");
+  const cards = output.filter(s=>s.startsWith("ADE card ")).map(s=>JSON.parse(s.slice(9)));
+  assert.equal(cards.length,2);
+  for (const b of cards) {
+    const m = b.agent.messages[0], lookup = statusQueries(b,"case_status");
+    assert.equal(lookup.latest.get("LAB-101"),m.number);
+    const view = caseStatus(b,lookup.visible.get(m.number).id,b.now);
+    assert.equal(view.main.id,"LAB-101");
+    assert.equal(view.main.progress,undefined);
+    assert.deepEqual(view.related.map(row=>[row.id,row.role,row.progress.label]),
+      [["KUMA-1","共用調查","等待執行"]]);
+  }
+  console.log(live ? "Subscription" : "Offline", "shared investigation",checks.join(", "));
+}
+
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !["--live", "--live-investigations"].includes(args[0]))) {
-    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations]");
+  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case"].includes(args[0]))) {
+    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case]");
   }
   const [mode] = args;
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
@@ -77,6 +125,7 @@ async function main() {
   assert.equal(checks.length, jobs.length);
   assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
   console.log("Host replay", liveCount, "subscription,", jobs.length - liveCount, "offline", checks.join(", "));
+  await linkedCases(mode === "--live" || mode === "--live-case");
 }
 
 main().catch(error => {console.error(error.message); process.exitCode = 1;});

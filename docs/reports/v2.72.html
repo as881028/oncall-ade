@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.72 問單案進度時直接看既有調查｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.72.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.72</small><em>macOS arm64</em></div>
+<h1>問單案進度時直接看既有調查</h1><p class="lead">用口語詢問一張工單的進度，主 Agent 可直接開啟狀態卡。需要核對證據或查原因時仍可派工。</p><h2>本階段結果</h2><p>五筆資料裡有兩組工單和告警屬於同一事件，平台共開了三輪標準調查。原版沒有重複開案，卻在值班人員只問調查進度時又叫了一次子 Agent。這次把兩種工作分開計數，才看見額外的呼叫。</p><h2>實際 ChatGPT 分流</h2><p>同一句「LAB-101 那張查得怎麼樣了，還在跑嗎？」在 V2.71 呼叫主 Agent 和子 Agent 各一次。在 V2.72，主 Agent 選擇單案狀態卡，只呼叫一次。狀態由最新工作區提供。若直接按「查狀態」，兩版都不需呼叫模型。</p><p>測試使用 OpenCode 1.19.6 接既有 ChatGPT 訂閱，模型回報 gpt-6.1-sol。由主機建立付款工單與共用的 Uptime Kuma 告警，依實際派工事件和呼叫次數逐題核對，沒有用標準調查輪次代替子 Agent 呼叫數。</p><table>
+<tr><th scope="col">V2.72 提問情境</th><th scope="col">主 Agent</th><th scope="col">子 Agent</th><th scope="col">回應方式</th></tr>
+<tr><td>一般對話指定單號，詢問是否還在查</td><td>1 次</td><td>0 次</td><td>案件狀態卡</td></tr>
+<tr><td>選定工單，詢問目前處理到哪一步</td><td>1 次</td><td>0 次</td><td>案件狀態卡</td></tr>
+<tr><td>對照工單與告警，查明原因和缺口</td><td>1 次</td><td>1 次</td><td>跨案查證</td></tr>
+<tr><td>詢問最新監控能否確認服務恢復</td><td>1 次</td><td>1 次</td><td>核對來源</td></tr>
+</table><p>四題都符合預期。這是本次合成資料的分流結果，樣本不足以估計其他問法的準確率，也無法據此推算長期額度或工時節省。</p><h2>連續值班演練</h2><p>在同一工作區使用本機 Uptime Kuma、Grafana、Prometheus 和合成 Jira、GitLab、Harbor 來源。付款異常後才來 Jira 工單，佇列告警又收到 GitLab 回報。兩個告警都解除後，系統仍保留相關工單的人工覆核。Harbor 工單獨立處理。</p><p>Jira 一度限流，系統撤下失效的轉回草稿。來源恢復後再次核對，模擬值班者留言並登記十五分鐘後跟進。報單人與值班者相繼留言時，系統將原工單重新列為待補查。先前標為已讀的另一組仍保留待覆核工單。</p><table>
+<tr><th scope="col">未結工單</th><th scope="col">最終待辦</th><th scope="col">核對重點</th></tr>
+<tr><td>LAB-101</td><td>重新查證</td><td>混合留言中有報單人更新</td></tr>
+<tr><td>CI-3142</td><td>人工覆核</td><td>整組標已讀後仍保留</td></tr>
+<tr><td>REL-4827</td><td>人工覆核</td><td>獨立工單未被其他事件遮蔽</td></tr>
+</table><p>待辦列、原工作總覽、每日總結三處各自列出同樣的三張單。沒有漏單或重複列單，兩個已解除告警都未誤列為待辦。三輪標準調查沒有重複派工。一次平台跨案追問沒有開新一輪標準調查。</p><p>這段演練在值班對話內完成，側欄主頁切換零次，外送佇列零筆。測試來源模擬三筆本人留言、一筆報單人留言，最後保留一筆回覆登記。未量測實際開啟外部系統、送出留言或人工確認所需的次數與時間。</p><h2>操作保護與下一步</h2><p>另發現兩種容易誤判的狀況。狀態卡現在依同一調查輪次判斷是否已開始。選定一張單後又問清單第二張的進度時，單案查詢會先請人確認，避免顯示錯單。</p><p>下一步處理同一張單同時出現在待補查、回覆後待辦與優先建議的情形，讓值班人員一眼辨認需要處理幾張工單。查證速度繼續往後排。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 161 項、Rust 247 項、十一題離線回放、隔離 OpenCode 驗收、十五組桌面回歸及多來源演練通過。實際 ChatGPT 測試涵蓋原版一題和新版四題。未執行 Ubuntu 或正式公司模型、Skill、MCP 與 Jira 驗收。</p></main></body></html>

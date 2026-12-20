@@ -238,7 +238,8 @@ impl platform::Worker for Gateway<'_> {
                     "未指定單號，詢問哪些工單或告警還在查、先前調查的結果，或某批調查完成後還有哪些工作需要人處理，都用 investigations。平台列出排隊、執行中、共用單號，以及本視窗發起或從清單看過的調查結果與其中目前可處理的工作，無需來源或派工。對話追問和定時追蹤排程另計。",
                     "return_view 查詢全部已覆核可轉回或需確認是否已回覆的工單，不限有無修改草稿。",
                     "waiting 已在外部回覆並等待跟進的工單，reply_tasks 已在外部回覆且目前需要人處理的工單，不限登記日期。",
-                    r#"指定案件、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。"#,
+                    "只詢問單一指定案件的處理進度、調查是否在跑或已完成，用 case_status。平台顯示本案與共用調查的即時進度。依問題中的單號判斷，來源有關聯案也不必另派，不要填單號或臆測狀態。",
+                    r#"查服務現況、解讀證據或結果、找原因、撰寫回覆、核對關聯、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。"#,
                 ),
                 json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}),
             )?;
@@ -347,6 +348,7 @@ mod tests {
     #[test]
     fn accepts_only_known_query_names_for_live_views() {
         for name in [
+            "case_status",
             "unfinished_edits",
             "investigations",
             "return_view",

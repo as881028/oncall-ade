@@ -2747,6 +2747,8 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     if (initial.unified) {
+      const {watchShift} = await import("./testShiftWorkload");
+      const finishShift = watchShift();
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
         await done(ready);
@@ -3301,6 +3303,8 @@ void call<boolean>("testing").then(async (enabled) => {
       if (question().value !== unsent || afterReplies.model.generation !== afterJump.model.generation ||
           afterReplies.pending.length || afterReplies.cases["LAB-101"].update?.seq !== mixed.update.seq)
         throw Error("Reviewing reply tasks altered the active draft, unread state or dispatch count");
+      await finishShift(afterReplies, overview, recap.number, wait);
+      await call("rendered",{step:36});
       await call("smoke_done");
       return;
     }

@@ -270,10 +270,57 @@ pub(super) fn case_status(
     let Some(id) = lookup_id(b, token, scope)? else {
         return Ok(false);
     };
+    show_case_status(b, q, id, t);
+    Ok(true)
+}
+
+fn show_case_status(b: &mut Board, q: &str, id: String, t: u64) {
     b.agent
         .say(t, q, STATUS_TITLE, STATUS_TEXT.into(), vec![id]);
     b.agent.messages.last_mut().unwrap().case_status = true;
-    Ok(true)
+}
+
+// Only the explicit binding at submission can select a ticket. Re-check
+// case-sensitive references before display. A job's candidate topics may
+// include recalled tickets or the owner of a shared investigation.
+fn status_target(b: &Board, q: &str, sent: Option<&Sent>) -> Option<String> {
+    let [id] = sent?.cases.as_slice() else {
+        return None;
+    };
+    let normalized = q.nfkc().collect::<String>();
+    // General chat resolved list positions when the user submitted the
+    // question. A remaining ordinal must not be rebound to a scoped ticket.
+    if workspace::has_row_reference(&normalized) {
+        return None;
+    }
+    let mut matched = false;
+    for token in normalized.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
+        if token.eq_ignore_ascii_case(id) {
+            if case_id(b, token).ok()? != *id {
+                return None;
+            }
+            matched = true;
+        } else if crate::agent::mentions_ticket(token) {
+            return None;
+        }
+    }
+    matched.then(|| id.clone())
+}
+
+pub(super) fn model_case_status(b: &mut Board, q: &str, sent: Option<&Sent>, t: u64) {
+    if let Some(id) = status_target(b, q, sent) {
+        b.model.status = "已更新案件狀態".into();
+        show_case_status(b, q, id, t);
+    } else {
+        b.model.status = "請確認案件".into();
+        b.agent.say(
+            t,
+            q,
+            "請確認案件",
+            "請指定一個完整單號。使用清單編號時請回一般對話，在工單追問時可省略編號。".into(),
+            vec![],
+        );
+    }
 }
 
 // Only the scoped composer may supply an implicit ticket. Elsewhere
@@ -606,6 +653,108 @@ mod tests {
             "advice":{"gap":"fake","next":"fake"}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn case_progress_reuses_the_command_and_ignores_model_supplied_content() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        local_command(&mut b, "查狀態 JOB-1", 100).unwrap();
+        let local = b.agent.messages.last().unwrap().clone();
+        dispatch::submit(&mut b, "ＪＯＢ－１ 處理到哪一步了？", 101).unwrap();
+        let j = next(&b, 101).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        local_command(&mut b, "工作總覽", 102).unwrap();
+        let page = workspace::resolve(&b, "第一張").unwrap();
+        let before = b.clone();
+        finish(&mut b, &j, Some(live_query("case_status")), 103);
+        let m = b.agent.messages.last().unwrap();
+        assert!(m.case_status && m.topics == ["JOB-1"] && m.sent.as_ref().unwrap().time == 101);
+        assert_eq!((&m.title, &m.text), (&local.title, &local.text));
+        assert!(!json!(m).to_string().contains("fake"));
+        assert!(m.page.is_none() && m.advice.is_none() && m.evidence.is_empty());
+        assert_eq!(workspace::resolve(&b, "第一張").unwrap(), page);
+        assert_eq!(b.agent.recent, before.agent.recent);
+        assert!(b.cases == before.cases && b.pending == before.pending);
+        assert_eq!(b.model.generation, before.model.generation);
+        assert!(next(&b, 104).is_none());
+    }
+
+    #[test]
+    fn case_progress_never_falls_back_to_recall_or_a_different_case() {
+        for q in [
+            "目前辦得怎樣？",
+            "JOB-1 跟 JOB-2 的處理進度",
+            "JOB-1 和 UNKNOWN-55 的進度",
+        ] {
+            let mut b = reminder_board();
+            b.model.cloud_chat = true;
+            dispatch::submit(&mut b, q, 100).unwrap();
+            let j = next(&b, 100).unwrap();
+            assert!(claim(&mut b, &j).unwrap());
+            finish(&mut b, &j, Some(live_query("case_status")), 101);
+            let m = b.agent.messages.last().unwrap();
+            assert!(!m.case_status && m.topics.is_empty() && m.page.is_none());
+            assert!(m.text.contains("完整單號") && m.evidence.is_empty() && m.advice.is_none());
+            assert!(b.pending.is_empty() && next(&b, 102).is_none());
+        }
+    }
+
+    #[test]
+    fn progress_rejects_ambiguous_case_folding_and_a_reused_reference() {
+        let mut b = reminder_board();
+        let mut peer = b.cases["JOB-1"].clone();
+        peer.id = "Job-1".into();
+        b.cases.insert(peer.id.clone(), peer);
+        let sent = Sent {
+            time: 100,
+            after_message: 0,
+            cases: vec!["JOB-1".into()],
+        };
+        assert_eq!(
+            status_target(&b, "JOB-1 的進度", Some(&sent)),
+            Some("JOB-1".into())
+        );
+        assert_eq!(status_target(&b, "Job-1 的進度", Some(&sent)), None);
+        assert_eq!(status_target(&b, "job-1 的進度", Some(&sent)), None);
+        assert_eq!(status_target(&b, "JOB-2 的進度", Some(&sent)), None);
+        assert_eq!(status_target(&b, "JOB-1 的進度", None), None);
+    }
+
+    #[test]
+    fn case_progress_distinguishes_a_resolved_list_row_from_a_scoped_ordinal() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        local_command(&mut b, "工作總覽", 100).unwrap();
+        let id = workspace::resolve(&b, "第二張").unwrap();
+        let other = if id == "JOB-1" { "JOB-2" } else { "JOB-1" };
+        dispatch::submit_case(&mut b, other, "第二張進度呢？", 101).unwrap();
+        let j = next(&b, 101).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        finish(&mut b, &j, Some(live_query("case_status")), 101);
+        let m = b.agent.messages.last().unwrap();
+        assert!(!m.case_status && m.topics.is_empty() && m.text.contains("完整單號"));
+        dispatch::submit(&mut b, "第二張進度呢？", 102).unwrap();
+        let j = next(&b, 102).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        finish(&mut b, &j, Some(live_query("case_status")), 102);
+        let m = b.agent.messages.last().unwrap();
+        assert!(m.case_status && m.topics == [id]);
+    }
+
+    #[test]
+    fn case_progress_drops_a_late_query_on_reassignment() {
+        let mut b = reminder_board();
+        b.model.cloud_chat = true;
+        dispatch::submit_case(&mut b, "JOB-1", "這張查到哪了？", 100).unwrap();
+        let j = next(&b, 100).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        b.cases.get_mut("JOB-1").unwrap().assignee = "other".into();
+        finish(&mut b, &j, Some(live_query("case_status")), 101);
+        let m = b.agent.messages.last().unwrap();
+        assert!(!m.case_status && m.sent.is_none() && m.topics.is_empty());
+        assert_eq!(m.title, "追問已停止");
+        assert!(b.pending.is_empty() && next(&b, 102).is_none());
     }
 
     #[test]
