@@ -117,7 +117,7 @@ async function run() {
   }
   fs.writeFileSync(profile, JSON.stringify({chatgpt:false, company:{
     model:ai ? "investigation-fixture" : "fixture", model_port:port, mcp_port:port, assigned:{tool, workspace},
-    ...(ai && {read_tools:[ai.tool.name]}),
+    ...(ai && {analysis_engine:"gateway", read_tools:[ai.tool.name]}),
   }}), {mode:0o600});
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !/^(ADE_|OPENAI_|OPENCODE_|ANTHROPIC_)/.test(name)));

@@ -837,6 +837,7 @@ mod tests {
                 "owner" => m.page_owners.push("GONE-1".into()),
                 "origin" => {
                     m.sent = Some(Sent {
+                        automatic: false,
                         time: 100,
                         after_message: 0,
                         cases: vec!["GONE-1".into()],
@@ -912,6 +913,7 @@ mod tests {
             .or_default()
             .turns
             .push(Turn {
+                automatic: false,
                 chat_message: None,
                 after_message: Some(b.agent.serial),
                 advice: None,
@@ -1047,6 +1049,7 @@ mod tests {
         b.cases.get_mut("JOB-1").unwrap().closed = true;
         answer(&mut b, 79);
         answer(&mut b, 80).sent = Some(Sent {
+            automatic: false,
             time: 79,
             after_message: 1,
             cases: vec!["JOB-1".into()],
@@ -1085,6 +1088,7 @@ mod tests {
         answer(&mut b, 90).topics.push("JOB-2".into());
         answer(&mut b, 90).topics.push("MISSING".into());
         answer(&mut b, 90).sent = Some(Sent {
+            automatic: false,
             time: 85,
             after_message: 1,
             cases: vec!["JOB-1".into(), "JOB-2".into()],
@@ -1291,6 +1295,7 @@ mod tests {
             let s = c.sessions.entry("standard".into()).or_default();
             s.state = "done".into();
             s.turns.push(Turn {
+                automatic: false,
                 chat_message: None,
                 after_message: None,
                 time: 90,
@@ -1460,6 +1465,7 @@ mod tests {
             Session {
                 state: "done".into(),
                 turns: vec![Turn {
+                    automatic: false,
                     chat_message: None,
                     after_message: None,
                     advice: None,

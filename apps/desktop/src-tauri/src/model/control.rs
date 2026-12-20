@@ -755,6 +755,7 @@ mod tests {
         peer.id = "Job-1".into();
         b.cases.insert(peer.id.clone(), peer);
         let sent = Sent {
+            automatic: false,
             time: 100,
             after_message: 0,
             cases: vec!["JOB-1".into()],

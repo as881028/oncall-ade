@@ -2,8 +2,9 @@ import type {Board, Item} from "./main";
 import {visibleCase} from "./laterUpdates.ts";
 import {draftGroup, hasReturnDraft} from "./returnCases.ts";
 import {sourceGap} from "./workPriority.ts";
+import {initialTicketLabel} from "./ticketInvestigation.ts";
 
-type State = "closed" | "unlisted" | "waiting" | "due" | "gap" | "running" | "review" |
+type State = "closed" | "unlisted" | "waiting" | "due" | "gap" | "running" | "queued" | "review" |
   "ready" | "check" | "later" | "start" | "retry" | "blocked";
 type Status = {state: State; label: string; reason: string; action: string; until?: number};
 
@@ -48,6 +49,10 @@ export function returnStatus(b: Board, c: Item, now?: number): Status | undefine
   };
   if (c.sessions.standard?.state === "running") return {
     state:"running", label:"查證中", reason:"等這次查證完成，再核對影響。", action:"查看進度",
+  };
+  const queued = initialTicketLabel(b, c);
+  if (queued) return {
+    state:"queued", label:queued, reason:"主 Agent 會依序處理，完成後請核對影響。", action:"查看進度",
   };
   if (hasReturnDraft(c)) {
     const state = draftGroup(c);

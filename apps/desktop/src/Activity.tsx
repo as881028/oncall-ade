@@ -36,7 +36,7 @@ export function Evidence({
     <details className="proofList" data-raw={raw || undefined} open={expanded || undefined}>
       <summary>{raw ? "查證依據" : "查了哪些資料？"}（{rows.length}）</summary>
       {rows.map((line, i) => {
-        if (raw) return <div key={i} className="proofRow">{line}</div>;
+        if (raw || line.startsWith("MCP OpenCode · ")) return <div key={i} className="proofRow">{line}</div>;
         const [source, ...rest] = line.split(" · ");
         const detail = rest.join(" · ");
         const label: Record<string, string> = {

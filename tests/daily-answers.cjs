@@ -40,7 +40,7 @@ test("visibility is checked again for all topic and original question references
 });
 
 test("controls, failed replies and unsupported evidence cannot become questions", () => {
-  for (const patch of [{retry: {}}, {sop: true}, {daily_start: 10}, {through: 0}, {page: ["Open", 0]},
+  for (const patch of [{retry: {}}, {sent: {automatic:true}}, {sop: true}, {daily_start: 10}, {through: 0}, {page: ["Open", 0]},
       {text: " "}, {question: " "}, {topics: []}, {evidence: []}, {evidence: ["Jira REV-1 ·  "]},
       {evidence: ["unrelated · Jira REV-1 · up"]}, {topics: [id], evidence: ["Jira REV-10 · up"]}])
     assert.deepEqual(questions(board(reply(1, patch))), []);

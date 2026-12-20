@@ -1,0 +1,129 @@
+import type {Board} from "./main";
+
+// Only entered by the isolated --company fixture. The fresh approved run
+// must deliver both results before the first simulated operator interaction.
+export async function testCompanyOpenCode(
+  wait: (test: () => boolean) => Promise<void>,
+  read: () => Promise<Board>,
+  enter: (el: HTMLInputElement, value: string) => void,
+) {
+  const first = "OPS-401", second = "OPS-402";
+  const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
+  const recheck = () => document.querySelector<HTMLButtonElement>(card(first) + ' [data-investigate="' + first + '"]:enabled');
+  const ready = (b: Board) => b.assignments?.state === "ready" && b.assignments.count === 2;
+  const replay = (b: Board) => observe("repeat poll", next => ready(next) && next.jira_at > b.jira_at);
+  async function observe(label: string, check: (b: Board) => boolean) {
+    for (let n = 0; n < 300; n++) {
+      const b = await read();
+      if (check(b)) return b;
+      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked"))) {
+        throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    throw Error(label);
+  }
+  if ((await read()).kuma) {
+    const alert = await observe("Kuma investigation", b => b.cases["KUMA-1"]?.sessions.standard?.state === "done");
+    const session = alert.cases["KUMA-1"].sessions.standard;
+    const result = "結帳探測異常，請核對服務狀態";
+    if (!session.runtime.startsWith("OpenCode") || !session.turns[0]?.answer.includes(result) ||
+        !session.turns[0].evidence.some(s => s.includes("checkout 目前狀態異常 (0)")))
+      throw Error("Kuma investigation did not use OpenCode and the current metrics");
+    await wait(() => !!document.querySelector(card("KUMA-1"))?.textContent?.includes(result));
+    const again = await observe("Kuma replay", b => b.sample > alert.sample);
+    if (again.cases["KUMA-1"].sessions.standard.turns.length !== 1 || Object.keys(again.cases).length !== 1)
+      throw Error("The same alert dispatched another investigation");
+    return;
+  }
+  const initial = await observe("company assignments", ready);
+  if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
+    throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
+  if (!initial.model.opencode_approved) {
+    const status = await window.__TAURI__.core.invoke<{environment: {connected: boolean; fingerprint: string} | null}>(
+      "native_check", {path: null});
+    const again = await replay(initial);
+    if (!status.environment?.fingerprint || status.environment.connected || recheck() || again.model.question ||
+        Object.values(again.cases).some(c => c.sessions.standard))
+      throw Error("Unapproved OpenCode was available for investigation");
+    return;
+  }
+  const dispatch = await observe("first dispatch", b => !!b.model.initial_paused ||
+    Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
+  if (dispatch.model.initial_paused) {
+    const again = await replay(dispatch);
+    const reserved = Object.values(again.cases).map(c => c.sessions.standard).filter(Boolean);
+    if (!again.model.initial_paused || again.model.question || reserved.length !== 1 ||
+        reserved[0].state !== "blocked" || reserved[0].turns.length)
+      throw Error("Changed OpenCode environment did not pause subsequent investigations");
+    return;
+  }
+  const restored = initial.cases[first].sessions.standard?.turns.length === 3;
+  async function results(count: number) {
+    const done = await observe("investigation " + count, b => ready(b) && !b.model.question &&
+      [first, second].every(id => b.cases[id].sessions.standard?.state === "done" &&
+        b.cases[id].sessions.standard.turns.length === (id === first ? count : 1)));
+    if (done.model.queued.length || done.pending.length) throw Error("Unexpected queued work");
+    for (const id of [first, second]) {
+      const session = done.cases[id].sessions.standard;
+      if (!session.agent_dispatch || session.runtime !== "OpenCode · watcher" ||
+          !["skill", "desk_ticket", "desk_monitor"].every(name => session.events.includes(name)))
+        throw Error("Standard Ticket did not use OpenCode");
+      const evidence = id + " 監控 " + (id === first ? "231" : "608") + "ms";
+      for (const [index, turn] of session.turns.entries()) {
+        const m = done.agent.messages.find(m => m.number === turn.chat_message);
+        if (!m || m.sent?.cases?.join() !== id || !!m.sent.automatic !== (index === 0) ||
+            !!turn.automatic !== (index === 0) ||
+            m.text !== turn.answer || !turn.answer.includes(id + " 服務延遲") ||
+            !turn.evidence.some(s => s.includes(evidence)) || !m.evidence.some(s => s.includes(evidence)))
+          throw Error("Missing or mixed evidence for " + id + " at " + index);
+        const selector = '.msg[data-line="agent-' + m.number + '"]';
+        await wait(() => !!document.querySelector(selector + " .proofList")?.textContent?.includes(evidence));
+        if (index === 0 && document.querySelector('.msg[data-line="agent-' + m.number + '-q"]'))
+          throw Error("Automatic review displayed as operator input");
+      }
+      if (document.querySelectorAll(card(id)).length !== 1) throw Error("Duplicate Ticket " + id);
+    }
+    if (document.querySelector(".composer .ocRoute, [data-native-open]"))
+      throw Error("Company Ticket still has a second investigation entry");
+    return done;
+  }
+  const firstPass = await results(restored ? 3 : 1);
+  await replay(firstPass);
+  if (restored) return;
+
+  await wait(() => !!recheck());
+  const button = recheck()!;
+  button.click();
+  button.click();
+  await results(2);
+  async function ask(text: string) {
+    const chat = document.querySelector<HTMLInputElement>(".composer input")!;
+    const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');
+    enter(chat, text);
+    await wait(() => chat.value === text && !!send());
+    send()!.click();
+    await wait(() => !chat.value);
+  }
+  const question = "請分析 OPS-401 延遲原因及影響";
+  await ask(question);
+  const last = await results(3);
+  if (!last.cases[first].sessions.standard.turns.at(-1)?.question.includes(question))
+    throw Error("The chat question did not reach the Ticket");
+
+  const snapshot = (b: Board) => JSON.stringify([first, second].map(id => b.cases[id].sessions));
+  for (const [text, expected] of [
+    ["比較 OPS-401 和 OPS-402 的延遲原因及影響", "尚無證據顯示兩起異常具有相同根因"],
+    ["如何判斷服務延遲的影響範圍？", "先確認受影響的服務與時間區間"],
+    ["查 SOP", "手冊建議先確認資料來源"],
+    ["查狀態 OPS-401", ""],
+  ]) {
+    await ask(text);
+    const b = await observe(text, next => !next.model.question && next.agent.messages.at(-1)?.question === text);
+    const m = b.agent.messages.at(-1)!;
+    if (snapshot(b) !== snapshot(last) || m.retry || !m.text.includes(expected) ||
+        (text === "查 SOP" && !m.sop) || (!expected && (!m.case_status || m.sent)))
+      throw Error("Unexpected analysis or Ticket mutation after " + text + " " + m.text);
+    await wait(() => !!document.querySelector('.msg[data-line="agent-' + m.number + '"]')?.textContent?.includes(expected));
+  }
+}

@@ -7,6 +7,10 @@ export async function testOpenCode(
   read: () => Promise<Board>,
   enter: (el: HTMLInputElement, value: string) => void,
 ) {
+  if ((await read()).model.company) {
+    const {testCompanyOpenCode} = await import("./testCompanyOpenCode");
+    return testCompanyOpenCode(wait, read, enter);
+  }
   const first = "CI-3142", second = "REL-4827";
   const pane = () => document.querySelector<HTMLElement>("[data-native-case]");
   const input = () => pane()?.querySelector<HTMLInputElement>(".compose input");

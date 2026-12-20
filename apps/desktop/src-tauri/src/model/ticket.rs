@@ -7,11 +7,39 @@ pub(super) struct Binding {
     pub(super) id: String,
     source: String,
     button: bool,
+    pub(super) follow: bool,
     generation: Option<u64>,
 }
 
 pub(crate) fn reserved(b: &Board, id: &str) -> bool {
     b.model.ticket.as_ref().is_some_and(|link| link.id == id)
+}
+
+pub(super) fn native_mode(b: &Board) -> bool {
+    b.model.company && b.model.analysis_engine == "opencode"
+}
+
+pub(crate) fn owns_chat(b: &Board, id: &str, chat_id: u64, t: u64) -> bool {
+    b.model.chat_id == chat_id
+        && b.model.claimed
+        && reserved(b, id)
+        && current(b, t)
+        && b.model
+            .progress
+            .as_ref()
+            .is_some_and(|p| !p.stale && p.delegated)
+}
+
+// In company OpenCode mode an explicit single-Ticket chat is a delegation
+// by the host coordinator. Status/management commands already returned locally.
+pub(super) fn route(b: &mut Board, t: u64) -> Result<(), String> {
+    if native_mode(b) {
+        if let Some(link) = &mut b.model.ticket {
+            link.button = true;
+            reserve(b, t)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn explicit(b: &Board) -> bool {
@@ -60,6 +88,9 @@ pub(super) fn capture(
             .get("standard")
             .is_some_and(|s| s.state == "running")
     {
+        if native_mode(b) {
+            return Err("這張 Ticket 已有調查或回覆跟進，請先核對狀態".into());
+        }
         // A question may read an existing local task or a follow-up. Never
         // replace it, or clear an operator's pending response deadline.
         return Ok(None);
@@ -69,6 +100,7 @@ pub(super) fn capture(
         id: id.clone(),
         source,
         button: false,
+        follow: true,
         generation: None,
     }))
 }
@@ -77,7 +109,8 @@ pub(super) fn current(b: &Board, t: u64) -> bool {
     let Some(link) = &b.model.ticket else {
         return true;
     };
-    crate::native::source(b, &link.id, t).as_deref() == Some(link.source.as_str())
+    (b.config.auto || !b.model.sent.as_ref().is_some_and(|sent| sent.automatic))
+        && crate::native::source(b, &link.id, t).as_deref() == Some(link.source.as_str())
         && link.generation.is_none_or(|generation| {
             b.cases[&link.id].sessions.get("standard").is_some_and(|s| {
                 s.agent_dispatch && s.generation == generation && s.state == "running"
@@ -111,6 +144,12 @@ fn reserve(b: &mut Board, t: u64) -> Result<(), String> {
         .unwrap();
     s.agent_dispatch = true;
     s.question = b.model.question.clone();
+    if b.model.company && b.model.analysis_engine == "opencode" {
+        s.runtime = "OpenCode".into();
+        s.skill.clear();
+        b.model.ticket.as_mut().unwrap().generation = Some(s.generation);
+        return Ok(());
+    }
     s.runtime = if b.model.company {
         "公司主 Agent"
     } else {
@@ -167,12 +206,60 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
     accept_chat(b, q, Some(target.clone()), vec![target], t)?;
     b.model.scope_prefixed = prefixed;
     b.model.subscription = true;
-    b.model
-        .ticket
-        .as_mut()
-        .ok_or("請先核對 Ticket 狀態")?
-        .button = true;
+    let link = b.model.ticket.as_mut().ok_or("請先核對 Ticket 狀態")?;
+    link.button = true;
+    link.follow = !question.trim().is_empty();
     reserve(b, t)
+}
+
+// The standard session is the durable receipt. It is stored before OpenCode
+// starts, even if the call later fails, is cancelled or the process exits.
+pub(super) fn queue(b: &Board, t: u64) -> Vec<String> {
+    if !native_mode(b)
+        || !b.model.enabled
+        || !b.model.cloud_chat
+        || !b.config.onboarded
+        || !b.config.auto
+        || !b.model.opencode_approved
+        || b.model.initial_paused
+        || !company::assigned::fresh(b, t)
+        || !b.jira_error.is_empty()
+    {
+        return vec![];
+    }
+    let mut rows: Vec<_> = b
+        .cases
+        .values()
+        .filter(|c| {
+            !c.alert
+                && c.contact.is_none()
+                && !c.sessions.contains_key("standard")
+                && !b.investigations.has_record(&c.id)
+                && !b.investigations.attempted(c)
+                && dispatch::source_current(b, c, t)
+        })
+        .collect();
+    rows.sort_unstable_by_key(|c| (std::cmp::Reverse(c.severity), c.opened, &c.id));
+    rows.into_iter().map(|c| c.id.clone()).collect()
+}
+
+// Recompute eligibility under the board lock, after any operator action or
+// assignment update. Do not persist a queue of authorizations or stale IDs.
+pub(super) fn initial(b: &mut Board, t: u64) -> Result<(), String> {
+    if next(b, t).is_some() {
+        return Err("工作區尚有任務".into());
+    }
+    let id = queue(b, t)
+        .into_iter()
+        .next()
+        .ok_or("目前沒有待初查的 Ticket")?;
+    investigate(b, &id, "", t)?;
+    b.model.sent.as_mut().ok_or("缺少初查紀錄")?.automatic = true;
+    Ok(())
+}
+
+pub(super) fn waiting(b: &Board, t: u64) -> bool {
+    !queue(b, t).is_empty()
 }
 
 pub(super) fn delegated(b: &mut Board, t: u64) {
@@ -187,9 +274,22 @@ pub(super) fn delegated(b: &mut Board, t: u64) {
 // Cancellation, reassignment and expiry invalidate the chat receipt too.
 // A delayed answer cannot attach to a new request with an identical question.
 pub(crate) fn reconcile(b: &mut Board, t: u64) {
+    let disabled = native_mode(b) && !b.config.auto;
+    if disabled {
+        for c in b.cases.values_mut().filter(|c| c.alert) {
+            if let Some(s) = c
+                .sessions
+                .get_mut("standard")
+                .filter(|s| s.automatic_alert && s.state == "running")
+            {
+                s.state = "cancelled".into();
+            }
+        }
+    }
     if current(b, t) {
         return;
     }
+    let cancelled = disabled && b.model.sent.as_ref().is_some_and(|s| s.automatic);
     if let Some((id, generation)) = executing(b) {
         if let Some(s) = b
             .cases
@@ -197,12 +297,17 @@ pub(crate) fn reconcile(b: &mut Board, t: u64) {
             .and_then(|c| c.sessions.get_mut("standard"))
         {
             if s.generation == generation && s.state == "running" {
-                s.state = "blocked".into();
+                s.state = if cancelled { "cancelled" } else { "blocked" }.into();
             }
         }
     }
     b.model.end_chat(t, false);
-    b.model.status = "調查已停止，請核對 Ticket 最新狀態".into();
+    b.model.status = if cancelled {
+        "已關閉自動調查，本輪初查已停止"
+    } else {
+        "調查已停止，請核對 Ticket 最新狀態"
+    }
+    .into();
 }
 
 pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
@@ -231,6 +336,7 @@ pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
     }
     s.state = "done".into();
     s.turns.push(Turn {
+        automatic: m.sent.as_ref().is_some_and(|s| s.automatic),
         chat_message: Some(m.number),
         after_message: Some(m.number),
         advice: m.advice.clone(),

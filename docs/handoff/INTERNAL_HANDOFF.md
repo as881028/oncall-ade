@@ -4,17 +4,19 @@
 
 ## 首次接手
 
-本機最新交接基準為 [V2.82](../specs/Oncall-ADE-Spec-v2.82.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
+本機最新交接基準為 [V2.83](../specs/Oncall-ADE-Spec-v2.83.md)。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
 
 **第一個目標**是用授權測試帳號確認新指派的 Jira Ticket 能出現在工作總覽，並用既有 OpenCode 手動查同一張 Ticket。接著驗證 ADE 能否取得相同證據。這兩條路徑可分開排查，缺少清單工具時仍可先用指定測試 Ticket 驗證 OpenCode。
 
 | 路徑 | 帶入公司的現況 | 第一個要查的位置 |
 |---|---|---|
-| Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。新單提醒不觸發模型。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
+| Jira 收單 | V2.79 已用合成 MCP 測試本人未結清單。啟動即查，每輪結束後等 30 秒。收件獨立於分析。V2.83 預設在核准後自動初查。公司是否有相容工具仍未知 | [內驗單 D02](PHASE0_INTERNAL.md)、[設定與輪詢](../specs/Oncall-ADE-Spec-v2.79.md)、[清單契約](../contracts/CONTRACTS.md)、[Rust 讀取端](../../apps/desktop/src-tauri/src/model/company/assigned.rs) |
 | OpenCode 查案 | [V2.81](../reports/v2.81.html) 已在本機驗證既有 OpenCode 1.19.6 及合成兩案。公司環境須先核對 Agent、模型、登入身分、Skill、MCP 和唯讀權限。 | [D13](../planning/ONCALL_ENVIRONMENT.md)、[設定與驗收](../specs/Oncall-ADE-Spec-v2.81.md)、[原生入口](../../apps/desktop/src-tauri/src/native/mod.rs) |
 | 桌面更新 | V2.80 已在本機 GitLab CE 驗證 macOS Apple 晶片流程。公司 HTTPS、Runner、正式簽章與目標機仍待驗 | [GitLab 更新手冊](GITLAB_UPDATES.md)、[Ubuntu 驗收](../validation/ubuntu.md) |
 
-**V2.82 公司模型查案驗收**　以同一張核准測試 Ticket 分別按對話卡的「請 AI 調查」、主對話輸入完整編號、點「追問這件事」、在詳情送出自訂問題。逐輪檢查公司代理的主 Agent 與子 Agent 請求、是否選用 MCP、對話的查證依據、Ticket 調查紀錄與覆核提示。若只有 Jira 標題或來源摘要，仍須確認工具可讀範圍。核對另一張 Ticket 沒有被更新。另驗改派、取消、失效與重啟不重送。純查狀態或按「查看來源摘要」應沒有模型請求。原生 OpenCode 仍須另外核准。
+**V2.83 第一輪驗收**　先在隔離帳號以合成資料核對「設定 → 查案環境」。確認 OpenCode 預設 Agent、公司模型和唯讀工具的有效權限，確認可無人點擊送出初查，才提供核准指紋。V2.81 若已配有指紋，升級前先確認同一環境允許自動派工。啟動後先不按調查，確認兩張新 Ticket 和一件新 Kuma 異常各有一次分析。重播後不能重複使用模型。再驗單案追問、跨案、一般問答及 SOP 的模型與證據，核准不符時應停止。確認對 User 的公開回覆仍由值班人員送出。詳見[規格](../specs/Oncall-ADE-Spec-v2.83.md)。
+
+**V2.82 舊代理相容驗收**　以同一張核准測試 Ticket 分別按對話卡的「請 AI 調查」、主對話輸入完整編號、點「追問這件事」、在詳情送出自訂問題。逐輪檢查公司代理的主 Agent 與子 Agent 請求、是否選用 MCP、對話的查證依據、Ticket 調查紀錄與覆核提示。若只有 Jira 標題或來源摘要，仍須確認工具可讀範圍。核對另一張 Ticket 沒有被更新。另驗改派、取消、失效與重啟不重送。純查狀態或按「查看來源摘要」應沒有模型請求。原生 OpenCode 仍須另外核准。
 
 **V2.80 起的公司模式**　先由管理者提供有效的 `company` 設定，完整結束 ADE 再從日常桌面入口開啟。確認只能選擇公司模型或來源摘要，並用合成資料核對實際模型去向及公司帳號權限。只關閉個人訂閱的預設選項仍可能手動切回。嚴禁將公司資料交給個人訂閱。
 
@@ -70,3 +72,4 @@
 | 2026-12-20 · V2.81.0 | D03、D04、D13 | 本機完成，公司待驗 | 既有 OpenCode 手動查案、雙案隔離、工具取證、重啟與取消已用合成環境通過 | [本機報告](../reports/v2.81.html) | Jira、AI 平台與值班工程師核對 D02 清單、公司身分與唯讀工具 |
 | V2.80 · 接入前盤點 | D02、D03、D05 | 公司待驗 | 以 V2.80.0 執行檔和三組隔離設定驗證預設模式。尚未核對公司連線、唯讀權限及 User 回覆流程 | [內部查核單](V2.80_INTERNAL_REVIEW.md) | 由值班、Jira、監控與 AI 平台團隊核對 |
 | 2026-12-20 · V2.82.0 | D02、D03、D04 | 本機完成，公司待驗 | 四個調查入口共用主 Agent，合成公司服務取得四份一致結果，查狀態與重複點擊未多派工 | [階段報告](../reports/v2.82.html) | 值班、Jira 與 AI 平台核對正式工具權限、證據與 User 回覆流程 |
+| 2026-12-20 · V2.83.0 | D02、D03、D04、D05、D13 | 本機完成，公司待驗 | 合成 Ticket 及監控自動初查、原生 OpenCode 統一分析、撤權重播、無指紋和錯指紋均已測 | [階段報告](../reports/v2.83.html) | 內部團隊核准公司模型路由與唯讀 MCP，驗證新單首輪資料及 User 收到回覆 |

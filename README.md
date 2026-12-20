@@ -1,20 +1,20 @@
 # Oncall ADE 值班工作平台
 
-[V2.82 規格書](docs/specs/Oncall-ADE-Spec-v2.82.md) · [階段報告](docs/reports/v2.82.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.83 規格書](docs/specs/Oncall-ADE-Spec-v2.83.md) · [階段報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 
-**V2.82 請主 Agent 調查 Ticket**　在公司模式確認值班對話顯示「公司主 Agent」。點 Ticket 卡片或詳情的「請 AI 調查」，也可在對話直接輸入「請調查 OPS-101 延遲原因與影響」。當主 Agent 派工時，調查狀態與證據會一起出現在對話和 Ticket。只想看進度就按「查狀態」。若畫面顯示「查看來源摘要」，請先核對模型設定。公司資料禁止送往個人訂閱。
+**V2.83 收到就開始初查**　公司模式預設由 ADE 讀取本人未結 Jira Ticket 和已設定的 Uptime Kuma。新項目先顯示提醒。核准環境後，主 Agent 自動派工，每張 Ticket 或新異常先查一次。工作區顯示等待、進度、查證結論、依據和下一步。在同一個對話追問或按「請 AI 重新調查」即可。實際回覆 User 仍須值班人員在 Jira 公開送出。
 
-**使用自己的 OpenCode**　在值班對話輸入「請查這張單」並附上完整單號，按「交給 OpenCode」。也可以從 Ticket 的 OpenCode 分頁開始。核對環境與草稿後按「開始查案」。同一頁能追問、查看工具依據、取消及覆核。一般送出按鈕維持既有對話模式，兩個入口不互相代送。詳見[操作與環境設定](docs/specs/Oncall-ADE-Spec-v2.81.md)。
+**公司的分析入口**　單案、跨案、監控、一般提問和 SOP 預設都使用公司原有的 OpenCode、模型、Skill 及唯讀 MCP。依[接入步驟](docs/specs/Oncall-ADE-Spec-v2.83.md)核對「設定 → 查案環境」和受管的 `ADE_APPROVED_OPENCODE_FINGERPRINT`。尚未核准時不會改用個人訂閱。第一份完整清單的待查項目也會依序調查。可在設定關閉自動調查。舊版 OpenCode 紀錄保留供核對。個人工作區仍可[手動交給 OpenCode](docs/specs/Oncall-ADE-Spec-v2.81.md)。
 
 「查案環境」若顯示「需完成設定」，請先核對終端機平常使用的執行檔、目錄與登入環境。只有 ADE 專用的 ChatGPT 登入時，一般對話仍走原有入口。該登入不會自動套用到個人或公司的 OpenCode。
 
-本機整合驗收執行 `sh scripts/test-native-opencode.sh`。需要已安裝的 OpenCode、Node、Cargo 與本機迴圈連線。可以 `ADE_OPENCODE_BIN` 指定執行檔。桌面建置後加上 `--desktop apps/desktop/src-tauri/target/debug/oncall-ade` 驗證操作流程。使用臨時家目錄、合成登入及工具，不需要訂閱額度。
+在專案根目錄執行 `sh scripts/test-native-opencode.sh`，使用已安裝的 OpenCode、臨時家目錄、合成登入與本機工具。可用 `ADE_OPENCODE_BIN` 指定執行檔。桌面建置後用 `sh scripts/test-native-opencode.sh --company apps/desktop/src-tauri/target/debug/oncall-ade` 驗證公司分析，將 `--company` 改成 `--desktop` 驗證個人工作區。
 
 在「設定 → 應用程式更新」查看目前版本與近期更新說明。設定團隊 GitLab 後，程式會在啟動及每六小時檢查一次。新版下載並驗證完成後，側欄顯示「有新版」。可以先處理手上的工單，稍後按「安裝更新」。重開前請另存未送出的草稿。首次部署請見 [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md)。
 
-預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
+個人工作區預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
 
 在值班對話按「找案」或 ⌘F／Ctrl+F，輸入單號、標題或服務名稱。多個詞可以用空格分開。選結果查看現況，按「查證依據」展開最近查證，按「追問」才會切換輸入對象。搜尋只使用本機已載入的案件。
 
@@ -62,7 +62,7 @@
 
 輸入「值班有什麼」或按「工作總覽」，會先列出現在需要處理的項目。從「更多」開啟「每日總結」，可看今天新增的工單、告警、調查輪數與解除告警件數。展開「查看當日查證與解除告警」可核對各輪依據，並前往仍待處理的關聯工單。明細和未結工作分別翻頁，每頁最多 10 件。若翻頁前已列過的單號或順序有變動，助手會提示並從第一頁重列。
 
-公司模式可[設定唯讀 Ticket 清單](docs/specs/Oncall-ADE-Spec-v2.79.md)，直接查看指派給自己的未結 Ticket。新單會提醒，列清單不耗用模型額度。看到「上次成功」時，只能把畫面當作先前紀錄。等來源恢復後按「重新列出」查看最新順序。只有完整清單確認為空時，才會顯示「已確認目前沒有公司未結工單」。
+公司模式可[設定唯讀 Ticket 清單](docs/specs/Oncall-ADE-Spec-v2.79.md)，直接查看指派給自己的未結 Ticket。讀取清單本身不呼叫模型。新 Ticket 會提醒，核准後的自動初查會使用公司模型。看到「上次成功」時，只能把畫面當作先前紀錄。等來源恢復後按「重新列出」查看最新順序。只有完整清單確認為空時，才會顯示「已確認目前沒有公司未結工單」。
 
 被其他事情打斷時，問「我剛才有哪些單寫到一半？」或選「更多」中的「未完成編輯」。按單號回到筆記、改寫中的回覆或本人留言的跟進欄位，按「回到未完成編輯」繼續查看。這兩個入口只在本機查詢，其他自然說法可由主 Agent 選擇查詢。只有目前視窗內的編輯會列出，未送出的文字不會交給模型。原本「工作總覽」的編號保持不變。
 

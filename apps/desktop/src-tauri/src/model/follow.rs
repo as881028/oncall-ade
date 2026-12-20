@@ -668,6 +668,7 @@ mod tests {
             (t + 1, false),
         ] {
             c.sessions.get_mut("standard").unwrap().turns.push(Turn {
+                automatic: false,
                 chat_message: None,
                 after_message: None,
                 advice: None,

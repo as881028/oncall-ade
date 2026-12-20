@@ -159,6 +159,7 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
     b.model.awaiting_poll = false;
     let mut state = b.kuma.take().unwrap();
     let mut rows = rows.unwrap_or_default();
+    let mut schedule = Vec::new();
     let mut gap = rows.is_empty();
     if !gap {
         b.sample = t;
@@ -216,7 +217,12 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                     m.active = Some(key);
                 }
                 let key = m.active.as_ref().unwrap();
+                let waiting_for_approval = b.model.company
+                    && b.model.analysis_engine == "opencode"
+                    && b.model.cloud_chat
+                    && (!b.model.opencode_approved || b.model.initial_paused);
                 if !b.unified
+                    && !waiting_for_approval
                     && b.config.auto
                     && b.cases.get(key).is_some_and(|c| {
                         c.sessions
@@ -224,7 +230,7 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
                             .is_none_or(|s| s.state == "interrupted")
                     })
                 {
-                    crate::model::schedule_event(b, key, t);
+                    schedule.push(key.clone());
                 }
             }
         }
@@ -245,6 +251,14 @@ pub(super) fn apply(b: &mut Board, rows: Option<Rows>, t: u64) {
     b.unknown = gap;
     b.monitor_error = if gap { msg.into() } else { String::new() };
     b.kuma = Some(state);
+    // Company dispatch validates the monitor source when reserving work.
+    // Publish the current snapshot before reserving the newly observed alerts.
+    if gap && b.model.company && b.model.analysis_engine == "opencode" && b.model.cloud_chat {
+        return;
+    }
+    for key in schedule {
+        crate::model::schedule_event(b, &key, t);
+    }
 }
 pub(super) fn client() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -315,6 +329,27 @@ mod tests {
         assert!(parse("monitor_status{monitor_id=\"7\",monitor_id=\"9\"} 1").is_none());
         assert_eq!(sample("2").unwrap()[&7].1, None);
     }
+    #[test]
+    fn company_first_kuma_alert_is_scheduled_exactly_once() {
+        let mut b = board();
+        b.model.company = true;
+        b.model.cloud_chat = true;
+        b.model.analysis_engine = "opencode".into();
+        apply(&mut b, sample("0"), 6);
+        assert!(b.cases["KUMA-1"].sessions.is_empty());
+        b.model.opencode_approved = true;
+        apply(&mut b, sample("0"), 7);
+        assert!(
+            b.cases["KUMA-1"]
+                .sessions
+                .get("standard")
+                .is_some_and(|s| s.new_alert),
+            "company alert was received but has no first AI investigation"
+        );
+        apply(&mut b, sample("0"), 8);
+        assert_eq!(b.model.generation, 1);
+    }
+
     #[test]
     fn outage_gap_recovery_and_new_incident() {
         let mut b = board();

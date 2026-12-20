@@ -151,6 +151,21 @@ fn native_opencode_e2e() {
     .unwrap();
     assert!(!hub.status(&app).unwrap().environment.unwrap().connected);
     assert!(hub.act(app.clone(), "start", "OPS-401", "查證", 0).is_err());
+    // Recreate V2.81's already-started company requests below the removed
+    // manual UI command. Prove the current command cannot launch one, even
+    // after approval, and retain real cancellation and recovery coverage.
+    let legacy = |op: &str, id: &str, question: &str, revision| -> Result<Status, String> {
+        let (rt, env) = hub.link.lock().unwrap().current.clone().unwrap();
+        let mut job = None;
+        app.change(|b| {
+            job = Some(reserve(b, op, id, question, revision, &env, now())?);
+            Ok(())
+        })?;
+        let worker = app.clone();
+        std::thread::spawn(move || job.unwrap().run(&worker, &rt, &env));
+        hub.status(&app)
+    };
+    assert!(legacy("start", "OPS-401", "查證", 0).is_err());
     assert!(hub.status(&app).unwrap().records.is_empty());
     std::env::set_var("ADE_APPROVED_OPENCODE_FINGERPRINT", &env.fingerprint);
     assert!(hub.status(&app).unwrap().environment.unwrap().connected);
@@ -159,8 +174,9 @@ fn native_opencode_e2e() {
     let c = "OPS-403";
     for id in [a, b] {
         let ask = format!("請用工單與監控工具核對 {id} 的現況和處理建議。");
-        hub.act(app.clone(), "start", id, &ask, 0).unwrap();
         assert!(hub.act(app.clone(), "start", id, &ask, 0).is_err());
+        legacy("start", id, &ask, 0).unwrap();
+        assert!(legacy("start", id, &ask, 0).is_err());
     }
     assert!(hub.check(&app, None).is_err());
     let r = wait_for(&hub, &app, a, "done");
@@ -179,8 +195,10 @@ fn native_opencode_e2e() {
         original.records[a].binding.session,
         original.records[b].binding.session
     );
-    hub.act(app.clone(), "follow", a, "追問目前缺口", r.revision)
-        .unwrap();
+    assert!(hub
+        .act(app.clone(), "follow", a, "追問目前缺口", r.revision)
+        .is_err());
+    legacy("follow", a, "追問目前缺口", r.revision).unwrap();
     let follow = wait_for(&hub, &app, a, "done");
     assert_eq!(follow.turns.len(), 2);
     assert_eq!(follow.turns[1].evidence, r.turns[0].evidence);
@@ -190,7 +208,7 @@ fn native_opencode_e2e() {
             .session,
         original.records[a].binding.session
     );
-    let cancel = hub.act(app.clone(), "start", c, "查詢目前狀況", 0).unwrap();
+    let cancel = legacy("start", c, "查詢目前狀況", 0).unwrap();
     let start = std::time::Instant::now();
     let binding = loop {
         let binding = app.board.lock().unwrap().investigations.records[c]
@@ -362,7 +380,7 @@ fn short_quote_cannot_hide_another_ticket_in_the_mcp_request_or_response() {
             .unwrap()
             .0
             .unwrap()
-            .scoped(&b, "OPS-401")
+            .scoped(&|text| model::dispatch::within_ticket(&b, "OPS-401", text, now()))
     };
     assert!(!ok(&rows));
     rows[1]["parts"][0]["state"]["output"] = json!("608ms");

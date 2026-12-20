@@ -262,7 +262,8 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     <strong>{c.reply_base ? "確認是否已回覆" : "可轉回給報單人"}</strong>
     {c.reply_base
       ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
-      : <small>已確認影響解除 · 尚未轉單</small>}
+      : <small>{b.model.company ? "影響已確認解除。請核對草稿，到 Jira 公開回覆 User，再依公司流程轉回或結案。"
+        : "已確認影響解除 · 尚未轉單"}</small>}
     <Reply c={c} draft={entry?.kind === "draft" ? entry.text : review.draft}
       modified={entry?.kind === "draft" && !!resumeKind(c, entry)} edit={text => edit(c, text)}/>
     <FollowupControls c={c} act={act} follow={b.model.follows[c.id]}/>

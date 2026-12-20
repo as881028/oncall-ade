@@ -27,6 +27,96 @@ fn sync(b: &mut Board, payload: Value, now: u64) {
     crate::reconcile_board(&previous, b, now, false);
 }
 
+fn approved_board() -> Board {
+    let mut b = board();
+    b.model.cloud_chat = true;
+    b.model.analysis_engine = "opencode".into();
+    b.model.opencode_approved = true;
+    b
+}
+
+#[test]
+fn withdrawn_ticket_does_not_repeat_an_attempt_after_access_returns() {
+    use crate::model::{self, ticket as route};
+    let mut b = approved_board();
+    let page = complete(vec![ticket("OPS-1"), ticket("OPS-2")]);
+    sync(&mut b, page.clone(), TIME);
+    route::initial(&mut b, TIME).unwrap();
+    let job = model::next(&b, TIME).unwrap();
+    assert!(model::claim(&mut b, &job).unwrap());
+    model::analysis::Request::from_job(&mut b, &job, TIME);
+    model::finish(&mut b, &job, model::platform::local(&job), TIME);
+    assert_eq!(b.cases["OPS-1"].sessions["standard"].state, "done");
+    assert_eq!(route::queue(&b, TIME), ["OPS-2"]);
+    let previous = b.clone();
+    apply(&mut b, Err(Failure::Denied), TIME + 1);
+    crate::reconcile_board(&previous, &mut b, TIME + 1, false);
+    assert!(b.cases.is_empty());
+    let book = serde_json::to_string(&b.investigations).unwrap();
+    assert!(!book.contains("OPS-") && !book.contains("結帳重試"));
+    sync(&mut b, page, TIME + 2);
+    assert_eq!(route::queue(&b, TIME + 2), ["OPS-2"]);
+    assert!(b.cases["OPS-1"].sessions.is_empty());
+    route::investigate(&mut b, "OPS-1", "", TIME + 2).unwrap();
+}
+
+#[test]
+fn withdrawn_ticket_receipt_survives_denial_on_cold_start_and_is_revision_scoped() {
+    use crate::{model::ticket as route, storage};
+    let db = std::env::temp_dir().join(format!("ade-withdrawn-{}.sqlite", std::process::id()));
+    let mut b = storage::load(&db).unwrap();
+    b.model = approved_board().model;
+    b.config = board().config;
+    let page = complete(vec![ticket("OPS-1")]);
+    sync(&mut b, page.clone(), TIME);
+    route::initial(&mut b, TIME).unwrap();
+    storage::save(&db, &mut b, None).unwrap();
+    let mut b = storage::load(&db).unwrap();
+    b.model = approved_board().model;
+    prepare(&mut b);
+    assert!(b.unconfirmed.cases.contains_key("OPS-1"));
+    let previous = b.clone();
+    apply(&mut b, Err(Failure::Denied), TIME + 1);
+    crate::reconcile_board(&previous, &mut b, TIME + 1, false);
+    storage::save(&db, &mut b, Some(&previous)).unwrap();
+    let mut b = storage::load(&db).unwrap();
+    std::fs::remove_file(db).unwrap();
+    assert!(b.cases.is_empty());
+    assert!(!serde_json::to_string(&b).unwrap().contains("OPS-1"));
+    b.model = approved_board().model;
+    sync(&mut b, page.clone(), TIME + 2);
+    assert!(route::queue(&b, TIME + 2).is_empty());
+    for field in ["opened", "updated"] {
+        sync(&mut b, complete(vec![]), TIME + 3);
+        let mut revised = page.clone();
+        revised["structuredContent"]["issues"][0][field] =
+            json!(if field == "opened" { TIME - 60 } else { TIME });
+        sync(&mut b, revised, TIME + 4);
+        assert_eq!(route::queue(&b, TIME + 4), ["OPS-1"]);
+    }
+}
+
+#[test]
+fn withdrawn_ticket_receipts_are_bounded_and_ignore_source_only_reads() {
+    let mut b = approved_board();
+    sync(&mut b, complete(vec![ticket("OPS-1")]), TIME);
+    b.schedule("OPS-1", "standard", "重新查證", TIME).unwrap();
+    let mut c = b.cases["OPS-1"].clone();
+    sync(&mut b, complete(vec![]), TIME + 1);
+    assert!(!b.investigations.attempted(&c));
+    c.sessions.get_mut("standard").unwrap().agent_dispatch = true;
+    for n in 1..=1025 {
+        c.id = format!("OPS-{n}");
+        b.investigations.remember_withdrawal(&c);
+        b.investigations.remember_withdrawal(&c);
+    }
+    assert!(b.investigations.attempted(&c));
+    c.id = "OPS-1".into();
+    assert!(!b.investigations.attempted(&c));
+    c.id = "OPS-2".into();
+    assert!(b.investigations.attempted(&c));
+}
+
 #[test]
 fn inventory_tool_is_private_and_requires_a_scoped_mcp() {
     let valid = |value| {

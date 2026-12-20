@@ -6,10 +6,11 @@ use std::io::Read;
 #[derive(Debug)]
 pub(super) enum Failure {
     Stop(String),
+    Unavailable(String),
     Unknown,
 }
 pub(super) type Result<T> = std::result::Result<T, Failure>;
-use Failure::{Stop, Unknown};
+use self::Failure::{Stop, Unavailable, Unknown};
 const UNBOUND: &str = "無法確認原本的 OpenCode 對話或訊息，請另開一輪";
 const FILTERED: &str = "查案回覆含受限資料或超出可顯示範圍，已停止匯入";
 
@@ -109,7 +110,7 @@ impl Binding {
                     "/session",
                     &json!({"title":self.title,"permission":deny_rules()}),
                 )
-                .map_err(|_| Stop("無法建立查案對話，請核對 OpenCode 版本與權限".into()))?;
+                .map_err(|_| Unavailable("無法建立查案對話，請核對 OpenCode 版本與權限".into()))?;
             self.session = reply["id"]
                 .as_str()
                 .filter(|id| session_id(id))
@@ -186,20 +187,25 @@ pub(super) struct Answer<'a> {
     failed: bool,
 }
 impl Answer<'_> {
-    pub fn scoped(&self, board: &Board, id: &str) -> bool {
+    pub fn scoped(&self, within: &dyn Fn(&str) -> bool) -> bool {
         // Check whole tool observations, including arguments. A quote such
         // as "608 ms" by itself cannot establish which ticket was queried.
-        let t = now();
         self.outputs
             .iter()
             .copied()
-            .all(|s| s.len() <= 65536 && model::dispatch::within_ticket(board, id, s, t))
+            .all(|s| s.len() <= 65536 && within(s))
             && self.inputs.iter().all(|v| {
                 let raw = v.to_string();
-                raw.len() <= 16384 && model::dispatch::within_ticket(board, id, &raw, t)
+                raw.len() <= 16384 && within(&raw)
             })
     }
-    pub fn turn(self, question: &str, round: u64, env: &Environment) -> Result<Turn> {
+    pub fn turn(
+        self,
+        question: &str,
+        round: u64,
+        env: &Environment,
+        sources: Option<&[String]>,
+    ) -> Result<Turn> {
         let text = self.text.trim();
         let plain = text
             .strip_prefix("```json")
@@ -216,11 +222,18 @@ impl Answer<'_> {
         if answer.conclusion.trim().is_empty() {
             return Err(Stop("OpenCode 沒有回傳可核對的結論".into()));
         }
+        // A single Ticket still requires an observation from the actual tool
+        // call. Other analyses can cite only the supplied scoped readings or
+        // a successful tool result. A Skill itself never proves an incident.
+        let direct = sources.is_some_and(<[String]>::is_empty);
         let claimed = answer.evidence.len();
         answer.evidence.retain(|s| {
-            !s.trim().is_empty() && self.outputs.iter().any(|line| line.contains(s.as_str()))
+            !s.trim().is_empty()
+                && (self.outputs.iter().any(|line| line.contains(s.as_str()))
+                    || sources
+                        .is_some_and(|rows| rows.iter().any(|line| line.contains(s.as_str()))))
         });
-        if self.tools.iter().all(|name| name == "skill") {
+        if sources.is_none() && self.tools.iter().all(|name| name == "skill") {
             answer.evidence.clear();
             answer
                 .gaps
@@ -228,14 +241,14 @@ impl Answer<'_> {
         } else if claimed != answer.evidence.len() {
             answer
                 .gaps
-                .push("部分依據無法從本次工具回傳逐字核對，已排除".into());
-        } else if answer.evidence.is_empty() {
+                .push("部分依據無法從本次來源逐字核對，已排除".into());
+        } else if !direct && answer.evidence.is_empty() {
             answer.gaps.push("模型未列出可核對的依據".into());
         }
         if self.failed {
             answer.gaps.push("部分工具查詢失敗，請覆核來源".into());
         }
-        if answer.next.trim().is_empty() {
+        if !direct && answer.next.trim().is_empty() {
             answer.next = "請人工核對結論與證據".into();
         }
         if answer.evidence.len() > 16 || answer.gaps.len() > 16 || self.tools.len() > 32 {
@@ -293,7 +306,9 @@ pub(super) fn inspect<'a>(
             return Err(Stop(UNBOUND.into()));
         }
         if !m["error"].is_null() {
-            return Err(Stop("OpenCode 查案失敗，請核對授權、模型及工具狀態".into()));
+            return Err(Unavailable(
+                "OpenCode 查案失敗，請核對授權、模型及工具狀態".into(),
+            ));
         }
         let model = format!(
             "{}/{}",
@@ -301,7 +316,7 @@ pub(super) fn inspect<'a>(
             m["modelID"].as_str().unwrap_or_default()
         );
         if model != env.model || m["agent"] != env.agent {
-            return Err(Stop(DIFFERENT.into()));
+            return Err(Unavailable(DIFFERENT.into()));
         }
         let mut text = String::new();
         for part in row["parts"].as_array().ok_or(Unknown)? {
@@ -314,10 +329,14 @@ pub(super) fn inspect<'a>(
                     return Err(Stop(FILTERED.into()));
                 }
                 let state = &part["state"];
+                // Even a failed call may have targeted another Ticket. Never
+                // let its error or a Skill's instructions serve as evidence.
+                if let Some(input) = state.get("input") {
+                    inputs.push(input);
+                }
                 match state["status"].as_str() {
                     Some("completed") => {
                         if name != "skill" {
-                            inputs.push(&state["input"]);
                             if let Some(output) = state["output"].as_str() {
                                 outputs.push(output);
                             }
@@ -327,7 +346,12 @@ pub(super) fn inspect<'a>(
                         }
                         note = format!("已取得 {name} 的結果，正在彙整");
                     }
-                    Some("error") => failed = true,
+                    Some("error") => {
+                        if let Some(error) = state.get("error") {
+                            inputs.push(error);
+                        }
+                        failed = true;
+                    }
                     _ => note = format!("正在查詢 {name}"),
                 }
             } else if part["type"] == "text" && part["ignored"] != true && part["synthetic"] != true
@@ -357,9 +381,138 @@ pub(super) fn inspect<'a>(
     Ok((None, note))
 }
 
+// Every entry point uses the same authenticated transport, per-session
+// restrictions, ownership checks, evidence gate and timeout.
+pub(super) struct Request<'a> {
+    pub question: &'a str,
+    pub round: u64,
+    pub prompt: Option<&'a str>,
+    pub company: bool,
+    pub sources: Option<&'a [String]>,
+    pub active: &'a dyn Fn() -> bool,
+    pub scoped: &'a dyn Fn(&str) -> bool,
+    pub checkpoint: &'a dyn Fn(&Binding) -> std::result::Result<(), String>,
+    pub progress: &'a dyn Fn(&str) -> std::result::Result<(), String>,
+}
+
+impl Request<'_> {
+    fn current(&self) -> Result<()> {
+        if !(self.active)() {
+            return Err(Stop(CHANGED.into()));
+        }
+        Ok(())
+    }
+
+    pub fn execute(&self, binding: &mut Binding, rt: &Runtime, env: &Environment) -> Result<Turn> {
+        let verify = || {
+            self.current()?;
+            let actual = rt.probe().map_err(Unavailable)?;
+            if actual.fingerprint != env.fingerprint
+                || actual.agent != env.agent
+                || actual.model != env.model
+                || !actual.connected
+            {
+                return Err(Unavailable(DIFFERENT.into()));
+            }
+            if self.company {
+                authorized(true, &actual).map_err(Unavailable)?;
+            }
+            self.current()
+        };
+        verify()?;
+        if let Some(prompt) = self.prompt {
+            binding.prepare(rt)?;
+            self.current()?;
+            (self.checkpoint)(binding).map_err(Stop)?;
+            self.current()?;
+            binding.send(rt, prompt, env)?;
+        } else {
+            binding.verify(rt)?;
+        }
+        let start = std::time::Instant::now();
+        let mut last = String::new();
+        loop {
+            self.current()?;
+            let messages = binding.messages(rt)?;
+            let (reply, note) = inspect(&messages, binding, env)?;
+            if let Some(answer) = reply {
+                verify()?;
+                binding.verify(rt)?;
+                if !answer.scoped(self.scoped) {
+                    return Err(Stop("工具查詢範圍無法核對，已捨棄本輪結果".into()));
+                }
+                let turn = answer.turn(self.question, self.round, env, self.sources)?;
+                for text in std::iter::once(&turn.conclusion)
+                    .chain(&turn.evidence)
+                    .chain(&turn.gaps)
+                    .chain([&turn.next])
+                {
+                    if !(self.scoped)(text) {
+                        return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
+                    }
+                }
+                self.current()?;
+                return Ok(turn);
+            }
+            if note != last && !note.is_empty() {
+                (self.progress)(&note).map_err(Stop)?;
+                last = note;
+            }
+            if start.elapsed() > Duration::from_secs(180) {
+                return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
+            }
+            if self.prompt.is_none()
+                && start.elapsed() > Duration::from_secs(2)
+                && !binding.busy(rt)?
+            {
+                return Err(Unknown);
+            }
+            if rt.get("/permission").ok().is_some_and(|v| {
+                v.as_array()
+                    .is_some_and(|arr| arr.iter().any(|v| v["sessionID"] == binding.session))
+            }) {
+                return Err(Unavailable(
+                    "OpenCode 要求額外權限，已停止本輪。請先核對工具權限。".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(350));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_authorized_readings_and_live_tool_observations_can_support_a_comparison() {
+        let summary = json!({"conclusion":"延遲","evidence":["231ms","608ms","999ms"],"gaps":[],"next":"追蹤"});
+        let answer = Answer {
+            text: summary.to_string(),
+            inputs: vec![],
+            outputs: vec!["608ms"],
+            tools: vec!["monitor".into()],
+            failed: false,
+        };
+        let sources = ["Uptime Kuma KUMA-1 · 231ms".to_string()];
+        let turn = answer
+            .turn("比較", 1, &Environment::default(), Some(&sources))
+            .unwrap();
+        assert_eq!(turn.evidence, ["231ms", "608ms"]);
+        assert!(turn.gaps[0].contains("排除"));
+        let direct = Answer {
+            text: json!({"conclusion":"請依值班手冊核對","evidence":[],"gaps":[],"next":""})
+                .to_string(),
+            inputs: vec![],
+            outputs: vec![],
+            tools: vec!["skill".into()],
+            failed: false,
+        };
+        let turn = direct
+            .turn("SOP", 1, &Environment::default(), Some(&[]))
+            .unwrap();
+        assert!(turn.evidence.is_empty() && turn.gaps.is_empty() && turn.next.is_empty());
+    }
 
     #[test]
     fn evidence_must_come_from_this_turn_and_not_a_skill_or_model_claim() {
@@ -373,7 +526,9 @@ mod tests {
             tools: vec!["monitor".into()],
             failed: false,
         };
-        let turn = answer.turn("查證", 1, &Environment::default()).unwrap();
+        let turn = answer
+            .turn("查證", 1, &Environment::default(), None)
+            .unwrap();
         assert_eq!(turn.evidence, [observed]);
         assert!(turn.gaps[0].contains("排除"));
         let skill = Answer {
@@ -383,7 +538,9 @@ mod tests {
             tools: vec!["skill".into()],
             failed: false,
         };
-        let turn = skill.turn("查證", 1, &Environment::default()).unwrap();
+        let turn = skill
+            .turn("查證", 1, &Environment::default(), None)
+            .unwrap();
         assert!(turn.evidence.is_empty() && !turn.gaps.is_empty());
         let unsafe_text = Answer {
             text: "Bearer should-not-be-stored".into(),
@@ -393,7 +550,7 @@ mod tests {
             failed: false,
         };
         assert!(unsafe_text
-            .turn("查證", 1, &Environment::default())
+            .turn("查證", 1, &Environment::default(), None)
             .is_err());
     }
 

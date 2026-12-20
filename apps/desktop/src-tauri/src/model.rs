@@ -14,6 +14,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+mod analysis;
 #[cfg(test)]
 mod assignment_tests;
 pub(crate) mod changes;
@@ -89,13 +90,22 @@ pub struct State {
     // Later management receipts must not change the routing of an accepted question.
     #[serde(skip)]
     follows_sop: bool,
-    // Consent belongs only to the active manual question. Never restore it from disk.
+    // A submission or eligible first pass authorizes one model job. Never replay it.
     #[serde(skip_deserializing)]
     pub subscription: bool,
     #[serde(skip_deserializing)]
     pub cloud_chat: bool,
     #[serde(skip_deserializing)]
     pub company: bool,
+    #[serde(skip_deserializing)]
+    pub(crate) analysis_engine: String,
+    #[serde(skip_deserializing)]
+    pub(crate) opencode_approved: bool,
+    // A failed environment check pauses the rest of the batch across restarts.
+    // A successful explicit investigation or the operator's switch resumes it.
+    pub(crate) initial_paused: bool,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) initial_queue: Vec<String>,
     #[serde(skip)]
     claimed: bool,
     // Like active authorization, pending questions must not resume on reload.
@@ -147,6 +157,9 @@ fn accept_chat(
     cases: Vec<String>,
     t: u64,
 ) -> Result<(), String> {
+    if b.model.cloud_chat && ticket::native_mode(b) && !b.model.opencode_approved {
+        return Err("請先核對「設定 → 查案環境」的公司 OpenCode 核准狀態。未送出問題。".into());
+    }
     let ticket = ticket::capture(b, &cases, &q, t)?;
     // Assign once at acceptance. Identical questions may enter the queue
     // in the same second and remain distinct as they move to the worker.
@@ -155,6 +168,7 @@ fn accept_chat(
         chat_id: b.model.chat_serial,
         question: q,
         sent: Sent {
+            automatic: false,
             time: t,
             after_message: b.agent.serial,
             cases,
@@ -169,7 +183,8 @@ fn accept_chat(
         .messages
         .iter()
         .rfind(|m| {
-            !m.return_status
+            !m.sent.as_ref().is_some_and(|s| s.automatic)
+                && !m.return_status
                 && !m.case_status
                 && !m.first_task
                 && !m.unfinished_edits
@@ -183,7 +198,7 @@ fn accept_chat(
         });
     b.model.begin_chat(q, scope, t, following);
     b.model.ticket = ticket;
-    Ok(())
+    ticket::route(b, t)
 }
 pub fn tickets(t: u64) -> Vec<Case> {
     const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
@@ -236,8 +251,16 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.model.subscription = false;
     let active = !cfg!(test) && !crate::testing();
     b.model.company = crate::profile::company().is_some();
+    b.model.analysis_engine = crate::profile::company()
+        .map(|c| c.analysis_engine.clone())
+        .unwrap_or_default();
+    b.model.opencode_approved = ticket::native_mode(b)
+        && std::env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
+            .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
+    b.model.initial_paused &= ticket::native_mode(b);
     company::assigned::prepare(b);
-    b.model.cloud_chat = active && (b.model.company || crate::profile::current().chatgpt);
+    b.model.cloud_chat = (active && (b.model.company || crate::profile::current().chatgpt))
+        || (crate::native::native_ui_test() && ticket::native_mode(b));
     b.model.claimed = false;
     b.model.status = "等待調查".into();
     b.config.jira = if b.model.company {
@@ -603,7 +626,11 @@ fn pending_case(b: &Board) -> Option<(&Case, &String, &crate::domain::Session)> 
     b.cases
         .values()
         .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
-        .filter(|(_, _, s)| s.state == "running" && !s.agent_dispatch)
+        .filter(|(_, _, s)| {
+            s.state == "running"
+                && !s.agent_dispatch
+                && !(s.new_alert && ticket::native_mode(b) && (b.unknown || b.model.initial_paused))
+        })
         .min_by_key(|(c, _, s)| (s.started, c.opened))
 }
 // Use exactly the same incident members for the local comparison and a dispatched job.
@@ -708,7 +735,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             .filter(|id| !b.model.company || b.cases[*id].alert)
             .map(|id| short(&card(&b.cases[id], t), 398))
             .collect::<Vec<_>>();
-        if topics.is_empty() {
+        if topics.is_empty() && !ticket::native_mode(b) {
             if let Some(state) = &b.kuma {
                 data.insert("Uptime Kuma".into(), json!(state.summary()));
             }
@@ -976,9 +1003,10 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     } else if b.kuma.is_some() || b.model.company {
         let stale = dispatch::source_gap(b, &j.topics, t)
             || if j.topics.is_empty() {
-                b.kuma
-                    .as_ref()
-                    .is_some_and(|state| j.input["sources"]["Uptime Kuma"] != state.summary())
+                !ticket::native_mode(b)
+                    && b.kuma
+                        .as_ref()
+                        .is_some_and(|state| j.input["sources"]["Uptime Kuma"] != state.summary())
             } else {
                 j.topics.iter().any(|id| {
                     b.cases.get(id).is_none_or(|c| {
@@ -1070,13 +1098,26 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             let topics = if cloud && r.evidence.is_empty() {
                 Vec::new()
             } else {
-                if ok {
+                if ok && !sent.as_ref().is_some_and(|s| s.automatic) {
                     b.agent.recent = j.topics.clone();
                     b.agent.comparing = j.topics.len() > 1;
                 }
                 j.topics.clone()
             };
-            let title = if j.manual.is_some() {
+            let native = ticket::native_mode(b) && b.model.cloud_chat;
+            let title = if native && binding.is_some() {
+                if sent.as_ref().is_some_and(|s| s.automatic) {
+                    "OpenCode · 自動初查"
+                } else {
+                    "OpenCode · Ticket 調查"
+                }
+            } else if native {
+                if j.manual.is_some() {
+                    "OpenCode · 公司 Skill"
+                } else {
+                    "OpenCode · 公司模型"
+                }
+            } else if j.manual.is_some() {
                 if b.model.company {
                     "公司 Skill"
                 } else {
@@ -1091,7 +1132,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             } else {
                 "平台"
             };
-            let answer = if b.model.company && !ok {
+            let answer = if native && !ok {
+                "OpenCode 未取得本輪可核對的工具證據。請確認 Skill、MCP 與授權後再查。".into()
+            } else if b.model.company && !ok {
                 "公司介面未取得有效結果，請核對設定、授權與連線。未改用其他模型。".into()
             } else if cloud && !ok {
                 "訂閱查詢未取得有效回答。請核對 OpenCode 登入、模型權限及格式。已停止，不會自動重送。".into()
@@ -1131,6 +1174,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                     s.draft = r.draft;
                 }
                 s.turns.push(Turn {
+                    automatic: false,
                     chat_message: None,
                     after_message: Some(b.agent.serial),
                     advice: r.advice,
@@ -1175,8 +1219,33 @@ pub fn schedule_event(b: &mut Board, id: &str, t: u64) {
             .and_then(|c| c.sessions.get_mut("standard"))
         {
             s.new_alert = true;
+            s.automatic_alert = true;
         }
     }
+}
+pub(crate) fn request_alert(b: &mut Board, id: &str, question: &str, t: u64) -> Result<(), String> {
+    if !ticket::native_mode(b)
+        || !b.model.opencode_approved
+        || !b.model.cloud_chat
+        || !b.cases.get(id).is_some_and(|c| c.alert && !c.closed)
+        || b.unknown
+        || !b.monitor_error.is_empty()
+        || !b.kuma.as_ref().is_some_and(|k| k.fresh(b.sample, t))
+        || !dispatch::within_ticket(b, id, question, t)
+    {
+        return Err("請先確認監控來源、告警範圍與 OpenCode 核准環境".into());
+    }
+    b.schedule(id, "standard", question, t)?;
+    let s = b
+        .cases
+        .get_mut(id)
+        .unwrap()
+        .sessions
+        .get_mut("standard")
+        .unwrap();
+    s.requested_alert = true;
+    s.runtime = "OpenCode".into();
+    Ok(())
 }
 fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
     if b.model.company
@@ -1187,10 +1256,10 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
     {
         return Ok(false);
     }
+    let native = ticket::native_mode(b);
     // Consume the in-memory authorization before crossing the process boundary.
     if let Target::Case(id, round, generation) = &job.target {
         if b.model.cloud_chat
-            && b.config.auto
             && b.kuma.is_some()
             && round == "standard"
             && job.manual.is_none()
@@ -1204,13 +1273,18 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
             if s.generation != *generation || s.state != "running" {
                 return Err("調查已變更".into());
             }
-            if std::mem::take(&mut s.new_alert) {
+            if (native && s.requested_alert) || (b.config.auto && s.new_alert) {
+                s.requested_alert = false;
+                s.new_alert = false;
                 return Ok(true);
             }
         }
         return Ok(false);
     }
-    if !matches!(job.target, Target::Chat(_)) || !b.model.subscription || job.manual.is_some() {
+    if !matches!(job.target, Target::Chat(_))
+        || !b.model.subscription
+        || (job.manual.is_some() && !ticket::native_mode(b))
+    {
         return Ok(false);
     }
     if dispatch::lost_scope(b) || job.target != Target::Chat(b.model.chat_id) {
@@ -1223,12 +1297,24 @@ fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
     progress::begin(b, job);
     Ok(true)
 }
-pub fn start(app: Arc<App>) {
+pub fn start(app: Arc<App>, hub: Arc<crate::native::Hub>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(300));
-        let Some(mut job) = app.board.lock().ok().and_then(|b| next(&b, now())) else {
+        let (pending, waiting) = {
+            let Ok(b) = app.board.lock() else { continue };
+            let t = now();
+            let pending = next(&b, t);
+            let waiting = pending.is_none() && ticket::waiting(&b, t);
+            (pending, waiting)
+        };
+        let Some(mut job) = pending else {
+            if waiting {
+                let _ = app.change(|b| ticket::initial(b, now()));
+            }
             continue;
         };
+        let mut native_mode = false;
+        let mut native_request = None;
         let mut cloud = false;
         let mut company_mode = false;
         if app
@@ -1243,7 +1329,13 @@ pub fn start(app: Arc<App>) {
                     return Err("任務已變更".into());
                 }
                 progress::accepted(b, &job);
-                b.model.status = if cloud {
+                native_mode = ticket::native_mode(b);
+                if native_mode && cloud {
+                    native_request = Some(analysis::Request::from_job(b, &job, now()));
+                }
+                b.model.status = if native_request.is_some() {
+                    "OpenCode 調查中"
+                } else if cloud {
                     if b.model.company {
                         "公司模型查證中"
                     } else {
@@ -1270,7 +1362,14 @@ pub fn start(app: Arc<App>) {
                 Ok(())
             });
         };
-        let mut reply = if company_mode && (cloud || job.manual.is_some()) {
+        if let Some(request) = native_request {
+            analysis::execute(&app, &hub, &job, request);
+            continue;
+        }
+        let mut reply = if native_mode {
+            // Source summaries and explicit local commands never call a model.
+            platform::local(&job)
+        } else if company_mode && (cloud || job.manual.is_some()) {
             // Recheck authorization before each request in a multi-step
             // company lookup. A cancelled coordinator must not start a child.
             let active = || {

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.83　收到 Ticket 或監控異常就開始初查｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.83.md">規格書</a>　<a href="../planning/ONCALL_ENVIRONMENT.md">架構與責任</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.83.0　/　2026.12.20</small><em>macOS arm64 · 公司環境待驗</em></div>
+    <h1>收到 Ticket 或監控異常就開始初查</h1>
+    <p class="lead">公司模式預設使用已核准的 OpenCode。合成驗收中，兩張 Jira Ticket 和一件持續異常的 Kuma 事件都在人工操作前自動查了一次。新項目先出現在工作區，調查完成後補上結論、證據、缺口與下一步。</p>
+
+    <h2>值班人員先看到什麼</h2>
+    <p>收到多張 Ticket 時，尚未輪到的項目顯示「等待 AI 初查」。完成後可從同一張 Ticket 追問或重新調查。「查狀態」只讀取工作區。有足夠資料時，值班人員核對 User 影響，編輯草稿並在 Jira 公開回覆。ADE 只登記外部回覆與跟進，不會替人發布、轉派或結案。</p>
+
+    <h2>以 Dot 的公開行為檢查分析流程</h2>
+    <p>依據 <a href="https://help.openai.com/en/articles/20001530-getting-started-with-your-dot">OpenAI 的 Dot 使用說明</a>，比較主動處理、任務脈絡、進度回報與需要人決定的時機。下表只比較可觀察的使用方式。ADE 的程式設計與權限邊界由本專案決定。</p>
+    <table>
+      <thead><tr><th>檢查項目</th><th>本版的行為</th><th>還需要補強</th></tr></thead>
+      <tbody>
+        <tr><td>主動接手</td><td>收到已確認的新 Ticket 或新告警後排入初查。消息先到，調查隨後更新。</td><td>桌面程式完全結束後無法巡檢。兩台設備共用帳號可能各查一次。</td></tr>
+        <tr><td>單一對話</td><td>公司模式撤下第二個送查入口。按鈕、追問、一般分析、跨案、SOP、監控都預設經由原有 OpenCode。</td><td>主工作區依序執行。初查中能編寫下一題、查狀態與取消，下一個模型問題要等待。</td></tr>
+        <tr><td>任務脈絡</td><td>主 Agent 負責範圍和派工。OpenCode 沿用公司模型和 Skill，按需查 MCP。同案追問驗證上輪歸屬，跨案或一般問題另開 Session。</td><td>單案每六輪換新 Session。跨案比較需指定對象，尚無可靠的公司跨來源事件映射。</td></tr>
+        <tr><td>何時找人</td><td>工具無證據、核准失效或來源有問題時揭露缺口。只有人能確認影響解除和對外回覆。</td><td>要用內部案例比對是否該介入、關鍵證據是否足夠及 User 實際收到的回覆。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>打包版實測</h2>
+    <p>使用 OpenCode 1.19.6 與真實桌面 WebView。模型、授權、公司清單、Skill、唯讀 MCP 與 Kuma 指標皆在隔離環境合成。次數以調查任務計算，一個任務可執行多次模型推理與工具查詢。</p>
+    <table>
+      <thead><tr><th>情境</th><th>觀察到的結果</th></tr></thead>
+      <tbody>
+        <tr><td>未提供或提供錯誤核准指紋</td><td>公司桌面沒有送出模型請求。錯誤指紋使第一張受阻，後續初查暫停。未改走公司代理或個人訂閱。</td></tr>
+        <tr><td>兩張 Ticket、重查連點及追問</td><td>兩次自動初查、一次手動重查、一次同案追問。總共四筆標準結果。初查只出現一次，手動重查開新 Session，追問沿用。兩案的工具摘錄分別可核對 231 ms 與 608 ms。</td></tr>
+        <tr><td>重複收件與重啟</td><td>主流程九輪清單與重啟後兩輪再讀，保留四筆結果，未新增派工。未產生外部回傳。</td></tr>
+        <tr><td>其餘分析</td><td>跨案、一般提問、SOP 都以獨立的 OpenCode Session 執行，使用合成 Skill，未改寫個別 Ticket。查狀態增加零次模型請求。</td></tr>
+        <tr><td>Uptime Kuma</td><td>獨立公司工作區連續三次輪詢同一異常，只產生一筆 OpenCode 分析，依據來自當輪監控讀值。</td></tr>
+      </tbody>
+    </table>
+
+    <h2>全面檢查發現並修正的問題</h2>
+    <ul>
+      <li>Kuma 更新狀態時曾暫時取走監控資料，讓公司模式在建立任務時找不到來源。現在先更新、再排程。整批資料有缺口時先提醒，恢復完整再初查。</li>
+      <li>關閉自動調查後，已保留但還沒送出的任務仍可能執行。現在會撤銷自動任務的資格，手動案件不受影響。已送出的請求仍可能完成，晚到的結果會被捨棄。</li>
+      <li>Jira 撤權會清除舊資料，曾造成重新授權後同一版再次送查。現在移除案件及對話時只保留有限的版本摘要，避免重送。仍可手動重查。</li>
+      <li>大量初查曾可能把值班人員的對話和清單擠出最近紀錄。以 45 張合成 Ticket 驗證排程和儲存，每張只有一筆初查，原工作清單仍可使用。此批次未實際呼叫模型。</li>
+    </ul>
+    <h2>驗證與交付界線</h2>
+    <p>Rust 一般測試 321 項通過，預設略過 6 項。另跑六項值班情境、18 題離線回放、原生 OpenCode 隔離整合。Node 測試 188 項通過，另驗原型九項與介面文案。TypeScript、Rust 格式、macOS arm64 打包與本機簽章驗證通過。Clippy 回報 11 項既有測試初始化寫法警告。</p>
+    <p>打包版另驗個人工作區、收單、舊代理相容、調查清單與詳細結果、工作總覽、狀態及近期查證。測試服務均已關閉。本輪未使用個人 ChatGPT 額度，未接公司正式資料，未驗證 Ubuntu 或正式簽章。測試證明流程與隔離行為，無法推算公司模型的準確率。</p>
+    <p>在專案根目錄建置桌面後，可執行 <code>sh scripts/test-native-opencode.sh --company apps/desktop/src-tauri/target/debug/oncall-ade</code> 重現主要驗收。<a href="../handoff/INTERNAL_HANDOFF.md">內部試點</a>先核准路由和自動查詢範圍，再以新 Ticket 核對實際工具紀錄、影響判斷與 User 回覆。<a href="v2.82.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

@@ -81,6 +81,7 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
     } else {
         BTreeMap::new()
     };
+    b.model.initial_queue = ticket::queue(&b, now());
     let active = active_question(&b);
     let state = &mut b.model;
     let replies: Vec<_> = b
@@ -129,7 +130,7 @@ pub(crate) struct Progress {
     #[serde(skip)]
     topics: Vec<String>,
     #[serde(skip)]
-    delegated: bool,
+    pub(super) delegated: bool,
 }
 pub(super) fn hidden(p: &Option<Progress>) -> bool {
     !p.as_ref().is_some_and(|p| p.delegated)
@@ -208,7 +209,7 @@ impl Progress {
             let (_, mut selected) = incident_sources(b, self.topics.clone());
             if let Some(state) = &b.kuma {
                 let uses_kuma = !b.model.company
-                    || self.topics.is_empty()
+                    || (self.topics.is_empty() && !ticket::native_mode(b))
                     || self.topics.iter().any(|id| b.cases[id].alert);
                 if uses_kuma
                     && (!state.fresh(b.sample, t)
@@ -217,7 +218,7 @@ impl Progress {
                 {
                     return false;
                 }
-                if self.topics.is_empty() {
+                if self.topics.is_empty() && uses_kuma {
                     selected.insert("Uptime Kuma".into(), json!(state.summary()));
                 }
             }

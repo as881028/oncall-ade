@@ -8,8 +8,13 @@ const VERSION: &str = "2025-06-18";
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    // The assignment reader is independent of the optional legacy model gateway.
+    #[serde(default)]
     pub model_port: u16,
+    #[serde(default)]
     pub model: String,
+    #[serde(default = "default_analysis_engine")]
+    pub analysis_engine: String,
     #[serde(default)]
     pub skill_path: Option<PathBuf>,
     #[serde(default)]
@@ -20,6 +25,9 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned: Option<assigned::Config>,
 }
+fn default_analysis_engine() -> String {
+    "opencode".into()
+}
 fn tool_name(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
@@ -28,8 +36,10 @@ fn tool_name(s: &str) -> bool {
 }
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
-        if self.model_port == 0
-            || self.model.trim().is_empty()
+        let native_only =
+            self.analysis_engine == "opencode" && self.model_port == 0 && self.model.is_empty();
+        if !matches!(self.analysis_engine.as_str(), "opencode" | "gateway")
+            || (!native_only && (self.model_port == 0 || self.model.trim().is_empty()))
             || self.model.len() > 128
             || self
                 .skill_path
@@ -47,7 +57,9 @@ impl Config {
                         .any(|name| name.eq_ignore_ascii_case(&a.tool))
             })
         {
-            return Err("公司設定無效，請核對模型、連接埠、手冊路徑及唯讀工具清單".into());
+            return Err(
+                "公司設定無效，請核對分析方式、模型、連接埠、手冊路徑及唯讀工具清單".into(),
+            );
         }
         check_text(&self.model)
     }
@@ -398,6 +410,9 @@ pub(super) fn execute(
     // profile::company also rejects unit tests and non-company test profiles.
     // Only the isolated desktop fixture may talk to its shared loopback listener.
     let cfg = crate::profile::company()?;
+    if cfg.analysis_engine != "gateway" || cfg.model_port == 0 {
+        return None;
+    }
     if crate::testing()
         && !(std::env::var("ADE_INVESTIGATION_TEST").as_deref() == Ok("1")
             && cfg.model == "investigation-fixture"

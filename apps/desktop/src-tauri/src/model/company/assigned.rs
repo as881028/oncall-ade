@@ -284,7 +284,9 @@ fn withdraw(b: &mut Board, keep: &List) {
         .map(|c| c.id.clone())
         .collect();
     for id in gone {
-        b.cases.remove(&id);
+        if let Some(c) = b.cases.remove(&id) {
+            b.investigations.remember_withdrawal(&c);
+        }
         b.model.follows.remove(&id);
         b.agent.forget(&id);
         remove_notices(b, &id);
@@ -359,6 +361,11 @@ fn apply(b: &mut Board, result: Result<List, Failure>, t: u64) {
             Failure::Partial => (Phase::Partial, "公司工單清單不完整"),
             Failure::Unavailable => (Phase::Unavailable, "公司工單來源無法連線"),
             Failure::Denied => {
+                // A denial can be the first poll after a restart. Do not
+                // restore those cached Tickets or their conversations.
+                for c in b.unconfirmed.cases.values() {
+                    b.investigations.remember_withdrawal(c);
+                }
                 b.unconfirmed = Cache::default();
                 withdraw(b, &List::new());
                 b.jira_at = 0;

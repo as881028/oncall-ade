@@ -1,0 +1,188 @@
+// The company MCP lists assignments. Only the operator's existing OpenCode
+// profile has access to the evidence tools. Both use the isolated test HOME.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const {DatabaseSync} = require("node:sqlite");
+
+const workspace = "native-lab", tool = "my_open_tickets", protocolVersion = "2025-06-18";
+const now = Math.floor(Date.now() / 1000);
+const issues = ["OPS-401", "OPS-402"].map((id, i) => ({
+  id, service: ["payments", "orders"][i], title: ["付款異常", "訂單異常"][i],
+  severity: i + 2, opened: now - 600, updated: now - 60, assigned_to_me: true, open: true,
+}));
+let polls = 0, monitoring = false, readings = 0;
+const analyses = [];
+
+exports.metrics = async (req, res) => {
+  assert(monitoring);
+  assert.equal(req.method, "GET");
+  assert.equal(req.headers.authorization, "Bearer fixture-kuma");
+  readings++;
+  res.writeHead(200, {"Content-Type": "text/plain"});
+  res.end('monitor_status{monitor_id="71",monitor_name="checkout"} 0\n');
+};
+
+// Single-Ticket prompts use the dedicated evidence path in fixture.cjs.
+// A separate analysis must see only its selected sources, in a new session.
+exports.analysis = (messages, index, tools) => {
+  const {content} = messages[index];
+  const text = typeof content === "string" ? content : content.map(p => p.text).join("\n");
+  const line = text.split("\n").find(s => s.startsWith("{") && s.includes('"worker":'));
+  if (!line) return;
+  const {kind, worker, question, sources, context} = JSON.parse(line);
+  assert.equal(messages.filter(m => m.role === "user").length, 1);
+  const evidence = [];
+  let conclusion;
+  switch (worker) {
+    case "correlation":
+      assert.equal(kind, "chat");
+      assert.equal(question, "比較 OPS-401 和 OPS-402 的延遲原因及影響");
+      assert.deepEqual(Object.keys(sources).sort(), ["Jira OPS-401", "Jira OPS-402"]);
+      for (const {id, title} of issues) {
+        assert(sources["Jira " + id].includes(title));
+        evidence.push(title);
+      }
+      conclusion = "尚無證據顯示兩起異常具有相同根因";
+      break;
+    case "monitor":
+      assert(monitoring);
+      assert.equal(kind, "alert");
+      assert.deepEqual(Object.keys(sources), ["Uptime Kuma KUMA-1"]);
+      assert(sources["Uptime Kuma KUMA-1"].includes("checkout 目前狀態異常 (0)"));
+      evidence.push("checkout 目前狀態異常 (0)");
+      conclusion = "結帳探測異常，請核對服務狀態";
+      break;
+    default:
+      assert(["investigation", "manual"].includes(worker), "Unexpected worker " + worker);
+      assert.deepEqual(sources, {});
+      assert.equal(context, "");
+      assert.doesNotMatch(JSON.stringify(messages), /OPS-40[12]|付款異常|訂單異常/);
+      if (worker === "manual") {
+        assert.equal(kind, "sop");
+        assert.equal(question, "查 SOP");
+        conclusion = "手冊建議先確認資料來源";
+      } else {
+        assert.equal(kind, "chat");
+        assert.equal(question, "如何判斷服務延遲的影響範圍？");
+        conclusion = "先確認受影響的服務與時間區間";
+      }
+  }
+  if (!tools) analyses.push(worker);
+  return {conclusion, evidence, gaps: [], next: "核對資料"};
+};
+
+exports.assignments = async (req, res) => {
+  assert.equal(req.method, "POST");
+  assert.equal(req.headers.authorization, "Bearer fixture-mcp");
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const {jsonrpc, id, method, params} = JSON.parse(body);
+  assert.equal(jsonrpc, "2.0");
+  let result;
+  switch (method) {
+    case "initialize":
+      assert.equal(params.protocolVersion, protocolVersion);
+      result = {protocolVersion, capabilities: {tools: {}}};
+      break;
+    case "notifications/initialized":
+      return res.writeHead(202).end();
+    case "tools/list":
+      result = {tools: [{
+        name: tool, annotations: {readOnlyHint: true, destructiveHint: false},
+        inputSchema: {type: "object", properties: {}, additionalProperties: false},
+      }]};
+      break;
+    case "tools/call":
+      assert.deepEqual(params, {name: tool, arguments: {}});
+      polls++;
+      result = {isError: false, structuredContent: {
+        workspace, complete: true, total: monitoring ? 0 : issues.length, issues: monitoring ? [] : issues,
+      }};
+      break;
+    default: throw Error("Unexpected assignment method " + method);
+  }
+  res.writeHead(200, {"Content-Type": "application/json"});
+  res.end(JSON.stringify({jsonrpc, id, result}));
+};
+
+exports.check = async (home, port, run, {started, completed, resumed, key}) => {
+  const profile = home + "/profile.json", state = home + "/state";
+  // Deliberately leave analysis_engine and auto unset. A gateway request to
+  // this same port fails the OpenCode login and agent assertions in model().
+  fs.writeFileSync(profile, JSON.stringify({chatgpt: false, company: {
+    model: "investigation-fixture", model_port: port, mcp_port: port, assigned: {tool, workspace},
+  }}), {mode: 0o600});
+  const env = {
+    ADE_PLATFORM_TEST: "1", ADE_PREVIEW_TEST: "1", ADE_COMPANY_TEST: "1", ADE_NATIVE_UI: "1",
+    ADE_INVESTIGATION_TEST: "1", ADE_COMPANY_MODEL_TOKEN: "fixture-model", ADE_COMPANY_MCP_TOKEN: "fixture-mcp",
+    ADE_PROFILE: profile,
+  };
+  const probe = await run({...env, ADE_TEST_HOME: home + "/probe"});
+  assert.match(probe, /ADE smoke passed \(hidden\)/);
+  const fingerprint = probe.match(/^ADE test environment ([a-f0-9]{64})$/m)?.[1];
+  assert.ok(fingerprint, "No isolated OpenCode environment to approve");
+  assert.deepEqual(started, ["OPS-401"], "Unexpected investigation before approval");
+  assert.ok(polls >= 2, "The unapproved desktop did not see an assignment replay");
+  console.log("PASS unapproved environment received two assignments without sending either to a model");
+
+  const database = dir => new DatabaseSync(dir + "/company/assigned-" + workspace + "/investigations.sqlite", {readOnly: true});
+  const mismatch = home + "/changed";
+  const wrong = (fingerprint[0] === "a" ? "b" : "a") + fingerprint.slice(1);
+  const rejected = await run({...env, ADE_TEST_HOME: mismatch, ADE_APPROVED_OPENCODE_FINGERPRINT: wrong});
+  assert.match(rejected, /ADE smoke passed \(hidden\)/);
+  assert.deepEqual(started, ["OPS-401"], "Unexpected investigation after fingerprint mismatch");
+  assert.deepEqual(analyses, []);
+  const blocked = database(mismatch);
+  try {
+    assert.equal(JSON.parse(blocked.prepare("SELECT data FROM workspace").get().data).model.initial_paused, true);
+    const rows = blocked.prepare("SELECT body FROM cases").all();
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map(r => JSON.parse(r.body).sessions.standard?.state).filter(Boolean), ["blocked"]);
+  } finally { blocked.close(); }
+  console.log("PASS fingerprint mismatch paused the queue before model submission, no fallback");
+
+  for (const phase of ["initial", "restart"]) {
+    const before = polls;
+    const output = await run({...env, ADE_TEST_HOME: state, ADE_APPROVED_OPENCODE_FINGERPRINT: fingerprint});
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    assert.ok(polls >= before + 2, "Missing assignment replay during " + phase);
+    // The first OPS-401 belongs to the independent CLI session. The first
+    // two ADE investigations may run in either order. The remaining calls
+    // are one explicit recheck and one single-Ticket chat follow-up.
+    for (const seen of [started, completed]) {
+      assert.deepEqual(seen.slice(1, 3).sort(), ["OPS-401", "OPS-402"]);
+      assert.deepEqual(seen.slice(3), ["OPS-401", "OPS-401"]);
+    }
+    assert.deepEqual(resumed, ["OPS-401"], "The follow-up alone should reuse its Ticket session");
+    assert.deepEqual(analyses, ["correlation", "investigation", "manual"]);
+    assert(!fs.existsSync(state + "/investigations.sqlite"), "Personal workspace was opened");
+    const db = database(state);
+    try {
+      const {data} = db.prepare("SELECT data FROM workspace").get();
+      const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
+      const book = db.prepare("SELECT data FROM investigations").get().data;
+      for (const secret of [key, "fixture-mcp", "fixture-model"])
+        assert(![data, book, ...rows.map(r => r.body)].some(s => s.includes(secret)), "Persisted a synthetic credential");
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+      assert.deepEqual(rows.map(r => JSON.parse(r.body).sessions.standard.turns.length), [3, 1]);
+      assert.deepEqual(Object.keys(JSON.parse(book).records ?? {}), [], "Created separate manual records");
+    } finally { db.close(); }
+    const summary = phase === "initial" ? "2 automatic investigations, 1 recheck, 1 chat follow-up" :
+      "4 persisted results, 0 new investigations";
+    console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
+  }
+  console.log("PASS correlation, general question, SOP via OpenCode Skill, local status without extra dispatch");
+
+  monitoring = true;
+  // This separate desk has only an inventory endpoint, no model gateway.
+  const monitorProfile = home + "/monitor.json";
+  fs.writeFileSync(monitorProfile, JSON.stringify({company: {mcp_port: port, assigned: {tool, workspace}}}), {mode: 0o600});
+  const alert = await run({...env, ADE_PROFILE: monitorProfile, ADE_COMPANY_MODEL_TOKEN: undefined,
+    ADE_TEST_HOME: home + "/monitor", ADE_APPROVED_OPENCODE_FINGERPRINT: fingerprint,
+    ADE_KUMA_PORT: String(port), ADE_KUMA_INTERVAL: "1", ADE_KUMA_AUTH: "Bearer fixture-kuma"});
+  assert.match(alert, /ADE smoke passed \(hidden\)/);
+  assert(readings >= 2, "Missing repeated Kuma readings");
+  assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
+  assert.equal(started.length, 5, "Alert also dispatched a Ticket");
+  console.log("PASS", readings, "Kuma metrics polls, one OpenCode investigation, no duplicate calls");
+};

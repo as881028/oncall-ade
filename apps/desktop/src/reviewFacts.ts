@@ -26,6 +26,14 @@ export function belongs(line: string, c: Item) {
   return !!c.signal?.origin && line.startsWith(c.signal.origin + " " + c.id + " · ");
 }
 
+// A host-linked company Ticket can carry exact tool quotes alongside its
+// Jira reading. A quote alone can never identify the Ticket it came from.
+export function scopedTicketEvidence(b: Board, c: Item, turn: Turn) {
+  return !!b.model?.company && !!turn.chat_message && !c.alert && c.signal?.origin === "Jira" &&
+    c.signal.owner === c.id && turn.evidence.some(line => belongs(line, c)) &&
+    turn.evidence.every(line => belongs(line, c) || /^MCP [a-zA-Z0-9._-]+ · \S/.test(line));
+}
+
 function proof(record: RecordWithProof, c: Item, scope: ReviewHistory["scope"], rows: string[]): ReviewHistory | undefined {
   if (!rows.length || !record.time) return;
   // A worker's gap applies to its entire scope. Don't attribute it to a
@@ -49,7 +57,7 @@ export function reviewHistory(b: Board, c: Item, alerts = linkedAlerts(b, c)): R
   const own = investigation(c);
   const ticketProof = (r: RecordWithProof, allowed: Item[]) => {
     if (r.time < c.updated || !r.evidence.length) return;
-    if (!b.unified) return proof(r, c, "ticket", r.evidence);
+    if (!b.unified || (r === own && scopedTicketEvidence(b, c, own))) return proof(r, c, "ticket", r.evidence);
     const direct = r.evidence.filter(line => belongs(line, c));
     if (!direct.length) return;
     const rows = r.evidence.filter(line => belongs(line, c) || allowed.some(a => belongs(line, a)));

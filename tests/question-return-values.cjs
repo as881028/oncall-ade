@@ -25,6 +25,17 @@ test("returning from a reply requires the same visible ticket in the filtered li
   assert.equal(canResumeDetail(alert,{...alert}),true);
 });
 
+test("an automatic Ticket investigation is not an operator follow-up", () => {
+  const b = board(8,[9]);
+  b.cases = {B: {id:"B",assignee:"demo"}};
+  b.model.sent = {...sent,cases:["A"],automatic:true};
+  assert.equal(otherCase(b,"B"),undefined);
+  assert.deepEqual(questionTargets(b,lines("waiting","queued-0")).pending,[{token:9,line:"queued-0"}]);
+  b.model.sent.automatic = false;
+  assert.deepEqual(otherCase(b,"B"),{keep:8});
+  assert.equal(questionTargets(b,lines("waiting","queued-0")).pending.length,2);
+});
+
 test("a committed interruption is retained across immediate polls and consumed once", () => {
   function snapshot(active, replies) {
     return {...board(active,[],replies), cases:{},agent:{messages:[]}};

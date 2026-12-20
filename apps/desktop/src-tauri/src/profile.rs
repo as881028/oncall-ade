@@ -135,6 +135,20 @@ pub fn startup() -> Result<bool, String> {
         println!("OK 平台 · SQLite {version}");
         println!("桌面更新{}，未測試連線", crate::updates::diagnose(&profile));
         if let Some(company) = &profile.company {
+            if company.analysis_engine == "opencode" {
+                let approval = env::var("ADE_APPROVED_OPENCODE_FINGERPRINT")
+                    .is_ok_and(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()));
+                println!(
+                    "公司分析經由 OpenCode，{}。派工前才核對環境",
+                    if approval {
+                        "已設定核准指紋"
+                    } else {
+                        "尚未設定有效核准指紋"
+                    }
+                );
+            } else {
+                println!("公司分析使用舊版模型代理，未啟用 OpenCode 自動初查");
+            }
             println!(
                 "公司工單清單{}，未測試連線",
                 if company.assigned.is_some() {

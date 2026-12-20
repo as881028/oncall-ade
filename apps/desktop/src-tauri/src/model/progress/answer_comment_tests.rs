@@ -41,6 +41,7 @@ fn answer() -> Board {
         &mut b,
         3,
         Some(Sent {
+            automatic: false,
             time: t - 11,
             after_message: 0,
             cases: vec![TICKET.into()],

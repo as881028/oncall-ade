@@ -128,6 +128,19 @@ fn action(
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {
+        if b.model.company && matches!(op.as_str(), "reply" | "proof" | "correction" | "personal") {
+            return Err("公司模式請經人工覆核，於 Jira 回覆 User 後登記跟進".into());
+        }
+        if op == "standard"
+            && b.model.company
+            && b.model.cloud_chat
+            && b.model.analysis_engine == "opencode"
+        {
+            if b.cases.get(&id).is_some_and(|c| c.alert) {
+                return model::request_alert(b, &id, &value, now());
+            }
+            return model::ticket::investigate(b, &id, &value, now());
+        }
         if op == "investigate" {
             return model::ticket::investigate(b, &id, &value, now());
         }
@@ -192,7 +205,10 @@ fn action(
             return b.apply(&op, &id, &value, now());
         }
         match op.as_str() {
-            "auto" => b.config.auto = !b.config.auto,
+            "auto" => {
+                b.config.auto = !b.config.auto;
+                b.model.initial_paused = false;
+            }
             "team" | "native" | "agent_reset" => return b.apply(&op, &id, &value, now()),
             "agent" if b.cases.is_empty() => {
                 privacy::check_text(&value)?;
@@ -402,7 +418,8 @@ fn main() {
                 std::process::exit(0)
             };
             app.manage(lock);
-            app.manage(Arc::new(native::Hub::default()));
+            let native = Arc::new(native::Hub::default());
+            app.manage(native.clone());
             let enterprise = profile::company().is_some();
             let dir = if enterprise {
                 if !model::enabled() || std::env::var_os("ADE_WORKSPACE_SOURCES").is_some() {
@@ -472,13 +489,13 @@ fn main() {
                 }
             }
             if let Some(cfg) = kuma {
-                model::start(state.clone());
+                model::start(state.clone(), native.clone());
                 kuma::start(state.clone(), cfg);
             } else if sources::source_lab() {
                 sources::start(state.clone())
             } else if preview::enabled() {
                 if model::enabled() {
-                    model::start(state.clone())
+                    model::start(state.clone(), native.clone())
                 }
                 if !enterprise {
                     schedule(state.clone());

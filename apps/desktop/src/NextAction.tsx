@@ -4,6 +4,7 @@ import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
 import { replyCheckLabel, type taskPriority } from "./workOverview";
 import { taskTitle } from "./dailyReplies";
+import { initialTicketLabel } from "./ticketInvestigation";
 export { sourceGap } from "./workPriority";
 
 export const labels = {
@@ -154,7 +155,7 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
         const label = obs.since ? "助手觀察中" : later
           ? <><Deadline at={until} compact/>{kind === "follow_up" ? " 跟進" : " 提醒"}</>
           : replyChecks.has(c.id) ? replyCheckLabel
-          : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
+          : kind === "draft" && c.reply_base ? "確認是否已回覆" : initialTicketLabel(b, c) ?? labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + title}
             onClick={() => {if (returnPanel) toggleReturns(); setExpanded(false); jump(c.id);}}>

@@ -35,6 +35,8 @@ pub struct Agent {
 // using the reply's own time and number.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Sent {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) automatic: bool,
     pub time: u64,
     pub after_message: u64,
     // Even an unanswered question can name a private case. These are
@@ -208,7 +210,16 @@ impl Agent {
             topics,
         });
         if self.messages.len() > 32 {
-            self.messages.remove(0);
+            // Automatic results have a durable copy on their Ticket. Prefer
+            // evicting one of those over an operator's draft scope or list.
+            let oldest = self
+                .messages
+                .iter()
+                .position(|m| {
+                    !m.evidence.is_empty() && m.sent.as_ref().is_some_and(|s| s.automatic)
+                })
+                .unwrap_or(0);
+            self.messages.remove(oldest);
         }
     }
     fn clarify(&mut self, now: u64, q: &str, choices: Vec<String>, against: Vec<String>) {

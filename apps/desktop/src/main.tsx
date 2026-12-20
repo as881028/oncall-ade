@@ -22,7 +22,7 @@ import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./O
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
-import { cancelDispatchHint, ticketInvestigation } from "./ticketInvestigation";
+import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
@@ -30,9 +30,11 @@ import { rememberDetail, type DetailVisit } from "./detailVisit";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
 import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
+import { returnStatus as ticketReturnStatus } from "./returnStatus";
 
 export type Advice = { gap: string; next: string };
 export type Turn = {
+  automatic?: boolean;
   chat_message?: number;
   after_message?: number;
   sop?: boolean;
@@ -45,6 +47,7 @@ export type Turn = {
 type Session = {
   agent_dispatch?: boolean;
   generation: number;
+  model?: string;
   runtime: string;
   draft: string;
   started: number;
@@ -109,7 +112,7 @@ export type Item = {
   sessions: Record<string, Session>;
 };
 import { PreviewTools } from "./PreviewTools";
-type QuestionPosition = {time: number; after_message: number; cases?: string[]};
+type QuestionPosition = {time: number; after_message: number; cases?: string[]; automatic?: boolean};
 export type Board = {
   unified:boolean;
   assignments?: AssignmentSnapshot;
@@ -129,6 +132,10 @@ export type Board = {
     question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
+    analysis_engine?: "opencode" | "gateway";
+    opencode_approved?: boolean;
+    initial_paused?: boolean;
+    initial_queue?: string[];
     queued: {question: string; sent: QuestionPosition}[];
     follows: Record<string, Follow>;
     question: string;
@@ -271,8 +278,9 @@ function Details({
     [q, ask] = useState(""),
     [reply, setReply] = useState("");
   const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", q);
+  const handback = b.model.company && !c.alert ? ticketReturnStatus(b, c) : undefined;
   const [submitting, setSubmitting] = useState(false);
-  const showPersonal = !investigation || !!c.sessions.personal;
+  const showPersonal = (!b.model.company && !investigation) || !!c.sessions.personal;
   const round = showPersonal ? selectedRound : "standard";
   const s = c.sessions[round],
     active = s?.state === "running",
@@ -283,12 +291,13 @@ function Details({
       (b.acknowledged.includes(c.id) ||
         b.history.some((r) => r.id === c.id && r.kind === "closed"));
   const [checked, check] = useState(false);
-  const nativeTicket = b.model.enabled && !c.alert;
+  const nativeTicket = b.model.enabled && !c.alert && (!b.model.company || !!native.records[c.id]);
   React.useLayoutEffect(() => {
-    if (nativeTicket && nativeEntry?.id === c.id) show("OpenCode");
+    if (!nativeTicket) show(old => old === "OpenCode" ? "調查" : old);
+    else if (nativeEntry?.id === c.id) show("OpenCode");
   }, [nativeEntry, nativeTicket, c.id]);
   const submitLabel = investigation?.label ?? (
-    b.model.enabled && !c.alert && !b.model.cloud_chat ? "查看來源摘要" :
+    b.model.enabled && (!c.alert || ticketOpenCode(b)) && !b.model.cloud_chat ? "查看來源摘要" :
     s?.turns.length ? q ? "追問" : "重新查證" :
     s ? "手動重試" : "開始調查"
   );
@@ -297,7 +306,7 @@ function Details({
     if (submitting || investigation?.reason) return;
     setSubmitting(true);
     try {
-      const ok = investigation ? await act("investigate", c.id, q.trim())
+      const ok = investigation ? await act(...investigationRequest(c, q))
         : await act(round, c.id, q.trim() ||
           (s && s.state !== "done" ? s.question : "重新查證"));
       if (ok) ask(value => value === q ? "" : value);
@@ -341,13 +350,13 @@ function Details({
             onClick={() => show(String(title))}
           >
             <Icon size={15} />
-            {String(title)}
+            {title === "OpenCode" && b.model.company ? "過往 OpenCode 紀錄" : title}
           </button>
         ))}
         <span className="detailResults" role="status" aria-atomic="true" ref={resultSlot}/>
       </nav>
       <div className="detailBody" key={tab}>
-        {nativeTicket && tab === "OpenCode" && <OpenCodeCase client={native} item={c}
+        {nativeTicket && tab === "OpenCode" && <OpenCodeCase client={native} item={c} historyOnly={b.model.company}
           sourceReady={!b.jira_error && !b.unknown && (companyAssignments(b)?.ready ?? true)}/>}
         {tab === "調查" && (
           <div className="investigation">
@@ -365,7 +374,7 @@ function Details({
                     >
                       {b.model.enabled
                         ? i
-                          ? investigation ? "過往個人紀錄" : "另外查一次"
+                          ? b.model.company || investigation ? "過往個人紀錄" : "另外查一次"
                           : "調查紀錄"
                         : i
                           ? "個人獨立查證"
@@ -379,7 +388,7 @@ function Details({
                       ? b.model.enabled
                         ? (s.runtime || "平台") + " · " + states[s.state]
                         : s.id + " · " + s.skill + " · " + states[s.state]
-                      : investigation ? "待調查" : "尚未建立對話"}
+                      : initialTicketLabel(b, c) ?? (investigation ? "待調查" : "尚未建立對話")}
                     　
                     {active && s.tries > 0 && !s.events.length
                       ? "等待限流重試"
@@ -394,7 +403,7 @@ function Details({
                   >
                     <small>
                       {clock(t.time)}　{t.chat_message && "主 Agent 派工 · "}
-                      {t.question === "首次唯讀查證" ? "首次調查" : t.question}
+                      {t.automatic ? "自動初查" : t.question === "首次唯讀查證" ? "首次調查" : t.question}
                     </small>
                     {t.advice
                       ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
@@ -409,6 +418,8 @@ function Details({
                           <p>{tw(s.draft)}</p>
                         </div>
                       )}
+                    {i === s.turns.length - 1 && s.state === "done" && s.runtime?.startsWith("OpenCode") &&
+                      <small data-tools="">{s.model} · 本輪工具紀錄　{s.events.join("、") || "未取得工具事件"}</small>}
                     <Evidence
                       expanded={!t.advice && i === s.turns.length - 1}
                       raw={!!t.advice}
@@ -416,7 +427,7 @@ function Details({
                     />
                   </article>
                 ))}
-                {s && (active || s.events.length > 0 || s.partial) && (
+                {s && (active || (s.state !== "done" && (s.events.length > 0 || s.partial))) && (
                   <article aria-live="polite">
                     <small>
                       {active
@@ -424,10 +435,10 @@ function Details({
                           ? s.agent_dispatch
                             ? b.model.progress?.stale ? "來源已變更，請核對最新資料"
                               : b.model.progress ? "AI 正在核對來源…" : "主 Agent 正在安排調查…"
-                            : "平台正在彙整來源…"
+                            : c.alert && investigation ? "正在核對監控狀態…" : "平台正在彙整來源…"
                           : "串流回覆 · " + s.budget + " 秒預算"
                         : "未完成 · 以下為部分結果"}
-                      　{s.question}
+                      　{b.model.sent?.automatic && b.model.sent.cases?.[0] === c.id ? "自動初查" : s.question}
                     </small>
                     {s.events.map((e, i) => (
                       <p className="evidence" key={i}>
@@ -450,9 +461,9 @@ function Details({
                   : act("cancel", c.id, round)}>
                   取消調查
                 </button>
-                {s.agent_dispatch && <small>　{cancelDispatchHint}</small>}
-              </> : investigation && round === "personal" ? (
-                <button onClick={() => setRound("standard")}>回到 Ticket 調查</button>
+                {(s.agent_dispatch || (c.alert && investigation)) && <small>　{cancelDispatchHint}</small>}
+              </> : (b.model.company || investigation) && round === "personal" ? (
+                <button onClick={() => setRound("standard")}>{c.alert ? "回到告警調查" : "回到 Ticket 調查"}</button>
               ) : !c.closed && !c.unlisted && <>
                 {investigation && <small className="dispatchHint" role="status">
                   {investigation.reason ?? ("主 Agent · " + investigation.provider + " · 可留白或輸入調查重點")}
@@ -527,7 +538,14 @@ function Details({
                   ))
               )}
             </section>
-            {!c.alert && (
+            {handback && <section>
+              <h3>回覆 User</h3>
+              <p role="status"><strong>{handback.label}</strong>　{handback.reason}</p>
+              {c.contact?.next == null && !c.reply_base && !c.closed &&
+                <p>請在值班對話核對影響和草稿，確認後到 Jira 公開回覆 User，再回來登記跟進。</p>}
+              <small>ADE 不會代為送出、轉單或結案。若已公開回覆，請勿重複貼文。</small>
+            </section>}
+            {!c.alert && !b.model.company && (
               <section>
                 <h3>記錄你實際送出的回覆</h3>
                 <input
@@ -934,6 +952,7 @@ function App() {
   const dispatchLock = React.useRef(false);
   const act: Action = async (op, id = "", value = "") => {
     const dispatch = op === "investigate" ||
+      (op === "standard" && !!b?.model.cloud_chat && !!b.cases[id]?.alert && !!ticketOpenCode(b)) ||
       (b?.model.cloud_chat && ["ask_case", "ask_retry", "agent"].includes(op));
     if (dispatch && dispatchLock.current) return false;
     if (dispatch) dispatchLock.current = true;
@@ -1002,6 +1021,7 @@ function App() {
   }, [page]);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
   const assignments = companyAssignments(b);
+  const ticketAI = ticketOpenCode(b);
   const uncertain = assignments && !assignments.ready;
   const cfg = b.config,
     cases = Object.values(b.cases),
@@ -1068,15 +1088,15 @@ function App() {
       <small>
         {c.service} · {c.env} · {c.team}
       </small>
-      {!c.unlisted && native.records[c.id] && <div><small className="ocTicket">OpenCode · {openCodeStatus(native.records[c.id])}</small></div>}
+      {!c.unlisted && native.records[c.id] && <div><small className="ocTicket">
+        {b.model.company ? "過往 OpenCode" : "OpenCode"} · {openCodeStatus(native.records[c.id])}
+      </small></div>}
       <div>
         <small>
-          {c.closed
-            ? "已結束"
-            : c.changed
-              ? "有更新"
-              : c.prompt?.kind === "review" && c.sessions.standard?.state === "done"
-                ? "待人工覆核" : states[c.sessions.standard?.state] || (native.records[c.id] ? "" : "待調查")}
+          {initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
+            : c.prompt?.kind === "review" && c.sessions.standard?.state === "done" ? "待人工覆核"
+            : states[c.sessions.standard?.state] || (!c.alert && b.model.cloud_chat && ticketAI?.approval
+              ? "待公司核准 OpenCode" : native.records[c.id] && !b.model.company ? "" : "待調查"))}
         </small>
         {c.alert && (
           <b>
@@ -1119,7 +1139,7 @@ function App() {
       <h2>連線狀態</h2>
       {b.model.enabled && (
         <div className="sourceRow">
-          <b>{b.model.cloud_chat ? (b.model.company ? "公司模型" : "OpenCode · ChatGPT 訂閱") : "平台 · 來源摘要"}</b>
+          <b>{b.model.cloud_chat ? ticketAI?.provider ?? (b.model.company ? "公司主 Agent" : "OpenCode · ChatGPT 訂閱") : "平台 · 來源摘要"}</b>
           <small>{b.model.status}</small>
         </div>
       )}
@@ -1380,7 +1400,8 @@ function App() {
             ) : page === "設定" ? (
               <div className="preferences">
                 <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
-                {b.model.enabled && <OpenCodeSettings client={native}/>}
+                {b.model.enabled && (!b.model.company || ticketAI || Object.keys(native.records).length > 0) &&
+                  <OpenCodeSettings client={native} board={b}/>}
                 <section>
                   <h2>工作區設定</h2>
                   {b.model.enabled && (
@@ -1391,10 +1412,12 @@ function App() {
                           value={b.model.cloud_chat ? (b.model.company ? "company" : "subscription") : "platform"}
                           onChange={e => void act("chat_model", "", e.target.value)}>
                           <option value="platform">來源摘要（無模型）</option>
-                          {b.model.company ? <option value="company">公司模型</option> : <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>}
+                          {b.model.company ? <option value="company">{ticketAI?.provider ?? "公司模型"}</option> : <option value="subscription">ChatGPT 訂閱 · GPT-6.1 Sol</option>}
                         </select>
                       </label>
-                      {b.model.company ? <small>提問及新異常可送至公司介面，不會改用個人訂閱。</small> : <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>}
+                      {b.model.company ? <small>{ticketAI
+                        ? "所有 AI 分析都使用公司核准的 OpenCode。工作清單和狀態查詢直接讀取本機資料。"
+                        : "提問及新異常可送至公司介面，不會改用個人訂閱。"}</small> : <small>預設由 ChatGPT 主 Agent 接收提問，需要查證時派工。提問及新監控異常可能將問題、案件摘要和證據送至 OpenAI 並使用訂閱額度。限可外送資料。此選擇只適用本次啟動。</small>}
                     </div>
                   )}
                   {!isMac && (
@@ -1404,7 +1427,9 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? (b.model.company ? "新異常可派工給公司模型" : "新異常可派工給 ChatGPT") : "來源摘要（無模型）"}</p> : !assignments && teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat
+                    ? "新異常可派工給" + (ticketAI?.provider ?? (b.model.company ? "公司模型" : " ChatGPT"))
+                    : "來源摘要（無模型）"}</p> : !assignments && teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                     {b.model.enabled && <>
@@ -1416,24 +1441,26 @@ function App() {
                       <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
-                  {assignments && <p>新 Jira Ticket 只會提醒你。{b.model.cloud_chat
+                  {assignments && !ticketAI && <p>新 Jira Ticket 只會提醒你。{b.model.cloud_chat
                     ? "在值班對話或 Ticket 詳情按「請 AI 調查」，由公司主 Agent 派工。"
                     : "目前只會整理來源摘要。如需派工，請先選擇公司模型。"}</p>}
-                  {(!assignments || b.kuma) && <div className="setting">
+                  {(!assignments || ticketAI || b.kuma) && <div className="setting">
                     <label>
                       <input
                         type="checkbox"
                         checked={cfg.auto}
                         onChange={() => act("auto")}
                       />{" "}
-                      {assignments ? "告警自動調查" : "自動調查"}
+                      {ticketAI ? (b.kuma ? "Ticket 自動初查與告警自動調查" : "Ticket 自動初查")
+                        : assignments ? "告警自動調查" : "自動調查"}
                     </label>
                     <small>
-                      {cfg.auto
+                      {ticketAI ? ticketAI.hint : cfg.auto
                         ? assignments
                           ? "收到新的 Uptime Kuma 告警時，Agent 會主動查詢並在對話裡回報。"
                           : "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
                         : "可從值班對話或案件詳情手動調查。"}
+                      {ticketAI && b.kuma && (cfg.auto ? " 新的 Uptime Kuma 告警也會自動調查。" : " 告警自動調查已關閉。")}
                     </small>
                   </div>}
                   {cfg.jira === "preview" && !b.kuma && (

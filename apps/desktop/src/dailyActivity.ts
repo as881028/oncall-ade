@@ -1,6 +1,6 @@
 import type { Board, Item } from "./main";
 import { visibleCase } from "./laterUpdates.ts";
-import { belongs } from "./reviewFacts.ts";
+import { belongs, scopedTicketEvidence } from "./reviewFacts.ts";
 import type { DailyAnswer } from "./dailyQuestions";
 
 type Round = {session: string; index: number; time: number};
@@ -32,7 +32,7 @@ export function dailyPage(b: Board, day: Day, page: number) {
       if (!turn || turn.sop || turn.time !== ref.time || !inDay(ref.time))
         return {...ref, evidence: [], note: "原始查證紀錄無法核對"};
       const source = turn.evidence.filter(line => line.trim());
-      const evidence = b.unified || c.signal
+      const evidence = (b.unified || c.signal) && !scopedTicketEvidence(b, c, turn)
         ? source.filter(line => members.some(peer => belongs(line, peer))) : source;
       const note = !source.length ? "這輪沒有留存依據"
         : evidence.length < source.length ? "部分來源已無法核對，僅列可見依據" : "";

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { Board, Item } from "./main";
 import { visibleCase } from "./laterUpdates";
+import { ticketOpenCode } from "./ticketInvestigation";
 import { Evidence, InvestigationBrief } from "./Activity";
 import "./openCode.css";
 
@@ -30,10 +31,12 @@ function draftKey(c?: Item) {
   return JSON.stringify([c.id, c.opened, c.updated, c.source_version, c.assignee]);
 }
 
-// Status reads never launch OpenCode. Only entering a ticket's OpenCode tab or
-// explicitly checking the installation can start the local service.
+// Status reads never launch OpenCode. The host can also check the installation
+// when accepting a company Ticket, independently of the settings panel.
 export function useOpenCode(board?: Board) {
   const enabled = !!board?.model.enabled;
+  const companyStatus = board && ticketOpenCode(board) ? board.model.status : undefined;
+  const assignmentsAt = board?.assignments?.at;
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [drafts, setDrafts] = useState(() => new Map<string, Draft>());
   const [offline, setOffline] = useState(false);
@@ -80,7 +83,7 @@ export function useOpenCode(board?: Board) {
     // A reassignment can invalidate a completed investigation too.
     const timer = hasRecords || offline ? setInterval(read, running ? 650 : 3000) : undefined;
     return () => { alive = false; clearInterval(timer); };
-  }, [enabled, running, hasRecords, offline]);
+  }, [enabled, running, hasRecords, offline, companyStatus, assignmentsAt]);
 
   // Hold the lock only until the host acknowledges the action. Workers for
   // different tickets can run concurrently. A failed request is never replayed.
@@ -160,7 +163,7 @@ export function OpenCodeQueue({client, board, open}: {
     </button>;
   });
   return rows.length ? <div className="ocQueue" role="group" aria-label="OpenCode 待處理工單">
-    OpenCode {rows}
+    {board.model.company ? "過往 OpenCode 紀錄" : "OpenCode"} {rows}
   </div> : null;
 }
 
@@ -168,7 +171,7 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
   const {environment: env, error, ready, checking, busy, running, check} = client;
   const [path, setPath] = useState("");
   const checkingDisabled = busy !== undefined || running;
-  const state = checking ? "正在檢查…" : ready ? "僅可手動查案" :
+  const state = checking ? "正在檢查…" : ready ? "環境已核對" :
     env || error ? "需完成設定" : "尚未檢查";
   return <div className="ocEnvironment" data-ready={ready}>
     <div className="ocRow">
@@ -200,10 +203,18 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
   </div>;
 }
 
-export function OpenCodeSettings({client}: {client: Client}) {
+export function OpenCodeSettings({client, board}: {client: Client; board: Board}) {
+  const ticketAI = ticketOpenCode(board);
   return <section aria-labelledby="openCodeTitle">
     <h2 id="openCodeTitle">查案環境 · OpenCode</h2>
-    <p>在 Ticket 的「OpenCode」分頁手動提問。這個入口與值班對話分開，不會自動切換模型。</p>
+    {ticketAI ? <>
+      <p>值班對話、Ticket 初查與追問、跨案分析、手冊和監控異常分析都沿用這套 OpenCode。Agent 會依需要選用既有 Skill 與 MCP。</p>
+      {ticketAI.approval
+        ? <p className="warning">等待公司核准。請檢查環境，將環境識別交給管理者核對唯讀權限。完成核准設定後，請重新啟動。</p>
+        : ticketAI.paused ? <p className="warning">{ticketAI.paused}</p>
+        : <small>已設定核准環境，每次派工前會再次核對。</small>}
+    </> : <p>{board.model.company ? "僅用於核對過往 OpenCode 查案紀錄。"
+      : "在 Ticket 的「OpenCode」分頁手動提問。這個入口與值班對話分開，不會自動切換模型。"}</p>}
     <EnvironmentPanel client={client} settings/>
   </section>;
 }
@@ -219,8 +230,8 @@ function Result({turn, status}: {turn: Turn; status?: string}) {
   </article>;
 }
 
-export function OpenCodeCase({client, item, sourceReady}: {
-  client: Client; item: Item; sourceReady: boolean;
+export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
+  client: Client; item: Item; sourceReady: boolean; historyOnly: boolean;
 }) {
   const {action, autoCheck, busy, ready, failure, records} = client;
   const {id} = item;
@@ -237,12 +248,14 @@ export function OpenCodeCase({client, item, sourceReady}: {
   const allowed = !item.closed && !item.unlisted && sourceReady;
   const investigating = item.sessions.standard?.agent_dispatch && item.sessions.standard.state === "running";
   const disabled = busy !== undefined || !ready || !allowed || !!investigating;
-  useEffect(() => { if (allowed) autoCheck(); }, [allowed, autoCheck]);
+  const recoverable = record?.state === "interrupted";
+  useEffect(() => { if (allowed && (!historyOnly || recoverable)) autoCheck(); },
+    [allowed, historyOnly, recoverable, autoCheck]);
   useEffect(() => { scroll.current?.scrollTo(0, 0); }, [record?.revision]);
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (disabled || running || !draft.trim()) return;
+    if (historyOnly || disabled || running || !draft.trim()) return;
     if (await action(id, follow ? "follow" : "start", draft.trim())) {
       client.edit(item, "");
     }
@@ -250,7 +263,8 @@ export function OpenCodeCase({client, item, sourceReady}: {
   return <div className="investigation ocCase" data-native-case={id} data-state={record?.state ?? "idle"}>
     <div className="scroll" ref={scroll}>
       <section>
-        <EnvironmentPanel client={client}/>
+        {historyOnly && <p>這裡保留過往的手動查案紀錄。如需重查或追問，請回到「調查」分頁。</p>}
+        {(!historyOnly || recoverable) && <EnvironmentPanel client={client}/>}
         {!allowed && <p className="warning">{item.closed ? "Ticket 已結束。" : "請等 Ticket 來源與指派狀態確認後再查案。"}</p>}
         {investigating && <p className="warning" role="status">主 Agent 已在調查這張 Ticket，可到「調查」分頁查看進度。</p>}
         {record && !complete && <>
@@ -281,7 +295,7 @@ export function OpenCodeCase({client, item, sourceReady}: {
     </div>
     <div className="compose">
       {failure?.id === id && <p className="warning" role="alert">{failure.text}</p>}
-      {allowed && !running && <>
+      {!historyOnly && allowed && !running && <>
         <div className="ocRow">
           <small>{follow ? "沿用本輪對話" : complete && limit ? "本輪已達 6 次，請另開新輪" :
             record ? "建立新對話，保留先前紀錄" : "僅送至上述 OpenCode，請確認此環境已獲授權"}</small>

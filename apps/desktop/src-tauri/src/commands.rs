@@ -101,6 +101,7 @@ impl Board {
             "logs" => self.config.logs = !self.config.logs,
             "auto" => {
                 self.config.auto = !self.config.auto;
+                self.model.initial_paused = false;
                 if self.config.auto {
                     self.next_monitor = 0;
                     self.tick(now);

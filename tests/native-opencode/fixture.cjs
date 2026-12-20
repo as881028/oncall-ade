@@ -8,9 +8,10 @@ const fs = require("node:fs"), http = require("node:http"), path = require("node
 const { setTimeout: sleep } = require("node:timers/promises");
 
 const [mode = "--rust", desktop] = process.argv.slice(2);
-const ui = mode === "--desktop";
-assert(["--cli", "--rust", "--desktop"].includes(mode) && (!ui || desktop),
-  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY]");
+const company = mode === "--company" && require("./company.cjs");
+const ui = mode === "--desktop" || !!company;
+assert(["--cli", "--rust", "--desktop", "--company"].includes(mode) && (!ui || desktop),
+  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--company BINARY]");
 const runtime = process.env.ADE_RUNTIME_DIR || path.join(process.env.HOME, ".local/share/oncall-ade/runtime");
 const exe = process.env.ADE_OPENCODE_BIN || path.join(runtime, "opencode-1.19.6");
 assert(path.isAbsolute(exe), "ADE_OPENCODE_BIN must be an absolute path");
@@ -35,7 +36,7 @@ const env = {
 };
 const files = new Map();
 const key = randomBytes(16).toString("hex"), skill = "review-evidence";
-const issue = ui ? "CI-3142" : "OPS-401", second = ui ? "REL-4827" : "OPS-402";
+const issue = mode === "--desktop" ? "CI-3142" : "OPS-401", second = mode === "--desktop" ? "REL-4827" : "OPS-402";
 const question = "請用工單與監控工具核對 " + issue + " 的現況和處理建議。";
 const started = [], completed = [], resumed = [], cancelled = [], errors = [];
 
@@ -102,17 +103,25 @@ async function model(req, res) {
   const contains = (m, text) => JSON.stringify(m.content).includes(text);
   assert(messages.some(m => m.role === "system" && contains(m, "WATCHER-FIXTURE")), "wrong agent");
   const index = messages.findLastIndex(m => m.role === "user");
+  const returned = messages.slice(index + 1).filter(m => m.role === "tool");
+  const names = tools?.map(t => t.function.name) || [];
+  const analysis = company && company.analysis(messages, index, returned.length);
+  if (analysis) {
+    assert(names.includes("skill"), "missing Skill on company analysis");
+    if (!returned.length) return stream(res, null, "skill", { name: skill });
+    assert.equal(returned.length, 1);
+    assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "Skill did not run");
+    return stream(res, JSON.stringify(analysis));
+  }
   const ids = [...new Set(JSON.stringify(messages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
   assert.equal(ids.length, 1, "mixed or missing issue IDs " + ids);
   const [id] = ids;
-  const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   assert(returned.length <= 3, "unexpected tool loop");
-  const names = tools?.map(t => t.function.name) || [];
   for (const name of ["skill", "desk_ticket", "desk_monitor"])
     assert(names.includes(name), "missing " + name + " in " + names);
   if (!returned.length) {
     started.push(id);
-    await requireConcurrent(id);
+    if (!company) await requireConcurrent(id);
     const prior = messages.slice(0, index).some(m => m.role === "assistant" && contains(m, id + " 服務延遲"));
     if (prior) resumed.push(id);
     if (id === "OPS-403" || contains(messages[index], "請再次核對")) {
@@ -136,7 +145,9 @@ async function model(req, res) {
   stream(res, JSON.stringify({ conclusion: id + " 服務延遲", evidence, gaps: ["未確認影響人數"], next: "確認影響範圍" }));
 }
 const provider = http.createServer((req, res) => {
-  model(req, res).catch(error => {
+  const handle = company && req.url === "/mcp" ? company.assignments :
+    company && req.url === "/metrics" ? company.metrics : model;
+  handle(req, res).catch(error => {
     if (!errors.length) console.error(error);
     errors.push(error);
     res.writeHead(400).end("fixture rejected request");
@@ -222,9 +233,12 @@ async function main() {
     const readSession = () => cli("export", text.part.sessionID);
     const before = JSON.parse(await readSession());
     assert(before.messages.length > 0);
-    await testAde(answer.evidence);
+    if (company) {
+      await company.check(home, provider.address().port,
+        env => execute(binary, [], home + "/desktop", env), { started, completed, resumed, key });
+    } else await testAde(answer.evidence);
     assert.deepEqual(JSON.parse(await readSession()), before, "ADE changed the separate CLI conversation");
-    console.log("PASS parallel cases, follow-up context, unchanged CLI conversation, no duplicate requests");
+    if (!company) console.log("PASS parallel cases, follow-up context, unchanged CLI conversation, no duplicate requests");
   }
   for (const [file, data] of files)
     assert(fs.readFileSync(file, "utf8") === data, "fixture profile changed " + path.basename(file));

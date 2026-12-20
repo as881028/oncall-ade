@@ -252,6 +252,7 @@ fn check_nested_payload_and_unsafe_adapter() {
     impl Investigator for Unsafe {
         fn ask(&self, _: &Request, now: u64, _: bool) -> Result<Turn, Failure> {
             Ok(Turn {
+                automatic: false,
                 chat_message: None,
                 after_message: None,
                 advice: None,

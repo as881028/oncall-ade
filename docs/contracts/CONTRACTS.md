@@ -80,6 +80,12 @@
 - 每筆的 `assigned_to_me` 和 `open` 須為真。工作區不符或明示他人持有時，優先撤下公司清單，即使回應同時不完整。改派或結案時，代理應從下一份完整清單移除該工單。
 - 同一單號的建立時間保持不變。更新時間不得倒退，標題、服務或嚴重度變化須有更新的時間。任一筆格式或版本衝突時整批不套用。桌面利用已確認的清單判斷異動，不把被移除的項目記成由值班人員結案。
 
+## V2.83 公司分析與收件分工
+
+- `company.assigned` 與 `mcp_port` 只供 ADE 讀取本人清單。公司模式未填 `analysis_engine` 時採 `opencode`。由既有 OpenCode 的公司模型、Skill、MCP 及登入處理分析。只有管理者明確選擇 `gateway` 時才走舊版代理。失敗不切換路徑。
+- [調查契約](../specs/Oncall-ADE-Spec-v2.83.md)要求本次結論、引文、缺口與下一步。單案依據需可從當輪成功查詢的工具輸出逐字核對。跨案或監控可引用本次提供的狀態。一般問答及手冊不用提供事件證據。
+- 初查和手動派工使用同一筆標準調查。主機保留案件、代次及來源綁定。`sent.automatic` 與 `turn.automatic` 標記自動初查。僅介面查詢時提供 `model.initial_queue`，不可由模型指定派工對象。使用者確認回覆僅記錄本機跟進。
+
 ## V2.80 桌面更新
 
 應用程式更新使用獨立的 GitLab Release 和 Generic Package Registry，與公司工單、模型及 Skill 分開授權。版本說明由 [releases.json](../../apps/desktop/releases.json) 提供，採三段數字版號。[更新規格](../specs/Oncall-ADE-Spec-v2.80.md) 和 [發布手冊](../handoff/GITLAB_UPDATES.md) 說明安裝、金鑰配發及驗收。

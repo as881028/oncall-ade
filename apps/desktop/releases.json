@@ -1,5 +1,14 @@
 [
   {
+    "version": "2.83.0",
+    "title": "公司 Ticket 由 OpenCode 自動初查",
+    "changes": [
+      "在已核准的公司環境，自動依序調查本人待處理的 Jira Ticket，每張先查一次。",
+      "對話、追問和手動重查共用既有 OpenCode、Skill 與 MCP，證據和進度回到同一張 Ticket。",
+      "查案失敗或取消不會自動重送。可在設定關閉自動調查，回覆 User 仍由值班人員確認。"
+    ]
+  },
+  {
     "version": "2.82.0",
     "title": "對話和按鈕共用同一筆 Ticket 調查",
     "changes": [

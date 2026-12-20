@@ -1,15 +1,18 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {ticketInvestigation, currentTicketQuestion, ticketReplies} =
+const {initialTicketLabel, investigationRequest, ticketInvestigation, currentTicketQuestion, ticketOpenCode, ticketReplies} =
   require("../apps/desktop/src/ticketInvestigation.ts");
 const {recentChecks} = require("../apps/desktop/src/recentChecks.ts");
+const {workStage, actionable} = require("../apps/desktop/src/workOverview.ts");
+const {reviewHistory} = require("../apps/desktop/src/reviewFacts.ts");
+const {dailyPage} = require("../apps/desktop/src/dailyActivity.ts");
 
 function board() {
   const id = "QA-41";
   const c = {id, assignee:"demo", signal:{origin:"Jira", owner:id}, sessions:{}};
   const b = {
     assignments:{state:"ready", at:Math.floor(Date.now()/1000), count:1},
-    cases:{[id]:c}, agent:{messages:[]},
+    cases:{[id]:c}, agent:{messages:[]}, config:{auto:true},
     model:{company:true, enabled:true, cloud_chat:true, queued:[], reset_at:0},
   };
   return {b,c};
@@ -42,6 +45,90 @@ test("manual AI dispatch only appears for open Tickets with a model and never se
   assert.equal(action().provider,"ChatGPT 訂閱");
   b.model.enabled = false;
   assert.equal(action(),undefined);
+});
+
+test("company OpenCode approval gates dispatch while automatic pauses still allow manual checks", () => {
+  const {b,c} = board();
+  const action = () => ticketInvestigation(b,c,false);
+  b.model.analysis_engine = "opencode";
+  assert.match(ticketOpenCode(b).status, /初查待核准/);
+  assert.match(action().reason, /OpenCode.*核准/);
+  assert.equal(action().provider, "公司 OpenCode");
+  b.model.opencode_approved = true;
+  assert.match(ticketOpenCode(b).status, /自動初查開啟/);
+  assert.equal(action().reason, undefined);
+  b.model.initial_paused = true;
+  assert.match(ticketOpenCode(b).hint, /重查一張 Ticket/);
+  assert.equal(action().reason, undefined);
+  b.config.auto = false;
+  assert.match(ticketOpenCode(b).status, /手動/);
+  assert.equal(action().reason, undefined);
+  b.model.cloud_chat = false;
+  assert.match(ticketOpenCode(b).hint, /來源摘要/);
+  assert.equal(action(), undefined);
+  b.model.cloud_chat = true;
+  b.model.analysis_engine = "gateway";
+  assert.equal(ticketOpenCode(b), undefined);
+  assert.equal(action().provider, "公司模型");
+  b.model.company = false;
+  b.model.analysis_engine = "opencode";
+  assert.equal(ticketOpenCode(b), undefined);
+  assert.equal(action().provider, "ChatGPT 訂閱");
+});
+
+test("OpenCode alert investigations use their monitor session independently of Jira freshness", () => {
+  const {b,c} = board();
+  b.model.analysis_engine = "opencode";
+  b.assignments.state = "partial";
+  const alert = {...c, id:"KUMA-4", alert:true};
+  const action = () => ticketInvestigation(b, alert, false);
+  assert.match(action().reason, /核准/);
+  b.model.opencode_approved = true;
+  assert.match(action().reason, /監控/);
+  b.kuma = {monitors:{}};
+  assert.equal(action().reason, undefined);
+  assert.equal(action().provider, "公司 OpenCode");
+  assert.match(ticketInvestigation(b,c,false).reason, /Jira/);
+  assert.deepEqual(investigationRequest(c), ["investigate", c.id, ""]);
+  assert.deepEqual(investigationRequest(alert), ["standard", alert.id, "重新查證"]);
+  assert.deepEqual(investigationRequest(alert, " 查影響 "), ["standard", alert.id, "查影響"]);
+  b.model.cloud_chat = false;
+  assert.equal(action(), undefined);
+});
+
+test("only a host queue receipt marks a Ticket as awaiting initial AI analysis", () => {
+  const {b,c} = board();
+  const now = b.assignments.at;
+  c.prompt = {kind:"start"};
+  assert.equal(initialTicketLabel(b,c),undefined);
+  b.model.initial_queue = [c.id];
+  assert.equal(initialTicketLabel(b,c),"等待 AI 初查");
+  assert.equal(workStage(b,c,now).label,"等待 AI 初查");
+  assert.equal(actionable(b,c,now,false),undefined);
+  for (const patch of [{closed:true},{unlisted:true},{alert:true},{sessions:{standard:{state:"blocked"}}}])
+    assert.equal(initialTicketLabel(b,{...c,...patch}),undefined);
+  b.model.initial_queue = [];
+  assert.equal(initialTicketLabel(b,c),undefined);
+});
+
+test("daily and review evidence preserve OpenCode quotes only alongside their own Jira source", () => {
+  const {b,c} = board();
+  b.unified = true;
+  c.updated = 5;
+  const evidence = ["Jira QA-41 · 已取得摘要", "MCP OpenCode · 延遲 231ms"];
+  const turn = {time:10,chat_message:3,automatic:true,evidence,advice:{gap:"待確認影響"}};
+  c.sessions.standard = {state:"done", turns:[turn]};
+  const day = {start:0,at:20,entries:[{id:c.id,rounds:[{session:"standard",index:0,time:10}]}]};
+  const daily = () => dailyPage(b,day,0).rows[0].rounds[0].evidence;
+  assert.deepEqual(daily(),evidence);
+  assert.deepEqual(reviewHistory(b,c).evidence,evidence);
+  assert.equal(reviewHistory(b,c).gap,"待確認影響");
+  turn.evidence = [...evidence, "Jira QA-410 · 另一張 Ticket"];
+  assert.deepEqual(daily(), [evidence[0]]);
+  assert.deepEqual(reviewHistory(b,c).evidence,[evidence[0]]);
+  turn.evidence = [evidence[1]];
+  assert.deepEqual(daily(), []);
+  assert.equal(reviewHistory(b,c),undefined);
 });
 
 test("the pending conversation only hosts the active agent-dispatched Ticket in its explicit scope", () => {

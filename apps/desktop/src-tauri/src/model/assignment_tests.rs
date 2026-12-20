@@ -354,3 +354,230 @@ fn pending_route_excludes_same_ticket_rechecks_and_scheduled_follow() {
     assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 1);
     assert!(next(&b, T).is_none());
 }
+
+fn opencode_board() -> Board {
+    let mut b = board();
+    b.model.analysis_engine = "opencode".into();
+    b.model.opencode_approved = true;
+    b
+}
+
+#[test]
+fn company_defaults_to_existing_opencode_without_a_second_model_endpoint() {
+    let cfg = |value| serde_json::from_value::<company::Config>(value).unwrap();
+    let minimal =
+        cfg(json!({"assigned":{"workspace":"test","tool":"list_my_tickets"},"mcp_port":3100}));
+    assert_eq!(minimal.analysis_engine, "opencode");
+    minimal.validate().unwrap();
+    cfg(json!({"model":"old","model_port":1234}))
+        .validate()
+        .unwrap();
+    assert_eq!(
+        cfg(json!({"model":"old","model_port":1234})).analysis_engine,
+        "opencode"
+    );
+    for bad in [
+        json!({"analysis_engine":"gateway"}),
+        json!({"analysis_engine":"auto"}),
+        json!({"model":"alone"}),
+    ] {
+        assert!(cfg(bad).validate().is_err());
+    }
+}
+
+#[test]
+fn first_pass_checks_approval_freshness_and_scope_before_any_reservation() {
+    let mut b = opencode_board();
+    b.model.opencode_approved = false;
+    for q in [
+        "查 SOP",
+        "請調查 APP-42",
+        "如何判讀延遲",
+        "比較 APP-42 和 APP-83",
+    ] {
+        assert!(dispatch::submit(&mut b, q, T).is_err());
+    }
+    dispatch::submit(&mut b, "查狀態 APP-42", T).unwrap();
+    assert!(b.agent.messages.last().unwrap().case_status);
+    assert!(ticket::initial(&mut b, T).is_err());
+    b.model.opencode_approved = true;
+    assert!(ticket::initial(&mut b, T + 91).is_err());
+    b.config.auto = false;
+    assert!(ticket::initial(&mut b, T).is_err());
+    b.config.auto = true;
+    b.model.initial_paused = true;
+    assert!(ticket::initial(&mut b, T).is_err());
+    b.model.initial_paused = false;
+    b.model.cloud_chat = false;
+    assert!(ticket::initial(&mut b, T).is_err());
+    b.model.cloud_chat = true;
+    for q in ["查 OTHER-42", "查 KUMA-99", "APP-42 和 OTHER-42"] {
+        assert!(dispatch::submit(&mut b, q, T).is_err());
+    }
+    assert!(b.cases.values().all(|c| c.sessions.is_empty()));
+}
+
+#[test]
+fn first_pass_and_operator_share_the_reservation_without_replaying_after_cancel_or_failure() {
+    let mut b = opencode_board();
+    b.cases.get_mut("APP-83").unwrap().severity = 4;
+    assert_eq!(ticket::queue(&b, T), ["APP-83", ID]);
+    dispatch::submit_case(&mut b, "APP-83", "請再核對", T).unwrap();
+    assert_eq!(ticket::queue(&b, T), [ID]);
+    assert!(ticket::initial(&mut b, T).is_err());
+    let manual = next(&b, T).unwrap();
+    assert!(claim(&mut b, &manual).unwrap());
+    analysis::Request::from_job(&mut b, &manual, T);
+    finish(&mut b, &manual, None, T);
+    assert_eq!(b.cases["APP-83"].sessions["standard"].state, "blocked");
+    ticket::initial(&mut b, T).unwrap();
+    assert!(b.model.sent.as_ref().unwrap().automatic);
+    let job = next(&b, T).unwrap();
+    let chat = b.model.chat_id;
+    assert!(!ticket::owns_chat(&b, ID, chat, T));
+    assert!(claim(&mut b, &job).unwrap());
+    analysis::Request::from_job(&mut b, &job, T);
+    assert!(ticket::owns_chat(&b, ID, chat, T));
+    assert!(ticket::investigate(&mut b, ID, "", T).is_err());
+    let before = b.clone();
+    control::cancel_standard(&mut b, ID, "2", T).unwrap();
+    crate::reconcile_board(&before, &mut b, T, false);
+    assert!(!ticket::owns_chat(&b, ID, chat, T));
+    assert!(ticket::queue(&b, T).is_empty());
+    finish(&mut b, &job, platform::local(&job), T);
+    assert_eq!(b.cases[ID].sessions["standard"].state, "cancelled");
+    assert!(b.cases[ID].sessions["standard"].turns.is_empty());
+}
+
+#[test]
+fn initial_results_preserve_operator_context_and_lose_ownership_on_revision_or_revocation() {
+    let mut b = opencode_board();
+    b.agent.recent = vec!["APP-83".into()];
+    b.unknown = true; // unrelated Kuma outage does not revoke a current Jira assignment
+    ticket::initial(&mut b, T).unwrap();
+    let job = delegated_ticket(&mut b);
+    let mut old = b.clone();
+    old.cases.get_mut(ID).unwrap().updated += 1;
+    assert!(!ticket::owns_chat(&old, ID, b.model.chat_id, T));
+    crate::reconcile_board(&b, &mut old, T, false);
+    finish(&mut old, &job, platform::local(&job), T);
+    assert!(old.cases[ID].sessions["standard"].turns.is_empty());
+    old = b.clone();
+    old.cases.remove(ID);
+    crate::reconcile_board(&b, &mut old, T, false);
+    finish(&mut old, &job, platform::local(&job), T);
+    assert!(old
+        .agent
+        .messages
+        .iter()
+        .all(|m| !m.topics.iter().any(|id| id == ID)));
+    finish(&mut b, &job, platform::local(&job), T);
+    assert_eq!(b.agent.recent, ["APP-83"]);
+    assert!(b.cases[ID].sessions["standard"].turns[0].automatic);
+    assert_eq!(ticket::queue(&b, T), ["APP-83"]);
+}
+
+#[test]
+fn incoming_batch_does_not_evict_the_operator_list_or_select_a_different_ticket() {
+    let mut b = opencode_board();
+    let source = b.cases[ID].clone();
+    b.cases.clear();
+    for n in 1..=45 {
+        let mut c = source.clone();
+        let id = format!("TEST-{n}");
+        c.id = id.clone();
+        c.signal.as_mut().unwrap().owner = id.clone();
+        b.cases.insert(id, c);
+    }
+    dispatch::submit(&mut b, "工作總覽", T).unwrap();
+    let list = b.agent.messages.last().unwrap().number;
+    for n in 0..45 {
+        assert_eq!(ticket::queue(&b, T).len(), 45 - n);
+        ticket::initial(&mut b, T).unwrap();
+        let job = next(&b, T).unwrap();
+        assert!(claim(&mut b, &job).unwrap());
+        analysis::Request::from_job(&mut b, &job, T);
+        finish(&mut b, &job, platform::local(&job), T);
+    }
+    assert_eq!(b.agent.messages.len(), 32);
+    assert!(b
+        .agent
+        .messages
+        .iter()
+        .any(|m| m.number == list && m.page.is_some()));
+    assert!(b
+        .cases
+        .values()
+        .all(|c| c.sessions["standard"].turns.len() == 1));
+    assert!(ticket::queue(&b, T).is_empty());
+}
+
+#[test]
+fn approved_monitor_button_uses_a_single_claim_even_with_auto_off() {
+    let mut b = opencode_board();
+    b.config.auto = false;
+    b.kuma = Some(Default::default());
+    crate::kuma::apply(
+        &mut b,
+        Some([(1, ("checkout".into(), Some(false)))].into()),
+        T,
+    );
+    assert!(request_alert(&mut b, "KUMA-1", "查 APP-42", T).is_err());
+    request_alert(&mut b, "KUMA-1", "請核對影響", T).unwrap();
+    let j = next(&b, T).unwrap();
+    assert_eq!(j.input["worker"], "monitor");
+    assert!(claim(&mut b, &j).unwrap());
+    assert!(!claim(&mut b, &j).unwrap());
+    crate::kuma::apply(
+        &mut b,
+        Some([(1, ("checkout".into(), Some(true)))].into()),
+        T + 1,
+    );
+    finish(&mut b, &j, platform::local(&j), T + 1);
+    assert_eq!(b.cases["KUMA-1"].sessions["standard"].state, "cancelled");
+    assert!(b.cases["KUMA-1"].sessions["standard"].turns.is_empty());
+}
+
+#[test]
+fn disable_before_dispatch_invalidates_the_automatic_receipt_without_cancelling_manual_work() {
+    for automatic in [true, false] {
+        let mut b = opencode_board();
+        if automatic {
+            ticket::initial(&mut b, T).unwrap();
+        } else {
+            ticket::investigate(&mut b, ID, "", T).unwrap();
+        }
+        let _job = delegated_ticket(&mut b);
+        let current = b.model.chat_id;
+        let before = b.clone();
+        b.apply("auto", "", "", T).unwrap();
+        crate::reconcile_board(&before, &mut b, T, false);
+        assert_eq!(ticket::owns_chat(&b, ID, current, T), !automatic);
+        assert_eq!(b.model.question.is_empty(), automatic);
+    }
+}
+
+#[test]
+fn incomplete_kuma_poll_defers_first_claim_until_a_complete_snapshot() {
+    let mut b = opencode_board();
+    b.kuma = Some(Default::default());
+    let sample = |up| {
+        Some(
+            [
+                (1, ("checkout".into(), Some(false))),
+                (2, ("orders".into(), up)),
+            ]
+            .into(),
+        )
+    };
+    crate::kuma::apply(&mut b, sample(None), T);
+    assert!(b.unknown);
+    assert!(
+        next(&b, T).is_none(),
+        "partial batch consumed first dispatch"
+    );
+    crate::kuma::apply(&mut b, sample(Some(true)), T + 1);
+    let j = next(&b, T + 1).unwrap();
+    assert!(claim(&mut b, &j).unwrap());
+    assert!(!claim(&mut b, &j).unwrap());
+}

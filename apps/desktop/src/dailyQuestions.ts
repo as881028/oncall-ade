@@ -11,7 +11,7 @@ export function dailyQuestions(b: Board, summary: Message): DailyAnswer[] {
   const candidates = new Set(summary.daily_answers);
   const answers: DailyAnswer[] = [];
   for (const m of b.agent.messages) {
-    if (!candidates.has(m.number) || m.number >= summary.number ||
+    if (m.sent?.automatic || !candidates.has(m.number) || m.number >= summary.number ||
         m.time < summary.daily_start || m.time > summary.time) continue;
     const topics = retainedTopics(b, m);
     if (topics.length) answers.push({number: m.number, time: m.time, question: m.question, topics});

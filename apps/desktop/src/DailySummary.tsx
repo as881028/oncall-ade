@@ -88,7 +88,8 @@ export function DailySummary({b, day, text, time, jump, visit, hasUpdate, replie
             {rounds.map(r =>
               <details key={r.session + "-" + r.index} className="dailyRound"
                 data-session={r.session} data-index={r.index}>
-                <summary>{time(r.time)} · {r.session === "personal" ? "個人查證" : "標準查證"}
+                <summary>{time(r.time)} · {r.session === "personal" ? "個人查證"
+                  : c.sessions[r.session]?.turns[r.index]?.automatic ? "自動初查" : "標準查證"}
                   {" · "}原紀錄 #{r.index + 1} · {r.evidence.length ? r.evidence.length + " 筆依據" : r.note}
                 </summary>
                 {!!r.evidence.length && r.note && <small>{r.note}</small>}

@@ -7,6 +7,9 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
         return Err("請等目前問題與佇列完成後再切換對話模式".into());
     }
+    if b.model.executing.is_some() && ticket::native_mode(b) {
+        return Err("請先完成或取消目前的分析".into());
+    }
     b.model.cloud_chat = match value {
         "platform" => false,
         "company" if b.model.company => true,
@@ -227,6 +230,15 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
             }
             ids.insert(c.id.clone());
         } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
+            if b.model.company
+                && b.model.analysis_engine == "opencode"
+                && (company::assigned::valid_id(&key)
+                    || (prefix == "KUMA"
+                        && !suffix.is_empty()
+                        && suffix.bytes().all(|c| c.is_ascii_digit())))
+            {
+                return Err("找不到指定 Ticket，請核對後再提問".into());
+            }
             if !suffix.is_empty()
                 && suffix.bytes().all(|v| v.is_ascii_digit())
                 && b.cases.keys().any(|id| {
@@ -302,6 +314,9 @@ fn ticket_scope(b: &Board, text: &str, t: u64) -> Result<BTreeSet<String>, Strin
             control::case_id(b, token)?
         } else {
             if token.contains('-') {
+                if b.model.company && company::assigned::valid_id(&token.to_ascii_uppercase()) {
+                    return Err("包含未確認的 Ticket 編號，請核對範圍".into());
+                }
                 check_scope(b, token, t)?;
             }
             continue;
@@ -334,6 +349,9 @@ impl Job {
 pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
     let mut job = plan(b, t)?;
     if job.manual.is_some() {
+        if ticket::native_mode(b) {
+            job.input["worker"] = json!("manual");
+        }
         return Some(job);
     }
     let worker = match job.target {
@@ -343,7 +361,10 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
         }
         Target::Runner(_) => "monitor",
         Target::Chat(_) if b.unified && job.topics.len() > 1 => "correlation",
-        _ if b.kuma.is_some() && !b.unified && (!b.model.company || job.topics.is_empty()) => {
+        _ if b.kuma.is_some()
+            && !b.unified
+            && (!b.model.company || (job.topics.is_empty() && !ticket::native_mode(b))) =>
+        {
             "monitor"
         }
         Target::Chat(_) if job.topics.len() > 1 => "correlation",

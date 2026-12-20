@@ -40,7 +40,7 @@ import { replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
-import { cancelDispatchHint, currentTicketQuestion, ticketInvestigation, ticketReplies } from "./ticketInvestigation";
+import { cancelDispatchHint, currentTicketQuestion, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode, ticketReplies } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { OpenCodeQueue, openCodeStatus, type useOpenCode } from "./OpenCode";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
@@ -185,6 +185,7 @@ function position(sent: Board["model"]["sent"], time: number, order?: number) {
 function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Line[] {
   const rows: Line[] = [];
   const replyOf = ticketReplies(b);
+  const ticketAI = ticketOpenCode(b);
   const joined = new Map<number, Line>();
   let waiting: Line | undefined;
   const cases = Object.values(b.cases).filter(visibleCase);
@@ -216,7 +217,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
     turns.forEach((t, i) => {
       const order = t.after_message === undefined ? undefined : t.after_message * 2 + 1;
       const message = replyOf(c, t);
-      if (!message && !["首次唯讀查證", "重新查證"].includes(t.question))
+      if (!message && !t.automatic && !["首次唯讀查證", "重新查證"].includes(t.question))
         rows.push({
           id: c.id + "-q" + i,
           order,
@@ -233,7 +234,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         item: c,
         turn: t,
         previous: !t.sop && b.model.enabled ? previous : undefined,
-        title: i ? "追問結果 · " + c.title : title,
+        title: t.automatic ? "OpenCode · 自動初查 · " + c.title : i ? "追問結果 · " + c.title : title,
         text: t.advice ? t.answer : tw(t.answer),
         advice: t.advice,
         evidence: t.evidence,
@@ -251,13 +252,14 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       const status = c.unlisted ? "未列於最近一次完整 Jira 清單，請確認 Ticket 狀態。"
         : assignments && !c.alert && !assignments.ready && s?.state !== "running"
           ? assignments.title + "，請等清單更新後再查證。"
+        : initialTicketLabel(b, c) ? "等待 AI 初查。完成後會在這裡回報。"
         : c.changed && !s ? "Ticket 有更新，請核對最新資料。"
         : !s
         ? shared ? (shared.closed
             ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
           : assignments && !c.alert ? b.model.cloud_chat
-            ? "待調查。可請主 Agent 派工，或直接追問這張 Ticket。"
+            ? ticketAI?.approval ?? ticketAI?.paused ?? "待調查。可請主 Agent 派工，或直接追問這張 Ticket。"
             : "待調查。目前僅提供來源摘要，未使用模型。"
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
@@ -384,7 +386,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
     }
     const sent = m.sent && m.sent.time <= m.time && m.sent.after_message < m.number
       ? m.sent : undefined;
-    const question = m.question ? {
+    const question = m.question && !m.sent?.automatic ? {
       id: key + "-q",
       ...position(sent, m.time, m.number * 2),
       title: "",
@@ -442,23 +444,21 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
   }
   if (b.model.question && !hidden(b.model.sent)) {
     const active = position(b.model.sent, b.model.since);
-    rows.push(
-      {
-        id: "asking",
-        mine: true,
-        title: "",
-        ...active,
-        text: b.model.question,
-      },
-      {
-        ...waiting,
-        id: "waiting",
-        ...active,
-        title: waiting?.item ? "AI 調查中 · " + waiting.item.title
-          : b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
-        text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
-      },
-    );
+    if (!b.model.sent?.automatic) rows.push({
+      id: "asking",
+      mine: true,
+      title: "",
+      ...active,
+      text: b.model.question,
+    });
+    rows.push({
+      ...waiting,
+      id: "waiting",
+      ...active,
+      title: waiting?.item ? (b.model.sent?.automatic ? "OpenCode 自動初查中 · " : "AI 調查中 · ") + waiting.item.title
+        : b.model.subscription ? ticketAI?.provider ?? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
+      text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
+    });
     b.model.queued.forEach((q, i) => {
       if (hidden(q.sent)) return;
       rows.push({
@@ -548,6 +548,7 @@ export function AgentChat({
   const {board:b, view:viewed, running} = workspace;
   const now = Math.floor(Date.now() / 1000);
   const assignments = companyAssignments(b, now);
+  const ticketAI = ticketOpenCode(b);
   const events = lines(b, assignments);
   const {updates, latest} = caseTimeline(b, events);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
@@ -574,7 +575,7 @@ export function AgentChat({
     setPanel(next);
   }
   const agent = b.agent;
-  const context = agent.recent.slice(0, agent.comparing ? 2 : 1);
+  const context = b.model.company ? [] : agent.recent.slice(0, agent.comparing ? 2 : 1);
   const cloud = b.model.cloud_chat;
   // The empty key is general chat. A submit captures the exact edit it sent.
   const [scope, selectScope] = useState("");
@@ -598,6 +599,7 @@ export function AgentChat({
     });
   }, [events, revisions]);
   const selected = b.cases[scope];
+  const approval = cloud ? ticketAI?.approval : undefined;
   const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
   const draft = drafts.get(scope);
   const hidden = !!scope && !visibleCase(selected);
@@ -605,21 +607,21 @@ export function AgentChat({
   // An unfinished command stays local even if the reply arrives before Enter.
   // Never reinterpret a general or case draft as a management action.
   const local = editing === undefined && b.model.enabled && (mode === "command" ||
-    (!mode && !scope && !draft && (busy || !!command)));
+    (!mode && !scope && !draft && ((busy && !b.model.sent?.automatic) || !!command)));
   const q = editing !== undefined ? (stopped ? "" : revisions.get(editing) ?? revision?.text ?? "")
     : local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
   const draftPage = editing === undefined && b.model.enabled ? (local ? command : draft)?.page : undefined;
   const pageChanged = draftPage !== undefined && draftPage !== (currentPage?.number ?? 0);
   const rowPreview = draftPage !== undefined && numberedPreview(q, currentPage);
   const blocked = editing !== undefined ? stopped || !!b.model.question
-    : pageChanged || (!local && (unavailable || busy || (!!b.model.question && !!scope)));
+    : pageChanged || (!local && (unavailable || busy || (!!scope && (!!b.model.question || !!approval))));
   const resumes = Array.from(drafts.keys()).filter(id =>
     id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
   const [sending, lock] = useState(false),
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const [routeFailure, setRouteFailure] = useState<{draft: ChatDraft; message: string}>();
-  const canRoute = b.model.enabled && editing === undefined && !local && !unavailable &&
+  const canRoute = !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
     !pageChanged && !!q.trim() && !selected?.alert;
   const routeDraft = useRef<ChatDraft | undefined>(undefined);
   useLayoutEffect(() => { routeDraft.current = visible && canRoute ? draft : undefined; });
@@ -640,7 +642,10 @@ export function AgentChat({
   }
   useLayoutEffect(() => {
     if (!visible) return;
-    if (stick.current) {
+    if (feed.current?.contains(document.activeElement) &&
+        document.activeElement?.matches("textarea, input")) {
+      more(true);
+    } else if (stick.current) {
       end();
       // A full page can be taller than the conversation window.
       if (list.current) list.current.scrollIntoView({block: "start"});
@@ -946,11 +951,11 @@ export function AgentChat({
     e.preventDefault();
     void send(q, {submitted: true});
   }
-  async function requestInvestigation(id: string) {
+  async function requestInvestigation(item: Item) {
     if (sending || busy) return;
     lock(true);
     try {
-      if (await act("investigate", id, "")) end();
+      if (await act(...investigationRequest(item))) end();
     } finally {
       lock(false);
     }
@@ -972,7 +977,7 @@ export function AgentChat({
           </button>}
           <ResultShortcut queue={resultQueue} sending={sending} open={openResults}/>
           {questions.buttons}
-          {!visible && detailShortcut && detailShortcut.ticket.sessions.standard?.agent_dispatch &&
+          {!visible && detailShortcut && (b.model.company || detailShortcut.ticket.sessions.standard?.agent_dispatch) &&
             canReview(detailShortcut.ticket) && createPortal(
               <button type="button" className="detailQuestionResult"
                 onMouseDown={e => e.preventDefault()}
@@ -984,16 +989,16 @@ export function AgentChat({
               </button>, detailShortcut.slot)}
           <small>
             {b.model.enabled && (cloud
-              ? (b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
+              ? (ticketAI ? "公司主 Agent · OpenCode" : b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
               : "平台 · 來源摘要（無模型）")}
             {b.model.enabled && "　"}
-            <span>{assignments && !b.kuma ? "Ticket 按需調查"
-              : (assignments ? "告警" : "") + (b.config.auto ? "自動調查開啟" : "自動調查關閉")}</span>
+            <span>{ticketAI?.status ?? (assignments && !b.kuma ? "Ticket 按需調查"
+              : (assignments ? "告警" : "") + (b.config.auto ? "自動調查開啟" : "自動調查關閉"))}</span>
           </small>
         </div>
         <div className="chatActions">
           <CaseFinder b={b} visible={visible} button={searchButton} latest={latest}
-            status={c => currentTarget(c, sourcesReady).label}
+            status={c => initialTicketLabel(b, c) ?? currentTarget(c, sourcesReady).label}
             inspect={(id, proof) => jump(id, undefined, proof, true)} ask={focus}/>
           {requests.button}
           {b.model.enabled ? (
@@ -1301,11 +1306,12 @@ export function AgentChat({
                         <button type="button" className="recheckCase" data-investigate={c.id}
                           disabled={sending || !!investigation.reason}
                           title={investigation.reason ?? ("交給主 Agent 派工 · " + investigation.provider)}
-                          onClick={() => void requestInvestigation(c.id)}>
+                          onClick={() => void requestInvestigation(c)}>
                           {row.sharingActive ? "另行查證本單" : investigation.label}
                         </button>}
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
-                        <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
+                        <button className="askCase" disabled={!!approval} title={approval}
+                          onClick={() => focus(c.id)}>追問這件事</button>
                       )}
                       {b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
                         disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
@@ -1316,7 +1322,7 @@ export function AgentChat({
                           <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}
                           >
-                            {row.sharingActive ? "另行查證本單" : b.model.enabled && !c.alert && !cloud
+                            {row.sharingActive ? "另行查證本單" : b.model.enabled && (!c.alert || ticketAI) && !cloud
                               ? "查看來源摘要" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
                           </button>
                         )}
@@ -1325,10 +1331,10 @@ export function AgentChat({
                           <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>
                             取消調查
                           </button>
-                          {c.sessions.standard.agent_dispatch && <small>{cancelDispatchHint}</small>}
+                          {(c.sessions.standard.agent_dispatch || (c.alert && investigation)) && <small>{cancelDispatchHint}</small>}
                         </>
                       )}
-                      {b.model.enabled && !c.alert && !c.unlisted && (
+                      {b.model.enabled && !b.model.company && !c.alert && !c.unlisted && (
                         <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
                           OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
                         </button>
@@ -1368,7 +1374,7 @@ export function AgentChat({
                   : "重新編輯 · " + (revision?.scope ? "追問 " + revision.scope : "一般提問")}
               </strong>
               {!stopped && <span>{busy ? "查證中，請稍後送出"
-                : (b.model.company ? "公司模型" : "ChatGPT") + " · 只提問，不執行指令"}</span>}
+                : (ticketAI?.provider ?? (b.model.company ? "公司模型" : "ChatGPT")) + " · 只提問，不執行指令"}</span>}
               {!stopped && q !== revision?.text &&
                 <button type="button" className="resetEdit" disabled={sending} onClick={() => {
                   setRevisions(old => {
@@ -1397,7 +1403,8 @@ export function AgentChat({
           ) : scope ? (
             <div className="routing" data-scope={hidden ? "" : scope}>
               <strong aria-live="polite" id="questionScope">
-                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : "")}
+                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問"
+                  : approval ? " · " + approval : "")}
               </strong>
               <button type="button" className="leaveCase" onClick={() => focus("")}>
                 回一般對話{drafts.has("") ? "（有草稿）" : ""}
@@ -1424,7 +1431,7 @@ export function AgentChat({
           ) : (
             <div className="routing" data-context={context.join(",")}>
               <Sparkles size={14} />
-              {context.length
+              {b.model.company ? "指定編號或按「追問這件事」查案" : context.length
                 ? "接續 " + context.join(" 與 ")
                 : "自動辨識追問對象"}
               {context.length > 0 && (
@@ -1437,7 +1444,7 @@ export function AgentChat({
                   <X size={13} />
                 </button>
               )}
-              {agent.recent.length >= 2 && !agent.comparing && (
+              {context.length > 0 && agent.recent.length >= 2 && !agent.comparing && (
                 <button
                   type="button"
                   disabled={sending || busy}
@@ -1452,7 +1459,7 @@ export function AgentChat({
           {visible && b.model.enabled && editing === undefined && !local && scope && !hidden &&
             <RecentCheckHint b={b} key={scope} id={scope} gap={!sourcesReady} input={prompt} time={time}/>}
           {editing === undefined && !local && (busy || !!command) && <div className="routing commandChoice">
-            {busy && <span>查證中，可先寫下一題。</span>}
+            {busy && <span>{b.model.sent?.automatic ? "正在自動初查，可先寫下一題，或用本機指令查狀態。" : "查證中，可先寫下一題。"}</span>}
             <button type="button" className="localToggle" onClick={() => switchMode("command")}>
               {command ? "回本機指令草稿" : "本機指令"}
             </button>
@@ -1506,7 +1513,8 @@ export function AgentChat({
             </button>
           </div>
         </form>
-        <small>請勿輸入公司資料、個資或憑證。</small>
+        <small>{approval ? "OpenCode 待公司核准。仍可列出待辦及查狀態。"
+          : b.model.company ? "請勿輸入未核准的資料、個資或憑證。" : "請勿輸入公司資料、個資或憑證。"}</small>
       </div>
     </div></ReviewEditors>
   );

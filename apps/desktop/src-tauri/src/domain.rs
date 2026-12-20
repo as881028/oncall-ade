@@ -63,6 +63,10 @@ pub struct Session {
     pub generation: u64,
     #[serde(skip)]
     pub new_alert: bool,
+    #[serde(skip)]
+    pub requested_alert: bool,
+    #[serde(skip)]
+    pub automatic_alert: bool,
     pub partial: String,
     pub events: Vec<String>,
     pub budget: u64,
@@ -82,6 +86,8 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) automatic: bool,
     // Link the durable case result to its one visible chat answer, even in the same second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_message: Option<u64>,
@@ -522,6 +528,8 @@ impl Board {
             ..Default::default()
         };
         session.new_alert = false;
+        session.requested_alert = false;
+        session.automatic_alert = false;
         session.agent_dispatch = false;
         session.partial.clear();
         session.events.clear();

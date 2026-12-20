@@ -1,23 +1,60 @@
-import type {Board, Item, Turn} from "./main";
+import type {Action, Board, Item, Turn} from "./main";
 import {companyAssignments} from "./companyAssignments.ts";
 
 export const cancelDispatchHint = "取消後不採用結果，已送出的模型請求可能仍會執行。";
 
+// The host computes eligibility from the latest assignments and durable
+// receipts. An empty history alone does not authorize another first pass.
+export function initialTicketLabel(b: Board, c: Item) {
+  if (!c.alert && !c.closed && !c.unlisted && !c.sessions.standard && b.model.initial_queue?.includes(c.id))
+    return "等待 AI 初查";
+}
+
+// Approval here means the company supplied a fingerprint. Only the host can
+// compare it to the effective OpenCode environment immediately before a job.
+export function ticketOpenCode(b: Board) {
+  const m = b.model;
+  if (!m.company || m.analysis_engine !== "opencode") return;
+  const approval = m.opencode_approved ? undefined : "OpenCode 待公司核准，請查看「設定 → 查案環境」";
+  const paused = m.initial_paused && b.config.auto
+    ? "自動初查已暫停。修正環境後重查一張 Ticket，或關閉再開啟自動調查。"
+    : undefined;
+  const status = !m.cloud_chat || paused ? "Ticket 初查暫停" : approval ? "Ticket 初查待核准"
+    : b.config.auto ? "Ticket 自動初查開啟" : "Ticket 手動調查";
+  const hint = !m.cloud_chat ? "使用來源摘要時暫停 AI 初查。選擇公司 OpenCode 後才可派工。"
+    : approval ? "公司核准 OpenCode 前暫停初查。"
+    : paused ?? (b.config.auto
+      ? "收到本人未結的 Jira Ticket 後，主 Agent 會先查一次，在值班對話和 Ticket 顯示結果。取消或失敗後需手動重查。"
+      : "自動初查已關閉。可從值班對話或 Ticket 詳情請 AI 調查。");
+  return {provider:"公司 OpenCode", approval, paused, status, hint};
+}
+
 // The host validates the ticket and authorizes dispatch again at acceptance.
 // A blocked AI action must never become a local check or a different provider.
 export function ticketInvestigation(b: Board, c: Item, nativeRunning: boolean, question = "") {
-  if (!b.model.enabled || !b.model.cloud_chat || c.alert || c.closed || c.unlisted) return;
+  if (!b.model.enabled || !b.model.cloud_chat || c.closed || c.unlisted) return;
   const s = c.sessions.standard;
+  const opencode = ticketOpenCode(b);
+  if (c.alert && !opencode) return;
   const reason = nativeRunning ? "OpenCode 正在調查這張 Ticket"
-    : s?.state === "running" ? "這張 Ticket 正在調查"
+    : s?.state === "running" ? c.alert ? "這項告警正在調查" : "這張 Ticket 正在調查"
     : c.contact?.next != null ? "已登記回覆，請先查看跟進狀態"
+    : opencode?.approval ? opencode.approval
     : b.model.question || b.model.queued.length ? "請等主 Agent 完成本次提問"
+    : c.alert ? (!b.kuma || b.unknown || b.monitor_error ? "請等監控來源更新" : undefined)
     : companyAssignments(b)?.ready === false ? "請等 Jira 清單更新"
     : undefined;
   const label = question.trim() ? s?.turns.length ? "追問 AI" : "請 AI 調查"
     : s ? "請 AI 重新調查" : "請 AI 調查";
-  const provider = b.model.company ? "公司模型" : "ChatGPT 訂閱";
+  const provider = opencode?.provider ?? (b.model.company ? "公司模型" : "ChatGPT 訂閱");
   return {label, reason, provider};
+}
+
+// The Ticket host binds one chat to its Ticket. Alerts keep the monitor
+// session and its recovery/cancellation lifecycle.
+export function investigationRequest(c: Item, question = ""): Parameters<Action> {
+  return c.alert ? ["standard", c.id, question.trim() || "重新查證"]
+    : ["investigate", c.id, question.trim()];
 }
 
 // Only the host-issued message number joins a turn to its answer. A bounded

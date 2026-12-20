@@ -190,6 +190,22 @@ fn file_stamp(paths: &BTreeSet<PathBuf>) -> [u8; 32] {
     digest.finalize().into()
 }
 
+// In-memory OpenCode configuration can replace the command or URL behind
+// an unchanged MCP name. Cover the overlay without exporting its contents.
+// Keep existing approvals valid for the normal file-only profile.
+fn runtime_stamp(paths: &BTreeSet<PathBuf>, overlay: Option<&std::ffi::OsStr>) -> [u8; 32] {
+    let files = file_stamp(paths);
+    match overlay.map(std::ffi::OsStr::as_encoded_bytes) {
+        None | Some(b"" | b"{}") => files,
+        Some(bytes) => Sha256::new()
+            .chain_update(files)
+            .chain_update(b"\0OPENCODE_CONFIG_CONTENT\0")
+            .chain_update(bytes)
+            .finalize()
+            .into(),
+    }
+}
+
 impl Runtime {
     pub(super) fn start(path: Option<&str>) -> Result<Self, String> {
         let home = env::var_os("HOME")
@@ -209,7 +225,7 @@ impl Runtime {
         }
         watched.insert(path.clone());
         watched.extend(credential_paths(&home));
-        let baseline = file_stamp(&watched);
+        let baseline = runtime_stamp(&watched, env::var_os("OPENCODE_CONFIG_CONTENT").as_deref());
         let mut bytes = [0u8; 32];
         fs::File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut bytes))
@@ -505,7 +521,11 @@ impl Runtime {
 
         // A running server may cache config and skills. Stop reusing it on
         // a local file change even if the API still returns the old version.
-        if file_stamp(&self.watched) != self.baseline {
+        if runtime_stamp(
+            &self.watched,
+            env::var_os("OPENCODE_CONFIG_CONTENT").as_deref(),
+        ) != self.baseline
+        {
             return Err(CHANGED.into());
         }
         let mut files = BTreeSet::new();
@@ -565,6 +585,18 @@ impl Runtime {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn changed_mcp_overlay_invalidates_approval_without_migrating_file_profiles() {
+        let files = BTreeSet::new();
+        let first = r#"{"mcp":{"desk":{"command":["first"]}}}"#;
+        let second = r#"{"mcp":{"desk":{"command":["second"]}}}"#;
+        let stamp = |overlay: &str| runtime_stamp(&files, Some(overlay.as_ref()));
+        assert_eq!(file_stamp(&files), runtime_stamp(&files, None));
+        assert_eq!(file_stamp(&files), stamp("{}"));
+        assert_ne!(stamp(first), stamp(second));
+        assert_ne!(stamp(first), stamp("{}"));
+    }
 
     #[test]
     fn explicit_binary_never_falls_back_or_runs_a_shell() {

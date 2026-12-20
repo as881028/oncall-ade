@@ -1,10 +1,10 @@
 # 值班系統架構與 OpenCode 查案
 
-**[V2.82](../specs/Oncall-ADE-Spec-v2.82.md) 的查案方式。** 對話與按鈕共用主 Agent。按「請 AI 調查」會直接要求派工，指定單一 Ticket 自然提問則由主 Agent 決定是否需要查證。派工結果會回到同一張 Ticket，人工覆核後仍由值班人員在 Jira 公開回覆 User。
+**[V2.83 公司模式](../specs/Oncall-ADE-Spec-v2.83.md)**　ADE 主動收件、管理進度與證據。新 Ticket 或 Kuma 異常符合條件就自動初查。單案、跨案、手冊、監控與一般提問都預設交給公司核准的 OpenCode，使用現有的公司模型、Skill 和唯讀 MCP。
 
 **公司導入基準為 V2.80。** Jira 提供 Ticket，Uptime Kuma 提供監控狀態。設定完成後，ADE 主動讀取這兩個來源，值班人員在工作區查證及覆核，並在 Jira 公開回覆 User。本文以提出 Ticket、需要收到處理結果的人為 User。實際收件人與結案規則要和公司 Jira 管理者確認。
 
-**V2.81 新增「交給 OpenCode」。** 已在本機用合成資料驗證手動查案，公司環境仍待驗證。這個入口不改變收單、監控或回覆方式。
+**從 V2.80 升級**　原本的公司清單代理繼續供應本人未結 Ticket。請在設定核對日常使用的 OpenCode 和模型路由，確認工具唯讀和自動初查權限。尚未核准時，收件、清單和提醒仍可運作。
 
 [公司接入查核單](../handoff/V2.80_INTERNAL_REVIEW.md) · [V2.80 版本說明](../reports/v2.80.html) · [V2.81 規格](../specs/Oncall-ADE-Spec-v2.81.md) · [D13 架構決議](DECISIONS.md)
 
@@ -12,7 +12,7 @@
 
 ### 系統如何發現需要處理的事
 
-下圖箭頭代表資料流向。Jira 與 Uptime Kuma 都由 ADE 主動查詢。圖中以 V2.82 公司模式為準，實際連線仍須公司驗證。V2.81 起另有原生 OpenCode 手動入口，見第三張圖。
+下圖顯示 V2.83 公司模式的預設資料流。實際連線、模型及工具範圍仍須公司驗證。
 
 ```mermaid
 flowchart TD
@@ -24,11 +24,12 @@ flowchart TD
     Board -->|新 Ticket、異常、恢復、到期| Staff["ADE 提醒值班人員"]
     Staff -->|對話提問或按請 AI 調查| Agent["主 Agent 確認查證範圍"]
     Staff -->|查狀態| View["平台從工作區列出結果"]
-    Agent -->|明確送查或判斷需要調查| Worker["查證子 Agent 核對指定證據"]
-    Board -->|新告警可依設定自動派工| Worker
+    Board -->|首次取得可調查的 Ticket 或新告警| Agent
+    Agent -->|核對指派、版本、去重、核准| Worker["OpenCode 獨立任務"]
+    Worker --> AI["公司模型依 Skill 按需讀取唯讀 MCP"]
     Staff -->|來源摘要模式| Summary["平台讀取已載入資料"]
     Summary --> Human["值班人員核對影響與處理狀態"]
-    Worker -->|公司模型代理與可選唯讀 MCP| Report["調查結果、證據、缺口與下一步"]
+    AI -->|本輪可核對的依據| Report["調查結果、證據、缺口與下一步"]
     Report -->|指定單一 Ticket| Ticket["更新對話與同一筆 Ticket 調查"]
     Ticket --> Human
     Report -->|監控事件| Human
@@ -42,7 +43,7 @@ flowchart TD
 | Jira 與公司唯讀 MCP | 按值班人員身分回傳本人未結 Ticket，ADE 偵測新增、更新與撤下 | 公司若用團隊 Queue、共用帳號或 Filter，須另定收單範圍。清單不含完整留言或結案歷程。 |
 | Uptime Kuma | 提供監控狀態。ADE 從本機端點讀取 `/metrics` 的 `monitor_status`，記錄異常與恢復 | 未知或斷線時保留事件。監控恢復不代表 User 已恢復。桌面完全結束後須靠公司共用告警通道。 |
 | ADE 桌面 | 管理來源時間、工作總覽、提醒、定時追蹤、每日總結和本機紀錄 | 同時看見兩筆資料仍須核對服務、環境與事件身分，不能直接推定同一原因。 |
-| 主 Agent 與查證子 Agent | 主 Agent 區分查詢與查證，子 Agent 依核准的資料和工具整理證據、缺口及下一步 | 新 Jira Ticket 只提醒。Kuma 新異常在已啟用自動調查與模型時可能自動派工。V2.81 原生 OpenCode 入口仍限手動。 |
+| ADE 主 Agent 和 OpenCode | ADE 綁定任務、確認來源及派工。OpenCode 使用公司模型，按需取證。單案結果回到原 Ticket。 | 同一事件持續異常不重送。每次調查可有多個模型步驟。缺證據、失效與無法派工都不能宣稱已解決。 |
 | 值班人員 | 核對影響、編輯回覆、確認是否已送出，依公司流程轉回、追蹤或結案 | User 是提出 Ticket 的人。由 Jira 工作流程及通知設定決定回覆是否對 User 可見。 |
 | GitLab 發布端 | 提供 ADE 版本說明與簽章更新套件，使用者確認後安裝 | GitLab 發布新版與讀取 GitLab Runner 監控資料是兩個獨立功能。 |
 
@@ -74,7 +75,13 @@ flowchart TD
 
 **結案以 Jira 為準**　Ticket 移出本人未結清單可能是改派、撤權或結案。若轉回 User 後仍需追蹤，應向 Jira 管理者確認可查的狀態與通知來源。現在的清單不能單獨證明公開回覆已送達或 Ticket 已結案。若自己留言也會改變 `updated`，下一輪同步可能讓原本的覆核、草稿或跟進期限失效。試點時應分別核對值班人員留言與 User 回覆後的結果。
 
-## 不同版本怎麼查案
+## V2.83 如何分派與核對結果
+
+- [排程與單案綁定](../../apps/desktop/src-tauri/src/model/ticket.rs)在當前工作區選出符合條件的待查 Ticket，先保存調查狀態，再送出單一任務。Kuma 先完成整輪狀態更新，再安排新異常初查。
+- [執行與採用結果](../../apps/desktop/src-tauri/src/model/analysis.rs)在送出、等待及回傳時核對任務、指派和來源。[OpenCode 介面](../../apps/desktop/src-tauri/src/native/ticket.rs)核對環境與實際模型，單案才可接續該案 Session。一般、跨案、手冊與監控各用獨立 Session。
+- 公司模式不再顯示兩個送查入口。選擇來源摘要或使用本機管理指令不啟動 AI。舊版公司代理僅在管理者明確選用相容模式時處理分析。核准失敗不自動切換路徑。跨機協同、端點唯讀與正式帳號權限仍須另外驗證。
+
+## 歷史版本怎麼查案
 
 - **V2.82 主 Agent**　[單一 Ticket 的派工](../../apps/desktop/src-tauri/src/model/ticket.rs)把值班人員選定的 Ticket、來源版本與調查輪次綁在一起。按鈕按下時先保留該輪，普通提問等主 Agent 確認派工才建立調查。背景排程會避開正在處理的 Ticket。結果依訊息序號對應，切換畫面不會重送。這裡更新的是 ADE 的本機調查狀態，沒有變更 Jira 狀態。
 - **V2.82 的資料範圍**　一般調查依對話模式走公司代理或獨立訂閱。公司代理可選一項已授權的唯讀 MCP 工具。公司模式不提供個人訂閱。原生 OpenCode 的登入與設定仍由下方手動入口使用，兩個入口不能同時派工調查同一張 Ticket。
@@ -84,7 +91,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Ask["主對話或 Ticket 詳情"] --> Draft["值班人員確認 Ticket 與查案問題"]
+    Ask["V2.81 主對話或 Ticket 詳情"] --> Draft["值班人員確認 Ticket 與查案問題"]
     Check["開啟 OpenCode 分頁或檢查環境"] --> Start["ADE 在這台電腦啟動已安裝的 OpenCode"]
     Start -->|沿用原有登入與設定| Gate["ADE 核對指派、資料時間與公司核准環境"]
     Draft -->|手動送出| Gate
@@ -99,7 +106,7 @@ flowchart TD
     View -->|人工覆核| Record["記錄已閱，由值班人員接續核對與回覆"]
 ```
 
-### V2.81 起的原生 OpenCode 執行路徑
+### V2.81 手動查案的實作紀錄
 
 - [主 Agent 分派](../../apps/desktop/src-tauri/src/model/dispatch.rs)解析目前草稿及工作總覽。`native_route` 只回傳 Ticket 編號和問題。`native_status` 只讀取摘要。`native_check` 檢查環境。由 `native_action` 處理查案、追問、核對原任務、取消及覆核。
 - [任務管理](../../apps/desktop/src-tauri/src/native/mod.rs)沿用工作區的變更鎖及 SQLite 交易。`investigations` 獨立保存每案的輪次、派工序號、來源摘要雜湊、環境識別、對話及訊息綁定。一般工作區序列化會略過此資料。前端只取得可見案件的公開狀態。背景執行緒負責連線，等待工具回應期間不鎖住其他 Ticket。

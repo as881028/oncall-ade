@@ -21,7 +21,7 @@ export function canResumeDetail(current?:Item, origin?:DetailOrigin) {
 export function otherCase(b:Board, id:string) {
   const token = b.model.question_links?.active;
   const c = b.cases[id];
-  if (b.model.enabled && token && b.model.question && visibleCase(c) && c.id === id && !b.model.sent?.cases?.includes(id))
+  if (b.model.enabled && token && b.model.question && !b.model.sent?.automatic && visibleCase(c) && c.id === id && !b.model.sent?.cases?.includes(id))
     return {keep:token};
 }
 
@@ -78,7 +78,7 @@ export function questionTargets(b: Board, lines: Line[], selected?: number) {
   const pending:QuestionPoint[] = [];
   if (!b.model.enabled || !links) return {pending, reply:undefined};
   if (b.model.question && valid(links.active) && lines.some(row => row.id === "waiting")) {
-    pending.push({token:links.active, line:"waiting"});
+    if (!b.model.sent?.automatic) pending.push({token:links.active, line:"waiting"});
     if (links.queued.length === b.model.queued.length) {
       for (const [i,token] of links.queued.entries()) {
         const line = "queued-" + i;

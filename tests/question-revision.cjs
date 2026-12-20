@@ -26,6 +26,7 @@ test("only a host-added prefix is removed, and a general question stays general"
 
 test("missing metadata, success and mismatched scopes cannot offer a revision", () => {
   for (const change of [{retry: undefined}, {sent: undefined}, {sop: true},
+    {sent: {...message.sent, automatic:true}},
     {sent: {cases: ["REV-124"]}}, {page: ["open",0]}, {evidence: ["sample"]}, {question: "進度"}]) {
     assert.equal(revisionFor(board(), {...message, ...change}), undefined);
   }
@@ -40,6 +41,11 @@ test("reassignment hides the question and an inactive case or model blocks the a
   const company = {...message, retry: {...message.retry, company: true}};
   assert.ok(revisionFor(b, company).reason);
   b.model.company = true;
+  assert.equal(revisionFor(b, company).reason, undefined);
+  b.model.analysis_engine = "opencode";
+  b.config = {auto:true};
+  assert.match(revisionFor(b, company).reason, /OpenCode.*核准/);
+  b.model.opencode_approved = true;
   assert.equal(revisionFor(b, company).reason, undefined);
   b.model.cloud_chat = false;
   assert.ok(revisionFor(b, company).reason);
