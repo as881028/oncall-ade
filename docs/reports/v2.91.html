@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.91　切換 Ticket 後接續追問｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.91.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.91.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>切換 Ticket 後接續追問</h1>
+    <p class="lead">在同一視窗切換 Ticket、清單與設定時，對話及詳情各自保留追問。清單會標示哪張 Ticket 還有詳情草稿。</p>
+    <h2>一次中斷怎麼接回來</h2>
+    <p>在第一張 Ticket 的詳情輸入問題，切到第二張處理別的事。回到全部待辦，選有追問草稿的原案，就能繼續輸入。若從對話追問，使用對話下方的草稿入口。這兩個入口不互相改寫，也不會因切換而呼叫模型。</p>
+    <h2>保留範圍與實測</h2>
+    <p>新版安裝包的桌面測試以兩張 Ticket、四份不同內容驗證切換與隔離，兩次啟動均通過。重啟保留已提交的調查，清除未送出的問題。工作區和兩張 Ticket 的 SQLite 紀錄均無這四份草稿。</p>
+    <p>另驗證延遲的受理結果不清掉新文字、撤回後同號復派不顯示舊稿、未完成編輯、中斷時的追問、原案跳轉及忙碌時的本機指令。Rust 366 項通過，7 項預設略過。Node 179 項、原型、六個值班情境、離線回放、TypeScript、正式程式 Clippy、macOS 打包與本機簽章檢查通過。未使用訂閱或公司資料。</p>
+    <h2>後續驗收</h2>
+    <p>待用多案班次驗證中斷後找回正確 Ticket 的時間及重貼背景次數，另由值班人員確認是否符合日常習慣。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.90.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

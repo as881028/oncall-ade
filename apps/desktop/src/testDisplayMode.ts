@@ -34,32 +34,59 @@ export async function testDisplayMode(initial: Board, wait: Wait, read: Read,
   if (sidebar().length !== 4 || by(extended) || !by(".dailyShortcut") ||
       !by(".workStrip button")?.innerText.includes("工作總覽") || !by(".findCase") ||
       !by(".askCase") || !by(".reviewPanel")) throw Error("Wrong default Ticket actions");
+  const general = "一般問題", chat = "同一張單的聊天問題", detail = "詳情要查的問題";
+  const field = () => by<HTMLInputElement>('.detail .compose input[aria-label="調查 OPS-101"]');
+  const resume = () => by<HTMLButtonElement>('[data-resume="OPS-101"]');
+  if (composer().value || resume()) throw Error("Chat draft persisted across restarts");
+  enter(composer(),general);
+  await wait(() => composer().value === general);
+  by<HTMLButtonElement>('[data-case="OPS-101"] .askCase')!.click();
+  await wait(() => !!by('.composer [data-scope="OPS-101"]') && composer().value === "");
+  enter(composer(),chat);
+  await wait(() => composer().value === chat);
+  by<HTMLButtonElement>(".leaveCase")!.click();
+  await wait(() => composer().value === general && !!resume());
   nav("全部待辦");
-  await wait(() => !!by(".queue .ticket") && !!by(".detail .compose"));
+  const row = (id: string) => [...document.querySelectorAll<HTMLButtonElement>(".queue .ticket")]
+    .find(el => el.innerText.includes(id));
+  await wait(() => !!row("OPS-101") && !!row("OPS-102"));
+  row("OPS-101")!.click();
+  await wait(() => !!field());
+  if (field()!.value) throw Error("Detail draft leaked across editors or restarts");
+  enter(field()!,detail);
+  await wait(() => field()?.value === detail && !!row("OPS-101")?.innerText.includes("有追問草稿"));
+  const other = () => by<HTMLInputElement>('.detail .compose input[aria-label="調查 OPS-102"]');
+  row("OPS-102")!.click();
+  await wait(() => !!other());
+  if (other()!.value || row("OPS-102")?.innerText.includes("有追問草稿")) throw Error("Draft leaked to second Ticket");
+  enter(other()!, "確認通知何時送達");
+  await wait(() => !!row("OPS-102")?.innerText.includes("有追問草稿"));
+  row("OPS-101")!.click();
+  await wait(() => field()?.value === detail);
   if (by(".filters,.trackCase,.ocTicket") || !by(".queue .search") || !by(".detail .hero"))
     throw Error("Unexpected simple Ticket view");
   nav("監控事件");
   await wait(() => !!by(".queue header")?.innerText.includes("監控事件"));
   nav("值班對話");
   await wait(() => !!composer().getClientRects().length);
-  const draft = "保留這個問題";
-  enter(composer(),draft);
-  await wait(() => composer().value === draft);
+  if (composer().value !== general) throw Error("General question overwritten");
+  resume()!.click();
+  await wait(() => composer().value === chat);
   await setDisplay(true,wait);
   if (!by(".moreTools") || !by(".scheduleToggle") || !by(".contextActions .trackCase") ||
-      sidebar().length !== 10 || composer().value !== draft) throw Error("Advanced actions or draft missing");
+      sidebar().length !== 10 || composer().value !== chat) throw Error("Advanced actions or draft missing");
   nav("全部待辦");
-  await wait(() => !!by(".filters"));
+  await wait(() => !!by(".filters") && field()?.value === detail);
   const team = by<HTMLSelectElement>('.filters select[aria-label="團隊"]')!;
   team.value = "交付";
   team.dispatchEvent(new Event("change",{bubbles:true}));
   await wait(() => !by(".queue .ticket"));
   await setDisplay(false,wait);
   nav("全部待辦");
-  await wait(() => !!by(".queue .ticket"));
+  await wait(() => !!by(".queue .ticket") && field()?.value === detail);
   nav("值班對話");
   await wait(() => !!composer().getClientRects().length);
-  if (by(extended) || composer().value !== draft) throw Error("Could not return to simple view without losing input");
+  if (by(extended) || composer().value !== chat) throw Error("Could not return to simple view without losing input");
   if (!restart) await setDisplay(true,wait);
   const after = await read();
   if (after.config.advanced_ui === restart || after.config.auto !== initial.config.auto ||

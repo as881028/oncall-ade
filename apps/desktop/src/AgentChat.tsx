@@ -7,6 +7,7 @@ import {
   X,
   Activity,
 } from "lucide-react";
+import type { DraftEdit } from "./questionDrafts";
 import type { Action, Advice, Board, FollowResult, Item, Turn } from "./main";
 import type { useRequests } from "./Requests";
 import "./chat.css";
@@ -524,6 +525,7 @@ export function AgentChat({
   requests,
   visible,
   workspace,
+  changeDraft,
   changeView,
   changeQuestions,
   detailShortcut,
@@ -539,6 +541,7 @@ export function AgentChat({
   requests: ReturnType<typeof useRequests>;
   visible: boolean;
   workspace: Workspace;
+  changeDraft: (edit: DraftEdit) => void;
   changeQuestions: (event?:QuestionEvent) => void;
   detailShortcut?: DetailShortcut;
   returnToDetail?: React.ReactNode;
@@ -585,7 +588,7 @@ export function AgentChat({
   // The empty key is general chat. A submit captures the exact edit it sent.
   const [scope, selectScope] = useState("");
   const currentPage = numberedPage(b);
-  const [drafts, setDrafts] = useState(() => new Map<string, ChatDraft>());
+  const drafts = workspace.drafts.chat;
   const [mode, changeMode] = useState<"command" | "draft">();
   const [command, setCommand] = useState<ChatDraft>();
   // Keep edits on the failed turn, independent of the underlying composer.
@@ -620,8 +623,7 @@ export function AgentChat({
   const rowPreview = draftPage !== undefined && numberedPreview(q, currentPage);
   const blocked = editing !== undefined ? stopped || !!b.model.question
     : pageChanged || (!local && (unavailable || busy || (!!scope && !!b.model.question)));
-  const resumes = Array.from(drafts.keys()).filter(id =>
-    id && id !== scope && visibleCase(b.cases[id]) && !b.cases[id].closed);
+  const resumes = Array.from(drafts.keys()).filter(id => id && id !== scope);
   const [sending, lock] = useState(false),
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
@@ -629,7 +631,10 @@ export function AgentChat({
   const canRoute = advanced && !cloud && !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
     !pageChanged && !!q.trim() && !selected?.alert;
   const routeDraft = useRef<ChatDraft | undefined>(undefined);
-  useLayoutEffect(() => { routeDraft.current = visible && canRoute ? draft : undefined; });
+  useLayoutEffect(() => {
+    routeDraft.current = visible && canRoute ? draft : undefined;
+    if (routeFailure && routeFailure.draft !== draft) setRouteFailure(undefined);
+  }, [visible,canRoute,draft,routeFailure]);
   const feed = useRef<HTMLDivElement>(null),
     list = useRef<HTMLDivElement>(null),
     prompt = useRef<HTMLInputElement>(null),
@@ -874,12 +879,7 @@ export function AgentChat({
     prompt.current?.focus();
   }
   function edit(id: string, value: ChatDraft) {
-    setDrafts(old => {
-      const next = new Map(old);
-      if (value.text) next.set(id, value);
-      else next.delete(id);
-      return next;
-    });
+    changeDraft({round:"chat",id,value});
   }
   function checkReturn(id: string) {
     return advanced && <button type="button" className="checkReturn" data-case={id} disabled={sending}
@@ -903,7 +903,7 @@ export function AgentChat({
       if (native.records[id]?.state === "running")
         throw id + " 正在查案，請等這次查案完成後再追問。";
       native.edit(c, question);
-      edit(scope, {text: ""});
+      changeDraft({round:"chat",id:scope,submitted:draft});
       openNative(id);
     } catch (error) {
       setRouteFailure({draft, message: String(error)});
@@ -938,12 +938,7 @@ export function AgentChat({
         if (submittedCommand) setCommand(old => old === command ? undefined : old);
         else if (options.submitted) {
           if (!scope && mode === "draft") changeMode(old => old === "draft" ? undefined : old);
-          setDrafts(old => {
-            if (old.get(scope) !== draft) return old;
-            const next = new Map(old);
-            next.delete(scope);
-            return next;
-          });
+          if (draft) changeDraft({round:"chat",id:scope,submitted:draft});
         }
         end();
         if (options.results) reveal(true);

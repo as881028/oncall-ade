@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {questionTargets,otherCase,interruptedBy,updateQuestions,availableReplies,canResumeDetail} = require("../apps/desktop/src/questionReturn.ts");
 const {receiveWorkspace} = require("../apps/desktop/src/investigationResults.ts");
+const {editDraft} = require("../apps/desktop/src/questionDrafts.ts");
 
 const question = "同一題";
 const sent = {time:30,after_message:3};
@@ -156,4 +157,74 @@ test("a link off screen needs no ticket text and does not change the board or hi
   assert.deepEqual({rows,b},copy);
   b.model.enabled = false;
   assert.equal(questionTargets(b,rows,2).reply,undefined);
+});
+
+function desk(change = {}) {
+  const ticket = {opened:1, assignee:"demo", alert:false, closed:false, sessions:{}};
+  return {...board(undefined,[]), agent:{messages:[]}, cases:{
+    A:{id:"A", ...ticket, ...change}, B:{id:"B", ...ticket},
+  }};
+}
+function typeDraft(w, round, id, text, page) {
+  const drafts = editDraft(w.drafts,w.board,w.board.cases[id],{round,id,value:{text,page}});
+  return {...w,drafts};
+}
+function writing() {
+  let w = receiveWorkspace(undefined,desk(),"read");
+  w = typeDraft(w,"chat","","第 2 張",12);
+  w = typeDraft(w,"chat","A","聊天");
+  w = typeDraft(w,"standard","A","調查");
+  w = typeDraft(w,"personal","A","個人");
+  return typeDraft(w,"standard","B","另一張");
+}
+
+test("unsent questions stay independent across editors, visits and refreshes in this window", () => {
+  const w = writing();
+  const refreshed = receiveWorkspace(w,desk({updated:20,source_version:"next"}),"read");
+  assert.equal(refreshed.drafts,w.drafts);
+  const {chat,standard,personal} = refreshed.drafts;
+  assert.equal(chat.get("").page,12);
+  assert.equal(chat.get("A").text,"聊天");
+  assert.equal(standard.get("A").text,"調查");
+  assert.equal(personal.get("A").text,"個人");
+  assert.equal(standard.get("B").text,"另一張");
+  assert.deepEqual(w.board,desk());
+  assert.equal(typeDraft(w,"standard","A","").drafts.standard.has("A"),false);
+  const restarted = receiveWorkspace(undefined,w.board,"read");
+  for (const rows of Object.values(restarted.drafts)) assert.equal(rows.size,0);
+});
+
+test("a late acceptance clears only the submitted edit, even if a replacement has identical text", () => {
+  const w = writing(), id = "A";
+  for (const round of ["chat","standard","personal"]) {
+    const submitted = w.drafts[round].get(id);
+    const accepted = old => editDraft(old.drafts,old.board,w.board.cases[id],{id,round,submitted});
+    const newer = typeDraft(w,round,id,submitted.text);
+    assert.equal(accepted(newer),newer.drafts);
+    const after = accepted(w);
+    assert.equal(after[round].has(id),false);
+    for (const other of Object.keys(after)) if (other !== round) assert.equal(after[other],w.drafts[other]);
+    assert.equal(after.standard.get("B").text,"另一張");
+    assert.equal(after.chat.get("").page,12);
+  }
+});
+
+test("losing a Ticket invalidates every editor even when withdrawal and reissue render together", () => {
+  const w = writing();
+  for (const change of [{opened:2},{assignee:"other"},{alert:true},{closed:true},{unlisted:true},{id:"C"},null]) {
+    const b = desk(change);
+    if (!change) delete b.cases.A;
+    const lost = receiveWorkspace(w,b,"read");
+    const back = receiveWorkspace(lost,desk(),"read");
+    for (const round of ["chat","standard","personal"]) assert.equal(back.drafts[round].has("A"),false);
+    assert.equal(back.drafts.standard.get("B").text,"另一張");
+    assert.equal(back.drafts.chat.get("").page,12);
+    const stale = {id:"A",round:"chat",value:{text:"尚未處理的輸入"}};
+    assert.equal(editDraft(lost.drafts,lost.board,w.board.cases.A,stale),lost.drafts);
+  }
+  const alert = receiveWorkspace(undefined,desk({alert:true,assignee:""}),"read");
+  const editing = typeDraft(alert,"standard","A","監控");
+  assert.equal(editing.drafts.standard.get("A").text,"監控");
+  const changed = receiveWorkspace(editing,desk({alert:true,assignee:"other"}),"read");
+  assert.equal(changed.drafts.standard.has("A"),false);
 });

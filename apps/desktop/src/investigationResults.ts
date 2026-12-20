@@ -1,4 +1,5 @@
 import type {Board, Item} from "./main";
+import {currentDrafts, type QuestionDrafts} from "./questionDrafts.ts";
 import {incident, investigations, type Investigation} from "./caseStatus.ts";
 import {visibleCase} from "./laterUpdates.ts";
 import {actionable, type taskPriority, workStage} from "./workOverview.ts";
@@ -64,7 +65,7 @@ export function updateView(b: Board, previous: ViewedInvestigations, rows: Inves
   return {...view, through:request ? request.number : view.through, seen:[...seen.values()]};
 }
 
-export type Workspace = {board:Board; view:ViewedInvestigations; running:Investigation[]; questions:QuestionHistory};
+export type Workspace = {board:Board; view:ViewedInvestigations; running:Investigation[]; questions:QuestionHistory; drafts:QuestionDrafts};
 
 // Consume a successful command response before a fast worker's next poll can
 // replace it. React can batch both responses into a single visible frame.
@@ -76,7 +77,7 @@ export function receiveWorkspace(previous: Workspace | undefined, b: Board, op: 
     : updateView(b, previous?.view ?? initialView(b), running, false, undefined, requested);
   const questions = updateQuestions(b, op === "agent_reset" ? undefined : previous?.questions,
     interruptedBy(b,op,atClick));
-  return {board:b, view, running, questions};
+  return {board:b, view, running, questions, drafts:currentDrafts(b,previous?.drafts)};
 }
 
 function outcome(c: Item, entry: Seen, gap: boolean) {

@@ -24,7 +24,8 @@ try {
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
       config:{ai:true, logs:true, auto:false, scenario:"display-mode", jira:"preview",
         skill:"oncall", onboarded:true, team:"平台", feedback:false},
-      cases:{[id]:ticket}, model:{restored:true}, agent:{recent:[id]},
+      cases:{[id]:ticket, "OPS-102":{...ticket, id:"OPS-102", opened:t-360, updated:t-240,
+        service:"delivery", title:"發送通知延遲", sessions:{}, prompt:undefined, review:undefined}}, model:{restored:true}, agent:{recent:[id]},
     }));
   } finally {seed.close();}
   for (const expected of [true,false]) {
@@ -42,7 +43,9 @@ try {
       assert.equal(b.config.auto,false);
       assert.deepEqual(JSON.parse(db.prepare("SELECT body FROM cases WHERE id=?").get(id).body)
         .sessions.standard.turns,ticket.sessions.standard.turns);
-      console.log("PASS display preference",expected?"upgrade / enable":"restart / disable","with original Ticket and draft kept");
+      const stored = [JSON.stringify(b), ...db.prepare("SELECT body FROM cases").all().map(row => row.body)];
+      assert.doesNotMatch(stored.join(" "),/一般問題|同一張單的聊天問題|詳情要查的問題|確認通知何時送達/);
+      console.log("PASS display preference",expected?"upgrade / enable":"restart / disable","with isolated in-memory drafts, original results and no persisted input");
     } finally {db.close();}
   }
 } finally {fs.rmSync(home,{recursive:true,force:true});}

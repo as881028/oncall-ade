@@ -27,6 +27,7 @@ import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInv
 import { AssignmentStatus } from "./AssignmentStatus";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
+import { editDraft, type DraftEdit, type QuestionDrafts } from "./questionDrafts";
 import { rememberDetail, type DetailVisit } from "./detailVisit";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
@@ -260,6 +261,8 @@ export type Action = (
 ) => Promise<boolean>;
 function Details({
   item: c,
+  drafts,
+  changeDraft,
   native,
   nativeEntry,
   resultSlot,
@@ -268,6 +271,8 @@ function Details({
   open,
 }: {
   item: Item;
+  drafts: QuestionDrafts;
+  changeDraft: (edit: DraftEdit) => void;
   native: ReturnType<typeof useOpenCode>;
   nativeEntry?: {id: string};
   resultSlot: React.Ref<HTMLSpanElement>;
@@ -275,17 +280,18 @@ function Details({
   act: Action;
   open: (id: string) => void;
 }) {
-  const [selectedRound, setRound] = useState("standard"),
+  const [selectedRound, setRound] = useState<"standard" | "personal">("standard"),
     [tab, show] = useState("調查"),
-    [q, ask] = useState(""),
     [reply, setReply] = useState("");
-  const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", q);
+  const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", drafts.standard.get(c.id)?.text);
   const handback = b.model.company && !c.alert ? ticketReturnStatus(b, c) : undefined;
   const [submitting, setSubmitting] = useState(false);
   const advanced = b.config.advanced_ui;
   const showPersonal = (advanced && ((!b.model.company && !investigation) || !!c.sessions.personal))
     || c.sessions.personal?.state === "running";
   const round = showPersonal ? selectedRound : "standard";
+  const draft = drafts[round].get(c.id);
+  const q = draft?.text ?? "";
   const s = c.sessions[round],
     active = s?.state === "running",
     ready =
@@ -322,7 +328,7 @@ function Details({
       const ok = investigation ? await act(...investigationRequest(c, q))
         : await act(round, c.id, q.trim() ||
           (s && s.state !== "done" ? s.question : "重新查證"));
-      if (ok) ask(value => value === q ? "" : value);
+      if (ok && draft) changeDraft({id:c.id,round,submitted:draft});
     } finally {
       setSubmitting(false);
     }
@@ -377,14 +383,11 @@ function Details({
             <div className="scroll">
               <section>
                 {showPersonal && <div className="row">
-                  {["standard", "personal"].map((v, i) => (
+                  {(["standard", "personal"] as const).map((v, i) => (
                     <button
                       key={v}
                       className={round === v ? "active" : ""}
-                      onClick={() => {
-                        setRound(v);
-                        ask("");
-                      }}
+                      onClick={() => setRound(v)}
                     >
                       {b.model.enabled
                         ? i
@@ -393,6 +396,7 @@ function Details({
                         : i
                           ? "個人獨立查證"
                           : "標準分析"}
+                      {v !== round && drafts[v].has(c.id) && " · 有草稿"}
                     </button>
                   ))}
                 </div>}
@@ -484,7 +488,7 @@ function Details({
                 {(s.agent_dispatch || (c.alert && investigation)) && <small>　{cancelDispatchHint}</small>}
               </> : (b.model.company || investigation) && round === "personal" ? (
                 <button onClick={() => setRound("standard")}>{c.alert ? "回到告警調查" : "回到 Ticket 調查"}</button>
-              ) : !c.closed && !c.unlisted && <>
+              ) : !c.closed && canResumeDetail(c) && <>
                 {investigation && <small className="dispatchHint" role="status">
                   {investigation.reason ?? (advanced ? "主 Agent · " + investigation.provider + " · 可留白或輸入調查重點"
                     : "可直接送查，或輸入想確認的問題。")}
@@ -496,7 +500,7 @@ function Details({
                     maxLength={900}
                     disabled={submitting}
                     value={q}
-                    onChange={(e) => ask(e.target.value)}
+                    onChange={(e) => changeDraft({id:c.id,round,value:{text:e.target.value}})}
                   />
                   <button className="primary" disabled={submitting || !!investigation?.reason}
                     data-investigate={investigation ? c.id : undefined}>{submitLabel}</button>
@@ -951,6 +955,14 @@ function App() {
     [env, setEnv] = useState("全部"),
     [keyword, search] = useState("");
   const b = workspace?.board;
+  const changeDraft = (edit: DraftEdit) => {
+    const origin = b?.cases[edit.id];
+    setWorkspace(old => {
+      if (!old) return old;
+      const drafts = editDraft(old.drafts, old.board, origin, edit);
+      return drafts === old.drafts ? old : {...old,drafts};
+    });
+  };
   const native = useOpenCode(b);
   const [nativeEntry, enterNative] = useState<{id: string}>();
   const visit = typeof route === "string" ? undefined : route;
@@ -1125,6 +1137,8 @@ function App() {
       <h3>{c.title}</h3>
       <small>
         {c.service} · {c.env} · {c.team}
+        {(workspace.drafts.standard.has(c.id) || (advanced && workspace.drafts.personal.has(c.id))) &&
+          " · 有追問草稿"}
       </small>
       {advanced && !c.unlisted && native.records[c.id] && <div><small className="ocTicket">
         {b.model.company ? "過往 OpenCode" : "OpenCode"} · {openCodeStatus(native.records[c.id])}
@@ -1412,6 +1426,7 @@ function App() {
                 requests={requests}
                 visible={page === "值班對話"}
                 workspace={workspace}
+                changeDraft={changeDraft}
                 changeView={changeView}
                 changeQuestions={changeQuestions}
                 detailShortcut={detailShortcut}
@@ -1621,6 +1636,8 @@ function App() {
                         <Details
                           key={JSON.stringify([current.id, current.opened])}
                           item={current}
+                          drafts={workspace.drafts}
+                          changeDraft={changeDraft}
                           native={native}
                           nativeEntry={nativeEntry}
                           resultSlot={setResultSlot}
