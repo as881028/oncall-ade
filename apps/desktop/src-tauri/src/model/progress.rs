@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod answer_comment_tests;
+
 #[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct QuestionLinks {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,6 +71,16 @@ pub(crate) fn interrupts(b: &Board, op: &str, id: &str, serial: u64) -> bool {
 // Derive links on an exported copy. Do not reconstruct them from persisted
 // text, timestamps or case IDs, which can be identical across requests.
 pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Board {
+    b.model.answer_comments = if b.unified && b.model.enabled {
+        let t = now();
+        b.agent
+            .messages
+            .iter()
+            .filter_map(|m| control::answer_comment(&b, m, t).map(|id| (m.number, id)))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
     let active = active_question(&b);
     let state = &mut b.model;
     let replies: Vec<_> = b

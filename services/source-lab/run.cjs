@@ -454,13 +454,13 @@ async function run() {
     assert.ok(jiraPolls>pollsBeforeRecovery);
     assert.equal(commentReads.length,0,"Premature comment fetch");
     await wait("desktop exit",()=>app.exitCode!==null);
-    assert.equal(app.exitCode,0);
+    assert.equal(app.exitCode,0,app.log.match(/ADE smoke failed:.*/)?.[0]);
     assert.match(app.log,/ADE rendered 36\b/);
     assert.match(app.log,/ADE rendered 37\b/);
     assert.match(app.log,/ADE rendered 38\b/);
     assert.match(app.log,/ADE rendered 39\b/);
     assert.match(app.log,/ADE rendered 40\b/);
-    assert.equal(commentReads.length,2);
+    assert.equal(commentReads.length,3);
     assert.ok(commentReads[1] > commentReads[0], "No successful Jira poll between previews");
     assert.ok(!JSON.stringify(oncallActivity).includes("結帳重試"));
     assert.ok(jiraPolls >= pollsBeforeRecovery + 2);
@@ -530,6 +530,8 @@ async function run() {
     console.log("PASS daily summary",rounds.length,"original investigations and",recovered.length,"recovered alerts");
     const answer=board.agent.messages.at(-3);
     assert.equal(answer.question,"LAB-101 和哪一個事件有關？目前還需要做什麼？");
+    assert.deepEqual(answer.sent.cases,["LAB-101"]);
+    assert.ok(!Object.hasOwn(board.model,"answer_comments"),"Transient comment links persisted");
     assert.deepEqual(daily.daily_answers || [], answer.time >= daily.daily_start ? [answer.number] : []);
     console.log("PASS daily cross-case questions",(daily.daily_answers || []).length,"without new investigation");
     assert.deepEqual(answer.topics,["LAB-101",bySource("Uptime Kuma").id]);
@@ -559,7 +561,8 @@ async function run() {
     const outbox = db.prepare("SELECT body FROM outbox").all();
     assert.ok(!/結帳重試|送出付款後畫面仍停在轉圈/.test(JSON.stringify([cases,board,history,outbox])),
       "Comment preview leaked into the workspace or history");
-    console.log("PASS public comment from case and status, 2 clicks, 2 GETs across a Jira refresh, preserved focus, scroll, draft and work, no text persisted");
+    console.log("PASS reading and returning to the same answer, 4 clicks via ticket, 2 directly, preserved focus, scroll, draft and work");
+    console.log("PASS public comment from ticket, answer and status, 3 GETs across a Jira refresh, no text or transient links persisted");
     assert.ok(!/lab-user|lab-reporter|oncallActivity|comment_added|verifiedActor/.test(JSON.stringify([cases,board,history])),
       "Stored account ID or raw Jira activity");
     console.log("PASS one verified public comment after registration, same revision polled again, no duplicate prompt, account ID or raw event stored");

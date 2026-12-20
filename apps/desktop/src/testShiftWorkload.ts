@@ -2,16 +2,18 @@ import type {Board} from "./main";
 
 const comment = "其他人新增公開留言";
 
-// Check both entry points against the same live revision. A poll during an
-// open preview must neither fetch again nor discard the reader's position.
-export async function checkCommentViews(id:string, draft:string, read:()=>Promise<Board>,
+// Compare reading the same revision via the ticket with reading it in the
+// answer. Include closing the preview and returning to the original answer.
+export async function checkCommentViews(id:string, answer:Element, draft:string, read:()=>Promise<Board>,
   wait:(test:()=>boolean)=>Promise<void>, done:(test:()=>Promise<boolean>)=>Promise<void>) {
   const expected = "送出付款後畫面仍停在轉圈。\n畫面顯示 <b>結帳重試</b>。";
   const feed = document.querySelector<HTMLElement>(".messages")!;
   const page = () => document.querySelector("nav.sidebar > button.active");
   const selected = page();
-  const entries = ['.msg[data-current]', '.caseStatus'].map(selector =>
-    feed.querySelector<HTMLButtonElement>(selector + '[data-case="' + id + '"] .viewReplyComment'));
+  const ticket = feed.querySelector('.msg[data-current][data-case="' + id + '"]')!;
+  const status = feed.querySelector('.caseStatus[data-case="' + id + '"]')!;
+  const link = answer.querySelector<HTMLButtonElement>('.topicLinks [data-topic="' + id + '"]');
+  const live = answer.querySelector('.answerComment[data-comment-case="' + id + '"]');
   const dialog = () => document.querySelector<HTMLDialogElement>("dialog.replyCommentDialog[open]");
   const body = () => dialog()?.querySelector<HTMLElement>(".replyCommentBody");
   const checkBody = () => {
@@ -21,23 +23,32 @@ export async function checkCommentViews(id:string, draft:string, read:()=>Promis
       throw Error("Reply text must preserve line breaks and render markup literally");
   };
   const work = (b:Board) => JSON.stringify([
-    b.model.generation, b.model.question, b.model.queued, b.pending, b.agent.messages.at(-1)?.number,
+    b.model.generation, b.model.question, b.model.queued, b.pending, b.agent.messages,
     Object.values(b.cases).map(c => [c.id,c.update?.seq,c.prompt,c.contact,c.reply_comment,c.comment_epoch]),
   ]);
   const before = await read();
   const baseline = work(before);
-  if (!before.cases[id].comment_epoch || !selected?.textContent?.includes("值班對話") ||
-      document.querySelectorAll(".viewReplyComment").length !== 2 ||
+  const original = before.agent.messages.find(m => "agent-" + m.number === answer.getAttribute("data-line"));
+  const at = before.cases[id].reply_comment?.at;
+  if (!original || original.sent?.cases?.length !== 1 || original.sent.cases[0] !== id ||
+      before.model.answer_comments?.[original.number] !== id || !at || !live ||
+      document.querySelectorAll(".answerComment").length !== 1 || live.closest(".proofList") ||
+      !live.textContent?.includes("最新公開留言") || !live.textContent.includes("未納入原查證") ||
+      live.querySelector("time")?.dateTime !== new Date(at * 1000).toISOString())
+    throw Error("Latest comment was not distinguished from the original single-ticket evidence");
+  if (!link || link.dataset.targetKind !== "retry" || !before.cases[id].comment_epoch ||
+      !selected?.textContent?.includes("值班對話") || document.querySelectorAll(".viewReplyComment").length !== 3 ||
       document.body.textContent?.includes("結帳重試")) throw Error("Unexpected comment access before preview");
-  for (const [index,entry] of entries.entries()) {
-    if (!entry?.getClientRects().length || entry.disabled) throw Error("Missing public comment entry " + index);
+  const preview = async (container:Element, poll = false) => {
+    const entry = container.querySelector<HTMLButtonElement>(".viewReplyComment");
+    if (!entry?.getClientRects().length || entry.disabled) throw Error("Missing public comment entry " + container.className);
     entry.scrollIntoView({block:"center"});
     entry.focus({preventScroll:true});
     const top = feed.scrollTop;
     entry.click();
     await wait(() => !!body());
     checkBody();
-    if (index === 0) {
+    if (poll) {
       const at = (await read()).jira_at;
       await done(async () => (await read()).jira_at > at);
       checkBody();
@@ -49,7 +60,27 @@ export async function checkCommentViews(id:string, draft:string, read:()=>Promis
         page() !== selected || Math.abs(feed.scrollTop - top) > 1 ||
         document.querySelector<HTMLInputElement>(".composer input")?.value !== draft || work(after) !== baseline)
       throw Error("Closing a public comment retained text or changed work, draft or location");
+  };
+  let clicks = 0;
+  const count = () => {clicks++};
+  document.addEventListener("click", count, true);
+  try {
+    link.scrollIntoView({block:"center"});
+    link.focus({preventScroll:true});
+    link.click();
+    await wait(() => document.activeElement === ticket.querySelector(".recheckCase"));
+    await preview(ticket, true);
+    ticket.querySelector<HTMLButtonElement>(".backToList")!.click();
+    await wait(() => document.activeElement === link);
+    const viaTicket = clicks;
+    await preview(live);
+    const direct = clicks - viaTicket;
+    if (viaTicket !== 4 || direct !== 2)
+      throw Error(`Unexpected comment round trip clicks via ticket ${viaTicket}, direct ${direct}`);
+  } finally {
+    document.removeEventListener("click", count, true);
   }
+  await preview(status);
 }
 
 // Check every visible copy after the next successful poll, including the
@@ -84,7 +115,7 @@ export function watchReplyCheck(id:string) {
   const label = "回覆後待補查";
   return {
     absent() {
-      if (document.body.innerText.includes(comment) || document.querySelector(".viewReplyComment"))
+      if (document.body.innerText.includes(comment) || document.querySelector(".viewReplyComment, .answerComment"))
         throw Error("Unverified public comment during wait or outage");
       if (document.querySelector(".nextAction")?.textContent?.includes(label) ||
           document.querySelector(".firstTask")?.textContent?.includes(label))

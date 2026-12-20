@@ -307,6 +307,47 @@ fn status_target(b: &Board, q: &str, sent: Option<&Sent>) -> Option<String> {
     matched.then(|| id.clone())
 }
 
+// A worker can cite a whole incident. Only the ticket selected by the
+// operator at submission can offer a current comment alongside its answer.
+pub(super) fn answer_comment(b: &Board, m: &crate::agent::Message, t: u64) -> Option<String> {
+    let sent = m.sent.as_ref()?;
+    let [id] = sent.cases.as_slice() else {
+        return None;
+    };
+    if m.number <= b.model.reset_at
+        || sent.after_message >= m.number
+        || sent.time == 0
+        || sent.time > m.time
+        || m.time > t
+        || m.retry.is_some()
+        || m.sop
+        || m.page.is_some()
+        || m.through.is_some()
+        || m.daily_start.is_some()
+        || m.reminder_at.is_some()
+        || m.case_status
+        || m.return_status
+        || m.text.trim().is_empty()
+        || !m.topics.contains(id)
+    {
+        return None;
+    }
+    crate::sources::comments::readable(b, id, t)?;
+    let prefix = format!("Jira {id} · ");
+    if !m.evidence.iter().any(|line| {
+        line.strip_prefix(&prefix)
+            .is_some_and(|v| !v.trim().is_empty())
+    }) || m
+        .topics
+        .iter()
+        .chain(&m.page_owners)
+        .any(|key| !b.cases.get(key).is_some_and(|c| c.id == *key && visible(c)))
+    {
+        return None;
+    }
+    status_target(b, &m.question, Some(sent))
+}
+
 pub(super) fn model_case_status(b: &mut Board, q: &str, sent: Option<&Sent>, t: u64) {
     if let Some(id) = status_target(b, q, sent) {
         b.model.status = "已更新案件狀態".into();

@@ -46,6 +46,13 @@ pub struct State {
     // Only populated on the copy returned to the WebView.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(crate) question_links: Option<progress::QuestionLinks>,
+    // Current preview targets on the exported copy only. No comment content
+    // or access decision becomes part of an earlier investigation.
+    #[serde(
+        skip_deserializing,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub(crate) answer_comments: std::collections::BTreeMap<u64, String>,
     #[serde(skip)]
     chat_serial: u64,
     #[serde(skip)]

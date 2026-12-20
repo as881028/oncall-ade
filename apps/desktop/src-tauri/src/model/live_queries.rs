@@ -205,6 +205,13 @@ fn replay_linked(scenarios: &[(&str, bool, &str)], setup: impl Fn(usize) -> (Boa
             );
         } else {
             assert!(!m.case_status && m.evidence.len() == 2 && m.topics.len() == 2);
+            // The impact question still dispatches. A current comment can
+            // be inspected separately from the evidence the worker saw.
+            let preview = control::answer_comment(&b, m, t + 1);
+            assert_eq!(
+                preview.as_deref(),
+                b.cases["LAB-101"].reply_comment.as_ref().map(|_| "LAB-101")
+            );
         }
         assert!(b.cases == cases && b.pending.is_empty() && b.model.question.is_empty());
         assert_eq!(b.model.generation, 1);

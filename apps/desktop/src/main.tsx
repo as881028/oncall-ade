@@ -116,6 +116,7 @@ export type Board = {
     subscription: boolean;
     executing?: [string, number];
     requested?: [string, number];
+    answer_comments?: Record<number, string>;
     question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
@@ -3007,8 +3008,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(29,()=>log().includes("平台 · 跨案關聯") && log().includes("系統關聯 · LAB-101 ↔ KUMA-1"));
       const ticket = () => linked("LAB-101")!;
       const answer = document.querySelector('.msg > .topicLinks [data-topic="LAB-101"][data-target-kind]')!.closest(".msg")!;
-      if (answer.querySelector(".laterUpdates"))
-        throw Error("An alert that recovered before the answer was presented as a later change");
+      if (answer.querySelector(".laterUpdates, .answerComment"))
+        throw Error("Premature update or comment link on a new answer");
       await visitFromAnswer(answer, "KUMA-1", "recovery", ticket().closest(".msg")!);
       const editor = ticket().querySelector("details")!;
       if (editor.open) editor.querySelector("summary")!.click();
@@ -3360,7 +3361,12 @@ void call<boolean>("testing").then(async (enabled) => {
       await call("rendered",{step:37});
       await call("rendered",{step:38});
       await call("rendered",{step:39});
-      await checkCommentViews("LAB-101", unsent, readWorkspace, wait, done);
+      try {
+        await checkCommentViews("LAB-101", answer, unsent, readWorkspace, wait, done);
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+        return;
+      }
       await call("rendered",{step:40});
       await call("smoke_done");
       return;

@@ -3,6 +3,7 @@ import {createPortal} from "react-dom";
 import {MessageSquareText, X} from "lucide-react";
 import type {Item} from "./main";
 import {Deadline} from "./ReminderDialog";
+import {replyComment} from "./dailyReplies";
 import "./replyComment.css";
 
 type Proof = NonNullable<Item["reply_comment"]>;
@@ -10,6 +11,19 @@ type Read = (id:string, expected:Proof, epoch:number) => Promise<string>;
 const fetchComment:Read = (id, expected, epoch) =>
   window.__TAURI__.core.invoke<string>("preview_reply", {id, expected, epoch});
 type Preview = {state:"loading"} | {state:"failed"; message:string} | {state:"ready"; body:string};
+
+// The live preview is separate from the sources used to produce the answer.
+// The two clocks need not agree about when the comment arrived.
+export function AnswerComment({item, now}: {item:Item; now:number}) {
+  const proof = item.reply_comment;
+  if (!proof || proof.at > now || !item.comment_epoch || !replyComment(item, false)) return null;
+  return <div className="answerComment" data-comment-case={item.id}>
+    <span><b>{item.id}</b> · 最新公開留言 · <Deadline at={proof.at}/>
+      <small>此預覽未納入原查證</small>
+    </span>
+    <ReplyCommentButton item={item}/>
+  </div>;
+}
 
 // Each registration and revision owns a separate lifetime. A normal poll
 // replaces the item object, but must not initiate another read or close it.

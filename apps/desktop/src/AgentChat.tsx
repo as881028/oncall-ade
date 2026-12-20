@@ -36,7 +36,7 @@ import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./la
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
 import { replyComment, replyDays } from "./dailyReplies";
-import { ReplyCommentButton } from "./ReplyComment";
+import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
@@ -107,6 +107,7 @@ type Line = {
   digest?: {number:number; through:number};
   topics?: string[];
   checked?: string[];
+  answerComment?: Item;
   evidence?: string[];
   original?: {id: string; time: number; text: string};
   revision?: Revision;
@@ -375,6 +376,8 @@ function lines(b: Board): Line[] {
       mine: true,
     } : undefined;
     if (question) rows.push(question);
+    const checked = taskLinks ? checkedTopics(b, m) : undefined;
+    const target = b.model.answer_comments?.[m.number];
     rows.push({
       id: key,
       original: sent ? question : undefined,
@@ -403,7 +406,9 @@ function lines(b: Board): Line[] {
         : m.advice ? m.text : tw(m.text),
       advice: m.advice,
       evidence: m.evidence,
-      checked: taskLinks ? checkedTopics(b, m) : undefined,
+      checked,
+      answerComment: target && checked?.includes(target) && sent?.cases?.length === 1 &&
+        sent.cases[0] === target && b.cases[target]?.id === target ? b.cases[target] : undefined,
       day,
       taskLinks,
       page: m === latestList && m.page && m.pages && m.pages > 1
@@ -1152,6 +1157,8 @@ export function AgentChat({
                       })}
                     </div>
                   )}
+                  {visible && b.unified && sourcesReady && row.answerComment &&
+                    <AnswerComment item={row.answerComment} now={now}/>}
                   {row.digest && !!row.topics?.length && (
                     <div className="readChanges">
                       {row.topics.some(id => (b.cases[id]?.update?.seq ?? Infinity) <= row.digest!.through)

@@ -134,16 +134,21 @@ struct Scope {
     epoch: u64,
 }
 
+pub(crate) fn readable<'a>(b: &'a Board, id: &str, t: u64) -> Option<&'a crate::domain::Case> {
+    let c = b.cases.get(id)?;
+    let proof = c.reply_comment.as_ref()?;
+    (c.id == id
+        && c.comment_epoch.is_some_and(|n| n > 0)
+        && available(b, t)
+        && proof.current(c, t)
+        && proof.at <= c.updated)
+        .then_some(c)
+}
+
 fn scope(board: &Mutex<Board>, id: &str, expected: &ReplyComment) -> Result<Scope, &'static str> {
     let b = board.lock().map_err(|_| STALE)?;
-    let now = crate::now();
-    let c = b.cases.get(id).ok_or(STALE)?;
-    if !available(&b, now)
-        || c.id != id
-        || c.reply_comment.as_ref() != Some(expected)
-        || !expected.current(c, now)
-        || expected.at > c.updated
-    {
+    let c = readable(&b, id, crate::now()).ok_or(STALE)?;
+    if c.reply_comment.as_ref() != Some(expected) {
         return Err(STALE);
     }
     Ok(Scope {

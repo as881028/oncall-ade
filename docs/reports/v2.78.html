@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.78 從查證回答直接查看最新公開留言｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.78.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.78</small><em>macOS arm64</em></div>
+<h1>從查證回答直接查看最新公開留言</h1><p class="lead">從回答查看留言再回到原處，實測由 4 次點擊減至 2 次。值班人員可以一邊核對最新資料，一邊保留原本的查證結論。</p><h2>核對同一則留言</h2>
+<table>
+<thead><tr><th scope="col">路徑</th><th scope="col">操作</th><th scope="col">點擊次數</th></tr></thead>
+<tbody>
+<tr><th scope="row">經原單</th><td>工單連結 → 查看留言 → 關閉 → 回到原訊息</td><td>4 次</td></tr>
+<tr><th scope="row">從查證回答</th><td>查看留言 → 關閉</td><td>2 次</td></tr>
+</tbody></table><h2>結果與限制</h2><p>在同一版桌面程式比較兩條路徑。兩次都從同一則回答出發，核對同一版留言並回到回答。此處只統計點擊，沒有把結果換算為工時。</p><p>使用者只指定 LAB-101，查證結果也引用 KUMA-1。系統核對送出時的單號與 Jira 證據，僅為工單提供入口。只詢問告警或同時指定多案時，不會代選工單。</p><p>回答下方標出工單、最新留言時間和「此預覽未納入原查證」。查證當下的依據保持原樣。工單改派、來源中斷、版本失效或對話重設時，原入口會撤下。</p><p>原單、查證回答、狀態卡各讀一次，共三筆唯讀請求。點擊前零筆。中途重新巡檢沒有多抓原文。關閉後草稿、未讀、焦點和捲動位置保留。SQLite 沒有留言原文或暫時入口對照。</p><p>本機 Uptime Kuma、Grafana、Prometheus 搭配合成 Jira、GitLab 和 Harbor 共產生五筆事件、三次調查、兩筆關聯和兩次恢復。三張待辦在待辦列、工作總覽和每日總結都能核對。沒有漏列、重複派工或外部寫入。</p><p>下一階段優先核對公司模式的值班清單，避免把未載入的工單解讀為沒有待辦。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 167 項、原型 9 項、Rust 261 項、18 題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。測試程序已關閉。未呼叫 ChatGPT，未驗證正式公司 Jira、模型、Skill、MCP 或 Ubuntu。</p></main></body></html>
