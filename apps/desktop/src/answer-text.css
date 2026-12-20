@@ -1,0 +1,58 @@
+.answerText {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.65;
+}
+.msg > .answerText, .msg > .comparison > .answerText {
+  color: #354458;
+  font-size: 15px;
+  line-height: 1.75;
+}
+.answerText > * { margin: 0; }
+.answerText > * + * { margin-top: .55em; }
+.answerText :is(h1,h2,h3,h4,h5,h6) {
+  font-size: 1.04em;
+  font-weight: 650;
+  line-height: 1.5;
+  color: #1b3742;
+}
+.answerText :is(p,li,td,th) { white-space: pre-wrap; }
+.answerText :is(ol,ul) { padding-left: 1.8em; }
+.answerText .indented { margin-left: 1.2em; }
+.answerText li + li { margin-top: .2em; }
+.answerText strong { font-weight: 700; }
+.answerText code {
+  font: .92em/1.55 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  background: #edf3f5;
+  padding: .08em .28em;
+  border-radius: 4px;
+}
+.answerText :is(pre,.answerTable) {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid #dce5ea;
+  border-radius: 7px;
+}
+.answerText pre {
+  padding: .6em .8em;
+  white-space: pre;
+  background: #f5f8fa;
+  tab-size: 4;
+}
+.answerText pre code { padding: 0; background: transparent; }
+.answerText table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: .94em;
+  font-weight: 400;
+}
+.answerText :is(td,th) {
+  min-width: 5em;
+  padding: .35em .6em;
+  text-align: left;
+  vertical-align: top;
+}
+.answerText th { background: #edf4f3; font-weight: 600; }
+.answerText td { border-top: 1px solid #dce5ea; }

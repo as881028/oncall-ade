@@ -1,4 +1,5 @@
 import React from "react";
+import { AnswerText } from "./AnswerText";
 import { Converter } from "opencc-js";
 import type { Advice, Board } from "./main";
 import { ChevronRight, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
@@ -9,15 +10,15 @@ export function InvestigationBrief({conclusion, advice}: {conclusion: string; ad
     <dl className="investigationBrief" aria-label="查證結果">
       <div>
         <dt>結論</dt>
-        <dd data-part="conclusion">{conclusion}</dd>
+        <dd data-part="conclusion"><AnswerText text={conclusion}/></dd>
       </div>
       {advice.gap.trim() && <div>
         <dt>待確認</dt>
-        <dd data-part="gap">{advice.gap}</dd>
+        <dd data-part="gap"><AnswerText text={advice.gap}/></dd>
       </div>}
       <div>
         <dt>下一步</dt>
-        <dd data-part="next">{advice.next}</dd>
+        <dd data-part="next"><AnswerText text={advice.next}/></dd>
       </div>
     </dl>
   );

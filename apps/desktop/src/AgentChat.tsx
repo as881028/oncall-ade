@@ -32,6 +32,7 @@ import { NextAction, labels } from "./NextAction";
 import { FirstTaskActions, FirstTaskCard, priorityAnchor } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
 import { tw, Evidence, InvestigationBrief } from "./Activity";
+import { AnswerText } from "./AnswerText";
 import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
@@ -235,7 +236,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         turn: t,
         previous: !t.sop && b.model.enabled ? previous : undefined,
         title: t.automatic ? "OpenCode · 自動初查 · " + c.title : i ? "追問結果 · " + c.title : title,
-        text: t.advice ? t.answer : tw(t.answer),
+        text: t.advice || s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer),
         advice: t.advice,
         evidence: t.evidence,
         reply:
@@ -428,7 +429,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       text: overview ? (day ? tw(m.text.split("\n", 1)[0]) : "")
         : lookup ? lookup.id + " · 歷史查詢，請以最新案件狀態為準。"
         : ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
-        : m.advice ? m.text : tw(m.text),
+        : m.advice || m.title.startsWith("OpenCode") || checked ? m.text : tw(m.text),
       advice: m.advice,
       evidence: result?.turn?.evidence ?? m.evidence,
       checked,
@@ -1197,7 +1198,9 @@ export function AgentChat({
                     ? <PendingCheck model={b.model}/>
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
-                      : <p className={row.title === "跨案件分析" ? "comparison" : ""}>{row.text}</p>}
+                      : row.mine ? <p>{row.text}</p>
+                      : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
+                      : <AnswerText text={row.text}/>}
                   {row.current && row.turn && c?.sessions.standard?.state === "done" &&
                     c.sessions.standard.runtime?.startsWith("OpenCode") &&
                     row.turn === c.sessions.standard.turns.at(-1) &&

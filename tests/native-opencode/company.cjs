@@ -127,7 +127,15 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
     ADE_COMPANY_MODEL_TOKEN: "fixture-model", ADE_COMPANY_MCP_TOKEN: "fixture-mcp",
     ADE_PROFILE: profile,
   };
-  const database = dir => new DatabaseSync(dir + "/company/assigned-" + workspace + "/investigations.sqlite", {readOnly: true});
+  const database = dir => {
+    const file = dir + "/company/assigned-" + workspace + "/investigations.sqlite";
+    assert(fs.statSync(file).isFile());
+    // The hidden app can exit during its final background poll. SQLite
+    // needs a writable handle to recover a hot journal on this test DB.
+    const db = new DatabaseSync(file);
+    db.exec("PRAGMA query_only = ON");
+    return db;
+  };
   // A disconnected provider must not receive questions. An apparently
   // connected provider may still reject a login when the first request arrives.
   for (const phase of ["disconnected", "expired", "expired-restart"]) {
@@ -213,40 +221,50 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   // These tools return only previous cases, without the current Ticket ID
   // in the query or the envelope. Neither may supply current case proof.
   exports.references = true;
-  const references = home + "/references";
-  for (const phase of ["references", "references-restart"]) {
-    const output = await run({...env, ADE_TEST_HOME: references,
-      ADE_OPENCODE_REFERENCE_TOOLS: JSON.stringify({desk_search: "history", desk_manual: "sop"})});
-    assert.match(output, /ADE smoke passed \(hidden\)/);
-    for (const seen of [started, completed]) {
-      assert.deepEqual(seen.slice(7).sort(), ["OPS-401", "OPS-402"], "Missing or duplicate reference investigation");
-    }
-    assert.deepEqual(resumed, ["OPS-401"], "Reference result allowed continuation");
-    const db = database(references);
-    try {
-      const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
-      const book = db.prepare("SELECT data FROM investigations").get().data;
-      const {data} = db.prepare("SELECT data FROM workspace").get();
-      assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點/);
-      assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}), []);
-      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
-      assert.equal(rows.length, 2);
-      for (const {body} of rows) {
-        const item = JSON.parse(body), session = item.sessions.standard;
-        assert.equal(session.state, "blocked");
-        assert.equal(session.turns.length, 0);
-        // Every case has review state, including the reason approval is blocked.
-        assert(item.review.reason && !item.contact && !item.closed);
-        assert.equal(item.review.at, 0);
-        assert.equal(item.review.draft, "");
-        assert.notEqual(item.prompt?.kind, "review");
-        assert(session.issue.text.startsWith("AI 初判"));
-        assert(session.issue.text.includes(item.id + " 服務延遲"));
-        assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
-        assert(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"));
+  for (const variant of ["references", "natural"]) {
+    exports.freeText = variant === "natural";
+    const references = home + "/" + variant;
+    const offset = started.length;
+    for (const phase of [variant, variant + "-restart"]) {
+      const output = await run({...env, ADE_TEST_HOME: references,
+        ADE_OPENCODE_REFERENCE_TOOLS: JSON.stringify({desk_search: "history", desk_manual: "sop"})});
+      assert.match(output, /ADE smoke passed \(hidden\)/);
+      for (const seen of [started, completed]) {
+        assert.deepEqual(seen.slice(offset).sort(), ["OPS-401", "OPS-402"], "Missing or duplicate reference investigation");
       }
-    } finally { db.close(); }
-    console.log("PASS", phase, "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
+      assert.deepEqual(resumed, ["OPS-401"], "Reference result allowed continuation");
+      const db = database(references);
+      try {
+        const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
+        const book = db.prepare("SELECT data FROM investigations").get().data;
+        const {data} = db.prepare("SELECT data FROM workspace").get();
+        assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點/);
+        assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}), []);
+        assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+        assert.equal(rows.length, 2);
+        for (const {body} of rows) {
+          const item = JSON.parse(body), session = item.sessions.standard;
+          assert.equal(session.state, "blocked");
+          assert.equal(session.turns.length, 0);
+          // Every case has review state, including the reason approval is blocked.
+          assert(item.review.reason && !item.contact && !item.closed);
+          assert.equal(item.review.at, 0);
+          assert.equal(item.review.draft, "");
+          assert.notEqual(item.prompt?.kind, "review");
+          assert(session.issue.text.startsWith("AI 初判"));
+          assert(session.issue.text.includes(item.id + " 服務延遲"));
+          assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
+          assert(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"));
+          if (exports.freeText) {
+            assert(session.issue.text.includes("未確認影響人數"));
+            assert(session.issue.text.includes(item.id === "OPS-401"
+              ? "Modify，尚未核對尖峰時間" : "[初判]"));
+            assert(!session.issue.text.includes("本案可核對的引文"));
+          }
+        }
+      } finally { db.close(); }
+      console.log("PASS", phase, "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
+    }
   }
   exports.references = false;
   monitoring = true;
@@ -259,6 +277,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 9, "Alert also dispatched a Ticket");
+  assert.equal(started.length, 11, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

@@ -2,7 +2,9 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
-[V2.89 規格書](docs/specs/Oncall-ADE-Spec-v2.89.md) · [V2.89 階段報告](docs/reports/v2.89.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.90 規格書](docs/specs/Oncall-ADE-Spec-v2.90.md) · [V2.90 階段報告](docs/reports/v2.90.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**V2.90 保留 OpenCode 自然文字與 Markdown**　能核對本案讀取紀錄時，即使模型沒有逐字引用，也能閱讀通過檢查的 AI 初判、限制與未送出草稿。初判不會自動進入覆核。
 
 **V2.89 精簡值班畫面**　預設只顯示值班對話、全部待辦、監控事件和設定。需要排程、歷史或篩選時，在「設定」開啟「顯示進階功能」。每個工作區會記住選擇。
 

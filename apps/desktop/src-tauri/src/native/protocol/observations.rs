@@ -138,7 +138,7 @@ pub(crate) fn source_contains(source: &str, quote: &str) -> bool {
 }
 
 // More restrictive results always win when several tools ran in a turn.
-// Only the two summary paths permit provisional analysis with current quotes.
+// Only the two summary paths permit provisional analysis beside a current read.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum History {
     None,
@@ -181,11 +181,15 @@ pub(super) fn reference(
         }
         break;
     }
-    let text = |s: &str| {
-        matches!(role, Reference::Sop)
+    let mut text = |s: &str| {
+        let allowed = matches!(role, Reference::Sop)
             && !s.trim().is_empty()
             && !s.trim_start().starts_with(['{', '[', '"'])
-            && crate::privacy::check_text(s).is_ok()
+            && crate::privacy::check_text(s).is_ok();
+        if allowed {
+            summaries.push(normalize(s));
+        }
+        allowed
     };
     let allowed = match value {
         None => text(raw),
@@ -194,7 +198,7 @@ pub(super) fn reference(
             // No direct foreign Ticket at either envelope level, even if a
             // lookup tool was misclassified. Never index the result list.
             for obj in [&v, &v["result"]] {
-                for k in ["key", "ticketId", "ticket_id", "issueKey", "id"] {
+                for k in IDENTIFIERS {
                     if obj
                         .get(k)
                         .is_some_and(|id| !in_scope(&id.to_string(), within))
@@ -234,10 +238,54 @@ pub(super) fn reference(
     })
 }
 
+const IDENTIFIERS: [&str; 5] = ["key", "ticketId", "ticket_id", "issueKey", "id"];
+const RELATED_FIELDS: [&str; 6] = [
+    "history",
+    "changelog",
+    "issuelinks",
+    "issueLinks",
+    "related",
+    "relatedTickets",
+];
+
 fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
-    ["key", "ticketId", "ticket_id", "issueKey", "id"]
+    IDENTIFIERS
         .iter()
         .any(|k| obj.get(*k).and_then(Value::as_str) == Some(id))
+}
+
+// A completed call can return just an identifier or an empty MCP envelope.
+// For an unquoted answer alongside history we also need a positive link
+// to this Ticket, not just the absence of a different Ticket identifier.
+pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (bool, bool) {
+    fn content(value: &Value, id: &str, depth: usize) -> bool {
+        match value {
+            Value::String(s) => match parse(s) {
+                Some(inner) => depth < 3 && content(&inner, id, depth + 1),
+                None => {
+                    let s = s.trim();
+                    !matches!(s, "" | "null") && s != id && s.chars().any(char::is_alphanumeric)
+                }
+            },
+            Value::Array(items) => items.iter().any(|item| content(item, id, depth)),
+            Value::Object(obj) => obj.iter().any(|(k, v)| {
+                !IDENTIFIERS.contains(&k.as_str())
+                    && !RELATED_FIELDS.contains(&k.as_str())
+                    && !matches!(k.as_str(), "type" | "meta" | "isError" | "ok" | "success")
+                    && crate::privacy::check_text(&format!("{k}:")).is_ok()
+                    && content(v, id, depth)
+            }),
+            Value::Number(_) => true,
+            _ => false,
+        }
+    }
+    let value = parse(raw).unwrap_or_else(|| Value::String(raw.into()));
+    let bound = [input, Some(&value)]
+        .into_iter()
+        .flatten()
+        .any(|v| v.as_object().is_some_and(|obj| targets(obj, id)));
+    let usable = content(&value, id, 1);
+    (usable, bound && usable)
 }
 
 fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool {
@@ -264,6 +312,7 @@ pub(super) fn current_only(
     input: Option<&Value>,
     id: &str,
     within: &dyn Fn(&str) -> bool,
+    reference_summaries: &mut Vec<String>,
 ) -> Option<(String, History)> {
     let mut value = parse(raw)?;
     let root = value.as_object_mut()?;
@@ -275,19 +324,22 @@ pub(super) fn current_only(
         .is_some_and(|o| o.len() == 1 && targets(o, id));
     let mut stripped = false;
     let mut strip = |obj: &mut serde_json::Map<String, Value>| {
-        for key in [
-            "history",
-            "changelog",
-            "issuelinks",
-            "issueLinks",
-            "related",
-            "relatedTickets",
-        ] {
+        for key in RELATED_FIELDS {
             if let Some(field) = obj.remove(key) {
                 stripped = true;
                 summaries &= key == "history"
                     && field.as_array().is_some_and(|items| {
-                        !items.is_empty() && items.iter().all(|v| summary_only(v, within, false))
+                        if items.is_empty() || !items.iter().all(|v| summary_only(v, within, false))
+                        {
+                            return false;
+                        }
+                        reference_summaries.extend(
+                            items
+                                .iter()
+                                .filter_map(|v| v["summary"].as_str())
+                                .map(normalize),
+                        );
+                        true
                     });
             }
         }

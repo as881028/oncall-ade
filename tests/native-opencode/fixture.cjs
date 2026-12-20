@@ -161,6 +161,15 @@ async function model(req, res) {
     assert.equal(data.kb.kind, history ? "history" : "sop");
     const hit = data.result.results[0];
     assert.equal(hit.key, history ? "ARCH-901" : "ARCH-902");
+    if (company.freeText) {
+      completed.push(id);
+      const context = id + " \u670d\u52d9\u5ef6\u9072";
+      const draft = "\u56de\u8986\u8349\u7a3f\uff08\u672a\u9001\u51fa\uff09\u8acb\u63d0\u4f9b\u5f71\u97ff\u6642\u6bb5";
+      return stream(res, history
+        ? ["## " + context, "**\u7b2c\u4e00\u4ee3\u5efa\u8b70** Modify\uff0c\u5c1a\u672a\u6838\u5c0d\u5c16\u5cf0\u6642\u9593\u3002", "- " + evidence[1],
+           "- \u672a\u78ba\u8a8d\u5f71\u97ff\u4eba\u6578", "1. \u8acb\u4f7f\u7528\u8005\u63d0\u4f9b\u6642\u6bb5", draft].join("\n")
+        : ["[\u521d\u5224] " + context, evidence[1], "\u672a\u78ba\u8a8d\u5f71\u97ff\u4eba\u6578", draft].join("\n"));
+    }
     // Deliberately mix a reference quote with two valid current readings.
     evidence.push(hit.summary);
     next = "回覆草稿（未送出）請提供影響時段";

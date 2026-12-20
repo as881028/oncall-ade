@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.90　保留 OpenCode 自然文字與 Markdown｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.90.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.90.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>保留 OpenCode 自然文字與 Markdown</h1>
+    <p class="lead">能核對本案讀取紀錄時，即使模型沒有逐字引用，也能閱讀通過檢查的 AI 初判、限制與未送出草稿。初判不會自動進入覆核。</p>
+    <h2>為什麼先前沒看到</h2>
+    <p>舊樣本會回傳固定 JSON，搜尋歷史後還有兩段可核對的本案引文。新樣本在成功查案後改用 Markdown 和「[初判]」開頭的文字。舊版把後者當成無法解析的 JSON 陣列，歷史搜尋後沒有逐字引文也會讓模型分析消失。</p>
+    <figure>
+      <img src="markdown-v2.90.png" alt="合成 Ticket 顯示結論、量測表格、待確認事項與下一步" width="1180" height="1070" style="max-width:100%;height:auto">
+      <figcaption>合成資料的版面示意。結構化查證的依據仍可展開核對。</figcaption>
+    </figure>
+    <h2>同一批資料的結果</h2>
+    <p>以本機 OpenCode 1.19.6、合成模型與唯讀 MCP 執行。歷史搜尋案保留 Markdown、第一代 Modify 理由、限制和草稿，手冊案保留方括號開頭的文字。兩案的待覆核筆數、續談憑據、外送筆數與重啟重派次數均為零。公司模型內容品質及第一代回傳能力仍未驗證。</p>
+    <p>另驗證空回傳、僅查手冊、混案、複製他案摘要、敏感欄位及錯誤結構。測試資料庫讀取時允許 SQLite 在測試目錄復原中斷的交易，再以僅查詢模式檢查內容。</p>
+    <p>Rust 366 項通過，7 項預設略過。Node 176 項、原型、六個值班情境、離線回放、TypeScript、正式程式 Clippy、個人與公司 OpenCode、手動查案、顯示偏好、平台桌面測試、macOS 打包及本機簽章驗證通過。未使用訂閱或公司資料。</p>
+    <h2>後續驗收</h2>
+    <p>請內部 Agent 核對參考工具設定，對一張曾被攔下的 Ticket 比較直接 OpenCode 與 ADE。記錄有無遺失判斷、限制、第一代評價理由或下一步。勿將原文或憑證帶出公司。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.89.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

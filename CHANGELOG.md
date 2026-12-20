@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.90.0 | [保留 OpenCode 自然文字與 Markdown](docs/reports/v2.90.html) | 能核對本案讀取紀錄時，即使模型沒有逐字引用，也能閱讀通過檢查的 AI 初判、限制與未送出草稿。初判不會自動進入覆核。 [規格](docs/specs/Oncall-ADE-Spec-v2.90.md) |
 | v2.89.0 | [精簡值班畫面](docs/reports/v2.89.html) | 預設只顯示值班對話、全部待辦、監控事件和設定。需要排程、歷史或篩選時，在「設定」開啟「顯示進階功能」。每個工作區會記住選擇。 [規格](docs/specs/Oncall-ADE-Spec-v2.89.md) |
 | v2.88.0 | [區分歷史搜尋、SOP 與本案證據](docs/reports/v2.88.html) | 隔離的 OpenCode 與合成 MCP 驗證關鍵字查詢、待核對初判、草稿、範圍及重啟。[內部 Agent 任務單](docs/handoff/V2.88_INTERNAL_AGENT.md) · [規格](docs/specs/Oncall-ADE-Spec-v2.88.md) |
 | v2.87.0 | [OpenCode 與 ADE 同題查案](docs/reports/v2.87.html) | ChatGPT 訂閱與本機唯讀 MCP 的三案對照。修正進度讀取逾時、歷史摘要造成初判消失、授權問題語句誤判。[規格及重跑方式](docs/specs/Oncall-ADE-Spec-v2.87.md) |

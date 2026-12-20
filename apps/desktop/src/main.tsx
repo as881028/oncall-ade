@@ -16,6 +16,7 @@ import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
+import { AnswerText } from "./AnswerText";
 import { useRequests } from "./Requests";
 import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
 import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./OpenCode";
@@ -412,7 +413,7 @@ function Details({
                 {s?.state === "blocked" && s.issue && (
                   <article aria-live="polite">
                     <small>本次調查未完成　{s.question}</small>
-                    <p style={{whiteSpace: "pre-wrap"}}>{s.issue.text}</p>
+                    <AnswerText text={s.issue.text}/>
                   </article>
                 )}
                 {s?.turns.map((t, i) => (
@@ -426,7 +427,7 @@ function Details({
                     </small>
                     {t.advice
                       ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
-                      : <p>{tw(t.answer)}</p>}
+                      : <AnswerText text={s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer)}/>}
                     {b.model.enabled &&
                       s.draft && c.contact?.next == null && !c.review?.at &&
                       t === lastInvestigation(s.turns) &&

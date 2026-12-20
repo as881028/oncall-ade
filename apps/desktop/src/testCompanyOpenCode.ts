@@ -61,6 +61,15 @@ export async function testCompanyOpenCode(
         throw Error("Unverified Ticket was lost or promoted");
       const marker = msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
+      if (msg.text.includes("## ")) {
+        const reply = document.querySelector(card(id) + " .answerText");
+        if (!reply?.querySelector("h2")?.textContent?.includes(id) ||
+            !reply.querySelector("strong")?.textContent?.includes("第一代建議") ||
+            !reply.querySelector("ul")?.textContent?.includes("未確認影響人數") ||
+            !reply.textContent?.includes("Modify，尚未核對尖峰時間") ||
+            !reply.querySelector("ol")?.textContent?.includes("請使用者提供時段"))
+          throw Error("Markdown finding or first-generation assessment was lost");
+      }
       const item = dispatch.cases[id];
       if (!item.review?.reason || item.review.at !== 0 || item.review.draft ||
           item.prompt?.kind === "review" || item.contact || item.closed ||

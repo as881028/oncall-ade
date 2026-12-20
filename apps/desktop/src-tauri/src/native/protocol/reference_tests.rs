@@ -13,9 +13,11 @@ fn receipt(name: &str, input: Value, output: Value, current: bool, answer: Value
         json!({"type":"tool","sessionID":"ses_1234","messageID":"msg_2","tool":"desk_catalog",
         "state":{"status":"error","input":{"id":"OPS-401"},"error":"無回應"}}),
     );
-    parts.push(
-        json!({"type":"text","sessionID":"ses_1234","messageID":"msg_2","text":answer.to_string()}),
-    );
+    let text = match answer {
+        Value::String(text) => text,
+        data => data.to_string(),
+    };
+    parts.push(json!({"type":"text","sessionID":"ses_1234","messageID":"msg_2","text":text}));
     json!([{"info":{"id":"msg_1","sessionID":"ses_1234","role":"user"}},
         {"info":{"id":"msg_2","role":"assistant","parentID":"msg_1","sessionID":"ses_1234",
         "providerID":"local","modelID":"test","agent":"ops","finish":"stop","time":{"completed":1}},"parts":parts}])
@@ -39,7 +41,7 @@ fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
     let mut answer = inspect(rows, &binding, &env)?.0.unwrap();
     let within = |s: &str| !s.contains("OPS-402");
     answer.constrain(&within, ticket)?;
-    answer.scoped_turn("請查案", 1, None, &within)
+    answer.scoped_turn("請查案", 1, None, ticket, &within)
 }
 
 fn search() -> Value {
@@ -66,6 +68,185 @@ fn keyword_history_does_not_erase_the_current_answer() {
     assert!(turn.evidence.is_empty());
     let stored = serde_json::to_string(&turn).unwrap();
     assert!(!stored.contains("OPS-402") && !stored.contains("舊環境已豁免"));
+}
+
+#[test]
+fn safe_narrative_survives_a_current_lookup_and_history_without_verified_quotes() {
+    let text = "[判斷] 本次需確認版本\n\n## 第一代評價\n**Modify**：未查環境。\n- 待確認版本\n- 回覆草稿（未送出）請提供版本";
+    for reply in [
+        json!(text),
+        json!(format!("```markdown\n{text}\n```")),
+        json!({"conclusion":text,"evidence":[]}),
+        json!({"conclusion":text,"evidence":["舊環境已豁免","沒有這條讀值"]}),
+    ] {
+        let rows = receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            search(),
+            true,
+            reply,
+        );
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert_eq!(turn.conclusion, text);
+        assert!(turn.evidence.is_empty());
+        assert!(turn.gaps.iter().any(|g| g.contains("只供參考")));
+        let stored = serde_json::to_string(&turn).unwrap();
+        for hidden in ["OPS-402", "舊環境已豁免", "沒有這條讀值"] {
+            assert!(!stored.contains(hidden));
+        }
+    }
+}
+
+#[test]
+fn an_empty_or_unbound_current_result_cannot_authorize_a_history_answer() {
+    let suggestion = "不應顯示的推論";
+    for (input, output) in [
+        (json!({"id":"OPS-401"}), json!("")),
+        (json!({"id":"OPS-401"}), json!([])),
+        (
+            json!({"id":"OPS-401"}),
+            json!({"key":"OPS-401","fields":{}}),
+        ),
+        (
+            json!({"id":"OPS-401"}),
+            json!({"content":[{"type":"text","text":"{}"}]}),
+        ),
+        (
+            json!({"id":"OPS-401"}),
+            json!({"id":"OPS-401","token":"private_fixture"}),
+        ),
+        (json!({"keywords":"release"}), json!({"result":"搜尋摘要"})),
+    ] {
+        let mut rows = receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            search(),
+            true,
+            json!(suggestion),
+        );
+        rows[1]["parts"][1]["state"]["input"] = input;
+        rows[1]["parts"][1]["state"]["output"] = output;
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert!(turn.evidence.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(suggestion));
+    }
+}
+
+#[test]
+fn a_reference_or_an_empty_ticket_alone_cannot_support_a_narrative() {
+    let id = Some("OPS-401");
+    let text = "請沿用過去的處理方式";
+    let ticket = receipt(
+        "desk_ticket",
+        json!({"key":"OPS-401"}),
+        json!({"key":"OPS-401","fields":{}}),
+        false,
+        json!(text),
+    );
+    assert!(check(&ticket, id).is_err());
+    let only_kb = receipt(
+        "desk_search",
+        json!({"query":"release"}),
+        search(),
+        false,
+        json!(text),
+    );
+    let copied_sop = receipt(
+        "desk_manual",
+        json!({"document":"release"}),
+        json!(text),
+        true,
+        json!(text),
+    );
+    for rows in [only_kb, copied_sop] {
+        let turn = check(&rows, id).unwrap();
+        assert!(turn.evidence.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(text));
+    }
+}
+
+#[test]
+fn inline_history_is_checked_for_copying_even_without_a_separate_reference_tool() {
+    for text in [
+        "請核對版本",
+        "請參考前例：舊環境已豁免。",
+        "請使用 OPS-402 的決定",
+    ] {
+        let rows = receipt(
+            "desk_ticket",
+            json!({"key":"OPS-401"}),
+            json!({"key":"OPS-401","status":"等待審核","history":[{"key":"OPS-402","summary":"舊環境已豁免"}]}),
+            false,
+            json!(text),
+        );
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert!(turn.evidence.is_empty());
+        assert_eq!(turn.conclusion == text, text == "請核對版本");
+        let stored = serde_json::to_string(&turn).unwrap();
+        assert!(!stored.contains("OPS-402") && !stored.contains("舊環境已豁免"));
+    }
+}
+
+#[test]
+fn markup_never_bypasses_restricted_values_or_malformed_structured_fields() {
+    for text in [
+        "[判斷] **token=private_fixture**",
+        "## 依據\n- private_fixture",
+        r#"[{"unmatched":"private_fixture"}]"#,
+        r#"```json
+{"evidence":["private_fixture"]}
+```"#,
+    ] {
+        let mut rows = receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            search(),
+            true,
+            json!(text),
+        );
+        rows[1]["parts"][1]["state"]["output"]["token"] = json!("private_fixture");
+        assert!(check(&rows, Some("OPS-401")).is_err());
+    }
+}
+
+#[test]
+fn json_arrays_and_partial_fences_never_become_formatted_evidence() {
+    for text in [
+        r#"["任意欄位",["待確認版本"],[],"請處理"]"#,
+        r#"[{"evidence":"未核對"}]"#,
+        r#"```json{"evidence":"未核對"}```"#,
+        "```json\n{\"conclusion\":\"未核對\"}",
+    ] {
+        assert!(Summary::parse(text).is_err(), "{text}");
+    }
+    for text in [
+        "[本案] 版本待確認",
+        "## 假設\n- 待確認版本",
+        "請再查一次。",
+        "```log\n# wait\n```",
+    ] {
+        let summary = Summary::parse(text).unwrap();
+        assert_eq!(summary.conclusion, text);
+        assert!(summary.evidence.is_empty());
+    }
+}
+
+#[test]
+fn a_valid_long_answer_is_not_lost_when_current_quotes_do_not_fit() {
+    let text = "核對版本。".repeat(272);
+    let mut reply = draft();
+    reply["conclusion"] = json!(text);
+    let rows = receipt(
+        "desk_search",
+        json!({"keywords":"release"}),
+        search(),
+        true,
+        reply,
+    );
+    let turn = check(&rows, Some("OPS-401")).unwrap();
+    assert_eq!(turn.conclusion, text);
+    assert!(turn.gaps.iter().any(|g| g.contains("待確認版本")));
+    assert!(turn.evidence.is_empty());
 }
 
 #[test]
