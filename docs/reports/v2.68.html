@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.68 在對話頂端區分調查份數與待辦件數｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.68.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.68</small><em>macOS arm64</em></div>
+<h1>在對話頂端區分調查份數與待辦件數</h1><p class="lead">一份調查可能有兩張工單需要覆核。現在不用先打開清單就能看到本批工作量，來源中斷時會提示待確認。</p><h2>本階段結果</h2><p>在對話頂端可直接看本批還有哪些工作要處理。兩張工單共用同一份調查時，畫面能顯示「調查結果 1 份，可處理 2 件」。移到按鈕上能看到本批優先單號與動作，按下後直接聚焦第一件。</p><p>從對話、工單詳情與重查指令發起查證，沒開過清單時也能看見件數。兩組操作均排除背景自動調查。最新一則已經是清單且沒有調查在跑時，再按入口仍聚焦同一個按鈕，未新增對話或派工。清除捷徑後，原工單與未送出的問題仍保留。</p><h2>共用調查與來源中斷</h2><p>合成工作區在桌面 WebView 內重播下列狀態。各列沿用同一份調查及兩張關聯工單，無須重新請模型判斷。來源異常時按下入口會聚焦來源狀態。待辦到期時焦點仍留在原本的結果區。</p><table>
+<tr><th scope="col">操作或事件</th><th scope="col">調查結果</th><th scope="col">本批工作</th></tr>
+<tr><td>告警恢復，兩張工單等覆核</td><td>1 份</td><td>可處理 2 件</td></tr>
+<tr><td>Jira 中斷</td><td>1 份</td><td>來源待確認</td></tr>
+<tr><td>Jira 恢復</td><td>1 份</td><td>可處理 2 件</td></tr>
+<tr><td>一張改為稍後提醒</td><td>1 份</td><td>可處理 1 件</td></tr>
+<tr><td>另一張改派</td><td>1 份</td><td>暫無待辦</td></tr>
+<tr><td>提醒到期</td><td>1 份</td><td>可處理 1 件</td></tr>
+<tr><td>主案重新查證</td><td colspan="2">撤下舊輪次的結果入口</td></tr>
+</table>
+<h2>連續覆核與跟進</h2>
+<p>三張單分別覆核後，還有轉回草稿需要確認，故件數仍保留。每登記一張已在外部回覆的工單，就少一件待辦，最後顯示「暫無待辦」。兩個工作區的覆核和跟進結果一致，逐張回清單 12 次點擊，連續處理 10 次，沿用上版成效。單純看過一輪仍保留三件。</p><h2>使用限制與下一步</h2><p>這次確認可以從頂端得知待辦狀態，沒有量測真人少開幾次清單或省下多少時間。「暫無待辦」只涵蓋本視窗保留的調查結果，完整工作仍以工作總覽為準。下一步處理追問等待期間被其他工作打斷後，找回進度與回覆的操作。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 150 項、Rust 237 項、七題離線回放、隔離 OpenCode 驗收、十一組桌面回歸及兩條覆核路徑通過。共用工單和斷線以合成資料在 WebView 回放。本版未呼叫 ChatGPT，未實測 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

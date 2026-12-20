@@ -1,5 +1,27 @@
 import type {Board} from "./main";
 
+// Check the visible totals both before a query and alongside the live list.
+export function checkResultBadge(total: number, work: number | "gap", within: ParentNode = document) {
+  const buttons = within.querySelectorAll<HTMLButtonElement>(".chatTop .investigationResultsButton");
+  const list = within.querySelector(".investigationResults");
+  if (!total) {
+    if (buttons.length || list) throw Error("A result shortcut remained without any completed investigation");
+    return;
+  }
+  const badge = buttons[0];
+  const expected = work === "gap" ? "來源待確認" : work ? "可處理 " + work + " 件" : "暫無待辦";
+  const matches = (selector: string, text: string) => {
+    const el = badge?.querySelector<HTMLElement>(selector);
+    return el?.getClientRects().length && el.innerText.trim() === text;
+  };
+  if (buttons.length !== 1 || !matches(".resultTotal", "調查結果 " + total + " 份") ||
+      !matches(".resultWork", expected) || badge.scrollWidth > badge.clientWidth + 1)
+    throw Error("Expected a single result shortcut for " + total + " / " + expected + ", got " + badge?.innerText);
+  if (list && (list.querySelectorAll(".resultGroup").length !== total ||
+      list.querySelectorAll(".resultTasks [data-next-id]").length !== (work === "gap" ? 0 : work)))
+    throw Error("Investigation list differs from the header " + badge.innerText);
+}
+
 export async function testInvestigations(
   until: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement, text: string) => void,
@@ -32,6 +54,12 @@ export async function testInvestigations(
   const checkResults = async (complete: boolean) => {
     const expected = complete ? clear ? "INV-103" : "INV-102,INV-103,INV-104" : "INV-102,INV-104";
     await wait("results " + expected, () => complete ? !!result("INV-103") : !!result("INV-102"));
+    // Cancelling the check leaves the alert active. Its linked ticket is still waiting.
+    const tasks = complete ? clear ? "INV-103" : "INV-102,INV-103" : "INV-102";
+    const offered = Array.from(card().querySelectorAll<HTMLButtonElement>(".resultTasks [data-next-id]"),
+      el => el.dataset.nextId).sort().join();
+    if (offered !== tasks) throw Error("Unexpected shared investigation tasks " + offered);
+    checkResultBadge(complete && !clear ? 2 : 1, tasks.split(",").length);
     const ids = Array.from(card().querySelectorAll<HTMLButtonElement>(".investigationResults .investigationResult"),
       el => el.dataset.resultId).sort().join();
     if (ids !== expected || document.querySelectorAll(".investigationResults").length !== 1 ||
@@ -75,8 +103,10 @@ export async function testInvestigations(
   await wait("draft mode", () => !local());
   enterText(input, draft);
   await wait("two pending", () => input.value === draft && send().disabled && !!count() && !count().disabled);
+  checkResultBadge(0,0);
   count().click();
   await checkRows(3, true);
+  checkResultBadge(0,0);
   if (card().querySelector(".investigationResult")) throw Error("A pending case was presented as a result");
   checkDraft();
   for (const id of ["INV-104", "INV-102", "INV-103"]) {
@@ -111,6 +141,7 @@ export async function testInvestigations(
     button(".clearResults").click();
     await wait("clear cancelled group", () => !card().querySelector(".investigationResults") && document.activeElement === card());
     await checkRows(4,false);
+    checkResultBadge(0,0);
     const afterClear = await read();
     if (JSON.stringify(afterClear.cases) !== JSON.stringify(beforeClear.cases) ||
         JSON.stringify(afterClear.agent) !== JSON.stringify(beforeClear.agent) || afterClear.model.generation !== 2)
@@ -121,7 +152,7 @@ export async function testInvestigations(
   await rendered(5);
   await wait("accepted", () => card()?.querySelector(".investigationGroup .statusWork strong")?.textContent === "執行中");
   if (!clear) await checkResults(false);
-  else if (card().querySelector(".investigationResults")) throw Error("Cleared results came back after a poll");
+  else checkResultBadge(0,0);
   const current = await read();
   if (current.model.executing?.[0] !== "INV-103" ||
       current.model.executing[1] !== current.cases["INV-103"].sessions.standard.generation)
@@ -145,6 +176,7 @@ export async function testInvestigations(
   await wait("results shortcut", () => !!button(".investigationResultsButton:enabled"));
   button(".investigationResultsButton").click();
   await wait("new results message", () => !!document.querySelector('.msg[data-line="agent-7"] .investigations'));
+  await wait("jump to current task", () => !!document.activeElement?.matches(".firstResultTask"));
   await checkResults(true);
   if (count() || document.querySelectorAll(".investigations").length !== 1 ||
       document.querySelector('.msg[data-line="agent-4"] .investigationResult'))

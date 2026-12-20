@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkResultBadge} from "./testInvestigations";
 
 // Let the ordinary platform worker finish before the operator ever opens a list.
 export async function testRequestedInvestigations(
@@ -73,7 +74,8 @@ export async function testRequestedInvestigations(
     button("nav.sidebar > button").click();
     await wait("chat visible", () => !!document.querySelector(".chatTop")?.getClientRects().length);
   }
-  await wait("button result", () => !!shortcut()?.innerText.includes("1 件"));
+  await wait("button result", () => !!shortcut()?.innerText.includes("調查結果 1 份"));
+  checkResultBadge(1,1);
 
   if (details) {
     enterText(input, draft);
@@ -91,7 +93,8 @@ export async function testRequestedInvestigations(
     await wait("restore prior draft", () => !document.querySelector(".composer .localMode") && input.value === draft);
   } else enterText(input, draft);
   await completed(second, 3);
-  await wait("both results", () => !!shortcut()?.innerText.includes("2 件") && !shortcut().disabled);
+  await wait("both results", () => !!shortcut()?.innerText.includes("調查結果 2 份") && !shortcut().disabled);
+  checkResultBadge(2,2);
   const before = await read();
   if (before.agent.messages.length !== 1 || before.agent.messages[0].question !== command)
     throw Error("Expected only the explicit recheck receipt before results lookup");
@@ -99,6 +102,16 @@ export async function testRequestedInvestigations(
   shortcut().click();
   const list = () => document.querySelector<HTMLElement>(".investigations .investigationResults")!;
   await wait("results", () => list()?.querySelectorAll(".investigationResult").length === 2);
+  checkResultBadge(2,2);
+  const firstTask = list().querySelector<HTMLButtonElement>(".firstResultTask")!;
+  await wait("shortcut focuses first task", () => !!firstTask && document.activeElement === firstTask);
+  if (!shortcut().title.includes(firstTask.dataset.nextId!))
+    throw Error("Shortcut hint differs from the first available task");
+  input.focus();
+  shortcut().click();
+  await wait("same result card", () => document.activeElement === firstTask && firstTask.isConnected);
+  if (input.value !== draft || (await read()).agent.messages.length !== 2)
+    throw Error("Repeating the shortcut added a receipt or dropped the current draft");
   if (document.querySelectorAll(".investigations").length !== 1 ||
       document.querySelector(".investigationJump") || list().outerHTML.includes(background))
     throw Error("Results included unrelated or pending work");
@@ -118,6 +131,7 @@ export async function testRequestedInvestigations(
   await wait("clear", () => !list() && !shortcut());
   // Cross two normal 400 ms board refreshes to catch re-enrollment after clearing.
   await new Promise(resolve => setTimeout(resolve, 1000));
+  checkResultBadge(0,0);
   const after = await read();
   if (list() || shortcut() || input.value !== draft || after.agent.messages.length !== 2 ||
       !after.agent.messages[1].investigations || after.agent.messages[1].question !== "調查結果" ||

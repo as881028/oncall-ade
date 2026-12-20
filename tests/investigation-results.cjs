@@ -3,7 +3,7 @@ const {test} = require("node:test");
 const {investigations} = require("../apps/desktop/src/caseStatus.ts");
 const {taskPriority} = require("../apps/desktop/src/workOverview.ts");
 const {initialView, updateView, investigationResults, clearResults, receiveWorkspace,
-  resultTasks, visitResult, nextResultTask} = require("../apps/desktop/src/investigationResults.ts");
+  resultTasks, resultSummary, visitResult, nextResultTask} = require("../apps/desktop/src/investigationResults.ts");
 
 const turn = () => ({question:"重新查證", answer:"不重複答案", time:100, evidence:["不重複依據"]});
 const ticket = (id, owner = id) => ({
@@ -66,6 +66,44 @@ test("the result shortlist compares its own runners-up, keeping reviews independ
   assert.deepEqual(queue().tasks.map(v => v.item.id),["X"]);
   x.observation.since = 55;
   assert.deepEqual(queue().tasks,[]);
+});
+
+test("the result shortcut counts finished rounds separately and never borrows another task or private text", () => {
+  const {b,t,peer,x,view,queue} = batch();
+  const header = () => resultSummary(queue());
+  const before = structuredClone(b);
+  assert.deepEqual(header(),{total:"調查結果 2 份", work:"可處理 3 件",
+    state:"ready",title:"本批先看 T · 待人工覆核"});
+  assert.deepEqual(b,before);
+  x.sessions.standard = pending(3);
+  assert.equal(header().total,"調查結果 1 份");
+  assert.equal(header().work,"可處理 2 件");
+  t.assignee = "other";
+  assert.equal(header().title,"本批先看 P · 待人工覆核");
+  peer.prompt.until = 200;
+  assert.equal(header().state,"idle");
+  assert.equal(header().work,"暫無待辦");
+  assert.doesNotMatch(JSON.stringify(header()), /待人工覆核|正在查看|不複製|不重複|本批先看/);
+  assert.equal(resultSummary(queue(clearResults(view,results(b,view)))),undefined);
+  b.model.reset_at = 4;
+  assert.equal(header(),undefined);
+});
+
+test("loss of any source overrides both an actionable and a quiet result until recovery", () => {
+  for (const gap of [{unknown:true},{monitor_error:"監控中斷"},{jira_error:"工單中斷"},
+      {kuma:{interval:10},sample:75}]) {
+    const {b,t,peer,x,queue} = batch();
+    const header = () => resultSummary(queue());
+    for (const until of [0,200]) {
+      for (const c of [t,peer,x]) c.prompt.until = until;
+      const prior = header();
+      Object.assign(b,gap);
+      assert.deepEqual(header(),{total:"調查結果 2 份",work:"來源待確認",
+        title:"查看來源狀態與本視窗的調查結果",state:"gap"});
+      for (const key of Object.keys(gap)) delete b[key];
+      assert.deepEqual(header(),prior);
+    }
+  }
 });
 
 test("one visit per member, even after creating a draft, and no mutation on visiting or returning", () => {

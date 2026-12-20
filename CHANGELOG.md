@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.68 | [在對話頂端區分調查份數與待辦件數](docs/reports/v2.68.html) | macOS arm64 建置與簽章、Node 150 項、Rust 237 項、七題離線回放、隔離 OpenCode 驗收、十一組桌面回歸及兩條覆核路徑通過。共用工單和斷線以合成資料在 WebView 回放。本版未呼叫 ChatGPT，未實測 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.67 | [從調查結果連續處理待辦](docs/reports/v2.67.html) | macOS arm64 建置與簽章、Node 148 項、Rust 237 項、OpenCode 隔離驗收、七題查詢回放、兩條桌面操作路徑、十一組桌面回歸及多來源演練通過。ChatGPT 實測三題查詢，未驗證正式公司模型、Skill、MCP、Jira 或 Ubuntu。 |
 | v2.66 | [手動查證完成後直接找回結果](docs/reports/v2.66.html) | macOS arm64 建置與簽章、Node 143 項、Rust 237 項、OpenCode 隔離驗收、六題離線回放、兩組手動查證、九組桌面回歸和多來源演練通過。本階段未使用 ChatGPT 訂閱，未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |
 | v2.65 | [剛才查的單，結果出來了嗎？](docs/reports/v2.65.html) | macOS arm64 建置和簽章、Node 139 項、Rust 234 項、OpenCode 隔離驗收、ChatGPT 六題、兩組結果清單桌面驗收、六組既有桌面回歸及多來源演練通過。未連正式公司模型、Skill、MCP 或 Jira，未在 Ubuntu 執行。 |

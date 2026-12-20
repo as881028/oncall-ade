@@ -18,7 +18,7 @@ import { returnCases, returnSummary } from "./returnCases";
 import { ReturnList, returnAnchor } from "./ReturnList";
 import { ReturnStatus } from "./ReturnStatusCard";
 import { statusQueries } from "./returnStatus";
-import { CaseStatusCard, InvestigationList, ResultActions } from "./CaseStatusCard";
+import { CaseStatusCard, focusResults, InvestigationList, ResultActions, ResultShortcut } from "./CaseStatusCard";
 import { executing, incident, sameIncident } from "./caseStatus";
 import { clearResults, investigationResults, nextResultTask, resultTasks, updateView, visitResult,
   type ResultVisit, type ViewedInvestigations, type Workspace } from "./investigationResults";
@@ -591,6 +591,20 @@ export function AgentChat({
       if (list.current) list.current.scrollIntoView({block: "start"});
     } else more(true);
   }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
+  const [revealResults, reveal] = useState(false);
+  useLayoutEffect(() => {
+    if (!revealResults) return;
+    reveal(false);
+    const card = feed.current?.querySelector<HTMLElement>(".investigations");
+    if (visible && card) focusResults(card);
+  }, [revealResults, visible]);
+  function openResults() {
+    // Reuse the latest card. While jobs are running a fresh list request
+    // still needs to capture the current rounds and their shared tickets.
+    const card = !running.length && list.current?.querySelector<HTMLElement>(".investigations");
+    if (card) focusResults(card);
+    else void send("調查結果", {localOnly:true, results:true});
+  }
   const [destination, navigate] = useState<Jump>();
   // Keep the editor mounted when a list visit ends or another message arrives.
   // Only the ticket and review revision leave the editor, never the text.
@@ -801,7 +815,7 @@ export function AgentChat({
     return <button type="button" className="checkReturn" data-case={id} disabled={sending}
       onClick={() => void send("查轉回狀態 " + id, {localOnly:true})}>查轉回狀態</button>;
   }
-  async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number; localOnly?: boolean} = {}) {
+  async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number; localOnly?: boolean; results?: boolean} = {}) {
     if (!text.trim() || sending || (options.submitted && blocked)) return;
     lock(true);
     try {
@@ -836,6 +850,7 @@ export function AgentChat({
           });
         }
         end();
+        if (options.results) reveal(true);
       }
     } finally {
       lock(false);
@@ -859,10 +874,7 @@ export function AgentChat({
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
             調查中 {running.length} 件
           </button>}
-          {results.length > 0 && <button type="button" className="investigationResultsButton"
-            disabled={sending} onClick={() => void send("調查結果", {localOnly:true})}>
-            調查結果 {results.length} 件
-          </button>}
+          <ResultShortcut queue={resultQueue} sending={sending} open={openResults}/>
           {b.model.question && <span role="status">追問待回覆 {1 + b.model.queued.length} 件</span>}
           <small>
             {b.model.enabled && (cloud

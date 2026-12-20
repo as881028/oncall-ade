@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkResultBadge} from "./testInvestigations";
 
 export async function testResultSequence(
   initial: Board, until: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
@@ -36,6 +37,7 @@ export async function testResultSequence(
       return true;
     });
     await wait("ready " + id, () => !!note(id));
+    checkResultBadge(index + 1, index + 1);
   }
   await submit("調查待辦");
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".investigationResults .investigationResult"));
@@ -43,14 +45,22 @@ export async function testResultSequence(
   if (rows().some((el, i) => el.dataset.resultId !== requested.at(-1 - i) || !el.innerText.includes("待人工覆核")) ||
       document.querySelector(".investigationJump") || document.querySelector(".investigationResults")!.outerHTML.includes(unrelated))
     throw Error("Expected only the three completed requests, newest first");
-  const checkTasks = (remaining: string[]) => {
+  const checkTasks = (remaining: string[], draftId?: string) => {
+    checkResultBadge(requested.length, remaining.length);
     const queue = document.querySelector<HTMLElement>(".investigationResults .resultTasks")!;
     const tasks = Array.from(queue.querySelectorAll<HTMLButtonElement>("[data-next-id]"));
     if (tasks.length !== remaining.length || button(".firstResultTask")?.dataset.nextId !== remaining[0] ||
-        tasks.some((el, i) => el.dataset.nextId !== remaining[i] || !el.innerText.includes("待人工覆核")))
+        tasks.some((el, i) => el.dataset.nextId !== remaining[i] ||
+          !el.innerText.includes(remaining[i] === draftId ? "核對轉回草稿" : "待人工覆核")))
       throw Error("Incorrect remaining reviews " + queue.innerText);
   };
   checkTasks(order);
+  if (!button(".investigationResultsButton")?.title.includes(order[0]))
+    throw Error("Header did not identify the first eligible result");
+  if (!baseline) {
+    const {testSharedResultBadge} = await import("./testSharedResultBadge");
+    testSharedResultBadge(await read(), requested);
+  }
   enterText(input, draft);
   await wait("composer draft", () => input.value === draft);
 
@@ -83,6 +93,7 @@ export async function testResultSequence(
       if (note(order[i])!.value) throw Error("Note leaked to " + order[i]);
     }
     if (button(".nextResultTask")) throw Error("Looped back to visited work");
+    checkTasks(order);
     await back(order[2]);
     await visit(order[0]);
     if (note(order[0])!.value !== temporary) throw Error("Lost temporary note");
@@ -106,6 +117,7 @@ export async function testResultSequence(
       button(confirm)!.click();
       const record = row(id) + ".recordReply:enabled";
       await wait("record " + id, () => !!button(record));
+      checkTasks(order.slice(i), id);
       button(record)!.click();
       await wait("follow up " + id, () => !!button(row(id) + ".extendReply") &&
         !!link(id)?.innerText.includes("等待更新"));

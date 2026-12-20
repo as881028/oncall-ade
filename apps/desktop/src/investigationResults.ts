@@ -149,7 +149,18 @@ export function resultTasks(b: Board, results: InvestigationResult[], priority: 
     }
   }
   const reason = tasks.length > 1 ? priorityReason(tasks[0].item, tasks[1].item) : undefined;
-  return {members, tasks, reason};
+  return {members, tasks, reason, total:results.length, gap:priority.gap};
+}
+
+// Count investigations and the actions they produced separately. No
+// recommendation during a source outage does not mean the work is done.
+export function resultSummary({total, tasks, gap}: ResultTasks) {
+  if (!total) return;
+  const first = tasks[0];
+  const work = gap ? "來源待確認" : first ? `可處理 ${tasks.length} 件` : "暫無待辦";
+  const title = gap ? "查看來源狀態與本視窗的調查結果"
+    : first ? `本批先看 ${first.item.id} · ${first.label}` : "查看本視窗的調查結果";
+  return {total:`調查結果 ${total} 份`, work, title, state:gap ? "gap" : first ? "ready" : "idle"};
 }
 
 // Freeze identities only. Re-evaluate eligibility and priority on every poll.

@@ -3,11 +3,33 @@ import {ChevronRight} from "lucide-react";
 import type {Board, Item} from "./main";
 import type {ScheduleRow} from "./schedule";
 import {caseStatus, type Investigation} from "./caseStatus";
-import type {InvestigationResult, ResultTasks, nextResultTask} from "./investigationResults";
+import {resultSummary, type InvestigationResult, type ResultTasks, type nextResultTask} from "./investigationResults";
 import {Deadline} from "./ReminderDialog";
 import "./caseStatus.css";
 
 const times = {follow_up:"跟進", reminder:"提醒", compare:"下次比對", end:"定時追蹤結束"};
+
+export function ResultShortcut({queue, sending, open}: {
+  queue: ResultTasks; sending: boolean; open: () => void;
+}) {
+  const summary = resultSummary(queue);
+  if (!summary) return null;
+  return <button type="button" className="investigationResultsButton" disabled={sending}
+    data-state={summary.state} title={summary.title} onClick={open}
+    aria-label={`本視窗${summary.total}，${summary.work}`}>
+    <span className="resultTotal">{summary.total}</span>
+    <span className="resultWork">{summary.work}</span>
+  </button>;
+}
+
+// Only an explicit shortcut click moves focus. A later poll can update
+// the counts without interrupting an edit or an investigation in progress.
+export function focusResults(list: HTMLElement) {
+  const target = list.querySelector<HTMLElement>(".statusGap, .firstResultTask") ??
+    list.querySelector<HTMLElement>(".investigationResults") ?? list;
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:target.tagName === "BUTTON" ? "center" : "start"});
+}
 
 export function ResultActions({next, gap, back, advance, sources}: {
   next: ReturnType<typeof nextResultTask>; gap: boolean; back: () => void;
@@ -51,9 +73,9 @@ export function InvestigationList({rows, results, queue, gap, visit, sources, cl
             <ChevronRight size={15} aria-hidden="true"/>
           </button>)}
       </div>)}
-    {results.length > 0 && <section className="investigationResults" aria-label="本視窗的調查結果">
+    {results.length > 0 && <section className="investigationResults" tabIndex={-1} aria-label="本視窗的調查結果">
       <div className="resultHeading">
-        <strong>調查結果 · {results.length} 件</strong>
+        <strong>調查結果 · {results.length} 份</strong>
         <button type="button" className="clearResults" title="只清除這些結果捷徑，保留原案紀錄"
           onClick={e => {e.currentTarget.closest<HTMLElement>(".investigations")?.focus(); clear();}}>
           清除結果捷徑

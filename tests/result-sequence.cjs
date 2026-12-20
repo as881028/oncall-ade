@@ -102,3 +102,4 @@ const direct = run("result-sequence");
 assert.deepEqual(direct.outcome, baseline.outcome);
 assert.equal(direct.clicks, baseline.clicks - 2);
 console.log("PASS direct result sequence,", direct.clicks, "clicks, same 3 reviews and follow-ups, outside priority excluded, drafts preserved, no extra dispatch or outbox");
+console.log("PASS shared result replay in WebView, one result for two reviews, outage and recovery, reminder, reassignment, new round");
