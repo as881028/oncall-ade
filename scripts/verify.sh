@@ -23,6 +23,7 @@ node tests/subscription-queries.cjs
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs
+ node tests/display-mode.cjs
  node tests/busy-commands.cjs
  node tests/question-return.cjs
  node tests/interrupted-question.cjs

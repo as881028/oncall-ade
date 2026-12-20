@@ -169,6 +169,8 @@ pub struct Config {
     #[serde(default)]
     pub notify_completed: bool,
     #[serde(default)]
+    pub advanced_ui: bool,
+    #[serde(default)]
     pub short_budget: bool,
     pub ai: bool,
     pub logs: bool,
@@ -185,6 +187,7 @@ impl Default for Config {
         Self {
             native: false,
             notify_completed: false,
+            advanced_ui: false,
             short_budget: false,
             ai: true,
             logs: true,

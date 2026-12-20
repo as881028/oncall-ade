@@ -549,6 +549,7 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const {board:b, view:viewed, running} = workspace;
+  const advanced = b.config.advanced_ui;
   const now = Math.floor(Date.now() / 1000);
   const assignments = companyAssignments(b, now);
   const ticketAI = ticketOpenCode(b);
@@ -608,8 +609,9 @@ export function AgentChat({
   const busy = b.model.enabled && cloud && !!b.model.question;
   // An unfinished command stays local even if the reply arrives before Enter.
   // Never reinterpret a general or case draft as a management action.
-  const local = editing === undefined && b.model.enabled && (mode === "command" ||
-    (!mode && !scope && !draft && ((busy && !b.model.sent?.automatic) || !!command)));
+  // In the simple view, only an existing command draft can use this mode.
+  const local = editing === undefined && b.model.enabled && (advanced || !!command) &&
+    (mode === "command" || (!mode && !scope && !draft && ((busy && !b.model.sent?.automatic) || !!command)));
   const q = editing !== undefined ? (stopped ? "" : revisions.get(editing) ?? revision?.text ?? "")
     : local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
   const draftPage = editing === undefined && b.model.enabled ? (local ? command : draft)?.page : undefined;
@@ -623,7 +625,7 @@ export function AgentChat({
     [unseen, more] = useState(false),
     [limit, expand] = useState(40);
   const [routeFailure, setRouteFailure] = useState<{draft: ChatDraft; message: string}>();
-  const canRoute = !cloud && !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
+  const canRoute = advanced && !cloud && !b.model.company && b.model.enabled && editing === undefined && !local && !unavailable &&
     !pageChanged && !!q.trim() && !selected?.alert;
   const routeDraft = useRef<ChatDraft | undefined>(undefined);
   useLayoutEffect(() => { routeDraft.current = visible && canRoute ? draft : undefined; });
@@ -879,7 +881,7 @@ export function AgentChat({
     });
   }
   function checkReturn(id: string) {
-    return <button type="button" className="checkReturn" data-case={id} disabled={sending}
+    return advanced && <button type="button" className="checkReturn" data-case={id} disabled={sending}
       onClick={() => void send("查轉回狀態 " + id, {localOnly:true})}>查轉回狀態</button>;
   }
   // Resolve the same scope and numbered list as the chat composer. Moving a
@@ -962,7 +964,7 @@ export function AgentChat({
       lock(false);
     }
   }
-  const idleCommand = b.model.enabled && !busy && !command && (scope || draft) &&
+  const idleCommand = advanced && b.model.enabled && !busy && !command && (scope || draft) &&
     <button type="button" className="localToggle" onClick={() => switchMode("command")}>本機指令</button>;
   return (
     <ReviewEditors b={b} now={now}><div className="chat">
@@ -1018,7 +1020,7 @@ export function AgentChat({
       {requests.panel}
       {b.model.enabled && hint.show && !panel &&
         <ReturnHint brief={brief} open={() => showPanel("changes")} dismiss={hint.dismiss} visit={visitChange}
-          priority={priority.pick ? {sending, readFirst:!priority.pick.item.update && priority.unread.size > 0, open:() => {
+          priority={advanced && priority.pick ? {sending, readFirst:!priority.pick.item.update && priority.unread.size > 0, open:() => {
             hint.dismiss();
             void send("優先建議", {localOnly:true});
           }} : undefined}/>}
@@ -1101,7 +1103,7 @@ export function AgentChat({
               : fromPriority && events[sourceIndex]?.firstTask === "earlier"
               ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
               : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
-                  {destination?.mode === "answer" ? "回到每日總結"
+                  {destination?.mode === "answer" || destination?.dailyButton ? "回到每日總結"
                     : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
                 </button> : null;
             return (
@@ -1318,7 +1320,7 @@ export function AgentChat({
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
                       )}
-                      {b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
+                      {advanced && b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
                         disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
                       {b.model.enabled && !c.alert && checkReturn(c.id)}
                       {!investigation && !c.unlisted && c.contact?.next == null &&
@@ -1339,13 +1341,13 @@ export function AgentChat({
                           {(c.sessions.standard.agent_dispatch || (c.alert && investigation)) && <small>{cancelDispatchHint}</small>}
                         </>
                       )}
-                      {b.model.enabled && !b.model.company && !cloud && !c.alert && !c.unlisted && (
+                      {advanced && b.model.enabled && !b.model.company && !cloud && !c.alert && !c.unlisted && (
                         <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
                           OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
                         </button>
                       )}
                       <button onClick={() => open(c.id)}>查看詳情</button>
-                      <FollowControl c={c} b={b} act={act}/>
+                      {(advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
                     </div>
                   )}
                   {c && c.id === destination?.id && controls}
@@ -1396,7 +1398,8 @@ export function AgentChat({
             <div className="routing localMode">
               <strong id="commandMode" role="status">{busy ? "查證中 · " : ""}本機指令，僅在此裝置執行</strong>
               <button type="button" className="leaveLocal" onClick={() => switchMode("draft")}>
-                {scope && !hidden ? "回到 " + scope + " 追問" : scope ? "回到追問" : "回一般草稿"}
+                {scope && !hidden ? "回到 " + scope + " 追問" : scope ? "回到追問"
+                  : advanced || draft ? "回一般草稿" : "回一般對話"}
               </button>
               {command && !scope && !draft && <button type="button" className="moveToGeneral"
                 disabled={sending} onClick={() => {
@@ -1432,7 +1435,7 @@ export function AgentChat({
               </button>
               {idleCommand}
             </div>
-          ) : (
+          ) : (advanced || context.length > 0) && (
             <div className="routing" data-context={context.join(",")}>
               <Sparkles size={14} />
               {b.model.company ? "指定編號或按「追問這件事」查案" : context.length
@@ -1448,7 +1451,7 @@ export function AgentChat({
                   <X size={13} />
                 </button>
               )}
-              {context.length > 0 && agent.recent.length >= 2 && !agent.comparing && (
+              {advanced && context.length > 0 && agent.recent.length >= 2 && !agent.comparing && (
                 <button
                   type="button"
                   disabled={sending || busy}
@@ -1463,10 +1466,10 @@ export function AgentChat({
           {visible && b.model.enabled && editing === undefined && !local && scope && !hidden &&
             <RecentCheckHint b={b} key={scope} id={scope} gap={!sourcesReady} input={prompt} time={time}/>}
           {editing === undefined && !local && (busy || !!command) && <div className="routing commandChoice">
-            {busy && <span>{b.model.sent?.automatic ? "正在自動初查，可先寫下一題，或用本機指令查狀態。" : "查證中，可先寫下一題。"}</span>}
-            <button type="button" className="localToggle" onClick={() => switchMode("command")}>
+            {busy && <span>{advanced && b.model.sent?.automatic ? "正在自動初查，可先寫下一題，或用本機指令查狀態。" : "查證中，可先寫下一題。"}</span>}
+            {(advanced || command) && <button type="button" className="localToggle" onClick={() => switchMode("command")}>
               {command ? "回本機指令草稿" : "本機指令"}
-            </button>
+            </button>}
           </div>}
           {pageChanged ? <div className="routing pageChanged" role="status">
             <strong>{currentPage ? "清單已更新，請先核對編號。" : "原清單已失效，請重新列出或輸入完整單號。"}</strong>
@@ -1502,7 +1505,7 @@ export function AgentChat({
                   ? "輸入編號，或直接問新的問題…"
                   : context.length
                     ? "接著追問，或直接提另一件事…"
-                    : "詢問值班狀況，或輸入案件編號…"
+                    : advanced ? "詢問值班狀況，或輸入案件編號…" : "例如「值班有什麼？」或輸入 Ticket 編號"
               }
             />
             {canRoute && <button type="button" className="ocRoute" disabled={sending}

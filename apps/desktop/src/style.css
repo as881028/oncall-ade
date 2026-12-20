@@ -444,6 +444,19 @@ aside input:not([type="checkbox"]) {
 .sidebar {
   overflow: auto;
 }
+[data-display="simple"] .sidebar button[data-page="設定"] {
+  margin-top: auto;
+}
+[data-display="simple"] .sidebar footer {
+  margin-top: 8px;
+}
+[data-display="simple"] .queue .search {
+  margin-bottom: 12px;
+}
+.detailHeading {
+  padding: 8px;
+  font-size: 14px;
+}
 .sidebar .attention,
 .ticket.critical div:last-child b {
   color: #ae3029;

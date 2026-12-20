@@ -109,6 +109,9 @@ impl Board {
             }
             "short_budget" => self.config.short_budget = !self.config.short_budget,
             "native" => self.config.native = !self.config.native,
+            "advanced_ui" => {
+                self.config.advanced_ui = value.parse().map_err(|_| "顯示設定無效")?;
+            }
             "feedback" => self.config.feedback = !self.config.feedback,
             "team" if matches!(value, "平台" | "交付") => self.config.team = value.into(),
             "upgrade" => self.config.skill = skills::update()?,

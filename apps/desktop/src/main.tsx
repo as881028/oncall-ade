@@ -217,6 +217,7 @@ export type Board = {
   config: {
     native: boolean;
     notify_completed: boolean;
+    advanced_ui: boolean;
     ai: boolean;
     auto: boolean;
     logs: boolean;
@@ -280,7 +281,9 @@ function Details({
   const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", q);
   const handback = b.model.company && !c.alert ? ticketReturnStatus(b, c) : undefined;
   const [submitting, setSubmitting] = useState(false);
-  const showPersonal = (!b.model.company && !investigation) || !!c.sessions.personal;
+  const advanced = b.config.advanced_ui;
+  const showPersonal = (advanced && ((!b.model.company && !investigation) || !!c.sessions.personal))
+    || c.sessions.personal?.state === "running";
   const round = showPersonal ? selectedRound : "standard";
   const s = c.sessions[round],
     active = s?.state === "running",
@@ -294,11 +297,17 @@ function Details({
   // In OpenCode mode the ordinary investigation form is the only new
   // dispatch entry. Keep existing manual work and unsent drafts reachable.
   const historyOnly = b.model.company || (b.model.cloud_chat && !native.draft(c)?.text);
-  const nativeTicket = b.model.enabled && !c.alert && (!historyOnly || !!native.records[c.id]);
+  const legacy = native.records[c.id];
+  const resumeNative = native.draft(c)?.text || legacy?.state === "running" ||
+    legacy?.state === "interrupted" || (legacy?.state === "done" && !legacy.reviewed);
+  const nativeTicket = b.model.enabled && !c.alert && (!historyOnly || !!legacy) &&
+    (advanced || !!resumeNative || nativeEntry?.id === c.id);
   React.useLayoutEffect(() => {
     if (!nativeTicket) show(old => old === "OpenCode" ? "調查" : old);
     else if (nativeEntry?.id === c.id) show("OpenCode");
   }, [nativeEntry, nativeTicket, c.id]);
+  const related = advanced || !c.alert || !!c.related || !!c.signal ||
+    (c.alert && Object.values(b.cases).some(t => t.related === c.id));
   const submitLabel = investigation?.label ?? (
     b.model.enabled && (!b.model.cloud_chat || (c.alert && !b.kuma)) ? "查看來源摘要" :
     s?.turns.length ? q ? "追問" : "重新查證" :
@@ -340,20 +349,21 @@ function Details({
       {c.unlisted ? <p className="warning">{c.review?.reason}</p>
         : c.changed && <p className="warning">案件已更新，可手動重新查證。</p>}
       <nav className="tabs">
-        {(
+        {!nativeTicket && !related && tab === "調查" ? <strong className="detailHeading">告警調查</strong> : (
           [
             ["調查", MessagesSquare],
             ["OpenCode", Terminal],
             ["關聯與回覆", Link2],
           ] as const
-        ).map(([title, Icon]) => (title !== "OpenCode" || nativeTicket) && (
+        ).map(([title, Icon]) => (title !== "OpenCode" || nativeTicket) &&
+          (title !== "關聯與回覆" || related || tab === title) && (
           <button
             key={String(title)}
             aria-pressed={title === tab}
             onClick={() => show(String(title))}
           >
             <Icon size={15} />
-            {title === "OpenCode" && historyOnly ? "過往 OpenCode 紀錄" : title}
+            {title === "OpenCode" && historyOnly ? "過往 OpenCode 紀錄" : title === "關聯與回覆" && !advanced && !c.alert && !c.related && !c.signal ? "回覆 User" : title}
           </button>
         ))}
         <span className="detailResults" role="status" aria-atomic="true" ref={resultSlot}/>
@@ -398,7 +408,7 @@ function Details({
                       : ""}
                   </small>
                 </p>
-                {round === "standard" && <FollowControl c={c} b={b} act={act}/>}
+                {round === "standard" && (advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
                 {s?.state === "blocked" && s.issue && (
                   <article aria-live="polite">
                     <small>本次調查未完成　{s.question}</small>
@@ -427,7 +437,7 @@ function Details({
                           <p>{tw(s.draft)}</p>
                         </div>
                       )}
-                    {i === s.turns.length - 1 && s.state === "done" && s.runtime?.startsWith("OpenCode") &&
+                    {advanced && i === s.turns.length - 1 && s.state === "done" && s.runtime?.startsWith("OpenCode") &&
                       <small data-tools="">{s.model} · 本輪工具紀錄　{s.events.join("、") || "未取得工具事件"}</small>}
                     <Evidence
                       expanded={!t.advice && i === s.turns.length - 1}
@@ -475,7 +485,8 @@ function Details({
                 <button onClick={() => setRound("standard")}>{c.alert ? "回到告警調查" : "回到 Ticket 調查"}</button>
               ) : !c.closed && !c.unlisted && <>
                 {investigation && <small className="dispatchHint" role="status">
-                  {investigation.reason ?? ("主 Agent · " + investigation.provider + " · 可留白或輸入調查重點")}
+                  {investigation.reason ?? (advanced ? "主 Agent · " + investigation.provider + " · 可留白或輸入調查重點"
+                    : "可直接送查，或輸入想確認的問題。")}
                 </small>}
                 <form onSubmit={submit}>
                   <input
@@ -495,7 +506,7 @@ function Details({
         )}
         {tab === "關聯與回覆" && (
           <aside className="scroll">
-            <section>
+            {(advanced || c.related || c.signal || c.alert) && <section>
               <h3>關聯事件</h3>
               {c.signal && <>
                 <p>{c.signal.origin} · {c.service} · {c.env} · {c.signal.symptom}</p>
@@ -546,7 +557,7 @@ function Details({
                     </button>
                   ))
               )}
-            </section>
+            </section>}
             {handback && <section>
               <h3>回覆 User</h3>
               <p role="status"><strong>{handback.label}</strong>　{handback.reason}</p>
@@ -570,6 +581,7 @@ function Details({
                 >
                   補登回覆
                 </button>
+                {advanced && <>
                 <p>人工更正採用判定</p>
                 {["Adopt", "Modify", "Reject"].map((v) => (
                   <button key={v} onClick={() => act("correction", c.id, v)}>
@@ -595,6 +607,7 @@ function Details({
                     </button>
                   </p>
                 )}
+                </>}
               </section>
             )}
           </aside>
@@ -925,6 +938,7 @@ function App() {
   const requests = useRequests();
   const updates = useUpdates();
   const chatSearch = React.useRef<HTMLButtonElement>(null);
+  const [changingDisplay, setChangingDisplay] = useState(false);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>(),
@@ -1029,14 +1043,15 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [page]);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
+  const advanced = b.config.advanced_ui;
   const assignments = companyAssignments(b);
   const ticketAI = ticketOpenCode(b);
   const uncertain = assignments && !assignments.ready;
   const cfg = b.config,
     cases = Object.values(b.cases),
     matches = (c: Item) =>
-      (filter === "全部" || c.team === filter) &&
-      (env === "全部" || c.env === env) &&
+      (!advanced || filter === "全部" || c.team === filter) &&
+      (!advanced || env === "全部" || c.env === env) &&
       (c.id + c.title + c.service)
         .toLowerCase()
         .includes(keyword.trim().toLowerCase());
@@ -1053,7 +1068,7 @@ function App() {
         ["timeout", "interrupted", "blocked"].includes(s.state),
       ),
     ),
-    filtered = !!keyword.trim() || filter !== "全部" || env !== "全部",
+    filtered = !!keyword.trim() || (advanced && (filter !== "全部" || env !== "全部")),
     m = b.report?.metrics;
   const ticketGroup = assignments ? "Jira Ticket" : b.unified ? "來源待辦" : "Jira 待辦";
   const groups = [
@@ -1081,6 +1096,19 @@ function App() {
         go(rememberDetail(current, host));
       }}
     : undefined;
+  async function changeDisplay(enabled: boolean) {
+    if (changingDisplay) return;
+    setChangingDisplay(true);
+    try {
+      if (await act("advanced_ui", "", String(enabled)) && !enabled) {
+        team("全部");
+        setEnv("全部");
+        if (bucket !== "監控事件") pick("全部待辦");
+      }
+    } finally {
+      setChangingDisplay(false);
+    }
+  }
   const render = (c: Item) => (
     <button
       key={c.id}
@@ -1097,7 +1125,7 @@ function App() {
       <small>
         {c.service} · {c.env} · {c.team}
       </small>
-      {!c.unlisted && native.records[c.id] && <div><small className="ocTicket">
+      {advanced && !c.unlisted && native.records[c.id] && <div><small className="ocTicket">
         {b.model.company ? "過往 OpenCode" : "OpenCode"} · {openCodeStatus(native.records[c.id])}
       </small></div>}
       <div>
@@ -1191,7 +1219,7 @@ function App() {
   );
   return (
     <>
-      <div className="shell">
+      <div className="shell" data-display={advanced ? "advanced" : "simple"}>
         <nav className="sidebar">
           <h2>
             <Activity /> Oncall ADE
@@ -1211,7 +1239,7 @@ function App() {
               latest !== lastRead.current && <small>新訊息</small>
             )}
           </button>
-          <button
+          {(advanced || page === "主動巡檢" || (b.watch.triggered != null && b.watch.recovered == null)) && <button
             disabled={!cfg.onboarded}
             className={page === "主動巡檢" ? "active" : ""}
             onClick={() => go("主動巡檢")}
@@ -1231,9 +1259,10 @@ function App() {
                   ? "執行中"
                   : ""}
             </small>
-          </button>
-          <small>所有團隊</small>
-          {groups.map(([k, Icon, items]) => (
+          </button>}
+          {advanced && <small>所有團隊</small>}
+          {groups.map(([k, Icon, items]) => (advanced || k === "全部待辦" || k === "監控事件" ||
+            (inbox && k === bucket)) && (
             <button
               disabled={!cfg.onboarded}
               key={k}
@@ -1257,16 +1286,17 @@ function App() {
               </small>
             </button>
           ))}
-          <small>紀錄</small>
+          {advanced && <small>紀錄</small>}
           {(
             [
               ["通知與來源", Bell],
               ["歷史與評估", Recent],
               ["設定", Settings],
             ] as const
-          ).map(([k, Icon]) => (
+          ).map(([k, Icon]) => (advanced || k === "設定" || k === page) && (
             <button
               key={k}
+              data-page={k}
               disabled={!cfg.onboarded}
               className={page === k ? "active" : ""}
               onClick={() => go(k)}
@@ -1407,10 +1437,15 @@ function App() {
               kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
-                <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
-                {b.model.enabled && <OpenCodeSettings client={native} board={b}/>}
-                <section>
+                <section className="displaySettings">
                   <h2>工作區設定</h2>
+                  <label>
+                    顯示進階功能
+                    <input type="checkbox" className="advancedUI" checked={advanced}
+                      disabled={changingDisplay} aria-describedby="displayHelp"
+                      onChange={e => void changeDisplay(e.currentTarget.checked)}/>
+                  </label>
+                  <small id="displayHelp">開啟後顯示排程、更多指令、篩選和歷史紀錄。切換畫面不會停止巡檢或調查。</small>
                   {b.model.enabled && (
                     <div className="setting">
                       <label>對話模式
@@ -1464,11 +1499,13 @@ function App() {
                         !ticketAI?.paused && " 新的 Uptime Kuma 告警也會自動調查。"}
                     </small>
                   </div>
-                  {cfg.jira === "preview" && !b.kuma && (
+                  {advanced && cfg.jira === "preview" && !b.kuma && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
                 </section>
-                {status}
+                {b.model.enabled && <OpenCodeSettings client={native} board={b}/>}
+                <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
+                {(advanced || b.jira_error || b.monitor_error || uncertain || b.unknown) && status}
               </div>
             ) : page === "歷史與評估" ? (
               <>
@@ -1537,7 +1574,7 @@ function App() {
                         />
                         <small>{isMac ? "⌘F" : "Ctrl+F"}</small>
                       </label>
-                      <div className="filters">
+                      {advanced && <div className="filters">
                         <select
                           aria-label="團隊"
                           value={filter}
@@ -1555,7 +1592,7 @@ function App() {
                           <option value="全部">所有環境</option>
                           <option>stage</option>
                         </select>
-                      </div>
+                      </div>}
                       <div
                         className="scroll"
                         onKeyDown={(e) => {
@@ -1670,6 +1707,10 @@ void call<boolean>("testing").then(async (enabled) => {
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
     if (await call<boolean>("native_ui_test")) {
       try {
+        if (!initial.model.company && !initial.model.cloud_chat) {
+          const {setDisplay} = await import("./testDisplayMode");
+          await setDisplay(true, wait);
+        }
         const {testOpenCode} = await import("./testOpenCode");
         await testOpenCode(wait, readWorkspace, enterText);
         await call("smoke_done");
@@ -1699,6 +1740,18 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       return;
     }
+    const {testDisplayMode, setDisplay} = await import("./testDisplayMode");
+    if (initial.config.scenario === "display-mode") {
+      try {
+        await testDisplayMode(initial, wait, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
+    // Exercise existing advanced controls through the same opt-in as a user.
+    if (!initial.config.advanced_ui) await setDisplay(true, wait);
     if (["detail-result","detail-result-baseline"].includes(initial.config.scenario)) {
       try {
         await call("action", {op:"chat_model", id:"", value:"opencode"});
@@ -3849,6 +3902,10 @@ void call<boolean>("testing").then(async (enabled) => {
       throw Error("Acknowledging changes removed the link to newer evidence");
     await call("smoke_done");
     return;
+  }
+  if (!initial.config.advanced_ui && (initial.config.jira === "preview" || await call<boolean>("fixtures"))) {
+    const {setDisplay} = await import("./testDisplayMode");
+    await setDisplay(true, wait);
   }
   if (initial.config.jira === "preview") {
     const chat = () => document.querySelector(".messages")?.textContent || "";

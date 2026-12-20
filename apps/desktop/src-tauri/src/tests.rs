@@ -360,6 +360,39 @@ fn stream_cancellation_timeout_and_retry() {
 }
 
 #[test]
+fn advanced_ui_is_an_explicit_workspace_preference() {
+    let mut b = boot();
+    b.config.auto = false;
+    b.config.notify_completed = true;
+    assert!(!b.config.advanced_ui);
+    let mut legacy = serde_json::to_value(&b.config).unwrap();
+    legacy.as_object_mut().unwrap().remove("advanced_ui");
+    b.config = serde_json::from_value(legacy).unwrap();
+    assert!(!b.config.advanced_ui);
+
+    let before = b.clone();
+    assert!(b.apply("advanced_ui", "", "toggle", T).is_err());
+    assert!(b == before);
+    b.apply("advanced_ui", "", "true", T).unwrap();
+    b.apply("advanced_ui", "", "true", T).unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "ade-display-{}-{}.sqlite",
+        std::process::id(),
+        now()
+    ));
+    storage::load(&path).unwrap();
+    storage::save(&path, &mut b, None).unwrap();
+    let mut restored = storage::load(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(restored.config.advanced_ui);
+
+    b.apply("advanced_ui", "", "false", T).unwrap();
+    assert!(b == before);
+    restored.apply("advanced_ui", "", "false", T).unwrap();
+    assert!(restored.config == before.config);
+}
+
+#[test]
 fn v2_snapshot_migrates_and_paginates() {
     let f = std::env::temp_dir().join(format!("ade-v2-{}-{}.sqlite", std::process::id(), now()));
     let db = rusqlite::Connection::open(&f).unwrap();

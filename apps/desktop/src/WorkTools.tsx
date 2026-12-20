@@ -25,12 +25,23 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
   restore?: BriefVisit | ScheduleVisit | {returnId: string};
 }) {
   const strip = useRef<HTMLDivElement>(null);
+  const advanced = b.config.advanced_ui;
   const tracking = rows.filter(row => row.role === "assistant");
   const unavailable = tracking.filter(row => b.model.follows[row.id].last === "unavailable").length;
+  // A shortcut can open a panel even when its usual trigger is hidden.
+  const showChanges = advanced || brief.total > 0 || panel === "changes";
+  const showSchedule = advanced || unavailable > 0 || panel === "schedule";
+  const temporary = !advanced && ((panel === "changes" && !brief.total) || (panel === "schedule" && !unavailable));
+
+  function closePanel() {
+    // Return focus to the overview if closing also removes the trigger.
+    strip.current?.querySelector<HTMLButtonElement>(temporary ? "button" : "[aria-expanded=true]")?.focus();
+    setPanel(null);
+  }
 
   useEffect(() => {
     if (!panel) return;
-    if (!visible) {
+    if (!visible || (!advanced && panel === "more")) {
       setPanel(null);
       return;
     }
@@ -41,8 +52,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
     };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || strip.current?.querySelector("dialog[open]")) return;
-      strip.current?.querySelector<HTMLButtonElement>("[aria-expanded=true]")?.focus();
-      setPanel(null);
+      closePanel();
     };
     document.addEventListener("pointerdown", outside);
     document.addEventListener("focusin", outside);
@@ -52,7 +62,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       document.removeEventListener("focusin", outside);
       document.removeEventListener("keydown", escape);
     };
-  }, [panel, visible]);
+  }, [panel, visible, advanced, temporary]);
 
   function command(text: string) {
     setPanel(null);
@@ -60,28 +70,30 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
   }
   return (
     <div className="workStrip" ref={strip}>
-      <button onClick={() => command("工作總覽")}>工作總覽</button>
-      <button className="changesButton" aria-expanded={panel === "changes"}
-        onClick={() => setPanel(panel === "changes" ? null : "changes")}>
+      <button title="列出待辦與目前進度" onClick={() => command("工作總覽")}>工作總覽</button>
+      {!advanced && <button className="dailyShortcut" title="查看今天的處理紀錄和未結工作"
+        onClick={() => command("每日總結")}>每日總結</button>}
+      {showChanges && <button className="changesButton" aria-expanded={panel === "changes"}
+        onClick={() => panel === "changes" ? closePanel() : setPanel("changes")}>
         異動摘要 <b>{brief.total}</b>
-      </button>
+      </button>}
       {panel === "changes" && <ChangePanel brief={brief} act={act}
         restore={restore && "owner" in restore ? restore : undefined}
         select={origin => {setPanel(null); visit(origin);}}
-        close={() => setPanel(null)} history={() => command("異動摘要")}/>}
-      <button className={unavailable ? "scheduleToggle waiting" : "scheduleToggle"} data-tracking={tracking.length}
+        close={closePanel} history={() => command("異動摘要")}/>}
+      {showSchedule && <button className={unavailable ? "scheduleToggle waiting" : "scheduleToggle"} data-tracking={tracking.length}
         title={unavailable ? "部分追蹤資料不完整，無法比對" : "查看值班排程，包含提醒、回覆跟進與定時追蹤"}
-        aria-expanded={panel === "schedule"} onClick={() => setPanel(panel === "schedule" ? null : "schedule")}>
+        aria-expanded={panel === "schedule"} onClick={() => panel === "schedule" ? closePanel() : setPanel("schedule")}>
         排程 {rows.length}{unavailable > 0 && " · " + unavailable + " 件不全"} <ChevronDown size={14}/>
-      </button>
+      </button>}
       {panel === "schedule" && <ScheduleList b={b} rows={rows} now={now} act={act}
         visit={origin => {setPanel(null); openSchedule(origin);}}
-        panel={{close: () => setPanel(null), restore: restore && "filter" in restore ? restore : undefined}}/>}
-      <button className="moreTools" aria-expanded={panel === "more"}
+        panel={{close: closePanel, restore: restore && "filter" in restore ? restore : undefined}}/>}
+      {advanced && <button className="moreTools" aria-expanded={panel === "more"}
         onClick={() => setPanel(panel === "more" ? null : "more")}>
         更多 <ChevronDown size={14}/>
-      </button>
-      {panel === "more" && (
+      </button>}
+      {advanced && panel === "more" && (
         <section className="workPanel workCommands" aria-label="更多值班操作">
           <button className="askFirstTask" onClick={() => command("優先建議")}>先處理哪一件？</button>
           <button className="askUnfinished" onClick={() => command("未完成編輯")}>未完成編輯</button>

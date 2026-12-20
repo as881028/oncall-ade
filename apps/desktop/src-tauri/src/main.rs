@@ -210,7 +210,9 @@ fn action(
                 b.config.auto = !b.config.auto;
                 b.model.initial_paused = false;
             }
-            "team" | "native" | "agent_reset" => return b.apply(&op, &id, &value, now()),
+            "team" | "native" | "advanced_ui" | "agent_reset" => {
+                return b.apply(&op, &id, &value, now())
+            }
             "agent" if b.cases.is_empty() => {
                 privacy::check_text(&value)?;
                 if value.trim().is_empty() {

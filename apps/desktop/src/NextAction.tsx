@@ -164,8 +164,8 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
           {kind === "follow_up" ? null : obs.since > 0 ?
             <button className="takeBack" onClick={() => void act("take_back", c.id, String(obs.version))}>
               現在接回
-            </button> : <>
-          {obs.available && <button className="observeTask"
+            </button> : (b.config.advanced_ui || later) && <>
+          {b.config.advanced_ui && obs.available && <button className="observeTask"
             title="沿用現有巡檢，升級、資料變更、失聯或恢復時回報。可隨時接回。"
             onClick={() => void act("observe", c.id, String(obs.version))}>有變化再提醒</button>}
           <div className="reminderButtons">
@@ -173,11 +173,11 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
               onClick={() => void act(later ? "resume_prompt" : "snooze", c.id, JSON.stringify(c.prompt))}>
               <AlarmClock size={14}/>{later ? "現在處理" : "10 分鐘後"}
             </button>
-            <button type="button" className="customReminder" aria-haspopup="dialog"
+            {b.config.advanced_ui && <button type="button" className="customReminder" aria-haspopup="dialog"
               aria-label={c.id + (later ? " 調整提醒時間" : " 自訂提醒時間")}
               onClick={() => {setSaved(""); setEditing({id: c.id, prompt: c.prompt});}}>
               {later ? "改期" : "自訂"}
-            </button>
+            </button>}
           </div>
           </>}
           {obs.reason && !obs.since && <small className="observationReason">上次停止觀察 · {obs.reason}</small>}
