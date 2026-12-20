@@ -23,7 +23,10 @@ try {
       id, title:"建置服務 " + id, service:"build", env:"stage", team:"平台",
       assignee:"demo", severity:2, opened:at - 300, updated, changed, closed, contact,
       source_version:"version-" + id,
-      // FLW-502 has already been read but still needs rechecking.
+      // FLW-502 was registered yesterday. Today's public comment has been
+      // read, but the Ticket still needs a recheck.
+      signal:i === 1 ? {origin:"Jira", owner:id, symptom:"build"} : undefined,
+      reply_comment:i === 1 ? {registered:at, from:"previous", through:"version-" + id, at:now} : undefined,
       update:i === 1 ? undefined : {seq:i + 1, at:now, events:[changed ? "Edited" : due ? "FollowupDue" : "Assigned"]},
       sessions:{standard:{state:"done", turns:[{
         time:at - 120, question:"首次唯讀查證", answer:"建置完成", evidence:["原始查證證據 " + id],
@@ -36,7 +39,7 @@ try {
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
-      config:{ai:true, logs:true, auto:false, scenario:"reply-tasks", jira:"preview",
+      config:{ai:true, logs:true, auto:false, advanced_ui:process.argv.includes("--advanced"), scenario:"reply-tasks", jira:"preview",
         skill:"oncall", onboarded:true, team:"平台", feedback:false},
       cases, model:{restored:true, update_seq:ids.length},
     }));
@@ -62,6 +65,7 @@ try {
       for (const c of rows) {
         const before = cases[c.id];
         assert.deepEqual(c.sessions.standard.turns, before.sessions.standard.turns);
+        assert.deepEqual(c.reply_comment, before.reply_comment);
         assert.equal(c.assignee, run && c.id === "FLW-509" ? "other" : "demo");
         if (c.assignee === "demo") assert.deepEqual(c.update, before.update);
         if (c.id === "FLW-511") {

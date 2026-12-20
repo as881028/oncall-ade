@@ -32,6 +32,9 @@ export async function testShiftReplay(
   page("設定");
   await wait(() => !!document.querySelector(".advancedUI") && !input().getClientRects().length);
 
+  if (!document.querySelector(".ratingNotice")?.textContent?.includes("第一代系統為準"))
+    throw Error("Missing company evaluation status");
+
   // No operator input between leaving and returning. A new assignment and
   // three or more down polls concern two distinct investigations.
   await advance(91);

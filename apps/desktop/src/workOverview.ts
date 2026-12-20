@@ -102,7 +102,7 @@ export function overviewCounts(b: Board, now = Math.floor(Date.now() / 1000)) {
   const replySummary = counts.reply_tasks
     ? "今天以前登記 " + earlier + " 件 · 今天登記 " + (counts.reply_tasks - earlier) + " 件"
     : "已登記外部回覆的工單目前沒有待處理事項。";
-  return {counts, openSummary, followSummary, replySummary};
+  return {counts, openSummary, followSummary, replySummary, earlierReplyTasks:earlier};
 }
 
 export function isOverview(m: Message) {

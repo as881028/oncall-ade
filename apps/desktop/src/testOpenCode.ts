@@ -5,7 +5,7 @@ import type {Board} from "./main";
 export async function testOpenCode(
   wait: (test: () => boolean) => Promise<void>,
   read: () => Promise<Board>,
-  enter: (el: HTMLInputElement, value: string) => void,
+  enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const {model} = await read();
   if (model.company) {

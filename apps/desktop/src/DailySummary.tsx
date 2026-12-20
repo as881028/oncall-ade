@@ -44,11 +44,12 @@ function Questions({answers, time, hasUpdate, visit}: QuestionLinks & {answers: 
   </details>;
 }
 
-export function DailySummary({b, day, text, time, jump, visit, hasUpdate, replies, now, visitReply}: QuestionLinks & ReplyLinks & {
+export function DailySummary({b, day, text, time, jump, visit, hasUpdate, replies, now, visitReply, replyTasks}: QuestionLinks & ReplyLinks & {
   b: Board;
   day: Day;
   text: string;
   jump: (id: string, button: HTMLButtonElement) => void;
+  replyTasks?: {earlier: number; sending: boolean; open: () => void};
 }) {
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(0);
@@ -63,6 +64,8 @@ export function DailySummary({b, day, text, time, jump, visit, hasUpdate, replie
   return <>
     <p>{totals}</p>
     <DailyReplies b={b} start={day.start} replies={replies} now={now} visitReply={visitReply}/>
+    {replyTasks && <button type="button" className="dailyReplyTasks" disabled={replyTasks.sending}
+      onClick={replyTasks.open}>查看全部回覆後待辦（含今天以前登記 {replyTasks.earlier} 件）</button>}
     {!!day.entries.length && <details className="dailyActivity" onToggle={e => {
       if (e.currentTarget === e.target) setOpen(e.currentTarget.open);
     }}>

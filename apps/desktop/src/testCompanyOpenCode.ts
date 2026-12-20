@@ -5,7 +5,7 @@ import type {Board} from "./main";
 export async function testCompanyOpenCode(
   wait: (test: () => boolean) => Promise<void>,
   read: () => Promise<Board>,
-  enter: (el: HTMLInputElement, value: string) => void,
+  enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const first = "OPS-401", second = "OPS-402";
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
@@ -116,7 +116,11 @@ export async function testCompanyOpenCode(
   }
   const firstPass = await results(restored ? 3 : 1);
   await replay(firstPass);
-  if (restored) return;
+  if (restored) {
+    if (!firstPass.cases[first].contact?.next || firstPass.cases[second].contact || firstPass.pending.length)
+      throw Error("Local registration did not survive company restart");
+    return;
+  }
 
   await wait(() => !!recheck());
   const button = recheck()!;
@@ -152,4 +156,27 @@ export async function testCompanyOpenCode(
       throw Error("Unexpected analysis or Ticket mutation after " + text + " " + m.text);
     await wait(() => !!document.querySelector('.msg[data-line="agent-' + m.number + '"]')?.textContent?.includes(expected));
   }
+  // Simulate the human steps on the synthetic company desk. This profile
+  // has no Jira write tool. The local receipt must follow, never precede,
+  // explicit registration and must not demand another investigation.
+  const onFirst = (selector: string) => document.querySelector<HTMLButtonElement>(card(first) + " " + selector);
+  const note = document.querySelector<HTMLTextAreaElement>(card(first) + " .reviewPanel label textarea");
+  if (!note || (await read()).cases[first].contact) throw Error("Missing manual review or premature registration");
+  enter(note, "測試環境已確認付款頁恢復");
+  await wait(() => !!onFirst(".reviewPanel > button:enabled"));
+  onFirst(".reviewPanel > button:enabled")!.click();
+  await wait(() => !!onFirst(".recordReply:enabled"));
+  const reviewed = (await read()).cases[first];
+  if (!reviewed.review?.draft?.includes("付款頁恢復") || reviewed.contact || reviewed.closed)
+    throw Error("Review mistook a local draft for a public reply");
+  onFirst(".recordReply:enabled")!.click();
+  const tracked = await observe("local registration", b => !!b.cases[first].contact?.next);
+  const daily = document.querySelector<HTMLButtonElement>(".dailyShortcut");
+  if (!daily || daily.disabled) throw Error("Cannot open daily summary");
+  daily.click();
+  await wait(() => !!document.querySelector(".dailyReplies summary")?.textContent?.includes("回覆 · 1 張"));
+  const after = await read();
+  if (after.cases[first].closed || after.cases[second].contact || after.pending.length || after.model.question ||
+      after.cases[first].contact?.at !== tracked.cases[first].contact?.at || snapshot(after) !== snapshot(last))
+    throw Error("Daily summary changed a Ticket, duplicated a receipt or dispatched work");
 }

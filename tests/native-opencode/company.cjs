@@ -186,6 +186,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
       for (const secret of [key, "fixture-mcp", "fixture-model"])
         assert(![data, book, ...rows.map(r => r.body)].some(s => s.includes(secret)), "Persisted a synthetic credential");
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+      const [registered, unrelated] = rows.map(r => JSON.parse(r.body));
+      assert(registered.contact?.next > registered.contact?.at && !registered.closed);
+      assert(!unrelated.contact && !unrelated.closed);
       const sessions = rows.map(r => JSON.parse(r.body).sessions.standard);
       assert.deepEqual(sessions.map(s => s.turns.length), [3, 1]);
       const answer = sessions[1].turns[0].answer;
@@ -197,6 +200,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
       "4 persisted results, 0 new investigations";
     console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
   }
+  console.log("PASS company review, manual registration, daily summary and restart without writeback or new dispatch");
   console.log("PASS OpenCode selected analyst, correlation, general question, SOP via Skill, local status without extra dispatch");
 
   exports.unverified = true;

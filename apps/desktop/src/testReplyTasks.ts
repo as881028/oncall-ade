@@ -11,6 +11,7 @@ export async function testReplyTasks(
   const shortcut = () => document.querySelector<HTMLButtonElement>(".nextSummary button.replyTasksShortcut");
   const total = (n: number) => shortcut()?.textContent?.trim() === "回覆後待辦 " + n + " 件";
   const row = (n: number) => document.querySelector<HTMLElement>(`.msg[data-line="agent-${n}"]`);
+  const dailyShortcut = () => row(2)?.querySelector<HTMLButtonElement>(".dailyReplyTasks");
   const page = (n: number) => row(n)?.querySelector<HTMLElement>('.workOverview[data-query="reply_tasks"]');
   const link = (n: number, id: string) => page(n)?.querySelector<HTMLButtonElement>(`[data-topic="${id}"]`);
   const current = (id: string) => `.msg[data-current][data-case="${id}"] `;
@@ -66,7 +67,7 @@ export async function testReplyTasks(
       throw Error("Reassignment exposed an old page, restored a draft or inflated the count");
     checkRetained(4);
     checkRetained(7);
-    await submit(9, "回覆後待辦");
+    await submit(9, "已回覆的工單還有哪些要跟進？");
     check(9, ids.filter(id => !["FLW-509", retime, undo].includes(id)), 9);
     await unchanged();
     return;
@@ -78,11 +79,25 @@ export async function testReplyTasks(
   await submit(1, "等待更新");
   const waiting = Array.from(row(1)!.querySelectorAll<HTMLElement>(".workOverview [data-topic]"), el => el.dataset.topic);
   if (waiting.join() !== "FLW-510,FLW-511,FLW-512,FLW-513") throw Error("Waiting list scope changed");
-  await submit(2, "每日總結");
+  if (initial.config.advanced_ui) {
+    await submit(2, "每日總結");
+  } else {
+    const today = document.querySelector<HTMLButtonElement>(".dailyShortcut");
+    if (!today || today.disabled || !today.getClientRects().length)
+      throw Error("Missing daily summary in simple view");
+    today.click();
+    await wait(() => !!row(2));
+  }
   if (!row(2)?.querySelector(".dailyReplies summary")?.textContent?.includes("回覆 · 0 張"))
     throw Error("Prior-day reply counted as today's registration");
-  await submit(3, "已回覆的工單還有哪些要跟進？");
+  await wait(() => !!dailyShortcut() && !dailyShortcut()!.disabled);
+  if (!dailyShortcut()!.textContent?.includes("今天以前登記 12 件"))
+    throw Error("Daily summary omitted work from earlier registrations");
+  dailyShortcut()!.click();
+  await wait(() => !!page(3));
   check(3, ids.slice(0, 10), 12);
+  if (!link(3, "FLW-502")?.textContent?.includes("其他人新增公開留言"))
+    throw Error("A new public comment on yesterday's reply lost its reason");
   await nextPage(4);
   check(4, ids.slice(10), 12);
   await submit(5, "查狀態 第 2 張");
@@ -113,6 +128,8 @@ export async function testReplyTasks(
   await wait(() => !!document.activeElement?.matches(current(undo) + ".replyWait input"));
   button(undo, ".undoReply")!.click();
   await wait(() => total(10) && !!link(7, undo)?.querySelector(".replyInactive"));
+  if (!dailyShortcut()?.textContent?.includes("今天以前登記 10 件"))
+    throw Error("Daily shortcut kept removed reply tasks");
   if (button(undo, ".nextOverviewTask") || input.value !== draft)
     throw Error("Next task revisited a retimed reply or lost the draft");
   button(undo, ".backToList")!.click();

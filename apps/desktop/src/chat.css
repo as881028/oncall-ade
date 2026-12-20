@@ -267,6 +267,7 @@
 .dailyActivity summary, .dailyQuestions summary, .dailyReplies summary { cursor: pointer; padding: 4px 0; }
 .dailyActivity > summary, .dailyQuestions > summary, .dailyReplies > summary { font-weight: 600; color: var(--accent); }
 .dailyReplies summary b { display: inline-block; margin-left: 10px; color: #935219; }
+.dailyReplyTasks { margin: 6px 0; font-size: 13px; color: var(--accent); text-align: left; }
 .dailyReplyFilters { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
 .dailyReplyFilters button { font-size: 13px; padding: 5px 8px; }
 .dailyReplyFilters button[aria-pressed="true"] { background: var(--accent); color: white; }

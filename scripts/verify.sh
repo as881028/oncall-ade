@@ -38,6 +38,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/daily-activity.cjs
  node tests/daily-replies.cjs
  node tests/reply-tasks.cjs
+ node tests/reply-tasks.cjs apps/desktop/src-tauri/target/debug/oncall-ade --advanced
  node tests/first-task.cjs
  node tests/priority-resume.cjs
  node tests/priority-read.cjs

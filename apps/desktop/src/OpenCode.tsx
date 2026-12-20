@@ -209,6 +209,7 @@ export function OpenCodeSettings({client, board}: {client: Client; board: Board}
     <h2 id="openCodeTitle">查案環境 · OpenCode</h2>
     <p>對話、Ticket 調查與追問、跨案分析、手冊和告警分析都使用日常的 OpenCode。由 OpenCode 選擇模型，依需要使用既有 Skill 與 MCP。</p>
     {board.model.company && <small>處理公司資料前，請確認 OpenCode 使用公司帳號、內部允許的模型與唯讀工具。</small>}
+    {board.model.company && <small className="ratingNotice">第一代回答的評價與理由由公司 Skill 提供。ADE 不會另外評分或寫回，記錄狀態請以第一代系統為準。</small>}
     {ticketAI?.paused && <p className="warning">{ticketAI.paused}</p>}
     <EnvironmentPanel client={client} settings={board.config.advanced_ui}/>
   </section>;

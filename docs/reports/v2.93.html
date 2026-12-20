@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.93　每日總結接回跨日待辦｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.93.md">規格與限制</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.93.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>每日總結接回跨日待辦</h1>
+    <p class="lead">今天最新的每日總結會提醒先前登記、現在仍需處理的 Ticket。點「查看全部回覆後待辦」可回原案，無須重新查詢模型。</p>
+    <h2>今天沒有新登記，仍有昨天的事要處理</h2>
+    <p>精簡畫面按鈕與進階指令各驗一次。合成工作區中，前一天登記過回覆的案件有 9 張出現更新、3 張到期。今日新登記仍是 0 張，從總結可直達全部 12 件待辦。其中一張的公開留言已讀，重新查證的任務仍在。重新安排跟進及撤銷後，待辦數由 12 降到 10。改派後重新開啟只剩 9 件。</p>
+    <h2>回覆與第一代評價</h2>
+    <p>值班人員在 Jira 送出回覆後才登記跟進。公司模式合成測試從人工核對到準備草稿，此時登記數仍為 0。模擬操作員登記後，當日總結顯示 1 張。重啟後保留該案期限，另一案未變更。公司 Skill 提供的評價與理由保留在原答。測試中的 Modify 理由可閱讀，沒有新增回傳紀錄。公司 Skill 的實際寫入能力與回執，仍須在第一代系統查核。</p>
+    <h2>五個階段交付內容</h2>
+    <table><thead><tr><th>版本</th><th>工程師少做的操作或避免的遺漏</th></tr></thead><tbody>
+      <tr><td><a href="v2.89.html">V2.89</a></td><td>精簡畫面只留四個常用入口，進階工具可從設定開回。</td></tr>
+      <tr><td><a href="v2.90.html">V2.90</a></td><td>沒有逐字引文時，符合條件的安全回答仍可閱讀，不必為了看初判再查一次。</td></tr>
+      <tr><td><a href="v2.91.html">V2.91</a></td><td>同一視窗切案或切頁，回來可以繼續未送出的問題。</td></tr>
+      <tr><td><a href="v2.92.html">V2.92</a></td><td>能核對時保留本人留言後的跟進。多案模擬中兩張新單與一次告警自動查案，補件後操作一次追問。</td></tr>
+      <tr><td>V2.93</td><td>從今天的總結找回跨日待辦，避免遺漏已讀但仍待處置的留言。</td></tr>
+    </tbody></table>
+    <h2>驗證邊界</h2>
+    <p>Rust 一般測試 370 項通過，7 項預設略過。Node 180 項、原型、六個值班情境、離線回放、正式程式 Clippy、TypeScript、macOS 打包與簽章查核通過。測試程式仍有 11 項既有初始化警告。</p>
+    <p>最終安裝包重跑兩案、重複告警、補件、草稿隔離、公司初查及回覆後待辦。直接 OpenCode 及 ADE 四份答案與依據相符。十分鐘以事件時間模擬。測試使用隔離模型與合成 MCP，未使用個人訂閱，未連公司服務。</p>
+    <p><a href="../handoff/V2.93_SHIFT_REVIEW.md">公司內部 Agent 任務與真人對照表</a></p>
+    <h2>後續驗收</h2>
+    <p>第一代實際回傳、公司通知送達、Ubuntu 桌面操作、真人接續時間與選擇仍待內驗。請按公司驗收表記錄兩邊的差異。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司驗收入口</a>　<a href="v2.92.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

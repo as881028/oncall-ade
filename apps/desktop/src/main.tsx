@@ -1769,7 +1769,7 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     // Exercise existing advanced controls through the same opt-in as a user.
-    if (!initial.config.advanced_ui) await setDisplay(true, wait);
+    if (!initial.config.advanced_ui && initial.config.scenario !== "reply-tasks") await setDisplay(true, wait);
     if (["detail-result","detail-result-baseline"].includes(initial.config.scenario)) {
       try {
         await call("action", {op:"chat_model", id:"", value:"opencode"});

@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const {overviewPage, overviewCounts, isOverview, numberedPage, numberedDraft, numberedPreview, nextOverviewTask, taskPriority, priorityContext} = require("../apps/desktop/src/workOverview.ts");
 const {currentReviewEdits, editReviewText, unfinishedEdits} = require("../apps/desktop/src/reviewEdits.ts");
+const {replyDays, taskTitle} = require("../apps/desktop/src/dailyReplies.ts");
 
 const ticket = (id, kind="review", until=0) => ({
   id, title:"服務回報", assignee:"demo", closed:false, changed:false, unlisted:false, alert:kind==="alert",
@@ -405,6 +406,27 @@ test("reply tasks span registration dates, count read work and never add to the 
   assert.equal(overviewPage(b, m, tomorrow).rows[1].label, "來源待確認");
   assert.equal(nextOverviewTask(b, m, "DUE", new Map(), tomorrow), undefined);
   assert.equal(nextOverviewTask(b, m, "EDIT", new Map(), tomorrow).id, "DUE");
+});
+
+test("a public comment today reopens yesterday's reply without moving its registration", () => {
+  const midnight = new Date(2026, 11, 20).getTime() / 1000;
+  const previous = midnight - 300, now = midnight + 60;
+  const reply = {...ticket("LAB-9", "retry"), title:"建置異常", changed:true, updated:now,
+    signal:{origin:"Jira", owner:"LAB-9"}, source_version:"current", contact:{at:previous, next:null},
+    reply_comment:{from:"old", through:"current", registered:previous, at:now}};
+  const b = board(reply);
+  const before = structuredClone(b);
+  assert.equal(replyDays(b, now).has(midnight), false);
+  assert.equal(overviewCounts(b, now).earlierReplyTasks, 1);
+  const page = overviewPage(b, {...snapshot([reply.id]), page:["reply_tasks",0]}, now);
+  assert.equal(page.total, 1);
+  assert.equal(page.rows[0].registered, previous);
+  assert.equal(taskTitle(page.rows[0].c, page.gap), "其他人新增公開留言 · 建置異常");
+  assert.deepEqual(b, before);
+  for (const fields of [{assignee:"other"}, {closed:true}, {contact:undefined},
+      {contact:{at:now, next:null}}, {source_check:"running"}, {prompt:{kind:"retry",until:now+60}}]) {
+    assert.equal(overviewCounts(board({...reply, ...fields}), now).earlierReplyTasks, 0, JSON.stringify(fields));
+  }
 });
 
 const recheck = id => ({...ticket(id, "retry"), changed:true,

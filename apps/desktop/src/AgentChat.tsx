@@ -38,7 +38,7 @@ import { lastInvestigation } from "./reviewFacts";
 import { checkedTopics, caseTimeline, visibleCase, type LaterUpdate } from "./laterUpdates";
 import { CaseFinder } from "./CaseFinder";
 import { DailySummary } from "./DailySummary";
-import { replyComment, replyDays } from "./dailyReplies";
+import { localMidnight, replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
@@ -960,6 +960,13 @@ export function AgentChat({
       lock(false);
     }
   }
+  const replyTasks = totals.counts.reply_tasks ? {
+    count: totals.counts.reply_tasks, earlier: totals.earlierReplyTasks, sending,
+    open: () => {showPanel(null); void send("回覆後待辦", {localOnly:true});},
+  } : undefined;
+  // Keep today's live shortcut off older summaries and historical pages.
+  const today = localMidnight(now);
+  const latestDaily = replyTasks?.earlier ? [...events].reverse().find(row => row.day?.start === today) : undefined;
   const idleCommand = advanced && b.model.enabled && !busy && !command && (scope || draft) &&
     <button type="button" className="localToggle" onClick={() => switchMode("command")}>本機指令</button>;
   return (
@@ -1022,8 +1029,7 @@ export function AgentChat({
           }} : undefined}/>}
       {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources} priority={priority}
         summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
-        replyTasks={totals.counts.reply_tasks ? {count:totals.counts.reply_tasks, sending,
-          open:() => {showPanel(null); void send("回覆後待辦", {localOnly:true});}} : undefined}
+        replyTasks={replyTasks}
         toggleReturns={() => showPanel(panel === "returns" ? null : "returns")}
         returnPanel={panel === "returns" && <ReturnList list={returns} visit={visitReturn}
           panel={{restore: restore && "returnId" in restore ? restore.returnId : undefined}}/>}/>}
@@ -1179,6 +1185,7 @@ export function AgentChat({
                     ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>
                     : row.day
                     ? <DailySummary day={row.day} b={b} text={row.text} time={time}
+                        replyTasks={row === latestDaily ? replyTasks : undefined}
                         replies={replies.get(row.day.start)} now={now}
                         visitReply={(id, dailyButton) => visitCase({
                           id, mode:"task", from:row.id, returnFrom:"dailyReplies", dailyButton,
