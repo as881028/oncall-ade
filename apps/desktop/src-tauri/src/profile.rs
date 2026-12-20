@@ -13,6 +13,8 @@ use std::{
 pub struct Profile {
     pub chatgpt: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub updates: Option<crate::updates::Config>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub company: Option<crate::model::company::Config>,
     runtime_dir: Option<PathBuf>,
     // Accepted only for V2.8 compatibility. Never select or start a provider from disk.
@@ -25,6 +27,7 @@ impl Default for Profile {
     fn default() -> Self {
         Self {
             chatgpt: true,
+            updates: None,
             company: None,
             runtime_dir: None,
             _legacy_model: None,
@@ -130,6 +133,7 @@ pub fn startup() -> Result<bool, String> {
             .and_then(|db| db.query_row("SELECT sqlite_version()", [], |row| row.get(0)))
             .map_err(|_| "SQLite 記憶體自檢失敗")?;
         println!("OK 平台 · SQLite {version}");
+        println!("桌面更新{}，未測試連線", crate::updates::diagnose(&profile));
         if let Some(company) = &profile.company {
             println!(
                 "公司工單清單{}，未測試連線",

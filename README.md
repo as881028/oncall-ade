@@ -1,6 +1,8 @@
 # Oncall ADE 值班工作平台
 
-[V2.79 規格書](docs/specs/Oncall-ADE-Spec-v2.79.md) · [階段報告](docs/reports/v2.79.html) · [開發順序](docs/planning/ROADMAP.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.80 規格書](docs/specs/Oncall-ADE-Spec-v2.80.md) · [階段報告](docs/reports/v2.80.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+在「設定 → 應用程式更新」查看目前版本與近期更新說明。設定團隊 GitLab 後，程式會在啟動及每六小時檢查一次。新版下載並驗證完成後，側欄顯示「有新版」。可以先處理手上的工單，稍後按「安裝更新」。重開前請另存未送出的草稿。首次部署請見 [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md)。
 
 預設使用既有 ChatGPT 訂閱當主 Agent。一般問題由主 Agent 回覆，需要查證時派給獨立的案件、監控或跨案子 Agent。新監控告警在開啟自動調查時可觸發一次訂閱查證。例行巡檢、工作總覽、每日總結及初始範例由平台處理。請只使用獲准外送的資料。
 

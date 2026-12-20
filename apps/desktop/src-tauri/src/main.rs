@@ -17,6 +17,7 @@ mod skills;
 mod sources;
 mod storage;
 mod unified;
+mod updates;
 mod watch;
 use domain::Board;
 use std::{
@@ -485,6 +486,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            updates::update_info,
+            updates::check_update,
+            updates::install_update,
+            updates::update_scenario,
             send_preview,
             sources::source_lab,
             sources::rendered,

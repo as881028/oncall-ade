@@ -1,0 +1,111 @@
+.sidebar button .updateBadge {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 76px;
+}
+.sidebar button .updateBadge:not([data-update-badge=""]) {
+  color: white;
+  background: #075fc9;
+  padding: 1px 7px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+.updateCenter .updateRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+.updateCenter .updateRow h2,
+.updateCenter .updateRow small {
+  margin: 0;
+}
+.updateCenter .updateRow h2 {
+  margin-bottom: 3px;
+}
+.updateCenter button,
+.updateCenter .updateStatus span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.updateCenter button {
+  margin: 0;
+  padding: 6px 12px;
+}
+.updateCenter svg {
+  flex-shrink: 0;
+}
+.updateCenter .updateStatus {
+  margin-top: 10px;
+  font-size: 13px;
+  color: #51677e;
+  overflow-wrap: anywhere;
+}
+.updateCenter .updateSchedule {
+  display: block;
+  margin-top: 10px;
+  color: #51677e;
+  line-height: 1.6;
+}
+.updateCenter [data-release] {
+  overflow-wrap: anywhere;
+}
+.updateCenter[data-update-state="available"] .updateStatus,
+.updateCenter[data-update-state="latest"] .updateStatus {
+  color: #08645e;
+  font-weight: 600;
+}
+.updateCenter[data-update-state="error"] .updateStatus {
+  color: #a12a23;
+}
+.updateCenter[data-update-state="opened"] .updateStatus {
+  padding: 12px;
+  border-radius: 10px;
+  line-height: 1.6;
+  color: #155395;
+  background: #eff7ff;
+}
+.updateCenter .updateOffer {
+  margin-top: 8px;
+  padding: 15px;
+  background: #eff7ff;
+  border-radius: 10px;
+}
+.updateCenter .updateOffer p {
+  color: #365773;
+  margin: 12px 0 8px;
+}
+.updateCenter .updateOffer .updateRow {
+  justify-content: flex-start;
+}
+.updateCenter .updateNotes,
+.updateCenter [data-release="previous"] {
+  margin-top: 15px;
+  padding-top: 15px;
+  border-top: 1px solid #e8eef3;
+}
+.updateCenter h3 span {
+  margin-right: 10px;
+  font-variant-numeric: tabular-nums;
+  color: #155395;
+}
+.updateCenter ul {
+  margin: 5px 0 0;
+  padding-left: 20px;
+  line-height: 1.7;
+  color: #364e67;
+}
+.updateCenter li::marker {
+  color: #7290af;
+}
+.updateCenter details {
+  margin: 12px 0 0;
+}
+.updateCenter summary {
+  font-size: 13px;
+  font-weight: 600;
+  width: fit-content;
+}

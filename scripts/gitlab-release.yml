@@ -1,0 +1,11 @@
+# Include from .gitlab-ci.yml after the signing job has exported the folder
+# as a same-pipeline artifact. ADE_UPDATE_PUBLIC_KEY holds the raw hex public key.
+# The signing key must not be made available to this publishing job.
+ade-release:
+  stage: deploy
+  image: node:22
+  resource_group: oncall-ade-release
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $CI_COMMIT_REF_PROTECTED == "true"'
+  script:
+    - node scripts/publish-gitlab.cjs --feed "${ADE_RELEASE_FEED:-release-feed}" --ref "$CI_COMMIT_SHA"

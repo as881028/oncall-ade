@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.80　從本機 GitLab 更新值班桌面｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.80.md">規格書</a>　<a href="../handoff/GITLAB_UPDATES.md">發布手冊</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.80.0</small><em>macOS arm64 · GitLab CE 19.7.0</em></div>
+    <h1>在值班空檔更新桌面</h1>
+    <p class="lead">三條升級路徑均成功。重新開啟後，合成工單、工作總覽對話和通知偏好都保留。查證中的使用者可先完成工作，稍後再安裝。</p>
+    <h2>這一版怎麼用</h2>
+    <p>在設定查看應用程式更新與近期版本說明。完成來源設定後，程式會在啟動及每六小時檢查更新。新版下載與驗證完成後，側欄會顯示「有新版」。可以閱讀更新內容、選擇稍後，再按「安裝更新」。程式不會自行關閉。未送出的草稿請另存，結束並重開後才會執行新版。</p>
+    <h2>從發布到重啟</h2>
+    <p>在這台 Mac 的 Ubuntu 24.04 ARM64 虛擬機內架設 GitLab CE。發布端以 Maintainer 及 api 權限發布到私有測試專案，桌面使用獨立的 Reporter 及 read_api 權限。安裝只動到隔離的 App 副本，未替換日常使用中的程式。</p>
+    <table>
+      <thead><tr><th scope="col">原版</th><th scope="col">重啟後</th><th scope="col">核對重點</th></tr></thead>
+      <tbody>
+        <tr><td>2.80.0</td><td>2.81.0</td><td>背景下載、版本說明、稍後、確認安裝及原版備份。</td></tr>
+        <tr><td>2.80.0</td><td>2.81.1</td><td>同時存在兩個 Release，使用權限 0600 的憑證檔，直接取得最新修訂版。</td></tr>
+        <tr><td>2.81.0</td><td>2.81.1</td><td>取出先前發布的 App 再更新一次，確認新版仍能繼續升級。</td></tr>
+      </tbody>
+    </table>
+    <p>三次均檢查 App 版號與程式簽章、備份執行檔雜湊、SQLite 工單欄位、通知偏好、對話編號及內容。重開後顯示已是最新版本。2.81.0、2.81.1 均為演練套件，未對外發布。</p>
+    <h2>實機發現與修正</h2>
+    <p>首次檢查失敗。GitLab 的 permalink/latest 在已有 Release 時回傳 HTTP 302，當時桌面將轉址判成無法連線。同一帳號直接讀套件成功。改以發布時間排序查詢首筆 Release，再向同一專案取得指定版本。測試確認發布和下載可以完成，憑證無須跟隨轉址。</p>
+    <h2>失敗時的行為</h2>
+    <table>
+      <thead><tr><th scope="col">實測條件</th><th scope="col">結果</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">查證中的本機追問</th><td>按鈕停用，直接呼叫安裝命令也遭拒絕。追問完成後按鈕恢復。</td></tr>
+        <tr><th scope="row">斷線、授權失效</th><td>各自顯示錯誤，重試後原 App 仍完整。</td></tr>
+        <tr><th scope="row">錯誤公鑰、套件被修改</th><td>清單簽章不符或套件僅變更一個位元組都無法安裝，沒有替換原版。</td></tr>
+        <tr><th scope="row">重跑發布</th><td>兩個測試版本各只有一筆 Release。每筆的說明、兩份附件、清單簽章和套件雜湊均與本機核對一致。</td></tr>
+      </tbody>
+    </table>
+    <h2>範圍與限制</h2>
+    <p>Rust 279 項、Node 171 項、發布工具 12 項、原型 9 項及六項值班情境通過。另跑隔離 OpenCode 與 18 題離線回放。沒有使用 ChatGPT 或公司服務。測試憑證已撤銷，GitLab 虛擬機已停止。</p>
+    <p>桌面驗證涵蓋 Apple 晶片 Mac 的使用者可寫位置和本機臨時簽章。實測啟動檢查及手動重試。另以模擬計時器驗證六小時排程、稍後提醒和安裝後停查，未實等六小時。Ubuntu 在本輪承載 GitLab，Ubuntu 桌面安裝、macOS 系統安裝程式、公司 HTTPS、正式簽章與公證及公司 Runner 仍待內驗。首次使用者需先安裝支援更新的版本並配置內部來源。</p>
+  </main>
+</body>
+</html>

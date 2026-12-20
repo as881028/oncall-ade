@@ -80,6 +80,17 @@
 - 每筆的 `assigned_to_me` 和 `open` 須為真。工作區不符或明示他人持有時，優先撤下公司清單，即使回應同時不完整。改派或結案時，代理應從下一份完整清單移除該工單。
 - 同一單號的建立時間保持不變。更新時間不得倒退，標題、服務或嚴重度變化須有更新的時間。任一筆格式或版本衝突時整批不套用。桌面利用已確認的清單判斷異動，不把被移除的項目記成由值班人員結案。
 
+## V2.80 桌面更新
+
+應用程式更新使用獨立的 GitLab Release 和 Generic Package Registry，與公司工單、模型及 Skill 分開授權。版本說明由 [releases.json](../../apps/desktop/releases.json) 提供，採三段數字版號。[更新規格](../specs/Oncall-ADE-Spec-v2.80.md) 和 [發布手冊](../handoff/GITLAB_UPDATES.md) 說明安裝、金鑰配發及驗收。
+
+| 介面 | 輸入與回應 |
+| --- | --- |
+| `update_info` | 由主程式回傳內建版本說明、平台名稱、是否已設定及是否自動檢查。 |
+| `check_update` | 無參數。已是最新回傳 `null`，有新版時只在驗證、暫存完成後交付 `{version,title,changes}`。錯誤不視為最新。 |
+| `install_update` | 只接受剛才顯示的 `version`。重新讀取發布記錄並驗證套件、核對工作狀態。回傳安裝結果或系統安裝提示。 |
+| `latest.json` | `payload` 為 UTF-8 JSON 字串，`signature` 為其 Ed25519 簽章的十六進位表示。內容含 `product`、`release` 與逐平台 `packages`，每份套件提供 `size` 位元組數及 `sha256`。 |
+
 ## 桌面合成介面
 
 ### Jira 公開留言的異動證據

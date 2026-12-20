@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
+import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
@@ -868,6 +869,7 @@ function Overview({
 
 function App() {
   const requests = useRequests();
+  const updates = useUpdates();
   const chatSearch = React.useRef<HTMLButtonElement>(null);
   const [bucket, pick] = useState("全部待辦"),
     searchBox = React.useRef<HTMLInputElement>(null);
@@ -1204,6 +1206,7 @@ function App() {
             >
               <Icon size={17} />
               {k}
+              {k === "設定" && <UpdateBadge updates={updates}/>}
             </button>
           ))}
           <footer>
@@ -1335,6 +1338,7 @@ function App() {
               kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
+                <UpdateCenter updates={updates} board={b}/>
                 <section>
                   <h2>工作區設定</h2>
                   {b.model.enabled && (
@@ -1590,6 +1594,17 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    const updateScenario = await call<string>("update_scenario");
+    if (updateScenario) {
+      try {
+        const {testUpdates} = await import("./testUpdates");
+        await testUpdates(updateScenario, initial, wait, done, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.model.company) {
       try {
         const {testCompanyAssignments} = await import("./testCompanyAssignments");
