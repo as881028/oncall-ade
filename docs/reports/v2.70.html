@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.70 處理別張工單後直接找回追問結果｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.70.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.70</small><em>macOS arm64</em></div>
+<h1>處理別張工單後直接找回追問結果</h1><p class="lead">在等待回覆時處理其他工單或成功執行本機指令，回到對話就能看原題結果。手動選取的題目優先。</p><h2>本階段結果</h2><p>以往要先按「追問待回覆」，回覆抵達後才有對應捷徑。本版在等待期間處理其他工單或成功執行本機指令，就會保留原問題。這次的三個桌面情境都沒有預先按追問入口。</p><h2>沒有先點選追問的三種情境</h2><p>三個工作區都先問 ASK-101 的進度。在測試環境中暫停訂閱工作，等使用者完成另一個操作後才讓它回傳失敗回執。系統沒有真的連線到 ChatGPT。</p><table>
+<tr><th scope="col">等待中的操作</th><th scope="col">結果入口</th><th scope="col">驗證內容</th></tr>
+<tr><td>送出「查狀態 ASK-102」</td><td>出現</td><td>按下後定位 ASK-101 的回覆</td></tr>
+<tr><td>打開 ASK-102 工單詳情</td><td>回到對話後可見</td><td>回覆抵達時仍停在 ASK-102</td></tr>
+<tr><td>送出無法辨識的本機指令</td><td>沒有出現</td><td>輸入內容與原本的選取範圍保留</td></tr>
+</table>
+<p>三組都保留原來兩筆未讀，沒有多派工或對外寫入。指令成功時，回覆抵達不影響輸入框中的草稿與選取範圍。按入口查看後，經過兩次輪詢仍未重現。另一組刻意保留未開啟的入口，重啟後不會重播。</p><h2>同一個入口接續兩題</h2><p>平台模式送出三筆相同問題，值班人員選取第二題，再打開另一張單。三筆來源摘要都到齊後，入口只列兩筆。第一次按下前往選取的第二題，再按一次回到被打斷的第一題。第三題沒有另外提醒。未送出的草稿全程保留。</p><p>若操作抵達主機時原題剛好完成，桌面用操作開始時的識別碼核對回覆。只認得同一筆，沒有對應就不接續。另測同秒問題、案件改派和已查看項目，均未讓舊入口指向下一題。</p><h2>使用限制與下一步</h2><p>這版的結果入口仍在「值班對話」。切到詳情後，原頁不會被回覆取代。下一步要讓值班人員留在詳情頁也能知道有追問結果，並在查看後回到原工單。查證速度繼續留待後續評估。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 158 項、Rust 242 項、七題離線回放、隔離 OpenCode 驗收、六組追問桌面情境及十四組桌面回歸通過。成功回覆使用本機平台，失敗回執使用隔離測試。本版未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

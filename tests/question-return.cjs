@@ -7,7 +7,8 @@ const path = require("node:path");
 const {DatabaseSync} = require("node:sqlite");
 const {setTimeout:delay} = require("node:timers/promises");
 
-async function run(home,queue) {
+async function run(home,scenario) {
+  const queue = scenario.startsWith("question-queue");
   const binary = process.argv[2] || path.resolve(__dirname, "../apps/desktop/src-tauri/target/debug/oncall-ade");
   const file = path.join(home, "investigations.sqlite");
   const now = Math.floor(Date.now()/1000);
@@ -20,7 +21,7 @@ async function run(home,queue) {
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
-      config:{ai:true,logs:true,auto:false,scenario:queue ? "question-queue" : "question-return",jira:"preview",
+      config:{ai:true,logs:true,auto:false,scenario,jira:"preview",
         skill:"oncall",onboarded:true,team:"平台",feedback:false},
       cases:Object.fromEntries(cases.map(c => [c.id,c])),model:{restored:true,update_seq:2},
     }));
@@ -88,7 +89,8 @@ async function run(home,queue) {
         assert.match(m.text,/來源摘要/);
         assert.ok(m.evidence.length);
       }
-      console.log("PASS three identical platform questions, selected middle reply, preserved draft, no extra queued work or writes");
+      console.log("PASS",scenario,"three identical platform questions, selected middle reply, preserved draft, no extra queued work or writes",
+        scenario.endsWith("-away") ? "then interrupted first reply" : "");
       return;
     }
     assert.equal(b.agent.messages.length,25);
@@ -120,9 +122,9 @@ async function run(home,queue) {
 }
 
 async function main() {
-  for (const queue of [true,false]) {
+  for (const scenario of ["question-queue","question-queue-away","question-return"]) {
     const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ade-question-return-"));
-    try { await run(home,queue); }
+    try { await run(home,scenario); }
     finally { fs.rmSync(home,{recursive:true,force:true,maxRetries:5}); }
   }
 }

@@ -85,15 +85,19 @@ impl App {
         apply: impl FnOnce(&mut Board) -> Result<(), String>,
     ) -> Result<Board, String> {
         let mut requested = None;
+        let mut interrupted = None;
         let mut result = self.change(|b| {
             let before = (b.model.generation, b.agent.serial);
+            let active = model::progress::active_question(b);
             apply(b)?;
             requested = model::progress::requested(b, op, id, before);
+            interrupted = active.filter(|_| model::progress::interrupts(b, op, id, before.1));
             Ok(())
         })?;
-        // The shared Board and SQLite have already been committed without it.
+        // Both receipts are private to the successful caller. Recheck the
+        // question after reconciliation, which can revoke it or promote a queue entry.
         result.model.requested = requested;
-        Ok(model::progress::with_question_links(result))
+        Ok(model::progress::with_question_links(result, interrupted))
     }
 }
 #[tauri::command]
@@ -115,7 +119,7 @@ fn action(
         return state
             .board
             .lock()
-            .map(|b| model::progress::with_question_links(b.clone()))
+            .map(|b| model::progress::with_question_links(b.clone(), None))
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {

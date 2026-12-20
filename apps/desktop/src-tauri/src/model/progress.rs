@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 pub(crate) struct QuestionLinks {
     #[serde(skip_serializing_if = "Option::is_none")]
     active: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interrupted: Option<u64>,
     queued: Vec<u64>,
     replies: Vec<(u64, u64)>,
 }
@@ -30,10 +32,43 @@ pub(super) fn attach_reply(b: &mut Board, id: u64, sent: Option<Sent>) {
     }
 }
 
+pub(crate) fn active_question(b: &Board) -> Option<u64> {
+    (b.model.enabled
+        && !b.model.question.is_empty()
+        && b.model.sent.is_some()
+        && !dispatch::lost_scope(b))
+    .then_some(b.model.chat_id)
+}
+
+// Called only for an accepted operator action, before background reconciliation.
+// The same chat endpoints can submit a new question or issue a local command.
+// Only a command produces its own immediate receipt.
+pub(crate) fn interrupts(b: &Board, op: &str, id: &str, serial: u64) -> bool {
+    match op {
+        "agent" | "ask_case" | "local_command" | "daily" | "list_page" => b
+            .agent
+            .messages
+            .last()
+            .is_some_and(|m| m.number > serial && !m.question.is_empty() && m.sent.is_none()),
+        "standard" | "personal" | "cancel_standard" | "observe" | "take_back" | "snooze"
+        | "resume_prompt" | "remind_prompt" | "set_follow" | "confirm_review" | "track_reply"
+        | "ack_case" | "related" | "reply" | "correction" => {
+            b.cases
+                .get(id)
+                .is_some_and(|c| c.id == id && control::visible(c))
+                && b.model
+                    .sent
+                    .as_ref()
+                    .is_some_and(|s| !s.cases.iter().any(|key| key == id))
+        }
+        _ => false,
+    }
+}
+
 // Derive links on an exported copy. Do not reconstruct them from persisted
 // text, timestamps or case IDs, which can be identical across requests.
-pub(crate) fn with_question_links(mut b: Board) -> Board {
-    let active = (b.model.sent.is_some() && !dispatch::lost_scope(&b)).then_some(b.model.chat_id);
+pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Board {
+    let active = active_question(&b);
     let state = &mut b.model;
     let replies: Vec<_> = b
         .agent
@@ -61,6 +96,7 @@ pub(crate) fn with_question_links(mut b: Board) -> Board {
     state.question_links =
         (state.enabled && (active.is_some() || !replies.is_empty())).then(|| QuestionLinks {
             active,
+            interrupted: active.filter(|id| Some(*id) == interrupted),
             queued: state
                 .queued
                 .iter()
@@ -285,7 +321,93 @@ mod tests {
     }
 
     fn links(b: &Board) -> Option<QuestionLinks> {
-        with_question_links(b.clone()).model.question_links
+        with_question_links(b.clone(), None).model.question_links
+    }
+
+    #[test]
+    fn interruption_is_only_in_the_successful_local_response() {
+        let t = now();
+        let dir = std::env::temp_dir().join(format!("ade-interruption-{}-{t}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("chat.sqlite");
+        crate::storage::load(&path).unwrap();
+        let mut b = idle(t);
+        dispatch::select_model(&mut b, "subscription").unwrap();
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let app = App {
+            board: std::sync::Mutex::new(b),
+            path,
+        };
+        let first = app
+            .operator_action("agent", "", |b| dispatch::submit(b, "CI-3142 進度", t))
+            .unwrap();
+        assert!(first.model.question_links.unwrap().interrupted.is_none());
+        let local =
+            |q: &str| app.operator_action("local_command", "", |b| control::local_command(b, q, t));
+        assert!(local("重查 CI-3142 REL-4827").is_err());
+        assert_eq!(app.board.lock().unwrap().agent.serial, 0);
+        let mut current = local("重查 REL-4827").unwrap();
+        assert_eq!(current.model.requested, Some(("REL-4827".into(), 1)));
+        assert_eq!(
+            json!(current.model)["question_links"],
+            json!({"active":1,"interrupted":1,"queued":[],"replies":[]})
+        );
+        assert!(app.board.lock().unwrap().model.question_links.is_none());
+        assert!(links(&app.board.lock().unwrap())
+            .unwrap()
+            .interrupted
+            .is_none());
+        assert!(!next(&current, t)
+            .unwrap()
+            .input
+            .to_string()
+            .contains("interrupted"));
+        crate::storage::save(&app.path, &mut current, None).unwrap();
+        let raw: String = rusqlite::Connection::open(&app.path)
+            .unwrap()
+            .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert!(!raw.contains("question_links"));
+        let same = app
+            .operator_action("standard", ID, |b| b.apply("standard", ID, "重新查證", t))
+            .unwrap();
+        assert!(same.model.question_links.unwrap().interrupted.is_none());
+        let other = app
+            .operator_action("cancel_standard", "REL-4827", |b| {
+                control::cancel_standard(b, "REL-4827", "1", t)
+            })
+            .unwrap();
+        assert_eq!(other.model.question_links.unwrap().interrupted, Some(1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interruption_cannot_follow_a_replacement_or_an_ordinary_queue_entry() {
+        let t = now();
+        let mut b = idle(t);
+        dispatch::submit(&mut b, "CI-3142 進度", t).unwrap();
+        let token = active_question(&b);
+        let serial = b.agent.serial;
+        dispatch::submit(&mut b, "查狀態 REL-4827", t).unwrap();
+        assert!(interrupts(&b, "agent", "", serial));
+        let serial = b.agent.serial;
+        dispatch::submit(&mut b, "REL-4827 進度", t).unwrap();
+        assert!(!interrupts(&b, "agent", "", serial));
+        assert!(!interrupts(&b, "local_command", "", serial));
+        assert!(!interrupts(&b, "read", "REL-4827", 0));
+        assert!(!interrupts(&b, "auto", "REL-4827", 0));
+        assert!(!interrupts(&b, "ack_case", ID, serial));
+        assert!(interrupts(&b, "ack_case", "REL-4827", serial));
+        b.cases.get_mut("REL-4827").unwrap().assignee = "other".into();
+        assert!(!interrupts(&b, "ack_case", "REL-4827", serial));
+        b.cases.get_mut("REL-4827").unwrap().assignee = "demo".into();
+        b.cases.get_mut(ID).unwrap().assignee = "other".into();
+        assert!(active_question(&b).is_none());
+        assert!(!interrupts(&b, "ack_case", ID, serial));
+        assert!(dispatch::expire_scope(&mut b, t));
+        let after = with_question_links(b, token).model.question_links.unwrap();
+        assert_eq!(after.active, Some(2));
+        assert!(after.interrupted.is_none());
     }
 
     #[test]
@@ -386,7 +508,7 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        current = with_question_links(app.board.lock().unwrap().clone());
+        current = with_question_links(app.board.lock().unwrap().clone(), None);
         let m = current.agent.messages.last().unwrap();
         assert!(m.sent.is_some() && m.page.is_some());
         assert_eq!(

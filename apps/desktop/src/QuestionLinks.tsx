@@ -1,19 +1,22 @@
 import React, {useLayoutEffect, useState} from "react";
 import type {Board} from "./main";
-import {questionTargets, type QuestionPoint} from "./questionReturn";
+import {availableReplies, questionTargets, type QuestionEvent, type QuestionHistory, type QuestionPoint} from "./questionReturn";
 
-export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTargets>[1], visible: boolean,
+export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTargets>[1],
+  history:QuestionHistory, change:(event:QuestionEvent) => void, visible: boolean,
   feed: React.RefObject<HTMLDivElement | null>, showFrom: (index:number) => void) {
   const [selected, select] = useState<number>();
   const [jump, move] = useState<QuestionPoint>();
-  const {pending, reply} = questionTargets(b, lines, selected);
+  const {pending, reply:chosen} = questionTargets(b, lines, selected);
+  const ready = availableReplies(b, lines, history.saved, chosen);
+  const reply = ready[0];
   const current = pending.find(p => p.token === selected);
 
-  // Follow only a question the operator opened. Losing visibility drops the
+  // Manual selection is separate from interruptions. Losing visibility drops the
   // reference permanently, even if the ticket is later assigned back.
   useLayoutEffect(() => {
-    if (selected && !current && !reply) select(undefined);
-  }, [selected, current?.token, reply?.token]);
+    if (selected && !current && !chosen) select(undefined);
+  }, [selected, current?.token, chosen?.token]);
 
   function visit(point:QuestionPoint) {
     const index = lines.findIndex(row => row.id === point.line);
@@ -29,7 +32,7 @@ export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTarg
     if (!jump) return;
     move(undefined);
     if (!visible || !feed.current) return;
-    const target = current ?? reply;
+    const target = current?.token === jump.token ? current : ready.find(p => p.token === jump.token);
     if (target?.token !== jump.token || target.line !== jump.line) return;
     const row = feed.current.querySelector<HTMLElement>('.msg[data-line="' + target.line + '"]');
     if (!row) return;
@@ -37,16 +40,22 @@ export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTarg
     // Keep the progress heading and preceding question in view even when
     // the evidence preview is taller than the available conversation area.
     const anchor = target.line === "waiting" ? row.querySelector(".checking") ?? row : row;
-    anchor.scrollIntoView({block:reply ? "start" : "center"});
-    if (reply) select(undefined);
-  }, [jump, visible, feed, current, reply]);
+    anchor.scrollIntoView({block:target === current ? "center" : "start"});
+    if (target !== current) {
+      change({opened:target.token});
+      if (target.token === selected) select(undefined);
+    }
+  }, [jump, visible, feed, current, ready, selected, change]);
 
   const buttons = <span role="status" aria-atomic="true">
     {pending.length > 0 && <button type="button" className="pendingQuestions"
       title="前往等待中的問題與查證進度" onClick={() => visit(current ?? pending[0])}>
       追問待回覆 {pending.length} 件
     </button>}
-    {reply && <button type="button" className="questionResult" onClick={() => visit(reply)}>查看追問結果</button>}
+    {reply && <button type="button" className="questionResult" onClick={() => visit(reply)}
+      title={chosen ? "查看剛才選取的追問" : "查看處理其他工作時收到的回覆"}>
+      查看追問結果{ready.length > 1 && " · " + ready.length + " 件"}
+    </button>}
   </span>;
   function steps(line:string) {
     if (pending.length < 2) return null;

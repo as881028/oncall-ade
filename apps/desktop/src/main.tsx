@@ -19,6 +19,7 @@ import { useRequests } from "./Requests";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
+import { otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
 import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
@@ -112,7 +113,7 @@ export type Board = {
     subscription: boolean;
     executing?: [string, number];
     requested?: [string, number];
-    question_links?: {active?: number; queued: number[]; replies: [number, number][]};
+    question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     queued: {question: string; sent: QuestionPosition}[];
@@ -868,6 +869,9 @@ function App() {
     [env, setEnv] = useState("全部"),
     [keyword, search] = useState("");
   const b = workspace?.board;
+  const changeQuestions = React.useCallback((event?:QuestionEvent) => {
+    if (event) setWorkspace(old => old && {...old, questions:updateQuestions(old.board,old.questions,event)});
+  }, []);
   const changeView = React.useCallback((update: (view:ViewedInvestigations) => ViewedInvestigations) => {
     setWorkspace(old => {
       if (!old) return old;
@@ -880,11 +884,12 @@ function App() {
   const lastResponse = React.useRef(0);
   const act: Action = async (op, id = "", value = "") => {
     const before = lastResponse.current;
+    const atClick = b?.model.question_links?.active;
     try {
       const data = await call<Board>("action", { op, id, value });
       if (op === "read" && before !== lastResponse.current) return true;
       lastResponse.current++;
-      setWorkspace(old => receiveWorkspace(old, data, op));
+      setWorkspace(old => receiveWorkspace(old, data, op, atClick));
       if (op !== "read") error("");
       return true;
     } catch (e) {
@@ -900,12 +905,16 @@ function App() {
   const lastRead = React.useRef("");
   const latest = b?.notices.join("|") || "";
   if (page === "值班對話") lastRead.current = latest;
+  const selectCase = (key:string) => {
+    if (b) changeQuestions(otherCase(b,key));
+    select(key);
+  };
   const open = (key: string) => {
     search("");
     team("全部");
     setEnv("全部");
     pick(b?.cases[key]?.closed ? "已結束" : "全部待辦");
-    select(key);
+    selectCase(key);
     go("值班首頁");
   };
   useEffect(() => {
@@ -973,7 +982,7 @@ function App() {
       key={c.id}
       className={c.severity === 3 && !c.closed ? "ticket critical" : "ticket"}
       aria-current={inbox && current === c}
-      onClick={() => (inbox ? select(c.id) : open(c.id))}
+      onClick={() => (inbox ? selectCase(c.id) : open(c.id))}
     >
       <div>
         {c.alert ? <Radio size={14} color="#df812a" /> : <Ticket size={14} />}
@@ -1255,6 +1264,7 @@ function App() {
                 visible={page === "值班對話"}
                 workspace={workspace}
                 changeView={changeView}
+                changeQuestions={changeQuestions}
                 act={act}
                 open={open}
                 watch={() => go("主動巡檢")}
@@ -1424,7 +1434,7 @@ function App() {
                               list.indexOf(current) +
                               (e.key === "ArrowUp" ? -1 : 1);
                             if (list[i]) {
-                              select(list[i].id);
+                              selectCase(list[i].id);
                               e.currentTarget
                                 .querySelectorAll("button")
                                 [i].focus();
@@ -1523,7 +1533,19 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
-    if (["question-return", "question-return-reopen", "question-queue"].includes(initial.config.scenario)) {
+    if (["interrupted-command","interrupted-case","interrupted-rejected","interrupted-reopen"].includes(initial.config.scenario)) {
+      try {
+        if (initial.config.scenario !== "interrupted-reopen")
+          await call("action", {op:"chat_model", id:"", value:"subscription"});
+        const {testInterruptedQuestion} = await import("./testInterruptedQuestion");
+        await testInterruptedQuestion(initial, wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
+    if (["question-return", "question-return-reopen", "question-queue", "question-queue-away"].includes(initial.config.scenario)) {
       try {
         if (initial.config.scenario === "question-return")
           await call("action", {op:"chat_model", id:"", value:"subscription"});

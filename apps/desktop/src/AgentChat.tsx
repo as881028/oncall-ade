@@ -13,6 +13,7 @@ import { groupUnread, PriorityUpdate, ReadOne, ReturnHint, useReturnHint, Viewed
 import { selectedUnread, type UnreadVersion } from "./workPriority";
 import { WorkTools, type Panel } from "./WorkTools";
 import { useQuestionLinks } from "./QuestionLinks";
+import { otherCase, type QuestionEvent } from "./questionReturn";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
 import { returnCases, returnSummary } from "./returnCases";
@@ -485,6 +486,7 @@ export function AgentChat({
   visible,
   workspace,
   changeView,
+  changeQuestions,
   act,
   open,
   watch,
@@ -494,6 +496,7 @@ export function AgentChat({
   requests: ReturnType<typeof useRequests>;
   visible: boolean;
   workspace: Workspace;
+  changeQuestions: (event?:QuestionEvent) => void;
   changeView: (update:(view:ViewedInvestigations) => ViewedInvestigations) => void;
   act: Action;
   open: (id: string) => void;
@@ -578,7 +581,7 @@ export function AgentChat({
     prompt = useRef<HTMLInputElement>(null),
     stick = useRef(true);
   const tail = events.slice(-1)[0];
-  const questions = useQuestionLinks(b, events, visible, feed, index => {
+  const questions = useQuestionLinks(b, events, workspace.questions, changeQuestions, visible, feed, index => {
     stick.current = false;
     expand(n => Math.max(n, events.length - index));
   });
@@ -615,6 +618,9 @@ export function AgentChat({
   // Only the ticket and review revision leave the editor, never the text.
   const [reviewEdits, setReviewEdits] = useState(new Map<string, number>());
   function keepReview(c: Item) {
+    const interruption = otherCase(b,c.id);
+    if (interruption && !workspace.questions.saved.includes(interruption.keep))
+      changeQuestions(interruption);
     const revision = c.review?.revision;
     if (revision === undefined || reviewEdits.get(c.id) === revision) return;
     setReviewEdits(old => new Map(old).set(c.id, revision));
@@ -726,6 +732,7 @@ export function AgentChat({
       if (!stayInChat) open(next.id);
       return;
     }
+    changeQuestions(otherCase(b,next.id));
     stick.current = false;
     expand(n => Math.max(n, events.length - start));
     navigate(next);
@@ -795,6 +802,7 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    changeQuestions(otherCase(b,id));
     setEditing(undefined);
     changeMode(undefined);
     selectScope(id);

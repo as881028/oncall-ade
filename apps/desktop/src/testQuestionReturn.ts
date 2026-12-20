@@ -28,7 +28,8 @@ export async function testQuestionReturn(
     return;
   }
 
-  if (initial.config.scenario === "question-queue") {
+  const interrupted = initial.config.scenario === "question-queue-away";
+  if (initial.config.scenario === "question-queue" || interrupted) {
     // In platform mode a second question can queue behind the same text.
     for (let count = 1; count <= 3; count++) {
       enterText(input,question);
@@ -52,6 +53,12 @@ export async function testQuestionReturn(
     await step("waiting","下一題","queued-0");
     await step("queued-0","下一題","queued-1");
     await step("queued-1","上一題","queued-0");
+    if (interrupted) {
+      button('.msg[data-current][data-case="ASK-102"] .byline button')!.click();
+      await wait("switch to second case", () => !!document.querySelector(".detail .hero small")?.textContent?.includes("ASK-102"));
+      button("nav.sidebar > button")!.click();
+      await wait("back to queue", () => !!pending()?.getClientRects().length);
+    }
     input.focus();
     enterText(input,draft);
     await wait("general draft", () => input.value === draft);
@@ -61,10 +68,17 @@ export async function testQuestionReturn(
     if (replies.length !== 3 || !replies.some(([id,n]) => id === ids.queued[0] && n === 2) ||
         document.activeElement !== input || input.value !== draft || document.querySelector(".questionSteps"))
       throw Error("Queue progress changed the selected question or draft");
+    if (interrupted && !result()!.textContent?.includes("2 件"))
+      throw Error("Lost the automatic or explicitly selected result");
     result()!.click();
-    await wait("selected second answer", () => !result() && document.activeElement === row("agent-2"));
+    await wait("selected second answer", () => !!result() === interrupted && document.activeElement === row("agent-2"));
     if (input.value !== draft || !row("agent-2")!.textContent?.includes("來源摘要"))
       throw Error("The middle question did not receive its own platform reply");
+    if (interrupted) {
+      result()!.click();
+      await wait("automatic answer after selection", () => !result() && document.activeElement === row("agent-1"));
+      if (input.value !== draft) throw Error("Automatic result displaced the general draft");
+    }
     return;
   }
 

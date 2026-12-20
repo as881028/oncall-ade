@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {questionTargets} = require("../apps/desktop/src/questionReturn.ts");
+const {questionTargets,otherCase,interruptedBy,updateQuestions,availableReplies} = require("../apps/desktop/src/questionReturn.ts");
+const {receiveWorkspace} = require("../apps/desktop/src/investigationResults.ts");
 
 const question = "同一題";
 const sent = {time:30,after_message:3};
@@ -10,6 +11,79 @@ const board = (active, queued, replies = []) => ({
 });
 const lines = (...ids) => ids.map(id => ({id}));
 const answer = number => ({id:"agent-" + number, original:{id:"agent-" + number + "-q"}});
+
+test("a committed interruption is retained across immediate polls and consumed once", () => {
+  function snapshot(active, replies) {
+    return {...board(active,[],replies), cases:{},agent:{messages:[]}};
+  }
+  const started = snapshot(9,[]);
+  const plain = receiveWorkspace(undefined,started,"read");
+  const command = structuredClone(started);
+  command.model.question_links.interrupted = 9;
+  const flagged = receiveWorkspace(plain,command,"local_command",9);
+  assert.deepEqual(flagged.questions.saved,[9]);
+  const repeated = receiveWorkspace(flagged,command,"local_command",9);
+  const answerBoard = snapshot(undefined,[[9,8]]);
+  const done = receiveWorkspace(repeated,answerBoard,"read");
+  assert.deepEqual(done.questions,{saved:[9],opened:[]});
+  const viewed = {...done, questions:updateQuestions(answerBoard,done.questions,{opened:9})};
+  assert.deepEqual(receiveWorkspace(viewed,answerBoard,"read").questions.saved,[]);
+  assert.deepEqual(receiveWorkspace(viewed,answerBoard,"local_command",9).questions.saved,[]);
+  assert.deepEqual(receiveWorkspace(undefined,answerBoard,"read").questions.saved,[]);
+  assert.deepEqual(receiveWorkspace(plain,command,"read").questions.saved,[]);
+  assert.deepEqual(receiveWorkspace(done,answerBoard,"agent_reset").questions.saved,[]);
+});
+
+test("a dispatched command can race a reply but must never switch to a successor", () => {
+  const next = board(12,[],[[11,4]]);
+  next.model.question_links.interrupted = 12;
+  for (const op of ["local_command","daily","list_page"]) {
+    assert.deepEqual(interruptedBy(next,op,11),{keep:11});
+    assert.deepEqual(interruptedBy(next,op,12),{keep:12});
+    assert.equal(interruptedBy(next,op,10),undefined);
+  }
+  assert.equal(interruptedBy(next,"agent",11),undefined);
+  assert.equal(interruptedBy(next,"read",12),undefined);
+  const finished = board(undefined,[],[[11,4]]);
+  assert.deepEqual(interruptedBy(finished,"local_command",11),{keep:11});
+  assert.equal(interruptedBy(finished,"read",11),undefined);
+  const normal = board(12,[13]);
+  for (const op of ["agent","ask_case","local_command","native","notify_completed","auto","read"])
+    assert.equal(interruptedBy(normal,op,12),undefined);
+});
+
+test("visiting the same or a reassigned case never creates a second referral", () => {
+  const b = board(4,[]);
+  b.model.sent = {...sent,cases:["A","B"]};
+  b.cases = Object.fromEntries(["A","B","C","D"].map(id => [id,{id,assignee:id === "D" ? "other" : "demo"}]));
+  for (const id of ["","A","B","D","missing"]) assert.equal(otherCase(b,id),undefined);
+  assert.deepEqual(otherCase(b,"C"),{keep:4});
+  const history = updateQuestions(b,undefined,otherCase(b,"C"));
+  const lost = updateQuestions(board(5,[]),history);
+  assert.deepEqual(lost.saved,[]);
+  assert.deepEqual(updateQuestions(board(5,[],[[4,6]]),lost).saved,[]);
+  b.model.enabled = false;
+  assert.equal(otherCase(b,"C"),undefined);
+  assert.deepEqual(updateQuestions(b,history),{saved:[],opened:[]});
+});
+
+test("an explicit reply comes first and overlaps never create duplicate results", () => {
+  const b = board(6,[],[[1,8],[2,9],[3,10],[4,11]]);
+  const rows = [answer(8),answer(9),answer(10),...lines("agent-11","waiting")];
+  let state;
+  for (const keep of [1,2,2,4,6]) state = updateQuestions(b,state,{keep});
+  const chosen = id => questionTargets(b,rows,id).reply;
+  const result = id => availableReplies(b,rows,state.saved,chosen(id)).map(p => p.token);
+  assert.deepEqual(result(2),[2,1]);
+  assert.deepEqual(result(3),[3,1,2]);
+  assert.deepEqual(result(6),[1,2]);
+  state = updateQuestions(b,state,{opened:2});
+  assert.deepEqual(result(),[1]);
+  b.model.reset_at = 10;
+  state = updateQuestions(b,state);
+  assert.deepEqual(result(),[]);
+  assert.deepEqual(state,{saved:[4,6],opened:[]});
+});
 
 test("a selected question retains its identity through queue changes and same-second replies", () => {
   const b = board(1,[2,3]);
