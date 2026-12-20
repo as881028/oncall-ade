@@ -438,6 +438,7 @@ async function run() {
     assert.match(app.log,/ADE rendered 36\b/);
     assert.match(app.log,/ADE rendered 37\b/);
     assert.match(app.log,/ADE rendered 38\b/);
+    assert.match(app.log,/ADE rendered 39\b/);
     assert.ok(jiraPolls >= pollsBeforeRecovery + 2);
     const {DatabaseSync}=require("node:sqlite");
     const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
@@ -534,6 +535,7 @@ async function run() {
     assert.ok(!/lab-user|lab-reporter|oncallActivity|comment_added|verifiedActor/.test(JSON.stringify([cases,board,history])),
       "Stored account ID or raw Jira activity");
     console.log("PASS one verified public comment after registration, same revision polled again, no duplicate prompt, account ID or raw event stored");
+    console.log("PASS case status tracks registration, own comment, Jira gap and verified public comment on replay, no stale deadline or reply on shared alert");
     assert.equal(edited.contact.stopped_follow,true);
     assert.ok(edited.update.events.includes("Edited") && !edited.update.events.includes("FollowupDue"));
     assert.ok(edited.update.events.includes("Invalidated"));

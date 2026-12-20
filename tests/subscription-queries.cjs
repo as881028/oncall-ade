@@ -40,15 +40,17 @@ function query(job) {
   });
 }
 
-async function linkedCases(live) {
-  const test = "case_routing_contract";
+async function linkedCases(live, followup = false) {
+  const test = followup ? "reply_routing_contract" : "case_routing_contract";
   const jobs = contract(undefined,test).filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
-  assert.deepEqual(jobs.map(j => j.expected),["case_status","case_status","delegate","delegate"]);
+  assert.deepEqual(jobs.map(j => j.expected),followup
+    ? ["case_status","case_status","delegate"] : ["case_status","case_status","delegate","delegate"]);
   const replies = [];
   for (const [index,{job,expected}] of jobs.entries()) {
     assert.deepEqual(job.required,["Jira LAB-101","Uptime Kuma KUMA-1"]);
     assert.deepEqual(Object.keys(job.sources),job.required);
     assert.equal(job.worker,"correlation");
+    if (followup) assert.doesNotMatch(JSON.stringify(job),/reply_comment|verifiedActor|lab-reporter|contact|登記回覆後/);
     const evidence = job.required.map(k => k + " · " + job.sources[k]);
     const delegated = expected === "delegate";
     let result = delegated
@@ -58,8 +60,12 @@ async function linkedCases(live) {
       const events = (await query(job)).map(JSON.parse);
       result = events.pop();
       if (result.error) throw Error(result.error);
-      console.log("Case",index+1,result.model,"calls",result.usage?.calls,
+      console.log(followup ? "Follow-up" : "Case",index+1,result.model,"calls",result.usage?.calls,
         "delegations",events.length,"query",result.query ?? "none");
+      if (followup && delegated) {
+        console.log("Worker",result.answer,"Gap",result.advice?.gap,"Next",result.advice?.next);
+        assert.ok(result.advice?.gap.trim(), "The synthetic source has no comment text or user impact data");
+      }
       assert.deepEqual(events,delegated ? [{event:"delegated"}] : []);
       assert.equal(result.usage?.calls,delegated ? 2 : 1);
       assert.equal(result.query,delegated ? undefined : expected);
@@ -74,24 +80,36 @@ async function linkedCases(live) {
   // Pass the host's actual receipt into the same live view as the desktop.
   const {statusQueries} = require("../apps/desktop/src/returnStatus.ts");
   const {caseStatus} = require("../apps/desktop/src/caseStatus.ts");
+  const {scheduleRows} = require("../apps/desktop/src/schedule.ts");
   const cards = output.filter(s=>s.startsWith("ADE card ")).map(s=>JSON.parse(s.slice(9)));
   assert.equal(cards.length,2);
-  for (const b of cards) {
+  for (const [index,b] of cards.entries()) {
     const m = b.agent.messages[0], lookup = statusQueries(b,"case_status");
     assert.equal(lookup.latest.get("LAB-101"),m.number);
     const view = caseStatus(b,lookup.visible.get(m.number).id,b.now);
     assert.equal(view.main.id,"LAB-101");
     assert.equal(view.main.progress,undefined);
+    if (followup) {
+      const deadlines = scheduleRows(b,b.now).filter(r=>r.kind==="follow_up").map(r=>[r.id,r.at]);
+      assert.equal(view.reply.state,index ? "waiting" : "comment");
+      assert.equal(view.reply.at,index ? undefined : 1797678017);
+      assert.match(view.reply.text,index ? /無法確認/ : /其他人新增公開留言/);
+      assert.deepEqual(deadlines,index ? [["LAB-101",1797678912]] : []);
+      assert.equal(caseStatus(b,"KUMA-1",b.now).reply,undefined);
+      assert.doesNotMatch(JSON.stringify(m),/reply_comment|登記回覆後|新留言時間/);
+      console.log("Card",view.main.id,view.reply.text,view.reply.at ?? deadlines[0][1]);
+      continue;
+    }
     assert.deepEqual(view.related.map(row=>[row.id,row.role,row.progress.label]),
       [["KUMA-1","共用調查","等待執行"]]);
   }
-  console.log(live ? "Subscription" : "Offline", "shared investigation",checks.join(", "));
+  console.log(live ? "Subscription" : "Offline", followup ? "reply progress" : "shared investigation",checks.join(", "));
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case"].includes(args[0]))) {
-    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case]");
+  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case", "--live-replies"].includes(args[0]))) {
+    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case | --live-replies]");
   }
   const [mode] = args;
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
@@ -126,6 +144,7 @@ async function main() {
   assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
   console.log("Host replay", liveCount, "subscription,", jobs.length - liveCount, "offline", checks.join(", "));
   await linkedCases(mode === "--live" || mode === "--live-case");
+  await linkedCases(mode === "--live" || mode === "--live-replies",true);
 }
 
 main().catch(error => {console.error(error.message); process.exitCode = 1;});

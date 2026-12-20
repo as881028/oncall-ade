@@ -42,9 +42,6 @@ fn linked_case(t: u64) -> Board {
 #[test]
 #[ignore = "Use tests/subscription-queries.cjs to generate and replay linked case queries"]
 fn case_routing_contract() {
-    let replies: Option<Vec<Value>> = std::env::var("ADE_QUERY_REPLIES")
-        .ok()
-        .map(|s| serde_json::from_str(&s).unwrap());
     let scenarios = [
         ("case_status", false, "LAB-101 那張查得怎麼樣了，還在跑嗎？"),
         (
@@ -59,12 +56,88 @@ fn case_routing_contract() {
         ),
         ("delegate", true, "請查最新的監控，付款服務現在恢復了嗎？"),
     ];
+    replay_linked(&scenarios, |_| {
+        let t = now();
+        (linked_case(t), t)
+    });
+}
+
+#[test]
+#[ignore = "Use tests/subscription-queries.cjs to replay follow-up questions"]
+fn reply_routing_contract() {
+    let scenarios = [
+        ("case_status", true, "我回覆後有人留言嗎？"),
+        (
+            "case_status",
+            false,
+            "LAB-101 我已經回過了，現在還在等嗎？什麼時候跟進？",
+        ),
+        (
+            "delegate",
+            true,
+            "請讀一下對方最新一則留言的原文，結合監控證據判斷付款失敗的影響範圍。",
+        ),
+    ];
+    replay_linked(&scenarios, |index| {
+        // Fixed source times keep the synthetic jobs identical across builds.
+        let t = 1_797_678_020;
+        let mut b = linked_case(t - 15);
+        crate::kuma::apply(
+            &mut b,
+            Some(crate::kuma::Rows::from([(
+                1,
+                ("ade-payment".into(), Some(true)),
+            )])),
+            t - 10,
+        );
+        let ticket = b.cases.get_mut("LAB-101").unwrap();
+        ticket.source_version = "2026-12-19T11:00:10Z".into();
+        ticket.contact = Some(crate::review::Contact {
+            at: t - 8,
+            next: Some(t + 892),
+            stopped_follow: false,
+        });
+        if index != 1 {
+            let row = crate::unified::Ticket {
+                id: ticket.id.clone(),
+                service: ticket.service.clone(),
+                env: ticket.env.clone(),
+                title: ticket.title.clone(),
+                symptom: "availability".into(),
+                updated: "2026-12-19T11:00:19Z".into(),
+                activity: crate::unified::Activity::OtherPublic {
+                    from: ticket.source_version.clone(),
+                    at: t - 3,
+                    end: t - 1,
+                },
+            };
+            crate::unified::update(
+                &mut b,
+                crate::unified::Sample {
+                    queue: Some(3),
+                    observations: Some(vec![]),
+                    tickets: Ok(vec![row]),
+                },
+                t,
+            );
+        }
+        crate::review::reconcile(&mut b, t);
+        let c = &b.cases["LAB-101"];
+        assert_eq!(c.reply_comment.is_some(), index != 1);
+        assert_eq!(c.followup().is_some(), index == 1);
+        (b, t)
+    });
+}
+
+fn replay_linked(scenarios: &[(&str, bool, &str)], setup: impl Fn(usize) -> (Board, u64)) {
+    let replies: Option<Vec<Value>> = std::env::var("ADE_QUERY_REPLIES")
+        .ok()
+        .map(|s| serde_json::from_str(&s).unwrap());
     if let Some(r) = &replies {
         assert_eq!(r.len(), scenarios.len());
     }
-    for (index, (expected, scoped, q)) in scenarios.into_iter().enumerate() {
-        let t = now();
-        let mut b = linked_case(t);
+    for (index, &(expected, scoped, q)) in scenarios.iter().enumerate() {
+        let (mut b, t) = setup(index);
         if scoped {
             dispatch::submit_case(&mut b, "LAB-101", q, t).unwrap();
         } else {

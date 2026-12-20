@@ -3,6 +3,7 @@ import {visibleCase} from "./laterUpdates.ts";
 import {lastInvestigation} from "./reviewFacts.ts";
 import {workStage} from "./workOverview.ts";
 import {sourceGap} from "./workPriority.ts";
+import {registeredReply, replyComment} from "./dailyReplies.ts";
 
 // Read a standard investigation only. Its completion says nothing about
 // whether the alert cleared or who still needs to respond to a ticket.
@@ -71,9 +72,28 @@ export function sameIncident(b: Board, ids: string[]) {
   return !!root && ids.every(id => visibleCase(b.cases[id]) && incident(b, b.cases[id]) === root);
 }
 
+// Only the selected ticket owns a registration. A deadline is a local
+// reminder, never proof that the other party has (or hasn't) replied.
+function replyProgress(c: Item, gap: boolean, now: number) {
+  if (c.alert || c.closed) return;
+  if (c.unlisted) return {state:"unlisted", text:"工單已移出清單，無法核對新留言。"};
+  if (gap) return {state:"gap", text:"來源待確認，暫時無法核對新留言。"};
+  const contact = registeredReply(c, now);
+  if (!contact) return {state:"missing", text:c.contact
+    ? "無法核對回覆登記時間及後續留言。" : "本機尚無回覆登記，無法確認後續留言。"};
+  const reason = replyComment(c, gap);
+  if (reason && c.reply_comment && c.reply_comment.at <= now)
+    return {state:"comment", text:"登記回覆後，" + reason, at:c.reply_comment.at};
+  if (contact.next === 0) return {state:"due", text:"跟進時間已到，無法確認是否有新留言。"};
+  if (contact.next != null) return {state:"waiting", text:"仍在等待更新，無法確認是否有新留言。"};
+  return c.changed
+    ? {state:"changed", text:"工單有更新，無法確認是否有新留言。"}
+    : {state:"unknown", text:"已登記回覆，無法確認後續是否有新留言。"};
+}
+
 export function caseStatus(b: Board, id: string, now: number) {
   const c = b.cases[id];
-  if (!b.model.enabled || !visibleCase(c)) return;
+  if (!b.model.enabled || !visibleCase(c) || c.id !== id) return;
   const gap = sourceGap(b, now);
   const root = incident(b, c);
   const linked = root && root.id !== id && (!c.closed || c.alert);
@@ -105,5 +125,5 @@ export function caseStatus(b: Board, id: string, now: number) {
       if (!peer.alert && !peer.closed && c.alert) related.push(line(peer, "關聯工單"));
     }
   }
-  return {main, related, gap, unavailable};
+  return {main, related, gap, unavailable, reply:replyProgress(c, gap, now)};
 }

@@ -117,7 +117,7 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources}: {
 }) {
   const status = caseStatus(b, id, now);
   if (!status) return null;
-  const {main, related, unavailable, gap} = status;
+  const {main, related, unavailable, gap, reply} = status;
   return <section className="caseStatus" data-case={id} aria-label={id + " 目前案件狀態"}>
     {gap && <button type="button" className="statusGap" onClick={sources}>來源待確認，查看來源狀態</button>}
     {[main, ...related].map(row => {
@@ -125,7 +125,11 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources}: {
       const progress = row.progress;
       return <button type="button" key={row.id} className="caseStatusJump" data-status-id={row.id}
         data-target-kind={target(b.cases[row.id])} onClick={() => visit(row.id)}>
-        <span className="statusObject"><small>{row.role}</small><b>{row.id}</b>{row.title}</span>
+        <span className="statusObject"><small>{row.role}</small><b>{row.id}</b>{row.title}
+          {row === main && reply && <span className="replyProgress" data-reply-state={reply.state}>
+            {reply.text}{reply.at && <> · <Deadline at={reply.at}/></>}
+          </span>}
+        </span>
         <span className="statusWork"><strong>{row.label}</strong>
           {progress && progress.label !== row.label && <span>{progress.label}
             {!!progress.at && <> · <Deadline at={progress.at}/></>}</span>}

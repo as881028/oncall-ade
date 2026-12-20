@@ -2749,6 +2749,7 @@ void call<boolean>("testing").then(async (enabled) => {
     }
     if (initial.unified) {
       const {watchShift, watchReplyCheck, checkReplyComment} = await import("./testShiftWorkload");
+      const {checkReplyProgress} = await import("./testCaseStatus");
       const finishShift = watchShift();
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -2767,10 +2768,18 @@ void call<boolean>("testing").then(async (enabled) => {
         caseCard(from)?.querySelector<HTMLButtonElement>('[data-status-id="' + id + '"]');
       const ticketStatus = () => statusLink("LAB-101", "LAB-101")!;
       const sharedStatus = () => statusLink("LAB-101", "KUMA-1")!;
+      const checkTicketReply = (state: "missing" | "waiting" | "gap" | "comment", at?: number) => {
+        checkReplyProgress(ticketStatus(), state, at);
+        if (sharedStatus().querySelector(".replyProgress") || caseCard("KUMA-1")?.querySelector(".replyProgress"))
+          throw Error("Ticket reply appeared on the alert or a related row");
+        if (state === "comment" && ticketStatus().querySelector(".statusWork time"))
+          throw Error("Old follow-up deadline survived the public comment");
+      };
       for (const id of ["LAB-101", "KUMA-1"]) {
         document.querySelector<HTMLButtonElement>('.checkStatus[data-case="' + id + '"]')!.click();
         await wait(() => !!caseCard(id));
       }
+      checkTicketReply("missing");
       if (!sharedStatus()?.textContent?.includes("共用調查") || !sharedStatus().textContent?.includes("查證完成") ||
           ticketStatus().textContent?.includes("查證完成") || !statusLink("KUMA-1", "LAB-101"))
         throw Error("Ticket and shared alert investigations were conflated");
@@ -3050,6 +3059,7 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Own comment did not withdraw the old overview's return offer");
       await visitFromAnswer(overview, "LAB-101", "draft", minutes);
       if (!ticketStatus().textContent?.includes("確認是否已回覆")) throw Error("Case status missed the public comment");
+      checkTicketReply("missing");
       await visitAndReturn(ticketStatus(), "LAB-101", minutes);
       const checkEdited = resumeReply();
       const checkPriority = priorityLink("LAB-101");
@@ -3087,7 +3097,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const waiting = baseline.cases["LAB-101"];
       if (liveEntry()?.querySelector("time")?.dateTime !== new Date(waiting.contact!.next! * 1000).toISOString())
         throw Error("Work overview missed the new follow-up deadline");
-      if (ticketStatus().querySelector("time")?.dateTime !== liveEntry()?.querySelector("time")?.dateTime ||
+      if (ticketStatus().querySelector<HTMLTimeElement>(".statusWork time")?.dateTime !== liveEntry()?.querySelector("time")?.dateTime ||
           !ticketStatus().textContent?.includes("等待更新"))
         throw Error("Case status did not follow the ticket deadline");
       if (!ticket().querySelector(".replyWait .switchedFollow")?.textContent?.includes("已停止") ||
@@ -3100,6 +3110,7 @@ void call<boolean>("testing").then(async (enabled) => {
           waiting.prompt?.kind!=="follow_up" || waiting.prompt.until!==waiting.contact.next ||
           !waiting.source_version || !waiting.update || waiting.reply_base!==prepared.source_version)
         throw Error("Incorrect local follow-up deadline");
+      checkTicketReply("waiting", waiting.contact.next);
       await visitFromAnswer(answer, "LAB-101", "follow_up", ticket().querySelector(".replyWait input")!);
       // An operator's own public comment advances Jira's revision but leaves the deadline intact.
       // A timing edit opened before the comment must still require a fresh confirmation.
@@ -3115,6 +3126,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const ownShown = () => waitingShown() && !!ticket().querySelector(".replyWait .ownComment");
       const verifyWaiting = (board: Board) => {
         const c = board.cases["LAB-101"];
+        checkTicketReply("waiting", c.contact?.next ?? undefined);
         if (!c.source_version || c.source_version===waiting.source_version || c.reply_base!==waiting.reply_base ||
             c.contact?.stopped_follow !== true || board.model.follows["LAB-101"] ||
             c.changed || c.reply_comment || c.prompt?.kind!=="follow_up" || c.prompt.until!==waiting.prompt?.until ||
@@ -3179,6 +3191,7 @@ void call<boolean>("testing").then(async (enabled) => {
         throw Error("Source outage displaced the open investigation or missed its warning");
       const interrupted = await readWorkspace();
       const held = interrupted.cases["LAB-101"];
+      checkTicketReply("gap", waiting.contact.next);
       if (statusState() !== "waiting" || !returnStatus()?.textContent?.includes("來源待確認") ||
           !interrupted.jira_error || sourceToggle() || replyTasks() || held.reply_comment ||
           held.source_version !== own.cases["LAB-101"].source_version ||
@@ -3205,7 +3218,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitFromAnswer(answer, "LAB-101", "retry", retry);
       await visitFromAnswer(overview, "LAB-101", "retry", retry);
       await visitAndReturn(ticketStatus(), "LAB-101", retry);
-      if (ticketStatus().querySelector("time") || ticketStatus().dataset.targetKind !== "retry" ||
+      if (ticketStatus().querySelector(".statusWork time") || ticketStatus().dataset.targetKind !== "retry" ||
           sharedStatus().dataset.targetKind !== "recovery")
         throw Error("A new ticket update confused the follow-up with the recovered alert");
       if (liveEntry()?.querySelector("time")) throw Error("Stale deadline after the Jira update");
@@ -3242,6 +3255,7 @@ void call<boolean>("testing").then(async (enabled) => {
       if (!comment || comment.registered !== waiting.contact.at || comment.at <= comment.registered ||
           comment.from !== own.cases["LAB-101"].source_version || comment.through !== mixed.source_version)
         throw Error("The public comment did not match this registration and Jira revision");
+      checkTicketReply("comment", comment.at);
       await call("rendered",{step:34});
       document.querySelector<HTMLButtonElement>(".moreTools")!.click();
       await wait(() => !!find("每日總結"));
@@ -3336,9 +3350,11 @@ void call<boolean>("testing").then(async (enabled) => {
       });
       await finishShift(afterReplies, overview, recap.number, wait);
       checkReplyComment("LAB-101", mixed.contact.at >= recap.daily_start);
+      checkTicketReply("comment", comment.at);
       await call("rendered",{step:36});
       await call("rendered",{step:37});
       await call("rendered",{step:38});
+      await call("rendered",{step:39});
       await call("smoke_done");
       return;
     }

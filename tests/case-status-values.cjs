@@ -39,6 +39,71 @@ test("one live worker, an older queued case, and two linked tickets never count 
   assert.deepEqual(investigations(b), []);
 });
 
+test("the selected ticket alone can answer a follow-up from its current registration", () => {
+  const root = item("MON","MON",true), c = item("PAY","MON"), b = board(root,c);
+  const progress = () => caseStatus(b,"PAY",30).reply;
+  c.reply_base = "own-comment";
+  assert.equal(progress().state,"missing");
+  delete c.reply_base;
+  c.contact = {at:11, next:100};
+  c.prompt = {kind:"follow_up", until:100};
+  assert.equal(progress().state,"waiting");
+  assert.match(progress().text,/無法確認/);
+  c.contact.next = c.prompt.until = 0;
+  assert.equal(progress().state,"due");
+  assert.match(progress().text,/無法確認/);
+  c.contact.next = null;
+  c.prompt = {kind:"retry",until:0};
+  c.updated = 25;
+  c.changed = true;
+  c.source_version = "latest";
+  assert.equal(progress().state,"changed");
+  assert.match(progress().text,/無法確認/);
+  c.reply_comment = {registered:11,at:18,from:"previous",through:c.source_version};
+  const before = structuredClone(b);
+  assert.equal(progress().state,"comment");
+  assert.equal(progress().at,18);
+  assert.match(progress().text,/其他人新增公開留言/);
+  assert.doesNotMatch(progress().text,/報單人|已解決|沒有人/);
+  assert.equal(caseStatus(b,"MON",30).reply,undefined);
+  assert.doesNotMatch(JSON.stringify(caseStatus(b,"MON",30).related),/公開留言|previous|latest/);
+  assert.deepEqual(b,before);
+});
+
+test("no stale comment, registration, or negative inference after a gap, replay or reassignment", () => {
+  const c = {...item("T"),changed:true,source_version:"r2",updated:26,
+    contact:{at:10,next:null},reply_comment:{from:"r1",through:"r2",registered:10,at:20}};
+  const b = board(c);
+  const current = () => caseStatus(b,"T",25)?.reply;
+  assert.equal(current().state,"comment");
+  b.jira_error = "gap";
+  assert.equal(current().state,"gap");
+  assert.equal(current().at,undefined);
+  b.jira_error = "";
+  c.unlisted = true;
+  assert.equal(current().state,"unlisted");
+  c.unlisted = false;
+  c.reply_comment.at = 26;
+  assert.equal(current().state,"changed");
+  c.reply_comment.at = 20;
+  c.contact.at++;
+  assert.equal(current().state,"changed");
+  c.changed = false;
+  assert.equal(current().state,"unknown");
+  c.closed = true;
+  assert.equal(current(),undefined);
+  c.closed = false;
+  c.contact.at = 28;
+  assert.equal(current().state,"missing");
+  c.contact.at = 10;
+  b.cases.alias = c;
+  b.agent = {messages:[{case_status:true,topics:["alias"],number:1}]};
+  assert.equal(caseStatus(b,"alias",30),undefined);
+  assert.equal(statusQueries(b,"case_status").visible.size,0);
+  c.assignee = "other";
+  assert.equal(caseStatus(b,"T",30),undefined);
+});
+
 test("a status card distinguishes a shared queue entry from the actual executing generation", () => {
   const alert = item("A","A",true), ticket = item("B","A"), other = item("C");
   const b = board(alert,ticket,other);

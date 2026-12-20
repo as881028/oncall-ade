@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.75 直接問助手回覆後的進度｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.75.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.75</small><em>macOS arm64</em></div>
+<h1>直接問助手回覆後的進度</h1><p class="lead">詢問一張工單有沒有新留言、何時跟進，主 Agent 可直接顯示已有的留言證據和本機排程。需要讀原文或判斷影響時才派工查證。</p><h2>本階段結果</h2><p>使用現有 ChatGPT 訂閱，透過 OpenCode 分別以 V2.74 與 V2.75 跑相同三題合成資料。模型為 gpt-6.1-sol。三題合計從 5 次模型呼叫、2 次派工降到 4 次呼叫、1 次派工。每版每題只跑一次，無法據此推算實際工作量或整體準確率。</p><p>第一題問「我回覆後有人留言嗎？」。舊版派工後只能說明缺少紀錄。新版由主 Agent 選單案查詢，主機核對工單和最新登記，顯示其他人新增公開留言及時間。</p><p>第二題問「LAB-101 我已經回過了，現在還在等嗎？什麼時候跟進？」。舊版選了全域等待清單，受單案範圍限制。新版在同一張工單顯示等待狀態與跟進時間，並明示目前無法確認是否有新留言。</p><p>第三題請助手讀留言原文並比對監控，判斷付款失敗的影響。兩版都派工一次。新版指出缺少留言原文及使用者付款失敗紀錄，也說明監控恢復無法證明使用者付款正常。</p><p>新版模型輸出回放至主機，核對單號、派工事件、狀態卡與跟進期限。另以本機 Uptime Kuma、Grafana、Prometheus 搭配合成 Jira、GitLab、Harbor 做桌面演練。確認同一張卡片依登記、本人留言、斷線、他人留言和重播而更新。關聯告警不顯示工單留言，舊期限在更新後撤下。</p><p>本輪演練三張未結工單無漏列、無重複派工、無外部寫入。留言原文仍需到有權限的來源核對。測試結束後已關閉測試程序。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 167 項、原型 9 項、Rust 251 項、十四題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。ChatGPT 實測新舊版各三題。未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

@@ -15,7 +15,7 @@ export function statusQueries(b: Board, type: "return_status" | "case_status" = 
   for (const m of b.agent.messages) {
     if (!m[type] || m.topics.length !== 1 || (m.return_status && m.case_status)) continue;
     const c = b.cases[m.topics[0]];
-    if (!visibleCase(c) || (type === "return_status" && c.alert)) continue;
+    if (!visibleCase(c) || c.id !== m.topics[0] || (type === "return_status" && c.alert)) continue;
     visible.set(m.number, c);
     if (b.model.enabled && m.number > b.model.reset_at) latest.set(c.id, m.number);
   }

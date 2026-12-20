@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.75 | [直接問助手回覆後的進度](docs/reports/v2.75.html) | macOS arm64 建置與簽章、Node 167 項、原型 9 項、Rust 251 項、十四題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。ChatGPT 實測新舊版各三題。未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.74 | [回覆後有其他人留言，直接在待辦看見](docs/reports/v2.74.html) | macOS arm64 建置與簽章、Node 165 項、原型 9 項、Rust 251 項、十一題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.73 | [看出哪些提醒指向同一張工單](docs/reports/v2.73.html) | macOS arm64 建置與簽章、Node 164 項、原型 9 項、Rust 247 項、十一題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.72 | [問單案進度時直接看既有調查](docs/reports/v2.72.html) | macOS arm64 建置與簽章、Node 161 項、Rust 247 項、十一題離線回放、隔離 OpenCode 驗收、十五組桌面回歸及多來源演練通過。實際 ChatGPT 測試涵蓋原版一題和新版四題。未執行 Ubuntu 或正式公司模型、Skill、MCP 與 Jira 驗收。 |

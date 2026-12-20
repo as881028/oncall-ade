@@ -1,5 +1,25 @@
 import type { Board } from "./main";
 
+export function checkReplyProgress(row: HTMLButtonElement, state: "missing" | "waiting" | "gap" | "comment", at?: number) {
+  const progress = row.querySelector<HTMLElement>(".replyProgress");
+  if (!progress?.getClientRects().length || progress.dataset.replyState !== state || !progress.innerText.trim())
+    throw Error("Expected " + state + " reply progress on " + row.dataset.statusId);
+  if (state === "comment") {
+    if (!progress.innerText.includes("其他人新增公開留言") || !at ||
+        progress.querySelector<HTMLTimeElement>("time[datetime]")?.dateTime !== new Date(at * 1000).toISOString())
+      throw Error("Verified comment missing or shown with the wrong time");
+    return;
+  }
+  if (progress.innerText.includes("其他人新增公開留言") ||
+      (state === "waiting" && !progress.innerText.includes("無法確認")))
+    throw Error("Reply progress overstated the available evidence");
+  if (state === "waiting" || state === "gap") {
+    const times = row.querySelectorAll<HTMLTimeElement>(".statusWork time");
+    if (!at || !Array.from(times).some(time => time.dateTime === new Date(at * 1000).toISOString()))
+      throw Error("Reply progress displaced the local follow-up deadline");
+  }
+}
+
 export async function testCaseStatus(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement | HTMLTextAreaElement, text: string) => void,
@@ -38,6 +58,7 @@ export async function testCaseStatus(
     throw Error("A legacy claim survived or an action receipt changed");
   if (initial.cases[reassigned].assignee !== "demo") {
     await wait(() => kind(ticket) === "follow_up");
+    checkReplyProgress(jump(ticket), "waiting", initial.cases[ticket].contact?.next ?? undefined);
     if (log().includes(reassigned) || document.querySelectorAll(".caseStatus").length !== 2 || input.value)
       throw Error("A reassigned case, duplicate card or unsent draft survived restart");
     await visit(ticket, ".replyWait input");
@@ -51,6 +72,7 @@ export async function testCaseStatus(
 
   await ask("查狀態 CASE-101");
   await wait(() => kind(ticket) === "review");
+  checkReplyProgress(jump(ticket), "missing");
   await visit(ticket, ".reviewPanel textarea");
   await back(ticket);
   await unchanged(initial);
@@ -78,6 +100,7 @@ export async function testCaseStatus(
   const old = jump(ticket);
   await ask("查狀態");
   await wait(() => !old.isConnected && kind(ticket) === "draft");
+  checkReplyProgress(jump(ticket), "missing");
   if (document.querySelectorAll(".caseStatus").length !== 3)
     throw Error("Repeated lookup did not replace only the selected ticket's card");
   await unchanged(approved);
@@ -88,6 +111,7 @@ export async function testCaseStatus(
   await wait(() => minutes.value === "15" && !!button(panel + ".recordReply:enabled"));
   button(panel + ".recordReply").click();
   await wait(() => kind(ticket) === "follow_up");
+  checkReplyProgress(jump(ticket), "waiting", (await read()).cases[ticket].contact?.next ?? undefined);
   await back(ticket);
   await visit(ticket, ".replyWait input");
   await back(ticket);
