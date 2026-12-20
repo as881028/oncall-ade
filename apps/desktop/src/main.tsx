@@ -2747,7 +2747,7 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     if (initial.unified) {
-      const {watchShift} = await import("./testShiftWorkload");
+      const {watchShift, watchReplyCheck} = await import("./testShiftWorkload");
       const finishShift = watchShift();
       const log = () => document.querySelector<HTMLElement>(".messages")?.innerText || "";
       const mark = async (step:number, ready:()=>boolean) => {
@@ -3154,6 +3154,8 @@ void call<boolean>("testing").then(async (enabled) => {
       await wait(() => question().value === unsent);
       await sequence.start();
       sequence.waiting();
+      const overlap = watchReplyCheck("LAB-101");
+      overlap.absent();
       const replyTasks = () => document.querySelector<HTMLButtonElement>(".nextSummary .replyTasksShortcut");
       if (replyTasks()) throw Error("A waiting registration was counted as active work");
       const scoped = await selectCase("LAB-101");
@@ -3171,6 +3173,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await mark(33, () => ownShown() && scoped.value === followUp);
       await done(() => !!document.querySelector(".nextSummary .gap") && waitingShown());
       sequence.gap();
+      overlap.absent();
       if (!notice().includes("來源待確認") || !originalProof())
         throw Error("Source outage displaced the open investigation or missed its warning");
       const interrupted = await readWorkspace();
@@ -3204,6 +3207,10 @@ void call<boolean>("testing").then(async (enabled) => {
           sharedStatus().dataset.targetKind !== "recovery")
         throw Error("A new ticket update confused the follow-up with the recovered alert");
       if (liveEntry()?.querySelector("time")) throw Error("Stale deadline after the Jira update");
+      const beforeJump = await readWorkspace();
+      overlap.direct();
+      await wait(() => document.activeElement === retry);
+      if (question().value !== unsent) throw Error("Direct reply recheck lost the question");
       const prompt = sourceToggle();
       if (prompt?.textContent?.trim() !== "來源已恢復 · 待補查 1 件" ||
           prompt.getAttribute("aria-expanded") !== "false" || document.querySelector(".nextSummary .gap"))
@@ -3211,7 +3218,8 @@ void call<boolean>("testing").then(async (enabled) => {
       prompt.click();
       const check = () => document.querySelector<HTMLButtonElement>('.sourceChecks button[data-source-check="LAB-101"][data-state="retry"]');
       await wait(() => prompt.getAttribute("aria-expanded") === "true" && !!check());
-      if (document.querySelectorAll(".sourceChecks button").length !== 1 || !check()?.textContent?.includes("LAB-101"))
+      if (document.querySelectorAll(".sourceChecks button").length !== 1 || !check()?.textContent?.includes("LAB-101") ||
+          check()?.querySelector("strong")?.innerText !== "回覆後待補查")
         throw Error("Recovery checks mixed unrelated issues");
       check()!.click();
       await wait(() => !document.querySelector(".sourceChecks") && document.activeElement === retry);
@@ -3220,8 +3228,10 @@ void call<boolean>("testing").then(async (enabled) => {
       const mixed = afterJump.cases["LAB-101"];
       if (mixed.source_check !== "retry" || Object.values(afterJump.cases).filter(c => c.source_check).length !== 1)
         throw Error("Only the updated Jira ticket should need investigation");
-      if (mixed.sessions.standard || afterJump.model.generation !== baseline.model.generation || afterJump.pending.length)
-        throw Error("Navigation dispatched an investigation or queued a write");
+      if (mixed.sessions.standard || afterJump.model.generation !== baseline.model.generation || afterJump.pending.length ||
+          mixed.update?.seq !== beforeJump.cases["LAB-101"].update?.seq ||
+          afterJump.agent.messages.at(-1)?.number !== beforeJump.agent.messages.at(-1)?.number)
+        throw Error("Navigation dispatched work, queued a write, changed unread state or added a message");
       if (!mixed.source_version || mixed.source_version===own.cases["LAB-101"].source_version || mixed.reply_base ||
           mixed.prompt?.kind!=="retry" || mixed.contact?.at!==waiting.contact.at || mixed.contact?.next!==null ||
           !mixed.update || mixed.update.seq<=waiting.update.seq || !mixed.update.events.includes("Edited"))
@@ -3296,15 +3306,17 @@ void call<boolean>("testing").then(async (enabled) => {
       await visitAndReturn(registeredTask, "LAB-101", retry);
       const suggestedTask = firstPick();
       if (suggestedTask?.dataset.firstId !== "LAB-101" || suggestedTask.dataset.targetKind !== "retry" ||
-          !suggestedTask.innerText.includes("待補查"))
+          !suggestedTask.innerText.includes("回覆後待補查"))
         throw Error("The changed Jira ticket did not outrank lower-priority reviews");
       await visitAndReturn(suggestedTask, "LAB-101", retry);
+      overlap.finish();
       const afterReplies = await readWorkspace();
       if (question().value !== unsent || afterReplies.model.generation !== afterJump.model.generation ||
           afterReplies.pending.length || afterReplies.cases["LAB-101"].update?.seq !== mixed.update.seq)
         throw Error("Reviewing reply tasks altered the active draft, unread state or dispatch count");
       await finishShift(afterReplies, overview, recap.number, wait);
       await call("rendered",{step:36});
+      await call("rendered",{step:37});
       await call("smoke_done");
       return;
     }

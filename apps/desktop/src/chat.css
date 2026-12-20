@@ -1020,6 +1020,8 @@
 }
 .nextAction .gap {color: #905315; background: #fff3d9}
 .nextAction .sourceChecksToggle {color: var(--accent); background: #e5f3ef; text-align: left;}
+.replyCheckSummary {overflow-wrap: anywhere; color: #526d6a;}
+.replyCheckSummary b {color: var(--accent);}
 .sourceChecks {flex: 0 0 100%; max-height: min(23vh, 184px); overflow: auto; background: white; border-radius: 6px;}
 .sourceChecks button {width: 100%; text-align: left; color: #3f505f;}
 .sourceChecks button + button {border-top: 1px solid #e0ebe7;}

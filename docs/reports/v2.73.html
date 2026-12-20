@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.73 看出哪些提醒指向同一張工單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.73.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.73</small><em>macOS arm64</em></div>
+<h1>看出哪些提醒指向同一張工單</h1><p class="lead">待辦列會標出「回覆後待補查」。單號和處理方式放在一起，不必分別打開兩份清單核對。</p><h2>本階段結果</h2><p>Jira 恢復連線前，LAB-101 先有報單人留言，再有值班人員留言。原本的回覆登記仍有效，這張單需要重新查證。待辦列和優先建議都顯示「回覆後待補查」，三個入口指向同一件工作。</p><p>實測先在收合的待辦列讀到單號和處理方式，開啟清單 0 次。點待辦 1 次就能定位「重新查證」。另走核對流程，分別點開來源和回覆後待辦，共開啟 2 次，兩處都列出 LAB-101。這組計數只比較核對單號的操作，未估算人員閱讀時間。</p><p>定位沒有改變未讀序號、未送出的問題或調查輪次。待辦列、工作總覽和每日總結均列出 LAB-101 待補查、CI-3142 與 REL-4827 待覆核。三張未結工單沒有漏列或重複，主頁切換 0 次。</p><p>本機啟動 Uptime Kuma、Grafana 和 Prometheus，搭配合成 Jira、GitLab 和 Harbor 資料。五筆來源共啟動三次標準調查，兩筆關聯、兩次恢復、零重複派工、零外部寫入。</p><p>另在桌面重播多單重疊及較急工單排在前面的情況，確認顯示正確單號或件數。來源中斷、改期及改派會撤下不再適用的提示，更新過程保留鍵盤焦點。即使兩個清單各有一筆，單號不同也不會合併。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 164 項、原型 9 項、Rust 247 項、十一題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。</p></main></body></html>

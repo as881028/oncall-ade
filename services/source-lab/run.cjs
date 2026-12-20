@@ -429,6 +429,7 @@ async function run() {
     await wait("desktop exit",()=>app.exitCode!==null);
     assert.equal(app.exitCode,0);
     assert.match(app.log,/ADE rendered 36\b/);
+    assert.match(app.log,/ADE rendered 37\b/);
     const {DatabaseSync}=require("node:sqlite");
     const db=new DatabaseSync(path.join(home,"desktop","workspace-"+k+".sqlite"),{readOnly:true});
     const cases=db.prepare("SELECT body FROM cases").all().map(r=>JSON.parse(r.body));
@@ -484,6 +485,7 @@ async function run() {
     assert.equal(replyTasks.page_state.rows[0].kind,"retry");
     assert.ok(!replyTasks.evidence.length && !replyTasks.sent);
     console.log("PASS a recorded reply stays out of active work during a gap and returns for recheck after mixed edits");
+    console.log("PASS LAB-101 reply recheck visible in task bar and priority with 0 list opens, 2 list opens to cross-check IDs, 1 direct click to focus");
     const daily=board.agent.messages.at(-2);
     assert.equal(daily.title,"每日總結");
     const activity=daily.daily_activity || [];

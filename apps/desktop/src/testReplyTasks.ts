@@ -72,6 +72,8 @@ export async function testReplyTasks(
     return;
   }
 
+  const {testReplyChecks} = await import("./testReplyChecks");
+  testReplyChecks(initial, ids);
   await submit(1, "等待更新");
   const waiting = Array.from(row(1)!.querySelectorAll<HTMLElement>(".workOverview [data-topic]"), el => el.dataset.topic);
   if (waiting.join() !== "FLW-510,FLW-511,FLW-512,FLW-513") throw Error("Waiting list scope changed");

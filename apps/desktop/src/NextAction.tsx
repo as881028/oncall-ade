@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { AlarmClock, ArrowDown, ChevronDown, ChevronUp } from "lucide-react";
 import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
-import type { taskPriority } from "./workOverview";
+import { replyCheckLabel, type taskPriority } from "./workOverview";
 export { sourceGap } from "./workPriority";
 
 export const labels = {
@@ -31,7 +31,9 @@ const checkStates = [
 
 // The host selects a single representative per incident. Related IDs are
 // context only and never become separate requests or inflate the counts.
-function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}) {
+function SourceChecks({items, replyChecks, jump}: {
+  items: Item[]; replyChecks: ReadonlySet<string>; jump: (id: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const groups = checkStates.map(([state, label]) => ({
     state, label, rows: items.filter(c => c.source_check === state)
@@ -57,7 +59,7 @@ function SourceChecks({items, jump}: {items: Item[]; jump: (id: string) => void}
         const others = related.get(c.signal?.owner || c.id)!.filter(id => id !== c.id);
         return <button key={c.id} data-source-check={c.id} data-state={state}
           onClick={() => {setOpen(false); jump(c.id);}}>
-          <strong>{label}</strong>
+          <strong>{replyChecks.has(c.id) ? replyCheckLabel : label}</strong>
           <span><b>{c.id}</b> {c.title}
             {others.length > 0 && <small>關聯 {others.join("、")}</small>}
           </span>
@@ -87,7 +89,7 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
     const timeout = window.setTimeout(() => setSaved(""), 7000);
     return () => window.clearTimeout(timeout);
   }, [saved]);
-  const {items, tasks, pick, gap} = priority;
+  const {items, tasks, pick, gap, replyChecks} = priority;
   const following = tasks.filter(c => c.prompt.kind === "follow_up" && c.prompt.until > 0).length;
   const waiting = tasks.filter(c => c.prompt.until > 0).length - following;
   const watching = tasks.filter(c => c.observation.since > 0).length;
@@ -104,6 +106,7 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
   const visibleTasks = returnPanel
     ? tasks.filter(c => c.prompt.kind !== "draft" && !c.prompt.until && !c.observation.since).slice(0, 1)
     : expanded ? tasks : pick ? [pick.item] : tasks.slice(0, 1);
+  const onlyCheck = replyChecks.size === 1 ? replyChecks.values().next().value : undefined;
   return <><section className={compact ? "nextAction compact" : "nextAction"} aria-label="值班待辦"
     onKeyDown={e => {
       if (returnPanel && e.key === "Escape") {
@@ -136,7 +139,10 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
       {reminder && <span className="reminderNotice" role="status">
         {reminder.id} · 已設定 <Deadline at={reminder.prompt.until}/> 提醒
       </span>}
-      {checks && <SourceChecks items={items} jump={jump}/>}
+      {checks && <SourceChecks items={items} replyChecks={replyChecks} jump={jump}/>}
+      {replyChecks.size > 1 && <span className="replyCheckSummary">回覆後待辦中有 {replyChecks.size} 件待補查</span>}
+      {onlyCheck && onlyCheck !== visibleTasks[0]?.id &&
+        <span className="replyCheckSummary">{replyCheckLabel} · <b>{onlyCheck}</b></span>}
     </div>
     <div className="taskRows">
       {visibleTasks.map(c => {
@@ -145,6 +151,7 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
         const obs = c.observation;
         const label = obs.since ? "助手觀察中" : later
           ? <><Deadline at={until} compact/>{kind === "follow_up" ? " 跟進" : " 提醒"}</>
+          : replyChecks.has(c.id) ? replyCheckLabel
           : kind === "draft" && c.reply_base ? "確認是否已回覆" : labels[kind];
         return <div className="taskRow" data-task={c.id} data-kind={kind} key={c.id}>
           <button className="jumpTask" title={"前往對話 · " + c.title}

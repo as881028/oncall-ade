@@ -1,5 +1,44 @@
 import type {Board} from "./main";
 
+// Compare recognizing the same ticket in the collapsed bar with opening
+// each list to check its ID. Count navigation to the recheck separately.
+export function watchReplyCheck(id:string) {
+  let sources = 0, replies = 0, jumps = 0;
+  const count = (e:MouseEvent) => {
+    if (!(e.target instanceof Element)) return;
+    if (e.target.closest(".nextSummary .sourceChecksToggle")) sources++;
+    if (e.target.closest(".nextSummary .replyTasksShortcut")) replies++;
+    if (e.target.closest(".taskRow .jumpTask")) jumps++;
+  };
+  document.addEventListener("click", count, true);
+  const label = "回覆後待補查";
+  return {
+    absent() {
+      if (document.querySelector(".nextAction")?.textContent?.includes(label) ||
+          document.querySelector(".firstTask")?.textContent?.includes(label))
+        throw Error("Premature reply recheck while waiting or disconnected");
+    },
+    direct() {
+      const row = document.querySelector<HTMLButtonElement>(".taskRow .jumpTask");
+      const first = document.querySelector<HTMLButtonElement>(".firstTaskJump");
+      if (sources || replies || jumps || document.querySelector('.sourceChecks, .workOverview[data-query="reply_tasks"]') ||
+          document.querySelector(".toggleTasks")?.getAttribute("aria-expanded") !== "false" ||
+          !row?.getClientRects().length || row.querySelector("b")?.innerText !== id ||
+          row.querySelector("strong")?.innerText !== label || first?.dataset.firstId !== id ||
+          first.querySelector(":scope > b")?.textContent !== label)
+        throw Error("Expected the collapsed task and live priority to identify the same reply recheck before opening either list");
+      row.focus();
+      row.click();
+      if (jumps !== 1 || sources || replies) throw Error("Expected one direct jump without opening a list");
+    },
+    finish() {
+      document.removeEventListener("click", count, true);
+      if (sources !== 1 || replies !== 1 || jumps !== 1)
+        throw Error(`Unexpected recheck clicks: sources=${sources}, replies=${replies}, jumps=${jumps}`);
+    },
+  };
+}
+
 // Measure changes to the selected top-level page, not jumps within the chat.
 export function watchShift() {
   const nav = document.querySelector<HTMLElement>("nav.sidebar")!;

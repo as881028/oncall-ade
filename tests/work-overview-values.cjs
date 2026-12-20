@@ -407,6 +407,74 @@ test("reply tasks span registration dates, count read work and never add to the 
   assert.equal(nextOverviewTask(b, m, "EDIT", new Map(), tomorrow).id, "DUE");
 });
 
+const recheck = id => ({...ticket(id, "retry"), changed:true,
+  source_check:"retry", contact:{at:80, next:null}});
+
+test("match the same reply and recovery ticket, including read tasks below the top two", () => {
+  const a = recheck("A"), b = recheck("B"), c = recheck("C"), d = recheck("D");
+  a.contact = undefined;
+  b.source_check = undefined;
+  c.update = {seq:3};
+  const live = board(a,b,c,d);
+  const before = structuredClone(live);
+  const p = taskPriority(live,90);
+  assert.deepEqual([...p.replyChecks],["C","D"]);
+  assert.equal(overviewCounts(live,90).counts.reply_tasks,3);
+  assert.equal(p.pick.item.id,"A");
+  assert.equal(p.pick.label,"待補查");
+  assert.equal(p.unread.get("C"),"回覆後待補查");
+  assert.deepEqual(live,before);
+  c.severity = 5;
+  const promoted = taskPriority(live,90);
+  assert.equal(promoted.pick.item.id,"C");
+  assert.equal(promoted.pick.label,"回覆後待補查");
+  assert.equal(promoted.pick.reason,"嚴重度較高");
+});
+
+test("equal counts, similar IDs or a shared owner alone do not imply the same work", () => {
+  const one = recheck("TEAM-1"), two = recheck("team-1");
+  one.contact = undefined;
+  two.source_check = "pending";
+  one.signal = two.signal = {owner:one.id};
+  const live = {...board(one,two), unified:true};
+  assert.equal(overviewCounts(live,90).counts.reply_tasks,1);
+  assert.equal(taskPriority(live,90).replyChecks.size,0);
+  one.source_check = "pending";
+  two.source_check = "retry";
+  assert.deepEqual([...taskPriority(live,90).replyChecks],[two.id]);
+  one.sessions.standard = {state:"running"};
+  assert.equal(taskPriority(live,90).replyChecks.size,0);
+});
+
+test("drop an overlap as soon as the task, registration, schedule or source changes", () => {
+  const c = recheck("D");
+  const live = board(c);
+  const matches = () => [...taskPriority(live,90).replyChecks];
+  for (const change of [
+    {alert:true}, {id:"wrong"}, {closed:true}, {unlisted:true}, {assignee:"other"},
+    {source_check:"running"}, {source_check:"tracked"}, {source_check:"pending"}, {source_check:null},
+    {sessions:{standard:{state:"running"}}}, {observation:{since:2}}, {contact:null},
+    {contact:{at:95, next:null}}, {contact:{at:80, next:150}}, {prompt:{...c.prompt, until:120}},
+    {prompt:{...c.prompt, kind:"follow_up"}, contact:{at:80, next:0}},
+  ]) {
+    live.cases.D = {...c,...change};
+    assert.deepEqual(matches(),[],JSON.stringify(change));
+  }
+  live.cases.D = c;
+  assert.deepEqual(matches(),["D"]);
+  live.jira_error = "gap";
+  assert.deepEqual(matches(),[]);
+  delete live.jira_error;
+  live.kuma = {interval:5};
+  live.sample = 74;
+  assert.deepEqual(matches(),[]);
+  live.sample = 75;
+  c.prompt.kind = "start";
+  assert.deepEqual(matches(),["D"]);
+  live.model.enabled = false;
+  assert.deepEqual(matches(),[]);
+});
+
 test("a removed registration cannot re-enter a reply pass as an ordinary draft", () => {
   const b = board(ticket("A","follow_up"), ticket("B","follow_up"));
   const m = {...snapshot(["A","B"],"follow_up"), page:["reply_tasks",0]};

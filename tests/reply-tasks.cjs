@@ -106,6 +106,7 @@ try {
       db.close();
     }
   }
+  console.log("PASS reply rechecks behind an urgent ticket, source gap, rescheduling, reassignment and focus");
   console.log("PASS prior-day reply tasks, 9 changed and 3 due, numbered lookup, next task, retime, undo, refreshed list, draft, restart and reassignment without extra unread, dispatch or outbox");
 } finally {
   fs.rmSync(home, {recursive:true, force:true, maxRetries:5});

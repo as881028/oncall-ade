@@ -160,6 +160,8 @@ export function actionable(b: Board, c: Task, now: number, gap: boolean) {
   return c.source_check === "retry" ? "待補查" : ticketStage(status, c);
 }
 
+export const replyCheckLabel = "回覆後待補查";
+
 // One ordering pass feeds both the task bar and the live priority answer.
 // Explain the difference from the runner-up among actionable tasks only.
 export function taskPriority(b: Board, now: number) {
@@ -170,17 +172,24 @@ export function taskPriority(b: Board, now: number) {
   const gap = sourceGap(b, now);
   const choices = [];
   const unread = new Map<string, string>();
+  const replyChecks = new Set<string>();
   for (const c of tasks) {
     if (!active(c)) break;
-    if (choices.length === 2 && !c.update) continue;
-    const label = actionable(b, c, now, gap);
-    if (!label) continue;
+    // Only the representative selected by the host can match. A related
+    // ticket can have its own reply, even after the top two have been read.
+    const overlap = !gap && !c.unlisted && c.source_check === "retry" &&
+      (c.prompt.kind === "retry" || c.prompt.kind === "start") && replyTask(c, now);
+    if (choices.length === 2 && !c.update && !overlap) continue;
+    const action = actionable(b, c, now, gap);
+    if (!action) continue;
+    if (overlap) replyChecks.add(c.id);
+    const label = overlap ? replyCheckLabel : action;
     if (choices.length < 2) choices.push({item:c, label});
     if (c.update) unread.set(c.id, label);
   }
   const [first, second] = choices;
   const pick = choices.length ? {...first, reason:priorityReason(first.item, second?.item)} : undefined;
-  return {items, tasks, gap, pick, unread};
+  return {items, tasks, gap, pick, unread, replyChecks};
 }
 
 // The primary action stays independent of read and edit state. Include
