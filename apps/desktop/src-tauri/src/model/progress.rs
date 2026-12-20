@@ -48,7 +48,7 @@ pub(crate) fn active_question(b: &Board) -> Option<u64> {
 // Only a command produces its own immediate receipt.
 pub(crate) fn interrupts(b: &Board, op: &str, id: &str, serial: u64) -> bool {
     match op {
-        "agent" | "ask_case" | "local_command" | "daily" | "list_page" => b
+        "agent" | "ask_case" | "ask_shift" | "local_command" | "daily" | "list_page" => b
             .agent
             .messages
             .last()
@@ -255,7 +255,7 @@ pub(crate) fn requested(
         return None;
     }
     let id = match op {
-        "standard" | "investigate" => id,
+        "standard" | "investigate" | "ask_shift" => id,
         "agent" if ticket::explicit(b) => &b.model.ticket.as_ref()?.id,
         "agent" | "local_command" => {
             let receipt = b.agent.messages.last()?;

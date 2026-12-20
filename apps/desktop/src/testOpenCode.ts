@@ -7,7 +7,11 @@ export async function testOpenCode(
   read: () => Promise<Board>,
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
-  const {model} = await read();
+  const {model,config} = await read();
+  if (config.scenario === "shift-picker") {
+    const {testPickerOpenCode} = await import("./testPickerOpenCode");
+    return testPickerOpenCode(wait,read);
+  }
   if (model.company) {
     const {testCompanyOpenCode} = await import("./testCompanyOpenCode");
     return testCompanyOpenCode(wait, read, enter);

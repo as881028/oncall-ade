@@ -90,7 +90,7 @@ export async function testDailyReplies(
     // is gone, so return to the summary rather than a different ticket.
     await visit("RPL-100");
     const advance = Array.from(current("RPL-100").querySelectorAll<HTMLButtonElement>(".replyWait button"))
-      .find(button => button.textContent === "提前跟進");
+      .find(button => button.textContent === "現在提醒");
     if (!advance || advance.disabled) throw Error("Missing advance action");
     advance.click();
     await wait(() => ids().join() === waiting.slice(1).join());

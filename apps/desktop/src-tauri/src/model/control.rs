@@ -270,14 +270,83 @@ pub(super) fn case_status(
     let Some(id) = lookup_id(b, token, scope)? else {
         return Ok(false);
     };
-    show_case_status(b, q, id, t);
+    show_case_status(b, q, id, STATUS_TITLE, t);
     Ok(true)
 }
 
-fn show_case_status(b: &mut Board, q: &str, id: String, t: u64) {
-    b.agent
-        .say(t, q, STATUS_TITLE, STATUS_TEXT.into(), vec![id]);
+fn show_case_status(b: &mut Board, q: &str, id: String, title: &str, t: u64) {
+    b.agent.say(t, q, title, STATUS_TEXT.into(), vec![id]);
     b.agent.messages.last_mut().unwrap().case_status = true;
+}
+
+// Decide under the operator lock. The menu is a snapshot, not permission
+// to send the version of the Ticket that happened to be in the WebView.
+pub(crate) fn ask_shift(b: &mut Board, id: &str, opened: &str, t: u64) -> Result<(), String> {
+    let c = b
+        .cases
+        .get(id)
+        .filter(|c| {
+            b.model.enabled
+                && b.config.onboarded
+                && visible(c)
+                && !id.is_empty()
+                && c.id == id
+                && opened == c.opened.to_string()
+        })
+        .ok_or("案件已變更，請重新選擇")?;
+    let question = format!("幫我看一下 {id}，我接下來要做什麼？");
+    check_text(&question)?;
+    if needs_investigation(b, c, t) {
+        if c.alert && ticket::native_mode(b) {
+            return request_alert(b, id, &question, t);
+        }
+        return dispatch::submit_case(b, id, &question, t);
+    }
+    // Only store a live reference. Never copy a previous answer into chat.
+    show_case_status(b, &question, id.into(), "值班助手", t);
+    Ok(())
+}
+
+fn needs_investigation(b: &Board, c: &Case, t: u64) -> bool {
+    use recovery::Check;
+    if c.closed
+        || c.unlisted
+        || c.followup().is_some()
+        || c.review.at > 0
+        || c.observation.since > 0
+        || (c.alert && (c.severity == 0 || (ticket::native_mode(b) && b.kuma.is_none())))
+        || crate::review::source_gap(b, t)
+        || !dispatch::source_current(b, c, t)
+        || !b.model.question.is_empty()
+        || !b.model.queued.is_empty()
+        || ticket::reserved(b, &c.id)
+        || crate::native::active_ticket(b, &c.id)
+        || follow::covering_worker(b, c)
+        || matches!(
+            c.source_check,
+            Some(Check::Running | Check::Pending | Check::Tracked)
+        )
+    {
+        return false;
+    }
+    if let Some(session) = c.sessions.get("standard") {
+        if session.state == "running" {
+            return false;
+        }
+        if session.state != "done" || c.changed || c.source_check == Some(Check::Retry) {
+            return true;
+        }
+        let latest = session.turns.iter().rev().find(|turn| !turn.sop);
+        return latest.is_none_or(|turn| {
+            turn.time == 0
+                || turn.time > t
+                || (!c.alert && turn.time < c.updated)
+                || !turn.evidence.iter().any(|line| !line.trim().is_empty())
+        });
+    }
+    // A finished worker can only cover a peer with the same source snapshot.
+    !ticket::queue(b, t).contains(&c.id)
+        && !(b.unified && b.kuma.is_some() && follow::compare(b, c, t) == follow::Check::Same)
 }
 
 // Only the explicit binding at submission can select a ticket. Re-check
@@ -351,7 +420,7 @@ pub(super) fn answer_comment(b: &Board, m: &crate::agent::Message, t: u64) -> Op
 pub(super) fn model_case_status(b: &mut Board, q: &str, sent: Option<&Sent>, t: u64) {
     if let Some(id) = status_target(b, q, sent) {
         b.model.status = "已更新案件狀態".into();
-        show_case_status(b, q, id, t);
+        show_case_status(b, q, id, STATUS_TITLE, t);
     } else {
         b.model.status = "請確認案件".into();
         b.agent.say(

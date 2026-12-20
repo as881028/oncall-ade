@@ -1,91 +1,129 @@
 import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
+
+type Wait = (check: () => boolean) => Promise<void>;
+const shown = (el: Element | null) => !!el?.getClientRects().length;
+const picker = () => document.querySelector<HTMLElement>(".shiftPicker");
+const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".shiftPicker button[data-shift-id]")].filter(shown);
+
+// Selecting an already-investigated Ticket asks the host for one live chat
+// reference. Its detail button should find the existing answer, not ask again.
+export async function pickInvestigated(id: string, wait: Wait) {
+  const ticket = () => rows().find(row => row.dataset.shiftId === id);
+  await wait(() => !!ticket() && !ticket()!.disabled);
+  const item = ticket()!;
+  item.focus();
+  if (document.activeElement !== item) throw Error("Cannot focus Ticket " + id);
+  item.click();
+  const answer = '.messages .shiftAnswer[data-case-id="' + id + '"]';
+  const details = () => document.querySelector<HTMLButtonElement>(answer + " .shiftDetails");
+  await wait(() => !shown(picker()) && shown(details()) &&
+    shown(document.querySelector('.routing[data-scope="' + id + '"]')));
+  const q = "幫我看一下 " + id + "，我接下來要做什麼？";
+  if (!document.querySelector<HTMLElement>(".messages")?.innerText.includes(q))
+    throw Error("Missing visible scoped question " + id);
+  return details()!;
+}
 
 export async function testShiftHome(
-  initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
+  initial: Board, wait: Wait, read: () => Promise<Board>,
   enterText: (input: HTMLInputElement | HTMLTextAreaElement, text: string) => void,
 ) {
-  const shown = (el: Element | null) => !!el?.getClientRects().length;
-  const home = () => document.querySelector<HTMLElement>(".shiftHome");
-  const groups = () => [...document.querySelectorAll<HTMLButtonElement>(".shiftHome [data-shift-group]")];
-  const cards = () => [...document.querySelectorAll<HTMLButtonElement>(".shiftHome button[data-shift-id]")].filter(shown);
-  const ids = () => cards().map(card => card.dataset.shiftId);
+  const groups = () => [...document.querySelectorAll<HTMLButtonElement>("[data-shift-group]")];
   const toggle = async (name: string, expand: boolean) => {
     const button = groups().find(g => g.dataset.shiftGroup === name);
     if (!button || button.disabled || !shown(button)) throw Error("Missing group " + name);
     button.click();
-    await wait(() => button.getAttribute("aria-expanded") === String(expand));
+    await wait(() => button.getAttribute("aria-expanded") === String(expand) && shown(picker()) === expand);
+    const active = groups().filter(g => g.getAttribute("aria-expanded") === "true");
+    if (active.length !== Number(expand)) throw Error("More than one picker open");
   };
-  const expectCards = (...expected: string[]) => {
-    const idsNow = ids();
-    if (idsNow.slice().sort().join() !== expected.sort().join())
-      throw Error("Unexpected home cards " + idsNow.join());
-    for (const card of cards()) {
-      const id = card.dataset.shiftId!;
-      const title = card.querySelector(".shiftTitle")?.textContent;
-      if (!title?.includes(id) || !title.includes(initial.cases[id].title))
-        throw Error("Lost Ticket number or source title " + id);
-      for (const selector of [".shiftTitle", ".shiftAction", ".shiftSystem"]) {
-        const row = card.querySelector(selector);
-        if (!shown(row) || !row?.textContent?.trim()) throw Error("Missing " + selector + " on " + id);
-      }
-      if (card.disabled || card.tabIndex < 0 || !card.innerText.includes("你要做") || !card.innerText.includes("系統已做"))
-        throw Error("Missing keyboard access or card labels on " + id);
+  const expectRows = (...expected: string[]) => {
+    const ids = rows().map(row => row.dataset.shiftId);
+    if (ids.sort().join() !== expected.sort().join()) throw Error("Unexpected picker rows " + ids.join());
+    for (const row of rows()) {
+      const id = row.dataset.shiftId!;
+      if (!row.innerText.includes(id) || !row.innerText.includes(initial.cases[id].title) ||
+          row.disabled || row.tabIndex < 0 || row.querySelector(".shiftAction,.shiftSystem,.reviewPanel"))
+        throw Error("Missing compact keyboard-accessible Ticket " + id);
     }
-    if (/OPS-105|原始監控證據|已覆核的回覆草稿|已登記的回覆草稿|未送出的覆核筆記/.test(home()!.innerText))
-      throw Error("Home exposed a reassigned Ticket, raw evidence or draft");
+    if (/OPS-105|原始監控證據|已覆核的回覆草稿|已登記的回覆草稿|未送出的覆核筆記/.test(picker()?.innerText ?? ""))
+      throw Error("Picker exposed a reassigned Ticket, raw evidence or draft");
   };
-  await wait(() => shown(home()));
-  const headings = groups();
-  if (initial.config.advanced_ui || headings.map(el => el.dataset.shiftGroup).join() !== "mine,ai,waiting,done" ||
-      headings.some((el,i) => !el.innerText.includes(["待我處理", "AI 調查中", "等待回覆", "已完成"][i]) ||
-        el.getAttribute("aria-expanded") !== String(i === 0)))
-    throw Error("Expected exactly four groups with only my actions expanded");
-  const mine = ["OPS-101", "OPS-102", "KUMA-1", "KUMA-2"];
-  expectCards(...mine);
-  if (ids()[0] !== "KUMA-2") throw Error("Urgent monitor did not lead");
+  const composer = document.querySelector<HTMLInputElement>(".composer input")!;
+  await wait(() => shown(document.querySelector(".messages .shiftGreeting")) && shown(composer));
   const message = '.messages [data-case="OPS-101"][data-current]';
-  if (!document.querySelector(message + " .shiftEntry") || document.querySelector(message + " .reviewPanel"))
-    throw Error("An unopened automatic result rendered its full review");
+  if (shown(document.querySelector(message)) || !shown(document.querySelector(".showShiftHistory")))
+    throw Error("Initial conversation should fold prior results with an option to reopen them");
+  const headings = groups();
+  const describe = (el: HTMLButtonElement) => [el.innerText, el.title, el.getAttribute("aria-label")].join(" ");
+  const names = ["待我處理", "AI 調查中", "等待回覆", "已完成"];
+  if (initial.config.advanced_ui || shown(picker()) ||
+      headings.map(el => el.dataset.shiftGroup).join() !== "mine,ai,waiting,done" ||
+      headings.some((el,i) => !shown(el) || !describe(el).includes(names[i]) ||
+        !el.innerText.includes(String([4,0,1,1][i])) || el.getAttribute("aria-expanded") !== "false"))
+    throw Error("Expected four compact counters above the conversation");
+  if (!describe(headings[0]).includes("嚴重告警 1") || !document.querySelector(".shiftGreeting")?.textContent?.includes("KUMA-2"))
+    throw Error("Collapsed picker hid the critical incident");
+  expectRows();
 
-  await toggle("mine", false);
-  expectCards();
-  if (!headings[0].innerText.includes("嚴重告警 1")) throw Error("Folding hid a critical incident");
-  await toggle("waiting", true);
-  expectCards("OPS-103");
-  await toggle("waiting", false);
-  await toggle("done", true);
-  expectCards("OPS-104");
-  await toggle("done", false);
-  await toggle("mine", true);
-  await toggle("waiting", true);
-  expectCards(...mine, "OPS-103");
+  const draft = "一般對話未送出的問題";
+  enterText(composer,draft);
+  await wait(() => composer.value === draft);
+  const mine = ["OPS-101", "OPS-102", "KUMA-1", "KUMA-2"];
+  await toggle("mine",true);
+  expectRows(...mine);
+  if (rows()[0].dataset.shiftId !== "KUMA-2" || !rows()[0].hasAttribute("data-urgent"))
+    throw Error("Urgent monitor did not lead");
+  await toggle("waiting",true);
+  expectRows("OPS-103");
+  await toggle("done",true);
+  expectRows("OPS-104");
+  await toggle("done",false);
+  expectRows();
+  if (composer.value !== draft || (await read()).agent.messages.length)
+    throw Error("Browsing counters sent a question or changed the draft");
+  const id = "OPS-101";
+  const stale = await window.__TAURI__.core.invoke("action", {
+    op:"ask_shift", id, value:String(initial.cases[id].opened - 1),
+  }).then(() => true, () => false);
+  if (stale || (await read()).agent.messages.length) throw Error("Stale picker row was accepted");
 
-  const note = "未送出的覆核筆記";
-  const editor = () => document.querySelector<HTMLTextAreaElement>(
-    '.msg[data-current][data-case="OPS-101"] .reviewPanel textarea');
-  async function inspect() {
-    const ticket = cards().find(card => card.dataset.shiftId === "OPS-101")!;
-    ticket.focus();
-    if (document.activeElement !== ticket) throw Error("Cannot focus a Ticket on the home screen");
-    ticket.click();
-    await wait(() => !shown(home()) && shown(editor()));
-    if (!editor()!.closest(".msg")?.textContent?.includes("原始監控證據 OPS-101"))
-      throw Error("Lost the investigation behind the summary");
+  await toggle("mine",true);
+  const details = await pickInvestigated(id, wait);
+  if (composer.value || shown(document.querySelector(".shiftGreeting")))
+    throw Error("The picked case inherited a general draft or left the greeting open");
+  await revealShiftHistory(wait);
+  const preview = document.querySelector<HTMLElement>(message + " .shiftEntry");
+  if (!preview || document.querySelector(message + " .reviewPanel") ||
+      !preview.innerText.includes("你要做") || !preview.innerText.includes("系統已做"))
+    throw Error("Lost the compact automatic result before opening the details");
+  for (const selector of [".shiftTitle", ".shiftAction", ".shiftSystem"]) {
+    const row = preview.querySelector(selector);
+    if (!shown(row) || !row?.textContent?.trim()) throw Error("Missing " + selector + " on " + id);
   }
-  await inspect();
-  enterText(editor()!, note);
+  const note = "未送出的覆核筆記";
+  const editor = () => document.querySelector<HTMLTextAreaElement>(message + " .reviewPanel textarea");
+  details.click();
+  await wait(() => shown(editor()));
+  if (!editor()!.closest(".msg")?.textContent?.includes("原始監控證據 OPS-101"))
+    throw Error("Lost the original investigation behind the chat answer");
+  enterText(editor()!,note);
   await wait(() => editor()?.value === note);
-  const back = document.querySelector<HTMLButtonElement>(".workStrip .shiftHomeButton");
-  if (!back || !shown(back)) throw Error("Missing return to home");
-  back.click();
-  await wait(() => shown(home()));
-  expectCards(...mine, "OPS-103");
-  if (document.activeElement !== cards().find(card => card.dataset.shiftId === "OPS-101"))
-    throw Error("Lost the original card on return");
-  await inspect();
-  if (editor()!.value !== note) throw Error("Lost review draft on returning to the same Ticket");
+  await toggle("mine",true);
+  expectRows(...mine);
+  rows()[0].focus();
+  rows()[0].dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  await wait(() => !shown(picker()) && document.activeElement === headings[0]);
+  if (editor()?.value !== note) throw Error("Opening the picker lost the review draft");
+  document.querySelector<HTMLButtonElement>(".composer .leaveCase")!.click();
+  await wait(() => composer.value === draft);
   const after = await read();
+  const [reply] = after.agent.messages;
+  if (after.agent.messages.length !== 1 || !reply.case_status || reply.topics.join() !== id ||
+      reply.question !== "幫我看一下 OPS-101，我接下來要做什麼？" || reply.evidence.length)
+    throw Error("Expected one live reference for the selected Ticket");
   if (JSON.stringify(after.cases) !== JSON.stringify(initial.cases) ||
       after.model.generation || after.model.question || after.model.queued.length || after.pending.length)
-    throw Error("Navigation started work or changed the underlying Ticket");
+    throw Error("Picker started duplicate work or changed the underlying Ticket");
 }

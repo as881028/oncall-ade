@@ -267,7 +267,7 @@ pub fn due(b: &Board, t: u64) -> bool {
 
 // A worker can cover at most three members. A shared incident id alone
 // does not prove the pending job covers this particular ticket.
-fn covering_worker(b: &Board, c: &Case) -> bool {
+pub(super) fn covering_worker(b: &Board, c: &Case) -> bool {
     b.unified
         && b.kuma.is_some()
         && crate::unified::members(b, c).iter().any(|peer| {

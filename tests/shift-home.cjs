@@ -1,4 +1,4 @@
-// Isolated desktop fixture. Opening a Ticket and returning home is navigation only.
+// Isolated desktop fixture. Only selecting a row sends a scoped question.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -62,16 +62,22 @@ try {
       assert.deepEqual(c.sessions.standard.turns, cases[c.id].sessions.standard.turns);
       assert.deepEqual(c.contact, cases[c.id].contact);
     }
-    assert.doesNotMatch(JSON.stringify([b, records]), /未送出的覆核筆記/);
+    assert.doesNotMatch(JSON.stringify([b, records]), /未送出的覆核筆記|一般對話未送出的問題/);
     assert.equal(b.config.advanced_ui, false);
     assert.equal(b.model.generation, 0);
     assert.deepEqual(b.model.queued, []);
-    assert.deepEqual(b.agent.messages, []);
+    assert.equal(b.agent.messages.length, 1);
+    const [reply] = b.agent.messages;
+    assert.equal(reply.question, "幫我看一下 OPS-101，我接下來要做什麼？");
+    assert.deepEqual(reply.topics, ["OPS-101"]);
+    assert.equal(reply.case_status, true);
+    assert.equal(reply.title, "值班助手");
+    assert.deepEqual(reply.evidence, []);
     assert.equal(db.prepare("SELECT count(*) n FROM outbox").get().n, 0);
   } finally {
     db.close();
   }
-  console.log("PASS four groups, three-line summaries, urgent ordering, scoped details and review drafts without dispatch or writeback");
+  console.log("PASS chat-first picker, four counters, one scoped question, stale row rejection, urgent ordering, three-line summaries and drafts without duplicate dispatch or writeback");
 } finally {
   fs.rmSync(home, {recursive:true, force:true, maxRetries:5});
 }

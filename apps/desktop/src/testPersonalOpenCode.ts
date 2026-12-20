@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
 
 // Both fixtures receive structured but ungrounded general and SOP replies.
 // They must preserve Markdown instructions without turning them into evidence.
@@ -97,6 +98,7 @@ export async function testPersonalOpenCode(
     await wait("runtime " + session.model, () => document.querySelector('.msg[data-current][data-case="' + id + '"] [data-runtime]')
       ?.textContent === session.runtime + " · " + session.model);
   }
+  await revealShiftHistory(poll);
   const preview = document.querySelector<HTMLButtonElement>('.messages [data-shift-id="' + id + '"]');
   if (!preview?.getClientRects().length || investigate())
     throw Error("Expected a compact initial result before opening the Ticket");

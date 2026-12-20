@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {pickInvestigated} from "./testShiftHome";
 
 // Isolated native OpenCode fixture only. The source clock advances when the
 // WebView confirms the preceding state. The real polling workers keep running.
@@ -26,9 +27,10 @@ export async function testShiftReplay(
   const original = initial.cases[first].sessions.standard.turns[0];
   if (!initial.config.auto || !original.automatic || Object.keys(initial.cases).length !== 1)
     throw Error("Expected exactly one automatic investigation before leaving");
-  const onHome = (id:string) => document.querySelector<HTMLButtonElement>('.shiftHome [data-shift-id="' + id + '"]');
-  await wait(() => !!onHome(first)?.getClientRects().length);
-  onHome(first)!.click();
+  const mine = () => document.querySelector<HTMLButtonElement>('[data-shift-group="mine"]')!;
+  mine().click();
+  const details = await pickInvestigated(first, wait);
+  details.click();
   await wait(() => !!document.querySelector(card(first) + " .askCase:enabled")?.getClientRects().length);
   document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!.click();
   await wait(() => scoped(first));
@@ -103,10 +105,14 @@ export async function testShiftReplay(
 
   // Take the same path as the operator, including the link into the second Ticket.
   const overview = '.workOverview[data-query="open"]';
-  document.querySelector<HTMLButtonElement>(".workStrip .shiftHomeButton")!.click();
-  await wait(() => !!onHome(first)?.getClientRects().length && !!onHome(second)?.getClientRects().length);
-  if (!onHome(first)?.textContent?.includes(note) || onHome(alarm) || !scoped(first) || input().value !== draft)
-    throw Error("Work home lost the scoped draft, supplement, or recovery");
+  const pick = (id:string) => document.querySelector<HTMLButtonElement>('.shiftPicker [data-shift-id="' + id + '"]');
+  mine().click();
+  await wait(() => !!pick(first)?.getClientRects().length && !!pick(second)?.getClientRects().length);
+  if (!pick(first)?.textContent?.includes(update.cases[first].title) || pick(alarm) || !scoped(first) ||
+      input().value !== draft || !document.querySelector(card(first))?.textContent?.includes(note))
+    throw Error("Opening the picker lost the scoped draft, supplement, or recovery");
+  mine().click();
+  await wait(() => !pick(first)?.getClientRects().length);
   document.querySelector<HTMLButtonElement>(".composer .leaveCase")!.click();
   await wait(() => !scoped(first) && !input().value && !!resume(first));
   enter(input(), "工作總覽");

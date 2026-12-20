@@ -1,17 +1,20 @@
 import React, { useEffect, useRef } from "react";
-import { Activity, ChevronDown } from "lucide-react";
+import { Activity, Bell, CalendarDays, ChevronDown, Ellipsis } from "lucide-react";
 import { ChangePanel, type Brief, type BriefVisit } from "./ChangeBrief";
 import { ScheduleList, type ScheduleVisit } from "./ScheduleList";
 import type { ScheduleRow } from "./schedule";
+import {ShiftPicker, type Shift, type AskShift} from "./ShiftHome";
+import type {ShiftStatus} from "./shiftStatus";
 import type { Action, Board } from "./main";
 
-export type Panel = "more" | "schedule" | "changes" | "returns" | null;
+export type Panel = ShiftStatus | "more" | "schedule" | "changes" | "returns" | "tasks" | null;
 
-export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore, home, changeHome,
+export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore, shift, askShift, sending,
   rows, now, openSchedule }: {
   b: Board;
-  home: boolean;
-  changeHome: (active: boolean) => void;
+  shift?: Shift;
+  askShift: AskShift;
+  sending: boolean;
   send: (text: string) => void;
   sources: () => void;
   watch: () => void;
@@ -48,7 +51,7 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       return;
     }
     // The return list expands inside the task bar, outside this toolbar.
-    if (panel === "returns") return;
+    if (panel === "returns" || panel === "tasks") return;
     const outside = (e: Event) => {
       if (!strip.current?.contains(e.target as Node) && !strip.current?.querySelector("dialog[open]")) setPanel(null);
     };
@@ -74,17 +77,13 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
     <div className="workStrip" ref={strip}>
       {advanced
         ? <button title="列出待辦與目前進度" onClick={() => command("工作總覽")}>工作總覽</button>
-        : <>
-          <button type="button" className="shiftHomeButton" aria-pressed={home}
-            onClick={() => {setPanel(null); changeHome(true);}}>工作總覽</button>
-          <button type="button" className="shiftChatButton" aria-pressed={!home}
-            onClick={() => {setPanel(null); changeHome(false);}}>對話紀錄</button>
-        </>}
-      {!advanced && <button className="dailyShortcut" title="查看今天的處理紀錄和未結工作"
-        onClick={() => command("每日總結")}>每日總結</button>}
-      {showChanges && <button className="changesButton" aria-expanded={panel === "changes"}
+        : shift && <ShiftPicker shift={shift} active={panel} sending={sending}
+            toggle={setPanel} ask={askShift}/>}
+      {!advanced && <button className="dailyShortcut" aria-label="每日總結" title="每日總結"
+        onClick={() => command("每日總結")}><CalendarDays size={16}/><span>每日總結</span></button>}
+      {showChanges && <button className="changesButton" title="異動摘要" aria-expanded={panel === "changes"}
         onClick={() => panel === "changes" ? closePanel() : setPanel("changes")}>
-        異動摘要 <b>{brief.total}</b>
+        {advanced ? "異動摘要" : <Bell size={16} aria-label="異動摘要"/>} <b>{brief.total}</b>
       </button>}
       {panel === "changes" && <ChangePanel brief={brief} act={act}
         restore={restore && "owner" in restore ? restore : undefined}
@@ -98,6 +97,11 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
       {panel === "schedule" && <ScheduleList b={b} rows={rows} now={now} act={act}
         visit={origin => {setPanel(null); openSchedule(origin);}}
         panel={{close: closePanel, restore: restore && "filter" in restore ? restore : undefined}}/>}
+      {shift && Object.values(shift.groups).some(rows => rows.some(({c}) => c.prompt && !c.closed)) &&
+        <button type="button" aria-label="待辦與回覆草稿" title="待辦與回覆草稿" className="shiftTasks"
+          aria-expanded={panel === "tasks"} onClick={() => setPanel(panel === "tasks" ? null : "tasks")}>
+          <Ellipsis size={17}/>
+        </button>}
       {advanced && <button className="moreTools" aria-expanded={panel === "more"}
         onClick={() => setPanel(panel === "more" ? null : "more")}>
         更多 <ChevronDown size={14}/>

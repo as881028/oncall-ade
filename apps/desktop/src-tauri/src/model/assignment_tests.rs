@@ -361,6 +361,151 @@ fn opencode_board() -> Board {
     b
 }
 
+fn shift_status(b: &mut Board, id: &str, t: u64) {
+    let before = b.clone();
+    control::ask_shift(b, id, &before.cases[id].opened.to_string(), t).unwrap();
+    assert!(b.model == before.model && b.cases == before.cases && b.pending == before.pending);
+    let m = b.agent.messages.last().unwrap();
+    assert_eq!(m.number, before.agent.serial + 1);
+    assert_eq!(m.question, format!("幫我看一下 {id}，我接下來要做什麼？"));
+    assert_eq!(m.title, "值班助手");
+    assert_eq!(m.topics, [id]);
+    assert!(m.case_status && m.sent.is_none() && m.evidence.is_empty());
+}
+
+#[test]
+fn shift_picker_submits_one_scoped_question_and_rechecks_after_a_supplement() {
+    let mut b = opencode_board();
+    b.config.auto = false;
+    let before = b.clone();
+    control::ask_shift(&mut b, ID, "0", T).unwrap();
+    assert_eq!(b.model.question, "幫我看一下 APP-42，我接下來要做什麼？");
+    assert_eq!(b.model.scope.as_deref(), Some(ID));
+    assert_eq!(b.model.sent.as_ref().unwrap().cases, [ID]);
+    assert_eq!(
+        progress::requested(&b, "ask_shift", ID, (0, 0)),
+        Some((ID.into(), 1))
+    );
+    let job = delegated_ticket(&mut b);
+    assert_eq!(job.input["investigate"], true);
+    shift_status(&mut b, ID, T);
+    shift_status(&mut b, "APP-83", T);
+    assert!(progress::interrupts(&b, "ask_shift", "APP-83", 1));
+    let mut result = platform::local(&job).unwrap();
+    result.evidence.push("MCP read · 來源資料".into());
+    finish(&mut b, &job, Some(result), T);
+    crate::reconcile_board(&before, &mut b, T, false);
+    assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 1);
+    shift_status(&mut b, ID, T);
+    assert!(next(&b, T).is_none());
+
+    let c = b.cases.get_mut(ID).unwrap();
+    c.changed = true;
+    c.updated = T + 1;
+    c.source_version = c.updated.to_string();
+    control::ask_shift(&mut b, ID, "0", T + 1).unwrap();
+    assert_eq!(b.model.generation, 2);
+    assert_eq!(next(&b, T + 1).unwrap().input["worker"], "investigation");
+    assert!(b.cases["APP-83"].sessions.is_empty());
+}
+
+#[test]
+fn shift_picker_respects_current_visibility_revision_and_reply_state() {
+    let mut b = opencode_board();
+    b.cases.get_mut(ID).unwrap().opened = T - 10;
+    for (id, opened) in [(ID, "0"), (ID, "bad"), ("app-42", "0"), ("APP-99", "0")] {
+        assert!(control::ask_shift(&mut b, id, opened, T).is_err());
+    }
+    b.cases.get_mut(ID).unwrap().assignee = "other".into();
+    assert!(control::ask_shift(&mut b, ID, &(T - 10).to_string(), T).is_err());
+    assert!(b.agent.messages.is_empty() && b.model.question.is_empty());
+    b.cases.get_mut(ID).unwrap().assignee = "demo".into();
+    assert!(ticket::queue(&b, T).contains(&ID.to_owned()));
+    shift_status(&mut b, ID, T);
+    b.config.auto = false;
+    shift_status(&mut b, ID, T + 91);
+    for reason in ["unlisted", "closed", "draft", "waiting", "gap"] {
+        let mut copy = b.clone();
+        let c = copy.cases.get_mut(ID).unwrap();
+        match reason {
+            "unlisted" => c.unlisted = true,
+            "closed" => c.closed = true,
+            "draft" => c.review.at = T,
+            "waiting" => {
+                c.contact = Some(crate::review::Contact {
+                    at: T,
+                    stopped_follow: false,
+                    next: Some(T + 600),
+                })
+            }
+            _ => copy.jira_error = "offline".into(),
+        }
+        shift_status(&mut copy, ID, T);
+    }
+    let mut restored: crate::agent::Agent = serde_json::from_value(json!(&b.agent)).unwrap();
+    control::restore_case_status(&mut restored);
+    assert!(restored
+        .messages
+        .iter()
+        .all(|m| m.case_status && m.title == "值班助手"));
+    restored.forget(ID);
+    assert!(restored.messages.is_empty());
+}
+
+#[test]
+fn shift_picker_uses_existing_monitor_worker_and_respects_shared_sessions() {
+    let mut b = opencode_board();
+    b.config.auto = false;
+    b.kuma = Some(Default::default());
+    crate::kuma::apply(
+        &mut b,
+        Some([(1, ("checkout".into(), Some(false)))].into()),
+        T,
+    );
+    control::ask_shift(&mut b, "KUMA-1", &T.to_string(), T).unwrap();
+    assert!(b.agent.messages.is_empty());
+    assert_eq!(
+        b.cases["KUMA-1"].sessions["standard"].question,
+        "幫我看一下 KUMA-1，我接下來要做什麼？"
+    );
+    let j = next(&b, T).unwrap();
+    assert_eq!(j.input["worker"], "monitor");
+    assert!(claim(&mut b, &j).unwrap());
+    shift_status(&mut b, "KUMA-1", T);
+
+    let mut linked = opencode_board();
+    linked.config.auto = false;
+    linked.model.company = false;
+    linked.kuma = Some(Default::default());
+    linked.sample = T;
+    linked.unified = true;
+    linked
+        .cases
+        .get_mut(ID)
+        .unwrap()
+        .signal
+        .as_mut()
+        .unwrap()
+        .owner = "APP-83".into();
+    linked
+        .schedule("APP-83", "standard", "首次唯讀查證", T)
+        .unwrap();
+    assert!(follow::covering_worker(&linked, &linked.cases[ID]));
+    shift_status(&mut linked, ID, T);
+}
+
+#[test]
+fn shift_picker_keeps_platform_selection_local() {
+    let mut b = opencode_board();
+    b.model.cloud_chat = false;
+    control::ask_shift(&mut b, ID, "0", T).unwrap();
+    let job = next(&b, T).unwrap();
+    assert_eq!(job.topics, [ID]);
+    assert!(!claim(&mut b, &job).unwrap());
+    finish(&mut b, &job, platform::local(&job), T);
+    assert_eq!(b.agent.messages.last().unwrap().topics, [ID]);
+}
+
 #[test]
 fn company_defaults_to_existing_opencode_without_a_second_model_endpoint() {
     let cfg = |value| serde_json::from_value::<company::Config>(value).unwrap();

@@ -27,7 +27,7 @@ export function ReviewEditors({b, now, children}: {b: Board; now: number; childr
   return <Editors.Provider value={{edits, edit, groups:unfinishedEdits(b, edits)}}>{children}</Editors.Provider>;
 }
 
-const resumeLabels = {review:"繼續覆核", draft:"已改寫的轉回草稿", check:"確認是否已回覆"};
+const resumeLabels = {review:"繼續確認", draft:"已改寫的轉回草稿", check:"確認是否已回覆"};
 
 // Consumers outside the editors only need navigation metadata.
 export function useUnfinishedEdits() {
@@ -37,7 +37,7 @@ export function useUnfinishedEdits() {
 export function ResumeReviews({visit}: {visit: (id: string) => void}) {
   const groups = useUnfinishedEdits();
   if (!groups.length) return null;
-  return <div className="resumeDrafts resumeReviews" role="group" aria-label="未完成的覆核與轉回草稿">
+  return <div className="resumeDrafts resumeReviews" role="group" aria-label="還沒確認的案件與回覆草稿">
     {groups.map(([kind, rows]) => <React.Fragment key={kind}>
       <span>{resumeLabels[kind]}</span>
       {rows.map(({id, key}) => <button type="button" key={key}
@@ -166,23 +166,23 @@ function FollowupControls({c, act, follow}: {
       {follow.next < follow.until ? " · 下次 " + when(follow.next) : " · 本期已無下一輪"}
       {" · 截止 " + when(follow.until)}
     </small>}
-    <label>下次跟進
+    <label>下次提醒
       <input type="number" value={duration} min={1} max={1440} disabled={saving}
         onChange={e => {
           if (!editing && live) setEditing(live);
           setDuration(e.target.value);
-        }} aria-label={c.id + " 幾分鐘後跟進"}/>
+        }} aria-label={c.id + " 幾分鐘後提醒"}/>
       分鐘後</label>
     <button key={JSON.stringify(stop ?? live)}
       className={active ? "extendReply" : follow ? "recordReply switchFollow" : "recordReply"}
       disabled={!valid || saving || active && (!live || stale)}
       onClick={() => change(active ? "extend" : "record")}>
-      {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "已在外部回覆，登記跟進"}
+      {active ? "重新計時" : follow ? "已在外部回覆，停止定時查證並等待更新" : "我已在外部回覆，設定提醒"}
     </button>
     {!!live?.expected.next && <button key={"now" + JSON.stringify(live)}
-      disabled={saving || stale} onClick={() => change("now")}>提前跟進</button>}
+      disabled={saving || stale} onClick={() => change("now")}>現在提醒</button>}
     {active && <button className="undoReply" disabled={saving} onClick={() => change("undo")}>撤銷回覆紀錄</button>}
-    {stale && live && <small role="alert">工單已更新，請核對目前的跟進時間。
+    {stale && live && <small role="alert">Ticket 已更新，請確認提醒時間。
       <button type="button" onClick={() => setEditing(live)}>已核對，繼續編輯</button>
     </small>}
     {!valid && <small role="alert">請填 1 至 1440 的整數</small>}
@@ -221,7 +221,7 @@ function ReviewFacts({b, facts}: {b: Board; facts: Facts}) {
   const labels = {ticket: "本單查證", linked: "本單與告警查證", alert: "關聯告警查證"};
   return (
     <div className="reviewFacts" data-scope={history?.scope ?? "none"} data-source-id={history?.id}
-      role="group" aria-label="覆核依據">
+      role="group" aria-label="確認依據">
       <div className="reviewNow">
         {alerts.length === 0 ? "目前沒有明確關聯的告警" : alerts.map(a => {
           const sample = reading(b, a);
@@ -253,9 +253,9 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
   if (!review) return null;
   const edited = () => onEdit?.(c);
   if (c.prompt?.kind === "follow_up" && c.contact) return <div className="reviewPanel replyWait" onChangeCapture={edited}>
-    <strong>{c.contact.next ? "等待更新 · " + when(c.contact.next) + " 跟進" : "跟進時間已到，請查看工單現況"}</strong>
+    <strong>{c.contact.next ? "等待回覆 · " + when(c.contact.next) + " 再確認" : "該查看最新回覆了"}</strong>
     <small>{when(c.contact.at)} 記錄已在外部回覆</small>
-    {c.reply_base && <small className="ownComment">Jira 最近一次更新只有你的公開留言，已保留原跟進時間。</small>}
+    {c.reply_base && <small className="ownComment">Jira 最近一次更新只有你的公開留言，已保留原提醒時間。</small>}
     {review.reason && <small role="status">{review.reason}</small>}
     <JiraTicket b={b} c={c}/>
     <FollowupControls c={c} act={act}/>
@@ -266,8 +266,8 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
   if (review.at) return <div className="reviewPanel" onChangeCapture={edited}>
     <strong>{c.reply_base ? "確認是否已回覆" : b.model.company ? "可回覆 User" : "可轉回給報單人"}</strong>
     {c.reply_base
-      ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接登記跟進，無須重貼。</small>
-      : <small>{b.model.company ? "影響已確認解除。請核對草稿，在 Jira 公開回覆後再登記跟進。"
+      ? <small className="ownComment" role="status">Jira 顯示你新增了公開留言。若已回覆這張單，可直接設定提醒，無須重貼。</small>
+      : <small>{b.model.company ? "請先核對草稿，在 Jira 公開回覆後再設定提醒。"
         : "已確認影響解除 · 尚未轉單"}</small>}
     <Reply c={c} draft={entry?.kind === "draft" ? entry.text : review.draft}
       action={<JiraTicket b={b} c={c}/>}
@@ -276,7 +276,7 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
   </div>;
   if (!facts) return <small className="reviewBlock">來源尚未確認，請等候最新巡檢。</small>;
   return <div className="reviewPanel" onChangeCapture={edited}>
-    <strong>影響已解除嗎？</strong>
+    <strong>使用者可以正常操作了嗎？</strong>
     <ReviewFacts b={b} facts={facts}/>
     <label>請先核對使用者端與服務現況
       <textarea rows={2} maxLength={240} value={note}
@@ -285,7 +285,7 @@ export function ReviewPanel({b, c, act, facts, onEdit, onConfirm}: {
     <button disabled={!note.trim()} onClick={() => {
       onConfirm?.();
       void act("confirm_review", c.id, JSON.stringify({revision:review.revision,note}));
-    }}>確認影響解除並準備草稿</button>
+    }}>已確認恢復，產生回覆草稿</button>
     <small>只記錄在本機，不會自動轉單</small>
   </div>;
 }
@@ -367,10 +367,10 @@ export function RecoveryTicket({ b, c, act, inspect, back, footer, onEdit, check
             e.currentTarget.scrollIntoView({ block: "nearest" });
         }}>
           <summary>
-            {following ? (until ? "已在外部回覆 · 等待更新" : "已在外部回覆 · 待跟進") :
+            {following ? (until ? "已在外部回覆 · 等待更新" : "已在外部回覆 · 請查看近況") :
               c.reply_base ? "已看到你的公開留言 · 確認是否已回覆" :
-              c.review?.at ? "已覆核 · 核對轉回草稿" : "待人工覆核 · 確認使用者影響"}
-            {later && " · " + (following ? when(until!) + " 跟進" : later + " 提醒")}
+              c.review?.at ? "已確認恢復 · 請看回覆草稿" : "請確認使用者能否正常操作"}
+            {later && " · " + (following ? when(until!) + " 再確認" : later + " 提醒")}
           </summary>
           <ReviewPanel key={c.review?.revision} b={b} c={c} act={act} facts={reviewFacts(b, c)} onEdit={onEdit}
             onConfirm={() => {focusAtConfirmation.current = document.activeElement;}}/>

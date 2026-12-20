@@ -149,6 +149,9 @@ fn action(
         if op == "ask_case" {
             return model::dispatch::submit_case(b, &id, &value, now());
         }
+        if op == "ask_shift" {
+            return model::control::ask_shift(b, &id, &value, now());
+        }
         if b.model.enabled {
             if matches!(op.as_str(), "agent" | "local_command") {
                 model::workspace::check_draft(b, &id)?;

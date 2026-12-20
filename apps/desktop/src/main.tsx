@@ -350,7 +350,7 @@ function Details({
           <p>{c.description}</p>
           <span>
             {c.closed ? "已結束" : c.unlisted ? "指派狀態待確認" : c.contact?.next != null
-              ? (c.contact.next ? "等待更新 · " + clock(c.contact.next) + " 跟進" : "待跟進")
+              ? (c.contact.next ? "等待回覆 · " + clock(c.contact.next) + " 再確認" : "請查看最新回覆")
               : "進行中"}　·　值班者　·　
             {clock(c.opened)}
           </span>
@@ -576,7 +576,7 @@ function Details({
               <h3>回覆 User</h3>
               <p role="status"><strong>{handback.label}</strong>　{handback.reason}</p>
               {c.contact?.next == null && !c.reply_base && !c.closed &&
-                <p>請在值班對話核對影響和草稿，確認後到 Jira 公開回覆 User，再回來登記跟進。</p>}
+                <p>請在值班對話核對影響和草稿，確認後到 Jira 公開回覆 User，再回來設定提醒。</p>}
               <small>ADE 不會代為送出、轉單或結案。若已公開回覆，請勿重複貼文。</small>
             </section>}
             {!c.alert && !b.model.company && (
@@ -996,7 +996,7 @@ function App() {
   const lastResponse = React.useRef(0);
   const dispatchLock = React.useRef(false);
   const act: Action = async (op, id = "", value = "") => {
-    const dispatch = op === "investigate" ||
+    const dispatch = op === "investigate" || op === "ask_shift" ||
       (op === "standard" && !!b?.model.cloud_chat && !!b.cases[id]?.alert && !!ticketOpenCode(b)) ||
       (b?.model.cloud_chat && ["ask_case", "ask_retry", "agent"].includes(op));
     if (dispatch && dispatchLock.current) return false;
@@ -1506,7 +1506,7 @@ function App() {
                           onChange={e => void act("notify_completed","",String(e.target.checked))}/>
                         桌面也通知一般查證完成
                       </label>
-                      <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
+                      <small>收到新單、嚴重告警、服務恢復或需要你確認時，桌面會提醒你。一般調查結果會留在對話裡。</small>
                     </>}
                   </div>
                   <div className="setting">
@@ -3028,7 +3028,7 @@ void call<boolean>("testing").then(async (enabled) => {
       const blocked = () => tickets().length === 2 && tickets().every(el =>
         el.querySelector(".recoveryHold")?.textContent?.includes("資料不完整") && !el.querySelector("textarea, .reviewFacts"));
       const ready = () => tickets().length === 2 && tickets().every(el =>
-        el.querySelector("summary")?.textContent?.includes("待人工覆核"));
+        el.querySelector("summary")?.textContent?.includes("請確認使用者能否正常操作"));
       await done(() => log().split("告警解除").length === 3 && blocked() &&
         !log().includes("關聯工單待覆核") && !log().includes("請確認此單的影響是否解除"));
       const changes = () => document.querySelector<HTMLButtonElement>(".changesButton")!;
@@ -3099,7 +3099,7 @@ void call<boolean>("testing").then(async (enabled) => {
       await done(() => !!jira.querySelector<HTMLTextAreaElement>(".proposal textarea")?.value.includes("已核對使用者端") &&
         document.activeElement === jira.querySelector(".proposal textarea") &&
         jira.innerText.includes("可轉回給報單人") &&
-        !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("待人工覆核") && !sourceToggle());
+        !!linked("CI-3142")?.querySelector("summary")?.textContent?.includes("請確認使用者能否正常操作") && !sourceToggle());
       const queueNote = () => linked("CI-3142")?.querySelector<HTMLTextAreaElement>(".reviewPanel label textarea");
       const queueResume = () => document.querySelector('.resumeReview[data-review-id="CI-3142"]');
       const resumeReply = () => document.querySelector<HTMLButtonElement>('.resumeReply[data-reply-id="LAB-101"]');

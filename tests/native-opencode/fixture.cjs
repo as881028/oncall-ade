@@ -9,12 +9,13 @@ const { setTimeout: sleep } = require("node:timers/promises");
 
 const [mode = "--rust", desktop] = process.argv.slice(2);
 const personal = mode === "--personal";
+const picker = mode === "--picker";
 const shift = mode === "--shift" && require("./shift.cjs");
-const company = shift || (mode === "--company" && require("./company.cjs"));
+const company = shift || ((mode === "--company" || picker) && require("./company.cjs"));
 const analysisFixture = company || (personal && require("./company.cjs"));
 const ui = mode === "--desktop" || !!analysisFixture;
-assert(["--cli", "--rust", "--desktop", "--company", "--personal", "--shift"].includes(mode) && (!ui || desktop),
-  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY|--shift BINARY]");
+assert(["--cli", "--rust", "--desktop", "--company", "--personal", "--shift", "--picker"].includes(mode) && (!ui || desktop),
+  "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY|--shift BINARY|--picker BINARY]");
 const runtime = process.env.ADE_RUNTIME_DIR || path.join(process.env.HOME, ".local/share/oncall-ade/runtime");
 const exe = process.env.ADE_OPENCODE_BIN || path.join(runtime, "opencode-1.19.6");
 assert(path.isAbsolute(exe), "ADE_OPENCODE_BIN must be an absolute path");
@@ -131,6 +132,8 @@ async function model(req, res) {
   for (const name of ["skill", "desk_ticket", "desk_monitor"])
     assert(names.includes(name), "missing " + name + " in " + names);
   if (!returned.length) {
+    if (picker && started.length)
+      assert(contains(messages[index], "幫我看一下 OPS-401，我接下來要做什麼？"), "Missing picker question in OpenCode");
     started.push(id);
     if (mode === "--rust" || mode === "--desktop") await requireConcurrent(id);
     const prior = messages.slice(0, index).some(m => shift
@@ -348,7 +351,7 @@ async function single(cli) {
           extra = {...extra, ADE_OPENCODE_DIR: projectProfile(), OPENCODE_DISABLE_PROJECT_CONFIG: undefined};
         }
         return execute(binary, [], home + "/desktop", extra);
-      }, { started, completed, resumed, key });
+      }, { started, completed, resumed, key, picker });
     } else if (personal) {
       await testPersonal();
     } else await testAde(answer.evidence);

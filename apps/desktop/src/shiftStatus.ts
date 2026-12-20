@@ -57,10 +57,10 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   const contact = registeredReply(c, now);
   const due = contact?.next != null && contact.next <= now;
   if (sourceGap(b, now) || (!c.alert && companyAssignments(b, now)?.ready === false)) {
-    const action = urgent ? "立即核對服務現況" : due ? "到 Jira 跟進回覆" : "核對來源連線與最新狀態";
+    const action = urgent ? "立即核對服務現況" : due ? "到 Jira 查看最新回覆" : "核對來源連線與最新狀態";
     return mine(action, "來源資料不完整，無法確認現況");
   }
-  if (due) return mine("查看 Jira 最新進度", "已登記外部回覆，跟進時間已到");
+  if (due) return mine("查看 Jira 最新進度", "已記錄你在外部的回覆，提醒時間已到");
 
   const status = returnStatus(b, c, now)?.state;
   const session = c.sessions.standard;
@@ -81,7 +81,7 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
     return mine("查看新留言，核對上次判斷", "偵測到其他人新增公開留言");
   if (c.changed) return mine("核對更新後重新調查", c.alert ? "監控狀態有變" : "已收到 Ticket 更新");
   if (status === "waiting" && contact?.next && followupTime(c, now))
-    return {status:"waiting", action:reminderTime(contact.next) + " 跟進", system:"已登記外部回覆", urgent};
+    return {status:"waiting", action:reminderTime(contact.next) + " 再確認", system:"已記錄你在外部的回覆", urgent};
   if (!urgent && c.prompt && c.prompt.kind !== "follow_up" && c.prompt.until > now)
     return mine(reminderTime(c.prompt.until) + " 再確認", "已設定稍後提醒");
   if (c.alert && c.observation.since)
@@ -101,9 +101,9 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
     return mine("核對草稿並回覆 User", "已準備回覆草稿，尚未送出");
   if (c.alert || status === "review") {
     const brief = preview(b, c, now);
-    const action = urgent ? "立即確認告警影響" : c.alert ? "檢查告警原因" : "確認使用者影響是否解除";
+    const action = urgent ? "立即確認告警影響" : c.alert ? "檢查告警原因" : "確認使用者能否正常操作";
     return mine(urgent ? action : brief?.action || action,
-      brief?.system || (c.alert ? "告警尚未解除" : "已整理覆核資料"));
+      brief?.system || (c.alert ? "告警尚未解除" : "已有調查結果，請確認服務現況"));
   }
   if (status === "start") {
     if (b.model.cloud_chat === false) return mine("查看來源摘要", "已收到 Ticket，未啟用 AI");

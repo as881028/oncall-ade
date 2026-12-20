@@ -73,9 +73,10 @@ function SourceChecks({items, replyChecks, jump}: {
   </>;
 }
 
-export function NextAction({b, now, act, jump, sources, priority, summary, returnPanel, toggleReturns, replyTasks}: {
+export function NextAction({b, now, quiet, act, jump, sources, priority, summary, returnPanel, toggleReturns, replyTasks}: {
   b: Board;
   now: number;
+  quiet?: boolean;
   act: Action;
   jump: (id: string) => void;
   sources: () => void;
@@ -102,6 +103,7 @@ export function NextAction({b, now, act, jump, sources, priority, summary, retur
   const reminder = tasks.find(c => c.id === saved && !c.observation.since &&
     c.prompt.kind !== "follow_up" && c.prompt.until > 0);
   if (!tasks.length && !gap && !checks && !editing && !returnPanel) return null;
+  if (quiet && !checks && !replyTasks && !reminder && !editing) return null;
   const counts = !b.config.advanced_ui
     ? `待我處理 ${items.filter(c => shiftCard(b,c,now).status === "mine").length} 件`
     : `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
@@ -122,7 +124,7 @@ export function NextAction({b, now, act, jump, sources, priority, summary, retur
       }
     }}>
     <div className="nextSummary">
-      {tasks.length > 1 ? (
+      {quiet ? null : tasks.length > 1 ? (
         <button className="toggleTasks" aria-expanded={expanded && !returnPanel} onClick={() => {
           if (returnPanel) toggleReturns();
           setExpanded(!!returnPanel || !expanded);
@@ -136,12 +138,12 @@ export function NextAction({b, now, act, jump, sources, priority, summary, retur
         onClick={() => {setExpanded(false); replyTasks.open();}}>
         回覆後待辦 {replyTasks.count} 件
       </button>}
-      {(summary || returnPanel) && <button type="button" className="returnToggle" aria-expanded={!!returnPanel}
+      {!quiet && (summary || returnPanel) && <button type="button" className="returnToggle" aria-expanded={!!returnPanel}
         onClick={() => {setExpanded(false); toggleReturns();}}>
         <span role="status" title={summary}>{b.config.advanced_ui ? summary || "轉回清單" : "回覆草稿"}</span>
         {returnPanel ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
       </button>}
-      {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
+      {!quiet && gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}
       {reminder && <span className="reminderNotice" role="status">
         {reminder.id} · 已設定 <Deadline at={reminder.prompt.until}/> 提醒
       </span>}
@@ -151,7 +153,7 @@ export function NextAction({b, now, act, jump, sources, priority, summary, retur
         <span className="replyCheckSummary">{replyCheckLabel} · <b>{onlyCheck}</b></span>}
     </div>
     <div className="taskRows">
-      {visibleTasks.map(c => {
+      {!quiet && visibleTasks.map(c => {
         const {kind, until} = c.prompt;
         const later = until > 0;
         const obs = c.observation;

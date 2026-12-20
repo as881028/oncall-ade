@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
 import {checkDirectAnswer} from "./testPersonalOpenCode";
 
 // Only entered by the isolated --company fixture. A fresh installation
@@ -11,8 +12,7 @@ export async function testCompanyOpenCode(
   const first = "OPS-401", second = "OPS-402";
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
   async function showDetails(id: string) {
-    if (document.querySelector(".shiftHome")?.getClientRects().length)
-      document.querySelector<HTMLButtonElement>(".shiftChatButton")!.click();
+    await revealShiftHistory(wait);
     await wait(() => !!document.querySelector(card(id))?.getClientRects().length);
     document.querySelector<HTMLButtonElement>(card(id) + " .shiftEntry")?.click();
     await wait(() => !document.querySelector(card(id) + " .shiftEntry"));

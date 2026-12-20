@@ -154,7 +154,7 @@ test("a future registration waits, a due reminder or a new comment returns to th
   c.prompt.until = now + 60;
   c.contact = {at:now-30, next:c.prompt.until};
   assert.equal(view().status,"waiting");
-  assert.match(view().action,/跟進/);
+  assert.match(view().action,/再確認/);
   assert.doesNotMatch(view().system,/已送達/);
   c.contact.next = c.prompt.until = now;
   assert.equal(view().status,"mine");

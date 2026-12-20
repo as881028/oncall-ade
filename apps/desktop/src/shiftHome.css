@@ -1,40 +1,121 @@
-.chat .workStrip button[aria-pressed="true"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: white;
-}
-.shiftHome { padding: 12px 0; scrollbar-gutter: stable both-edges; }
-.shiftHome .chatWidth { display: grid; gap: 10px; }
-.shiftGroup {
-  padding: 0;
-  --ink: #13685d;
-  --wash: #edf7f4;
-  border: 1px solid #dbe5e8;
-  border-radius: 12px;
-  overflow: hidden;
-}
-.shiftGroup h2, .chat .shiftGroup button { margin: 0; }
-.shiftGroup[data-section="ai"] { --ink: #355e9e; --wash: #f0f5fc; }
-.shiftGroup[data-section="waiting"] { --ink: #885416; --wash: #fcf6eb; }
-.shiftGroup[data-section="done"] { --ink: #556677; --wash: #f3f5f7; }
-.chat .shiftHeading {
+.simpleChat .line[hidden] { display: none; }
+.simpleChat .chatTop { flex-wrap: wrap; }
+.simpleChat .chatIdentity { flex: 1 1 155px; }
+.simpleChat .chatIdentity > small { font-size: 12px; }
+.simpleChat .chatActions, .simpleChat .workStrip { gap: 5px; }
+.simpleChat .workStrip .dailyShortcut, .simpleChat .shiftTasks, .simpleChat .findCase {
+  background: transparent;
   border: 0;
-  background: #fff;
-  width: 100%;
-  font-weight: 650;
-  font-size: 15px;
-  padding: 10px 16px;
-  color: var(--ink);
-  border-radius: 0;
+  color: #476071;
+  padding: 7px 8px;
 }
-.chat .shiftHeading:hover, .chat .shiftHeading[aria-expanded=true] { background: var(--wash); }
-.shiftHeading [role="status"] { color: #b32920; font-size: 13px; }
-.shiftCount { border-radius: 12px; background: var(--wash); padding: 0 8px; font-size: 13px; }
-.shiftHeading[aria-expanded=true] .shiftCount { color: white; background: var(--ink); }
-.shiftCaret { margin-left: auto; }
-.shiftHeading[aria-expanded=false] .shiftCaret { transform: rotate(-90deg); }
-.shiftGroup p { font-size: 14px; text-align: center; color: #596b79; padding: 20px; }
-.chat .shiftWarning { color: #874709; background: #fff6e4; border-color: #f3d8a7; }
+.simpleChat .workStrip .dailyShortcut:hover, .simpleChat .findCase:hover { background: var(--soft); }
+.shiftBar { display: flex; gap: 3px; align-items: center; }
+.shiftBar .shiftHeading {
+  color: #465e71;
+  border: 0;
+  font-size: 13px;
+  padding: 6px 9px;
+  gap: 6px;
+  font-weight: 550;
+}
+.shiftBar .shiftHeading b { font-variant-numeric: tabular-nums; font-size: 14px; }
+.shiftBar [data-shift-group="mine"] { background: #e5f5f0; color: #116458; }
+.shiftBar [data-shift-group="ai"] svg { color: #3c609e; }
+.shiftBar [data-shift-group="waiting"] svg { color: #9c621b; }
+.shiftBar .shiftUrgent { color: #bd3522; }
+.shiftBar .shiftHeading[aria-expanded="true"] { background: var(--accent); color: white; }
+.shiftBar [aria-expanded="true"] svg { color: white; }
+.shiftBar [aria-expanded="true"] .shiftUrgent { color: #ffde8c; }
+.shiftPicker.workPanel {
+  padding: 6px;
+  margin: 0;
+  width: min(422px, 65vw);
+  z-index: 10;
+  max-height: min(60vh, 454px);
+  scrollbar-gutter: auto;
+}
+.shiftPicker header {
+  position: sticky;
+  top: -6px;
+  background: white;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px;
+  border-bottom: 1px solid #e4e9ee;
+}
+.shiftPicker header b { font-size: 14px; }
+.shiftPicker p { padding: 12px; font-size: 14px; text-align: center; color: #576b78; }
+.chat .shiftPicker button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 85px minmax(0, 1fr) 16px;
+  padding: 11px 10px;
+  gap: 8px;
+  margin: 0;
+  color: #253d50;
+  border: 0;
+  text-align: left;
+  font-weight: 500;
+  font-size: 14px;
+}
+.shiftPicker button :is(b,span) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shiftPicker button b { color: var(--accent); font-size: 13px; }
+.shiftPicker button svg { color: #687b89; }
+.shiftPicker button[data-urgent] { background: #fff7f4; }
+.shiftPicker button[data-urgent] b { color: #ac301e; }
+.shiftPicker button[data-urgent]:hover { background: #ffeae2; }
+.chat .shiftWarning {
+  color: #894410;
+  border: 1px solid #efd4a2;
+  background: #fff6e4;
+  align-self: center;
+  padding: 5px 13px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.chat .showShiftHistory {
+  margin: 14px auto 0;
+  font-size: 12px;
+  color: #546b7e;
+  font-weight: 500;
+  border: 0;
+  background: #f4f7fa;
+}
+.chat .showShiftHistory:hover { background: #eaf0f4; }
+.chat .shiftGreeting { padding-block: 24px; }
+.shiftGreeting .msg p { margin-top: 6px; }
+.shiftGreeting .msg p b { color: var(--accent); }
+.shiftAnswer { font-size: 15px; line-height: 1.75; margin-top: 5px; }
+.shiftAnswer p { margin: 4px 0; }
+.shiftNext { color: var(--accent); font-weight: 550; }
+.shiftChoices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+.chat .shiftChoices button {
+  padding: 6px 12px;
+  margin: 0;
+  border-radius: 18px;
+  color: var(--accent);
+  font-size: 13px;
+  border: 1px solid #c9dfdb;
+  background: white;
+}
+.chat .shiftChoices button:hover { background: var(--soft); }
+.simpleChat .chatWidth .line.mine { border: 0; padding-block: 15px; }
+.simpleChat .chatWidth .line.mine + .line { border: 0; padding-top: 4px; }
+@media (max-width: 1140px) {
+  .simpleChat .dailyShortcut span { display: none; }
+  .simpleChat .shiftBar .shiftHeading { padding-inline: 6px; gap: 4px; }
+  .simpleChat .chatIdentity > small span { display: block; }
+}
+@media (max-width: 990px) {
+  .simpleChat .chatTop { padding-inline: 12px; gap: 6px; }
+  .simpleChat .chatIdentity { flex-basis: 128px; }
+  .simpleChat .chatActions, .simpleChat .workStrip { gap: 2px; }
+  .simpleChat .chatTop .avatar { height: 31px; width: 31px; }
+}
 .chat .shiftEntry {
   display: grid;
   width: 100%;
@@ -69,8 +150,5 @@
   outline: 2px solid #147569; outline-offset: -2px;
 }
 @media (max-height: 780px) {
-  .shiftHome { padding: 10px 0; }
-  .shiftHome .chatWidth { gap: 6px; }
-  .chat .shiftHeading { padding-block: 7px; }
   .chat .shiftEntry { padding-block: 8px; }
 }

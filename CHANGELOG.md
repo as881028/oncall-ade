@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.0 | [在值班對話選一張 Ticket](docs/reports/v2.97.html) | 四種狀態收在對話上方。展開清單不送查，點一張才提問。核對調查進度、跨案草稿與重複派工。 [規格](docs/specs/Oncall-ADE-Spec-v2.97.md) |
 | v2.96.0 | [四種狀態與三行初查](docs/reports/v2.96.html) | 精簡首頁預設展開「待我處理」，「AI 調查中」「等待回覆」「已完成」各列件數。點三行卡片回原案查證與覆核。 [規格](docs/specs/Oncall-ADE-Spec-v2.96.md) |
 | v2.95.0 | [從回覆草稿開啟 Jira 原案](docs/reports/v2.95.html) | 設定 Jira 入口後，工程師可從草稿直接開啟原案，核對後親自公開回覆。一般問答與 SOP 保留下一步，跟進結束後仍能辨認後續公開留言。 [規格](docs/specs/Oncall-ADE-Spec-v2.95.md) |
 | v2.94.0 | [中斷後找回新留言與原案](docs/reports/v2.94.html) | 已收進來、尚未登記回覆的 Ticket 有他人新增公開留言時，可從異動摘要和工作總覽回到原案，核對時間與上次判斷。 [規格](docs/specs/Oncall-ADE-Spec-v2.94.md) |

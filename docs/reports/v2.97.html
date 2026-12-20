@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.97　在值班對話選一張 Ticket｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.97.md">規格與驗收</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.97.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>在聊天室選一張 Ticket，問助手下一步</h1>
+    <p class="lead">打開精簡模式，助手先告訴你哪件事最急。想看其他案件，從上方選一張就能接著問，不必切換頁面、重打單號或複製報案內容。</p>
+
+    <h2>1　先看這一班有哪些事</h2>
+    <figure><a href="home-v2.97.png"><img src="home-v2.97.png" width="1110" height="700" alt="值班助手建議先處理訂單 API 告警，也指出有新留言的 Ticket" style="max-width:100%;height:auto"></a>
+      <figcaption>這裡有五件待我處理、一件 AI 調查中、一件等待回覆，加起來是左側的七件待辦。另有一件已完成。把滑鼠移到圖示上即可看分類名稱。</figcaption></figure>
+
+    <h2>2　展開「待我處理 5」</h2>
+    <figure><a href="menu-v2.97.png"><img src="menu-v2.97.png" width="1110" height="700" alt="待我處理清單顯示五個單號與報案大綱，嚴重告警優先" style="max-width:100%;height:auto"></a>
+      <figcaption>展開或收起只看清單。按 Esc 可以收起。選一張才會送出提問，原本打到一半的文字會留在原對話。</figcaption></figure>
+
+    <h2>3　選 OPS-102，繼續追問</h2>
+    <figure><a href="chat-v2.97.png"><img src="chat-v2.97.png" width="1110" height="700" alt="選取後送出 OPS-102 的問題，助手沿用初查並說明下一步，輸入框切到同一張 Ticket" style="max-width:100%;height:auto"></a>
+      <figcaption>這張已有初查，助手直接顯示已知結果與下一步。可按「查看原案」看依據，或在下方問「有哪個版本可以用？」。回到一般對話即可接續之前的草稿。</figcaption></figure>
+
+    <h2>哪個動作會啟動調查</h2>
+    <table><thead><tr><th>當下狀況</th><th>ADE 的處理</th></tr></thead><tbody>
+      <tr><td>尚未調查或資料有變</td><td>主 Agent 確認仍可查案後，沿用 OpenCode、Skill 和 MCP 查選定的案件。背景自動初查仍依原設定運作。</td></tr>
+      <tr><td>已排隊、正在調查或已有可用結果</td><td>顯示目前進度或結果，避免再派一次。點三行初查只開原案。</td></tr>
+      <tr><td>主 Agent 忙碌或來源過期</td><td>只顯示可確認的進度，不在背景重送。案件已改派或被替換時拒絕舊選擇。</td></tr>
+      <tr><td>準備回覆</td><td>由工程師確認使用者能否正常操作、核對草稿並在 Jira 公開回覆。選案件不會寫回或結案。</td></tr>
+    </tbody></table>
+    <p>精簡模式預設收起舊動態，按「查看先前動態」可展開。若已啟用進階模式，可從設定關閉進階功能。另見<a href="narrow-v2.97.png">窄視窗長標題</a>、<a href="empty-v2.97.png">確認無待辦</a>及<a href="outage-v2.97.png">來源失聯</a>。</p>
+
+    <h2>這次怎麼驗證</h2>
+    <ul>
+      <li>在 macOS 打包版載入兩張合成 Ticket。展開清單時零提問，選第一張後啟動一次 OpenCode 調查，取得 Skill 與 MCP 證據。再選同一張直接沿用結果。第二張未派工，對外寫入佇列為空。</li>
+      <li>直接使用 OpenCode 1.19.6 與經由 ADE 使用同一組模擬模型、Skill 和 MCP，各調查四次，答案與讀值相同。以來源時間模擬十分鐘中斷，涵蓋第二張新單、告警重複與恢復、補件和跨案草稿。</li>
+      <li>桌面操作涵蓋切換模式、清單失聯與改派、草稿接續、返回原案、回覆提醒與每日總結。TypeScript、正式建置、本機簽章、Rust 格式與 Clippy 通過。Node 188 項通過，Rust 384 項通過、7 項依預設略過。六個值班情境和離線查詢通過。</li>
+    </ul>
+    <p>畫面由本版前端在本機 Chrome 載入模擬工作區與主機回應後擷取。桌面操作另用實際 macOS 程式驗證。未連公司服務，未使用個人模型訂閱。測試結束後已關閉測試程式、OpenCode 和 MCP。公司 Ubuntu、內部模型回答品質與真人接續時間仍待驗證。</p>
+    <p><a href="../handoff/V2.93_SHIFT_REVIEW.md">公司複驗步驟</a>　<a href="v2.96.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

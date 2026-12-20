@@ -119,7 +119,7 @@ exports.assignments = async (req, res, list = () => monitoring ? [] : issues) =>
   res.end(JSON.stringify({jsonrpc, id, result}));
 };
 
-exports.check = async (home, port, run, {started, completed, resumed, key}) => {
+exports.check = async (home, port, run, {started, completed, resumed, key, picker}) => {
   const profile = home + "/profile.json", state = home + "/state";
   // Keep the old gateway settings on disk. A direct request to this port
   // fails the OpenCode login, default Agent and model assertions in model().
@@ -143,6 +143,37 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
     db.exec("PRAGMA query_only = ON");
     return db;
   };
+  if (picker) {
+    // Seed only the workspace preference. Both fresh Tickets must arrive
+    // through the company MCP; no seeded results, timers or mock UI calls.
+    const dir = state + "/company/assigned-" + workspace;
+    fs.mkdirSync(dir, {recursive:true});
+    const seed = new DatabaseSync(dir + "/investigations.sqlite");
+    try {
+      seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
+      seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
+        config:{ai:true, logs:true, auto:false, scenario:"shift-picker", jira:"company",
+          skill:"oncall", onboarded:true, team:"平台", feedback:false},
+      }));
+    } finally { seed.close(); }
+    const output = await run({...env, ADE_TEST_HOME:state});
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    assert(polls > 0);
+    // The first call is the separate CLI conversation, the second is ADE.
+    for (const seen of [started, completed]) assert.deepEqual(seen, ["OPS-401", "OPS-401"]);
+    assert.deepEqual(resumed, []);
+    assert.deepEqual(analyses, []);
+    const db = database(state);
+    try {
+      const cases = db.prepare("SELECT body FROM cases ORDER BY id").all().map(r => JSON.parse(r.body));
+      assert.deepEqual(cases.map(c => c.id), ["OPS-401","OPS-402"]);
+      assert.equal(cases[0].sessions.standard.turns.length, 1);
+      assert(!cases[1].sessions.standard && !JSON.stringify(cases).includes(key));
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+    } finally { db.close(); }
+    console.log("PASS company picker, 2 assignments, 1 OpenCode investigation, second pick reused the result, 0 writes to outbox");
+    return;
+  }
   // A disconnected provider must not receive questions. An apparently
   // connected provider may still reject a login when the first request arrives.
   for (const phase of ["disconnected", "expired", "expired-restart"]) {

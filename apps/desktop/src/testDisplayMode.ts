@@ -3,6 +3,13 @@ import type {Board} from "./main";
 type Wait = (predicate: () => boolean) => Promise<void>;
 type Read = () => Promise<Board>;
 const by = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
+// Reopening the existing conversation must not submit a Ticket question.
+export async function revealShiftHistory(wait: Wait) {
+  const show = by<HTMLButtonElement>(".showShiftHistory");
+  if (show?.getClientRects().length) show.click();
+  await wait(() => !!by(".messages")?.getClientRects().length && !by(".showShiftHistory")?.getClientRects().length);
+}
+
 function nav(name: string) {
   const item = [...document.querySelectorAll<HTMLButtonElement>(".sidebar > button")]
     .find(b => b.innerText.startsWith(name));
@@ -31,12 +38,13 @@ export async function testDisplayMode(initial: Board, wait: Wait, read: Read,
     if (!by(".moreTools") || sidebar().length !== 10) throw Error("Display mode lost on restart");
     await setDisplay(false, wait);
   }
-  const ticket = by<HTMLButtonElement>('.shiftHome [data-shift-id="OPS-101"]');
-  if (!ticket?.getClientRects().length) throw Error("Ticket missing from home");
+  await revealShiftHistory(wait);
+  const ticket = by<HTMLButtonElement>('.messages [data-current][data-case="OPS-101"] .shiftEntry');
+  if (!ticket?.getClientRects().length) throw Error("Ticket missing from chat");
   ticket.click();
   await wait(() => !!by(".reviewPanel")?.getClientRects().length);
   if (sidebar().length !== 4 || by(extended) || !by(".dailyShortcut") ||
-      !by(".workStrip button")?.innerText.includes("工作總覽") || !by(".findCase") ||
+      !by('[data-shift-group="mine"][aria-expanded="false"]') || !by(".findCase") ||
       !by(".askCase") || !by(".reviewPanel")) throw Error("Wrong default Ticket actions");
   const general = "一般問題", chat = "同一張單的聊天問題", detail = "詳情要查的問題";
   const field = () => by<HTMLInputElement>('.detail .compose input[aria-label="調查 OPS-101"]');

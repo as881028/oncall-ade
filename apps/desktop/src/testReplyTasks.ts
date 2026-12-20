@@ -1,4 +1,5 @@
 import type { Board } from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
 
 export async function testReplyTasks(
   initial: Board, wait: (check: () => boolean) => Promise<void>, read: () => Promise<Board>,
@@ -61,7 +62,7 @@ export async function testReplyTasks(
   };
 
   if (!initial.config.advanced_ui) {
-    document.querySelector<HTMLButtonElement>(".shiftChatButton")!.click();
+    await revealShiftHistory(wait);
     await wait(() => !!shortcut()?.getClientRects().length);
   }
   if (initial.agent.messages.length) {

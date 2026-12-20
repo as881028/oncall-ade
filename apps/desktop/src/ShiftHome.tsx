@@ -1,7 +1,8 @@
-import React, {useLayoutEffect, useRef, useState} from "react";
-import {AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Clock3, Inbox, Sparkles} from "lucide-react";
+import React from "react";
+import {AlertTriangle, CheckCircle2, ChevronRight, Send, Clock3, Inbox, Sparkles} from "lucide-react";
 import type {Board, Item} from "./main";
 import {companyAssignments} from "./companyAssignments";
+import {assignmentComment, replyComment} from "./dailyReplies";
 import {visibleCase} from "./laterUpdates";
 import {sourceGap, taskOrder} from "./workPriority";
 import {shiftCard, shiftLabels, type ShiftCard, type ShiftStatus} from "./shiftStatus";
@@ -36,58 +37,106 @@ export function ShiftPreview({c, card, visit}: Entry & {visit: (id:string) => vo
   </button>;
 }
 
-// Display the live, authorized board, not a numbered query page or a model response.
-// Opening a group must not change the meaning of a saved "第 N 張" draft.
-export function ShiftHome({b, now, active, visit, sources}: {
-  b: Board; now: number; active: boolean; visit: (id:string) => void; sources: () => void;
-}) {
-  const [expanded, setExpanded] = useState<Record<ShiftStatus, boolean>>({
-    mine:true, ai:false, waiting:false, done:false,
-  });
-  const root = useRef<HTMLElement>(null);
-  const last = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (!active || !last.current || !root.current) return;
-    const row = [...root.current.querySelectorAll<HTMLButtonElement>("[data-shift-id]")]
-      .find(el => el.dataset.shiftId === last.current);
-    last.current = undefined;
-    row?.focus({preventScroll:true});
-    row?.scrollIntoView({block:"nearest"});
-  }, [active]);
-  const assignments = companyAssignments(b,now);
-  const warning = assignments && !assignments.ready ? assignments.title :
-    sourceGap(b,now) ? "來源不完整，僅列已知案件" : undefined;
+export function shiftSummary(b: Board, now: number) {
   const groups: Record<ShiftStatus, Entry[]> = {mine:[], ai:[], waiting:[], done:[]};
   for (const [id,c] of Object.entries(b.cases)) {
-    if (!visibleCase(c) || c.id !== id) continue;
+    if (id !== c.id || !visibleCase(c)) continue;
     const card = shiftCard(b,c,now);
     groups[card.status].push({c,card});
   }
-  const urgent = groups.mine.filter(entry => entry.card.urgent).length;
-  return <section ref={root} className="shiftHome scroll" aria-label="值班工作總覽" hidden={!active}>
-    <div className="chatWidth">
-      {warning && <button className="shiftWarning" type="button" onClick={sources}>
-        <AlertTriangle size={16}/>{warning} · 查看來源
-      </button>}
-      {sections.map(([key, Icon, empty]) => {
-        const items = groups[key], show = expanded[key];
-        return <section key={key} className="shiftGroup" data-section={key}>
-          <h2><button type="button" className="shiftHeading" data-shift-group={key}
-            aria-expanded={show} aria-controls={"shift-" + key}
-            onClick={() => setExpanded(old => ({...old, [key]:!old[key]}))}>
-            <Icon size={17} aria-hidden="true"/>{shiftLabels[key]}
-            <span className="shiftCount">{items.length}</span>
-            {key === "mine" && !show && urgent > 0 && <span role="status">嚴重告警 {urgent}</span>}
-            <ChevronDown className="shiftCaret" size={17} aria-hidden="true"/>
-          </button></h2>
-          <div id={"shift-" + key} hidden={!show}>
-            {show && (items.length
-              ? items.sort(order).map(({c,card}) => <ShiftPreview key={c.id} c={c} card={card}
-                  visit={id => {last.current=id; visit(id);}}/>)
-              : <p>{warning ? "暫無可顯示的資料" : empty}</p>)}
-          </div>
-        </section>;
+  for (const [key] of sections) groups[key].sort(order);
+  const assignments = companyAssignments(b,now);
+  const warning = assignments && !assignments.ready ? assignments.title :
+    sourceGap(b,now) ? "來源資料不完整，僅列已知案件" : undefined;
+  const urgent = groups.mine.filter(row => row.card.urgent).length;
+  const comment = groups.mine.find(({c}) => assignmentComment(c,false,now) ||
+    (c.reply_comment && c.reply_comment.at <= now && replyComment(c,false)));
+  return {groups, urgent, warning, comment};
+}
+export type Shift = ReturnType<typeof shiftSummary>;
+export type AskShift = (c: Item) => void;
+
+// Reading a list is local. Only the case button submits a scoped question.
+// The host validates the original identity and current assignment again.
+export function ShiftPicker({shift, active, toggle, ask, sending}: {
+  shift: Shift; active: string | null; toggle: (key: ShiftStatus | null) => void;
+  ask: AskShift; sending: boolean;
+}) {
+  const {groups, urgent, warning} = shift;
+  const section = sections.find(([key]) => key === active);
+  return <>
+    <div className="shiftBar" role="group" aria-label="值班案件">
+      {sections.map(([key,Icon]) => {
+        const label = shiftLabels[key] + " " + groups[key].length + " 件" +
+          (key === "mine" && urgent ? "，嚴重告警 " + urgent + " 件" : "");
+        return <button type="button" key={key} className="shiftHeading"
+          data-shift-group={key} aria-label={label} title={label}
+          aria-expanded={key === active} aria-controls={key === active ? "shift-picker" : undefined}
+          onClick={() => toggle(key === active ? null : key)}>
+          <Icon size={16} aria-hidden="true"/>
+          {key === "mine" && <span>{shiftLabels[key]}</span>}
+          <b>{groups[key].length}</b>
+          {key === "mine" && urgent > 0 && <AlertTriangle size={14} className="shiftUrgent" aria-hidden="true"/>}
+        </button>;
       })}
     </div>
-  </section>;
+    {section && <section className="shiftPicker workPanel" id="shift-picker"
+      aria-label={shiftLabels[section[0]]}>
+      <header><b>{shiftLabels[section[0]]} · {groups[section[0]].length}</b>
+        {groups[section[0]].length > 0 && <small>選取後會直接向助手提問</small>}
+      </header>
+      {groups[section[0]].length ? groups[section[0]].map(({c,card}) =>
+        <button key={c.id + "-" + c.opened} type="button" data-shift-id={c.id}
+          aria-label={"請助手看 " + c.id + " " + c.title} title={c.title + " · 點選後直接送出提問"}
+          data-urgent={card.urgent || undefined} disabled={sending} onClick={() => ask(c)}>
+          <b>{c.id}</b><span>{c.title}</span><Send size={14} aria-hidden="true"/>
+        </button>) : <p>{warning ? "暫無可顯示的資料" : section[2]}</p>}
+    </section>}
+  </>;
+}
+
+export function ShiftGreeting({shift, ask, sending}: {shift: Shift; ask: AskShift; sending: boolean}) {
+  const {groups,comment,warning} = shift;
+  const first = groups.mine[0]?.c;
+  const other = comment?.c.id !== first?.id ? comment?.c : undefined;
+  return <div className="shiftGreeting line">
+    <div className="avatar"><Sparkles size={17}/></div>
+    <div className="msg">
+      <div className="byline"><b>值班助手</b></div>
+      <p>{warning ? "目前資料不完整，請先確認來源。" :
+        first ? <>有 <strong>{groups.mine.length}</strong> 件事需要你處理。建議先看 <b>{first.id}</b>，{first.title}</> :
+        groups.ai.length ? <>目前有 {groups.ai.length} 件正在調查，暫時不用你處理。</> :
+        "目前沒有需要你處理的案件。"}</p>
+      {!warning && other && <p><b>{other.id}</b> 有新留言，請看一下最新的內容。</p>}
+      {!warning && first && <div className="shiftChoices">
+        <button type="button" disabled={sending} onClick={() => ask(first)}>幫我看 {first.id}</button>
+        {other && <button type="button" disabled={sending} onClick={() => ask(other)}>看 {other.id} 的新留言</button>}
+      </div>}
+    </div>
+  </div>;
+}
+
+// Use the live case reference. Never copy analysis into a second saved
+// answer that could outlive an assignment change or a newer source update.
+export function ShiftAnswer({b,c,now,visit,ask}: {
+  b: Board; c: Item; now: number; visit: () => void; ask: () => void;
+}) {
+  const card = shiftCard(b,c,now);
+  const pending = !c.closed && !c.unlisted && card.status === "mine" &&
+    !c.sessions.standard && c.prompt?.kind === "start" && !b.model.initial_queue?.includes(c.id);
+  const busy = pending && (!!b.model.question || b.model.queued.length > 0);
+  return <div className="shiftAnswer" data-case-id={c.id}>
+    <strong>{c.id} · {c.title}</strong>
+    <p>{card.system}</p>
+    {card.status !== "done" && <p className="shiftNext">{busy
+      ? "助手正在處理其他問題，這張還沒送查。稍後再選一次。"
+      : card.status === "ai" ? "正在處理，暫時不用你接手。" : card.action}</p>}
+    <div className="shiftChoices">
+      <button type="button" className="shiftDetails" data-status-id={c.id} onClick={visit}>
+        {card.status === "ai" ? "查看進度" : c.review?.draft && !c.contact && !c.changed && !c.closed && !c.unlisted
+          ? "查看回覆草稿" : "查看原案" } <ChevronRight size={14}/>
+      </button>
+      {!c.closed && !c.unlisted && <button type="button" onClick={ask}>繼續追問</button>}
+    </div>
+  </div>;
 }
