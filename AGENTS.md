@@ -1,6 +1,6 @@
 # Oncall ADE 內部 Agent 接手入口
 
-接到公司環境接入或交接任務時，先讀 [公司內部工作清單](docs/handoff/INTERNAL_HANDOFF.md) 的「首次接手」。從未完成的項目繼續，不需要過往對話、外層工作區或其他 repo 的筆記。
+接到公司分支更新、接入或複驗任務時，先讀 [公司內部工作清單](docs/handoff/INTERNAL_HANDOFF.md) 的「首次接手」。**升到 V2.88 時，接著做[內部 Agent 任務單](docs/handoff/V2.88_INTERNAL_AGENT.md)**。自行從核准的本機資料辨認歷史搜尋和 SOP 工具，核對 ADE 啟動設定，複驗一張曾受阻的 Ticket。無須請值班人員列出工具清單。
 
 - 查案架構以 [D13](docs/planning/ONCALL_ENVIRONMENT.md) 為準。沿用工程師已能查案的 OpenCode。公司 Jira 清單的讀取權限另行核對。
 - 先看本機 Git 狀態與目標版本，再分辨合成測試、待實作及已在公司驗收的項目。接手本身不代表已授權部署、改動正式服務或寫回 Jira。

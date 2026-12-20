@@ -59,7 +59,13 @@ export async function testCompanyOpenCode(
       if (session.state !== "blocked" || session.turns.length || !msg || msg.evidence.length ||
           msg.text !== session.issue?.text || !msg.text.includes(id + " 服務延遲"))
         throw Error("Unverified Ticket was lost or promoted");
-      await wait(() => !!document.querySelector(card(id))?.textContent?.includes("6 則引用"));
+      const marker = msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
+      await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
+      const item = dispatch.cases[id];
+      if (!item.review?.reason || item.review.at !== 0 || item.review.draft ||
+          item.prompt?.kind === "review" || item.contact || item.closed ||
+          document.querySelector(card(id) + " .reviewPanel"))
+        throw Error("Unverified Ticket entered review or closed");
     }
     await replay(dispatch);
     return;

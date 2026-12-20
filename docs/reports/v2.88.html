@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.88　搜尋舊案時保留本案初判｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.88.md">規格與限制</a>　<a href="../handoff/V2.88_INTERNAL_AGENT.md">內部 Agent 任務單</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.88.0　/　2026.12.20</small><em>macOS · OpenCode 1.19.6 · 合成資料</em></div>
+    <h1>搜尋舊案時保留本案初判</h1>
+    <p class="lead">兩張虛構 Ticket 分別查歷史和 SOP。兩張都能在 ADE 讀到初判、本案引文和未送出草稿。兩張都維持待核對，沒有把舊案當證據。重啟後沒有重送查詢。</p>
+    <h2>舊版漏測了什麼</h2>
+    <p>V2.87 的歷史工具按本案編號查詢，同時回傳本案編號和附帶摘要。關鍵字搜尋只有一組條件，回傳的舊案清單沒有本案編號。用後一種格式連續重現兩次，即使另一個工具已查到本案，ADE 仍會中止匯入。另外，舊版可能把不含單號的手冊文字當作本案依據。</p>
+    <h2>本輪檢查結果</h2>
+    <table>
+      <thead><tr><th>情境</th><th>查到的資料</th><th>ADE 的處理</th></tr></thead>
+      <tbody>
+        <tr><td>歷史搜尋</td><td>本案監控 231ms，搜尋帶回舊案摘要。模擬模型把摘要也列入引文。</td><td>保留本案量測、判斷和未送出草稿。工作區、Ticket 及調查紀錄中沒有舊案單號或這筆歷史摘要。</td></tr>
+        <tr><td>SOP 查閱</td><td>本案監控 608ms，手冊範例含其他單號。</td><td>手冊不能證明本案狀態。桌面及重啟後的資料庫均無可覆核結果、續談授權或待送回覆。</td></tr>
+        <tr><td>資料不完整</td><td>部分工具失敗、查無本案引文、搜尋含詳細欄位、回傳空值，或模型帶入他案單號及獨有摘要。</td><td>在成功查得本案且參考資料合格時保留初判及缺口。無法區分時只顯示可分離的本案引文與原因。</td></tr>
+        <tr><td>超出範圍</td><td>直接指定他案、未登錄的工具混入他案，或設定有重複名稱及萬用字元。</td><td>查案或設定受阻。沒有更改 MCP 權限。</td></tr>
+      </tbody>
+    </table>
+    <h2>驗證範圍</h2>
+    <p>Rust 一般測試 358 項通過，7 項預設略過。另跑原生 OpenCode 整合。Node 171 項、原型 9 項、六個值班情境、離線回放、TypeScript、正式程式 Clippy、macOS 打包與本機簽章檢查均通過。所有測試目標的 Clippy 另有 11 則既有測試初始化警告。</p>
+    <p>個人、公司模式與手動查案均使用本機 OpenCode、隔離的模擬模型與唯讀 MCP。已關閉測試程序。沒有消耗個人訂閱查案額度，沒有向 User 送出回覆。以上結果不能推算公司 Ticket 成功率或模型判斷品質。</p>
+    <h2>公司更新後要做的事</h2>
+    <p>內部 Agent 依<a href="../handoff/V2.88_INTERNAL_AGENT.md">任務單</a>確認唯讀工具與實際回條名稱，設定啟動環境後完整重啟 ADE，以核准的單一 Ticket 比對直接 OpenCode 與 ADE。預設工具分類為空。公司分支、Ubuntu、模型、實際 MCP 欄位及授權待內驗。</p>
+    <p><a href="../planning/ONCALL_ENVIRONMENT.md">查案分工</a>　<a href="v2.87.html">上一版同題查案</a></p>
+  </main>
+</body>
+</html>

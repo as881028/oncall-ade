@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.88.0 | [區分歷史搜尋、SOP 與本案證據](docs/reports/v2.88.html) | 隔離的 OpenCode 與合成 MCP 驗證關鍵字查詢、待核對初判、草稿、範圍及重啟。[內部 Agent 任務單](docs/handoff/V2.88_INTERNAL_AGENT.md) · [規格](docs/specs/Oncall-ADE-Spec-v2.88.md) |
 | v2.87.0 | [OpenCode 與 ADE 同題查案](docs/reports/v2.87.html) | ChatGPT 訂閱與本機唯讀 MCP 的三案對照。修正進度讀取逾時、歷史摘要造成初判消失、授權問題語句誤判。[規格及重跑方式](docs/specs/Oncall-ADE-Spec-v2.87.md) |
 | v2.86.0 | [區分 AI 初判、證據與失敗原因](docs/reports/v2.86.html) | 合成 OpenCode 驗證引文正規化、受限資料、跨案保護、零引文顯示、重啟及 MCP 初始化。[規格](docs/specs/Oncall-ADE-Spec-v2.86.md) |
 | v2.85.0 | [公司工作區直接使用 OpenCode](docs/reports/v2.85.html) | 移除 ADE 環境指紋與人工核准。驗證公司自動派工、OpenCode 選模、來源保護、追問與舊紀錄升級。[規格](docs/specs/Oncall-ADE-Spec-v2.85.md) |

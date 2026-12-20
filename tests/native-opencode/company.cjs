@@ -209,6 +209,46 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
     console.log("PASS", phase, "two visible provisional answers, no reviewable evidence, no retries");
   }
   exports.unverified = false;
+
+  // These tools return only previous cases, without the current Ticket ID
+  // in the query or the envelope. Neither may supply current case proof.
+  exports.references = true;
+  const references = home + "/references";
+  for (const phase of ["references", "references-restart"]) {
+    const output = await run({...env, ADE_TEST_HOME: references,
+      ADE_OPENCODE_REFERENCE_TOOLS: JSON.stringify({desk_search: "history", desk_manual: "sop"})});
+    assert.match(output, /ADE smoke passed \(hidden\)/);
+    for (const seen of [started, completed]) {
+      assert.deepEqual(seen.slice(7).sort(), ["OPS-401", "OPS-402"], "Missing or duplicate reference investigation");
+    }
+    assert.deepEqual(resumed, ["OPS-401"], "Reference result allowed continuation");
+    const db = database(references);
+    try {
+      const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
+      const book = db.prepare("SELECT data FROM investigations").get().data;
+      const {data} = db.prepare("SELECT data FROM workspace").get();
+      assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點/);
+      assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}), []);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+      assert.equal(rows.length, 2);
+      for (const {body} of rows) {
+        const item = JSON.parse(body), session = item.sessions.standard;
+        assert.equal(session.state, "blocked");
+        assert.equal(session.turns.length, 0);
+        // Every case has review state, including the reason approval is blocked.
+        assert(item.review.reason && !item.contact && !item.closed);
+        assert.equal(item.review.at, 0);
+        assert.equal(item.review.draft, "");
+        assert.notEqual(item.prompt?.kind, "review");
+        assert(session.issue.text.startsWith("AI 初判"));
+        assert(session.issue.text.includes(item.id + " 服務延遲"));
+        assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
+        assert(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"));
+      }
+    } finally { db.close(); }
+    console.log("PASS", phase, "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
+  }
+  exports.references = false;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
@@ -219,6 +259,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key}) => {
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 7, "Alert also dispatched a Ticket");
+  assert.equal(started.length, 9, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

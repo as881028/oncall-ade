@@ -1,11 +1,13 @@
-// Local stdio MCP with two read-only tools. The test records the process IDs
+// Local stdio MCP with read-only tools. The test records the process IDs
 // at startup to check for leaked OpenCode and MCP processes after shutdown.
+const assert = require("node:assert/strict");
 require("node:fs").appendFileSync(process.argv[2], process.ppid + " " + process.pid + "\n");
 const lines = require("node:readline").createInterface({ input: process.stdin });
-const tools = ["ticket", "monitor"].map(name => ({
+const fields = {ticket: "id", monitor: "id", search: "keywords", manual: "keywords"};
+const tools = Object.entries(fields).map(([name, field]) => ({
   name, description: "Read synthetic " + name,
   annotations: { readOnlyHint: true, destructiveHint: false },
-  inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  inputSchema: { type: "object", properties: { [field]: { type: "string" } }, required: [field], additionalProperties: false },
 }));
 lines.on("line", line => {
   const { id, method, params } = JSON.parse(line);
@@ -18,9 +20,21 @@ lines.on("line", line => {
     };
   } else if (method === "tools/list") result = { tools };
   else if (method === "tools/call") {
-    const issue = params.arguments.id;
-    const duration = ["OPS-402", "REL-4827"].includes(issue) ? 608 : 231;
-    const text = params.name === "ticket" ? issue + " 工單延遲" : issue + " 監控 " + duration + "ms";
+    let text;
+    if (params.name === "search" || params.name === "manual") {
+      assert(!("ADE_OPENCODE_REFERENCE_TOOLS" in process.env), "ADE receipt classification leaked to MCP");
+      assert.deepEqual(params.arguments, {keywords: "服務延遲"});
+      const history = params.name === "search";
+      text = JSON.stringify({
+        kb: {kind: history ? "history" : "sop"},
+        result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點"}
+          : {key: "ARCH-902", summary: "手冊範例曾重啟節點"}]},
+      });
+    } else {
+      const issue = params.arguments.id;
+      const duration = ["OPS-402", "REL-4827"].includes(issue) ? 608 : 231;
+      text = params.name === "ticket" ? issue + " 工單延遲" : issue + " 監控 " + duration + "ms";
+    }
     result = { content: [{ type: "text", text }] };
   } else if (method === "ping") result = {};
   else {

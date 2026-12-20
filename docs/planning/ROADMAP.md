@@ -2,6 +2,8 @@
 
 ## 近期開發順序
 
+[V2.88](../specs/Oncall-ADE-Spec-v2.88.md) 公司分支更新後優先完成[內部 Agent 任務單](../handoff/V2.88_INTERNAL_AGENT.md)，先驗一張會搜尋歷史的 Ticket。確認可讀初判、不能誤用他案證據，再擴大到核准範圍。
+
 [V2.87](../specs/Oncall-ADE-Spec-v2.87.md) 本機已用同模型與 MCP 比較三張虛構 Ticket。公司驗收先對照直接 OpenCode 與 ADE 回覆，再區分取證失敗、核對失敗與模型內容落差。
 
 [V2.86](../specs/Oncall-ADE-Spec-v2.86.md) 先以單案驗收可核對引文、初判與受阻三種結果，再擴大到監控與多案。觀察排版差異、模型改寫和權限問題各佔多少，不以強制放寬範圍換取通過率。

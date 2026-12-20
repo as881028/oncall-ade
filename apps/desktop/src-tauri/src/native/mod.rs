@@ -2,6 +2,7 @@
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
 pub(crate) use protocol::source_contains;
+mod references;
 mod runtime;
 #[cfg(test)]
 mod tests;
@@ -44,6 +45,8 @@ pub(super) struct Environment {
     // a list of providers to the UI.
     #[serde(skip)]
     dynamic_models: Arc<std::collections::BTreeSet<String>>,
+    #[serde(skip)]
+    reference_tools: BTreeMap<String, String>,
     skills: Vec<String>,
     mcp: Vec<String>,
     connected: bool,

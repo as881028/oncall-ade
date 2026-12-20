@@ -56,6 +56,15 @@ impl Observations {
         self.text(raw, 0, false);
     }
 
+    // Keep the same restricted-value checks without exposing reference
+    // text, field pairs or numbers to the evidence matcher.
+    pub fn exclude(&mut self, raw: &str) {
+        let (fields, pairs) = (self.fields.len(), self.pairs.len());
+        self.add(raw);
+        self.fields.truncate(fields);
+        self.pairs.truncate(pairs);
+    }
+
     fn text(&mut self, raw: &str, depth: usize, private: bool) {
         if let Some(value) = parse(raw) {
             if depth < 3 {
@@ -128,14 +137,101 @@ pub(crate) fn source_contains(source: &str, quote: &str) -> bool {
     lines.matches(quote)
 }
 
-// A summary can inform an unverified answer only if the same call
-// explicitly requested this Ticket and returned this Ticket. Full records,
-// unscoped search results and unknown history shapes stay quarantined.
+// More restrictive results always win when several tools ran in a turn.
+// Only the two summary paths permit provisional analysis with current quotes.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum History {
     None,
     Summaries,
+    References,
     Mixed,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Reference {
+    History,
+    Sop,
+}
+
+// The operator identifies a read-only source, never an exception to the
+// Ticket input check. A search result is not a direct read of another case.
+// Only short summaries or a curated SOP may inform provisional model text.
+pub(super) fn reference(
+    role: Reference,
+    raw: &str,
+    input: Option<&Value>,
+    within: &dyn Fn(&str) -> bool,
+    summaries: &mut Vec<String>,
+) -> Option<History> {
+    let args = input?.as_object()?;
+    let term = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    if !args
+        .values()
+        .any(|v| term(v) || v.as_array().is_some_and(|a| a.iter().any(term)))
+    {
+        return None;
+    }
+    let mut value = parse(raw);
+    for _ in 0..2 {
+        if let Some(Value::String(s)) = &value {
+            if let Some(inner) = parse(s) {
+                value = Some(inner);
+                continue;
+            }
+        }
+        break;
+    }
+    let text = |s: &str| {
+        matches!(role, Reference::Sop)
+            && !s.trim().is_empty()
+            && !s.trim_start().starts_with(['{', '[', '"'])
+            && crate::privacy::check_text(s).is_ok()
+    };
+    let allowed = match value {
+        None => text(raw),
+        Some(Value::String(s)) => text(&s),
+        Some(mut v) => {
+            // No direct foreign Ticket at either envelope level, even if a
+            // lookup tool was misclassified. Never index the result list.
+            for obj in [&v, &v["result"]] {
+                for k in ["key", "ticketId", "ticket_id", "issueKey", "id"] {
+                    if obj
+                        .get(k)
+                        .is_some_and(|id| !in_scope(&id.to_string(), within))
+                    {
+                        return None;
+                    }
+                }
+            }
+            let hits = if v.is_array() {
+                v.take()
+            } else if v["result"].is_object() {
+                v["result"]["results"].take()
+            } else if v["results"].is_array() {
+                v["results"].take()
+            } else {
+                Value::Null
+            };
+            hits.as_array().is_some_and(|items| {
+                if items.len() > 64 || !items.iter().all(|hit| summary_only(hit, within, true)) {
+                    return false;
+                }
+                summaries.extend(
+                    items
+                        .iter()
+                        .filter_map(|hit| hit["summary"].as_str())
+                        .map(normalize),
+                );
+                true
+            }) && in_scope(&v.to_string(), within)
+                && crate::privacy::validate(&v).is_ok()
+        }
+    };
+    Some(if allowed {
+        History::References
+    } else {
+        History::Mixed
+    })
 }
 
 fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
@@ -144,13 +240,15 @@ fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
         .any(|k| obj.get(*k).and_then(Value::as_str) == Some(id))
 }
 
-fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool) -> bool {
+fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool {
     v.as_object().is_some_and(|row| {
-        row.len() == 2
-            && row
-                .get("key")
-                .and_then(Value::as_str)
-                .is_some_and(crate::model::company::assigned::valid_id)
+        row.iter().all(|(field, value)| {
+            matches!(field.as_str(), "key" | "summary")
+                || (ranked && matches!(field.as_str(), "rank" | "score") && value.is_number())
+        }) && row
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(crate::model::company::assigned::valid_id)
             && row.get("summary").and_then(Value::as_str).is_some_and(|s| {
                 !s.trim().is_empty()
                     && s.len() <= 1024
@@ -189,7 +287,7 @@ pub(super) fn current_only(
                 stripped = true;
                 summaries &= key == "history"
                     && field.as_array().is_some_and(|items| {
-                        !items.is_empty() && items.iter().all(|v| summary_only(v, within))
+                        !items.is_empty() && items.iter().all(|v| summary_only(v, within, false))
                     });
             }
         }

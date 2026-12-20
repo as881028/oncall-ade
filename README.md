@@ -1,6 +1,8 @@
 # Oncall ADE 值班工作平台
 
-[V2.87 規格書](docs/specs/Oncall-ADE-Spec-v2.87.md) · [V2.87 階段報告](docs/reports/v2.87.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.88 規格書](docs/specs/Oncall-ADE-Spec-v2.88.md) · [V2.88 階段報告](docs/reports/v2.88.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**V2.88 公司分支更新**　請內部 Agent 先讀[本次任務單](docs/handoff/V2.88_INTERNAL_AGENT.md)，自行從核准的 OpenCode 紀錄辨認唯讀歷史搜尋和 SOP，設定 ADE 的啟動環境，複驗一張曾受阻的 Ticket。更新程式後仍須完成本機分類。搜尋結果只供參考，符合條件的初判與未送出草稿可在原案閱讀。
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 

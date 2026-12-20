@@ -157,6 +157,7 @@ fn check_config(path: &Path) -> Result<(), String> {
 
 impl Runtime {
     pub(super) fn start(path: Option<&str>) -> Result<Self, String> {
+        super::references::configured()?;
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -541,6 +542,7 @@ impl Runtime {
         let providers = self.get("provider")?;
         let skills = self.get("skill").unwrap_or(Value::Null);
         let mut info = inspect(&config, &agents, &providers, &skills)?;
+        info.reference_tools = super::references::configured()?.clone();
         info.version = version;
         info.path = self.path.to_string_lossy().into_owned();
 

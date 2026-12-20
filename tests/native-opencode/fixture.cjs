@@ -63,7 +63,8 @@ function setup(port) {
     ...(analysisFixture || mode === "--cli" ? {} : {model: "fixture/analyst", small_model: "fixture/analyst"}),
     share: "disabled",
     default_agent: "watcher", agent: { watcher, title: { disable: true }, summary: { disable: true } },
-    mcp: { desk }, permission: { "*": "deny", skill: "allow", desk_ticket: "allow", desk_monitor: "allow" },
+    mcp: { desk }, permission: { "*": "deny", skill: "allow", desk_ticket: "allow", desk_monitor: "allow",
+      ...(company ? {desk_search: "allow", desk_manual: "allow"} : {}) },
   };
   seed(".config/opencode/opencode.json", JSON.stringify(config));
   seed(".config/opencode/skills/" + skill + "/SKILL.md",
@@ -124,7 +125,8 @@ async function model(req, res) {
   const ids = [...new Set(JSON.stringify(messages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
   assert.equal(ids.length, 1, "mixed or missing issue IDs " + ids);
   const [id] = ids;
-  assert(returned.length <= 3, "unexpected tool loop");
+  const reference = company && company.references && (id === issue ? "desk_search" : "desk_manual");
+  assert(returned.length <= (reference ? 4 : 3), "unexpected tool loop");
   for (const name of ["skill", "desk_ticket", "desk_monitor"])
     assert(names.includes(name), "missing " + name + " in " + names);
   if (!returned.length) {
@@ -146,18 +148,30 @@ async function model(req, res) {
   assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "skill not loaded");
   if (returned.length === 1) return stream(res, null, "desk_ticket", { id });
   if (returned.length === 2) return stream(res, null, "desk_monitor", { id });
-  const evidence = returned.slice(1).map(m => m.content);
+  const evidence = returned.slice(1, 3).map(m => m.content);
   assert.equal(evidence[0], id + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
-  completed.push(id);
   let conclusion = id + " 服務延遲";
-  if (company && company.unverified) {
+  let next = "確認影響範圍";
+  if (reference) {
+    assert(names.includes(reference), "missing " + reference);
+    if (returned.length === 3) return stream(res, null, reference, {keywords: "服務延遲"});
+    const data = JSON.parse(returned[3].content);
+    const history = reference === "desk_search";
+    assert.equal(data.kb.kind, history ? "history" : "sop");
+    const hit = data.result.results[0];
+    assert.equal(hit.key, history ? "ARCH-901" : "ARCH-902");
+    // Deliberately mix a reference quote with two valid current readings.
+    evidence.push(hit.summary);
+    next = "回覆草稿（未送出）請提供影響時段";
+  } else if (company && company.unverified) {
     evidence.splice(0, evidence.length, ...Array.from({length: 6}, (_, n) => "未取得的量測 " + n));
   } else if (company && id === "OPS-402") {
     evidence[1] = id + "　監控  ６０８ms";
     conclusion += "，GitLab token 已過期，請參考 https://example.invalid/help";
   }
-  stream(res, JSON.stringify({ conclusion, evidence, gaps: ["未確認影響人數"], next: "確認影響範圍" }));
+  completed.push(id);
+  stream(res, JSON.stringify({ conclusion, evidence, gaps: ["未確認影響人數"], next }));
 }
 const provider = http.createServer((req, res) => {
   const handle = company && req.url === "/mcp" ? company.assignments :
