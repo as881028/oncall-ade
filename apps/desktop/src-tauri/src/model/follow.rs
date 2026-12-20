@@ -83,7 +83,10 @@ fn source_gap(b: &Board, c: &Case, t: u64) -> bool {
 // A gap, a new ticket revision or an interrupted run never qualifies as "unchanged".
 pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
     let session = c.sessions.get("standard");
-    if session.is_some_and(|s| s.state == "running") {
+    if session.is_some_and(|s| s.state == "running")
+        || ticket::reserved(b, &c.id)
+        || crate::native::active_ticket(b, &c.id)
+    {
         return Check::Busy;
     }
     if source_gap(b, c, t) {
@@ -129,9 +132,16 @@ pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
                     .and_then(|s| s.turns.iter().rev().find(|v| !v.sop))
                     .is_some_and(|turn| current == turn.evidence)
         });
-    if !current.is_empty()
-        && (shared_match || previous.is_some_and(|turn| current == turn.evidence))
-    {
+    // A scheduled poll cannot repeat a tool chosen by the AI. Compare the
+    // same source snapshot, without treating an extra MCP citation as a change.
+    let unchanged = previous.is_some_and(|turn| {
+        let from_agent = turn.chat_message.is_some() && b.model.company && !c.alert;
+        current.iter().eq(turn
+            .evidence
+            .iter()
+            .filter(|line| !from_agent || !line.starts_with("MCP ")))
+    });
+    if !current.is_empty() && (shared_match || unchanged) {
         Check::Same
     } else {
         Check::Recheck
@@ -658,6 +668,7 @@ mod tests {
             (t + 1, false),
         ] {
             c.sessions.get_mut("standard").unwrap().turns.push(Turn {
+                chat_message: None,
                 after_message: None,
                 advice: None,
                 time,

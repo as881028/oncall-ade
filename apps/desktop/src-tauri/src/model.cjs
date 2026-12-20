@@ -154,10 +154,21 @@ async function run(job, delegated = () => {}) {
     return result;
   }
   const selected = [...new Set(job.required)].filter(k => Object.hasOwn(job.sources, k));
+  if (selected.some(k => typeof job.sources[k] !== "string" || !job.sources[k].trim()))
+    throw Error("missing evidence");
+  // A button is an explicit request to investigate the host-bound Ticket.
+  // Only free-form chat lets the coordinator choose a direct reply or a lookup.
+  const investigate = job.investigate === true;
+  if (investigate && (!job.coordinator || job.kind !== "chat" || job.single !== true ||
+      worker !== "investigation" || !selected.length))
+    throw Error("invalid investigation");
   const evidence = selected.map(k => k + " · " + job.sources[k]);
   if (job.coordinator && job.kind === "chat") {
     // Only the host can select the role, source values and child context.
-    const route = await ask([
+    const instructions = investigate ? [
+      "你是值班主 Agent。值班人員已指定調查這張 Ticket。請將問題交給查證子 Agent。",
+      '只輸出 JSON {"delegate":true}。不要直接回答、改查清單或執行操作。',
+    ] : [
       "你是值班主 Agent。一般問候、使用說明與不需要查證的問題直接簡短回答。",
       "工作總覽、每日總結、查狀態、重查、取消調查與定時追蹤是平台指令。不要聲稱已執行操作。",
       "查詢工作區時請用唯讀查詢，不要猜測總數或單號。只輸出 JSON {\"query\":\"open\"}，可選 open 全部未結、alerts 告警、tickets 工單、review 待覆核、changes 上次已讀以來的案件異動、observing 助手觀察中的告警。",
@@ -169,15 +180,17 @@ async function run(job, delegated = () => {}) {
       "單一工單的目的只是閱讀對方最近的回覆或查看最新留言內容，也用 case_status。平台會提供可用的唯讀入口或說明缺少的資料。預覽只有值班人員按下後才能看，不要轉述、猜測原文或宣稱已開啟。",
       "若要求摘要、解讀留言、判斷影響、建議處置、查服務或監控現況、解讀調查結果或證據、找原因、撰寫回覆、核對關聯或比較多案，有來源就派工。即使同時想看留言，也優先處理查證需求。未取得證據時不得自行判斷。",
       "沒有適用來源時請對方補充單號或來源。只輸出 JSON，直接答覆用 {\"answer\":\"內容\"}，派工用 {\"delegate\":true}。",
-      JSON.stringify({ question: job.question, available: selected, role: worker }),
-    ].join("\n"), "oncall");
+    ];
+    const prompt = JSON.stringify({ question: job.question, available: selected, role: worker });
+    const route = await ask([...instructions, prompt].join("\n"), "oncall");
     const decision = JSON.parse(route.replace(/^```(?:json)?\s*|\s*```$/gi, ""));
     if (["open","alerts","tickets","attention","review","changes","observing","waiting","reply_tasks","first_task","unfinished_edits","investigations","return_view","case_status"].includes(decision?.query)) {
-      return {query:decision.query,answer:"工作總覽",evidence:[],draft:"",usage,model};
-    }
-    if (decision?.delegate !== true) {
+      if (!investigate)
+        return {query:decision.query,answer:"工作總覽",evidence:[],draft:"",usage,model};
+    } else if (decision?.delegate !== true) {
       if (typeof decision?.answer !== "string" || !decision.answer.trim()) throw Error("invalid answer template");
-      return { answer: decision.answer.trim(), evidence: [], draft: "", usage, model };
+      if (!investigate)
+        return { answer: decision.answer.trim(), evidence: [], draft: "", usage, model };
     }
     if (!selected.length) {
       return { answer: "目前沒有可查證的來源，請提供單號或服務名稱。", evidence: [], draft: "", usage, model };

@@ -1,5 +1,7 @@
 # 開發進度與驗收總表
 
+2026-12-20 · [V2.82 對話與按鈕共用 Ticket 調查](../reports/v2.82.html) 已在隔離的 macOS 桌面驗證四個入口及本機紀錄。公司代理實際回傳的工具、證據範圍和 User 回覆流程待內驗。
+
 2026-12-20 · [V2.81 既有 OpenCode 手動查案](../reports/v2.81.html) 已在 macOS 以合成登入、Skill、MCP、模型及公司派單驗證。P0、P3、P7 的公司環境證據仍待補，A01–A08 維持待驗。
 
 2026-12-19 · [V2.0 本機值班 Agent](../reports/v2.0.html) 串接 OpenCode 和本機 Qwen。以獨立 Session 和最多三張案件卡限制上下文。已驗收本機資料，企業系統、公司模型及 Ubuntu 桌面仍需內驗。[設定與範圍](../specs/Oncall-ADE-Spec-v2.0.md)

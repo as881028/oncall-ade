@@ -22,6 +22,7 @@ import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./O
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
+import { cancelDispatchHint, ticketInvestigation } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
@@ -32,6 +33,7 @@ import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./R
 
 export type Advice = { gap: string; next: string };
 export type Turn = {
+  chat_message?: number;
   after_message?: number;
   sop?: boolean;
   answer: string;
@@ -41,6 +43,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
+  agent_dispatch?: boolean;
   generation: number;
   runtime: string;
   draft: string;
@@ -238,7 +241,7 @@ const states: Record<string, string> = {
   running: "查證中",
   cancelled: "已取消",
   interrupted: "中斷 · 請核對",
-  blocked: "AI 不可用",
+  blocked: "調查受阻",
   timeout: "預算耗盡",
 };
 export type Action = (
@@ -263,10 +266,14 @@ function Details({
   act: Action;
   open: (id: string) => void;
 }) {
-  const [round, setRound] = useState("standard"),
+  const [selectedRound, setRound] = useState("standard"),
     [tab, show] = useState("調查"),
     [q, ask] = useState(""),
     [reply, setReply] = useState("");
+  const investigation = ticketInvestigation(b, c, native.records[c.id]?.state === "running", q);
+  const [submitting, setSubmitting] = useState(false);
+  const showPersonal = !investigation || !!c.sessions.personal;
+  const round = showPersonal ? selectedRound : "standard";
   const s = c.sessions[round],
     active = s?.state === "running",
     ready =
@@ -280,6 +287,24 @@ function Details({
   React.useLayoutEffect(() => {
     if (nativeTicket && nativeEntry?.id === c.id) show("OpenCode");
   }, [nativeEntry, nativeTicket, c.id]);
+  const submitLabel = investigation?.label ?? (
+    b.model.enabled && !c.alert && !b.model.cloud_chat ? "查看來源摘要" :
+    s?.turns.length ? q ? "追問" : "重新查證" :
+    s ? "手動重試" : "開始調查"
+  );
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (submitting || investigation?.reason) return;
+    setSubmitting(true);
+    try {
+      const ok = investigation ? await act("investigate", c.id, q.trim())
+        : await act(round, c.id, q.trim() ||
+          (s && s.state !== "done" ? s.question : "重新查證"));
+      if (ok) ask(value => value === q ? "" : value);
+    } finally {
+      setSubmitting(false);
+    }
+  }
   return (
     <>
       <div className="hero">
@@ -328,7 +353,7 @@ function Details({
           <div className="investigation">
             <div className="scroll">
               <section>
-                <div className="row">
+                {showPersonal && <div className="row">
                   {["standard", "personal"].map((v, i) => (
                     <button
                       key={v}
@@ -340,21 +365,21 @@ function Details({
                     >
                       {b.model.enabled
                         ? i
-                          ? "另外查一次"
+                          ? investigation ? "過往個人紀錄" : "另外查一次"
                           : "調查紀錄"
                         : i
                           ? "個人獨立查證"
                           : "標準分析"}
                     </button>
                   ))}
-                </div>
+                </div>}
                 <p>
                   <small>
                     {s
                       ? b.model.enabled
                         ? (s.runtime || "平台") + " · " + states[s.state]
                         : s.id + " · " + s.skill + " · " + states[s.state]
-                      : "尚未建立對話"}
+                      : investigation ? "待調查" : "尚未建立對話"}
                     　
                     {active && s.tries > 0 && !s.events.length
                       ? "等待限流重試"
@@ -368,7 +393,7 @@ function Details({
                     id={i === s.turns.length - 1 ? "evidence" : undefined}
                   >
                     <small>
-                      {clock(t.time)}　
+                      {clock(t.time)}　{t.chat_message && "主 Agent 派工 · "}
                       {t.question === "首次唯讀查證" ? "首次調查" : t.question}
                     </small>
                     {t.advice
@@ -396,7 +421,10 @@ function Details({
                     <small>
                       {active
                         ? b.model.enabled
-                          ? "平台正在彙整來源…"
+                          ? s.agent_dispatch
+                            ? b.model.progress?.stale ? "來源已變更，請核對最新資料"
+                              : b.model.progress ? "AI 正在核對來源…" : "主 Agent 正在安排調查…"
+                            : "平台正在彙整來源…"
                           : "串流回覆 · " + s.budget + " 秒預算"
                         : "未完成 · 以下為部分結果"}
                       　{s.question}
@@ -416,46 +444,32 @@ function Details({
               </section>
             </div>
             <div className="compose">
-              {active ? (
+              {active ? <>
                 <button onClick={() => b.model.enabled && round === "standard"
                   ? act("cancel_standard", c.id, String(s.generation))
                   : act("cancel", c.id, round)}>
                   取消調查
                 </button>
-              ) : (
-                !c.closed && !c.unlisted && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (
-                        await act(
-                          round,
-                          c.id,
-                          q.trim() ||
-                            (s && s.state !== "done" ? s.question : "重新查證"),
-                        )
-                      )
-                        ask("");
-                    }}
-                  >
-                    <input
-                      placeholder="輸入問題，請勿貼入敏感資料"
-                      maxLength={900}
-                      value={q}
-                      onChange={(e) => ask(e.target.value)}
-                    />
-                    <button className="primary">
-                      {s?.turns.length
-                        ? q
-                          ? "追問"
-                          : "重新查證"
-                        : s
-                          ? "手動重試"
-                          : "開始調查"}
-                    </button>
-                  </form>
-                )
-              )}
+                {s.agent_dispatch && <small>　{cancelDispatchHint}</small>}
+              </> : investigation && round === "personal" ? (
+                <button onClick={() => setRound("standard")}>回到 Ticket 調查</button>
+              ) : !c.closed && !c.unlisted && <>
+                {investigation && <small className="dispatchHint" role="status">
+                  {investigation.reason ?? ("主 Agent · " + investigation.provider + " · 可留白或輸入調查重點")}
+                </small>}
+                <form onSubmit={submit}>
+                  <input
+                    aria-label={"調查 " + c.id}
+                    placeholder="輸入問題，請勿貼入敏感資料"
+                    maxLength={900}
+                    disabled={submitting}
+                    value={q}
+                    onChange={(e) => ask(e.target.value)}
+                  />
+                  <button className="primary" disabled={submitting || !!investigation?.reason}
+                    data-investigate={investigation ? c.id : undefined}>{submitLabel}</button>
+                </form>
+              </>}
             </div>
           </div>
         )}
@@ -917,7 +931,12 @@ function App() {
   // Ignore reads issued before a more recent action response. An older
   // snapshot must not remove the reference to a newly accepted investigation.
   const lastResponse = React.useRef(0);
+  const dispatchLock = React.useRef(false);
   const act: Action = async (op, id = "", value = "") => {
+    const dispatch = op === "investigate" ||
+      (b?.model.cloud_chat && ["ask_case", "ask_retry", "agent"].includes(op));
+    if (dispatch && dispatchLock.current) return false;
+    if (dispatch) dispatchLock.current = true;
     const before = lastResponse.current;
     const atClick = b?.model.question_links?.active;
     try {
@@ -930,6 +949,8 @@ function App() {
     } catch (e) {
       error(String(e));
       return false;
+    } finally {
+      if (dispatch) dispatchLock.current = false;
     }
   };
   useEffect(() => {
@@ -1005,7 +1026,7 @@ function App() {
     ),
     filtered = !!keyword.trim() || filter !== "全部" || env !== "全部",
     m = b.report?.metrics;
-  const ticketGroup = assignments ? "公司工單" : b.unified ? "來源待辦" : "Jira 待辦";
+  const ticketGroup = assignments ? "Jira Ticket" : b.unified ? "來源待辦" : "Jira 待辦";
   const groups = [
     ["全部待辦", Inbox, [...tickets, ...alerts]],
     [ticketGroup, Ticket, tickets],
@@ -1024,7 +1045,7 @@ function App() {
     return null;
   }
   const detailShortcut = inbox && resultSlot && current && canResumeDetail(current)
-    ? {slot:resultSlot, open:() => {
+    ? {slot:resultSlot, ticket:current, open:() => {
         const host = resultSlot.closest<HTMLElement>(".workspace");
         if (!host) return;
         select(current.id);
@@ -1054,7 +1075,8 @@ function App() {
             ? "已結束"
             : c.changed
               ? "有更新"
-              : states[c.sessions.standard?.state] || (native.records[c.id] ? "" : "待調查")}
+              : c.prompt?.kind === "review" && c.sessions.standard?.state === "done"
+                ? "待人工覆核" : states[c.sessions.standard?.state] || (native.records[c.id] ? "" : "待調查")}
         </small>
         {c.alert && (
           <b>
@@ -1394,7 +1416,9 @@ function App() {
                       <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
-                  {assignments && <p>公司新工單只會提醒你。需要查證時，可在對話中按「開始查證」。</p>}
+                  {assignments && <p>新 Jira Ticket 只會提醒你。{b.model.cloud_chat
+                    ? "在值班對話或 Ticket 詳情按「請 AI 調查」，由公司主 Agent 派工。"
+                    : "目前只會整理來源摘要。如需派工，請先選擇公司模型。"}</p>}
                   {(!assignments || b.kuma) && <div className="setting">
                     <label>
                       <input
@@ -1409,7 +1433,7 @@ function App() {
                         ? assignments
                           ? "收到新的 Uptime Kuma 告警時，Agent 會主動查詢並在對話裡回報。"
                           : "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
-                        : "你可以在案件內按「開始調查」，再請 Agent 協助。"}
+                        : "可從值班對話或案件詳情手動調查。"}
                     </small>
                   </div>}
                   {cfg.jira === "preview" && !b.kuma && (

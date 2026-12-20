@@ -78,7 +78,7 @@ pub(crate) fn local_command(b: &mut Board, q: &str, t: u64) -> Result<(), String
     if !b.model.enabled || q.trim().is_empty() || q.chars().count() > 900 {
         return Err("請輸入 1 到 900 個字的本機指令".into());
     }
-    if !dispatch(b, q.trim(), t)? {
+    if !route(b, q.trim(), t, false)? {
         return Err(
             "無法辨識本機指令，內容已保留，未送給模型。可輸入「工作總覽」或「查狀態 單號」。"
                 .into(),
@@ -472,6 +472,9 @@ pub(super) fn return_view(b: &mut Board, q: &str, t: u64) {
 }
 
 pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
+    route(b, q, t, b.model.cloud_chat)
+}
+fn route(b: &mut Board, q: &str, t: u64, ai: bool) -> Result<bool, String> {
     let cmd = q.trim_end_matches(['。', '！', '？', '?']).trim();
     let request = query_body(cmd);
     static FIRST_TASK: LazyLock<Regex> = LazyLock::new(|| {
@@ -570,6 +573,10 @@ pub(super) fn dispatch(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
         _ => {
             if c.followup().is_some() {
                 return Err("此單已有回覆跟進，請先核對跟進狀態".into());
+            }
+            if ai && !c.alert {
+                ticket::investigate(b, &id, "", t)?;
+                return Ok(true);
             }
             b.schedule(&id, "standard", "重新查證", t)?;
             format!("{id} 已排入重新查證。")

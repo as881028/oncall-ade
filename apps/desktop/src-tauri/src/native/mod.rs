@@ -108,10 +108,17 @@ pub(super) fn busy(b: &Board) -> bool {
         .any(|e| e.record.state == "running")
 }
 
+pub(super) fn active_ticket(b: &Board, id: &str) -> bool {
+    b.investigations
+        .records
+        .get(id)
+        .is_some_and(|e| e.record.state == "running")
+}
+
 fn visible(c: &Case) -> bool {
     !c.alert && !c.unlisted && model::control::visible(c)
 }
-fn source(b: &Board, id: &str, t: u64) -> Option<String> {
+pub(super) fn source(b: &Board, id: &str, t: u64) -> Option<String> {
     let c = b.cases.get(id)?;
     if !b.model.enabled
         || !visible(c)
@@ -341,6 +348,9 @@ fn reserve(
 ) -> Result<Job, String> {
     authorized(b.model.company, env)?;
     let current = source(b, id, t).ok_or(EXPIRED)?;
+    if model::ticket::reserved(b, id) {
+        return Err("主 Agent 正在處理這張 Ticket，請先等待或取消調查".into());
+    }
     let c = &b.cases[id];
     let old = b.investigations.records.get(id);
     if old.map_or(0, |e| e.record.revision) != revision {

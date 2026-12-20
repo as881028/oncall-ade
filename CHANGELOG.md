@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.82.0 | [對話和按鈕共用 Ticket 調查](docs/reports/v2.82.html) | macOS arm64 合成公司服務。四個入口各一筆主 Agent 派工、MCP 取證與子 Agent 回覆。核對 Ticket 進度、覆核、取消、重啟及重複提交。公司路由與正式資料待驗。[規格](docs/specs/Oncall-ADE-Spec-v2.82.md) |
 | v2.81.0 | [從主對話交給既有 OpenCode 查案](docs/reports/v2.81.html) | macOS arm64、OpenCode 1.19.6，合成終端機與桌面取證一致。雙案並行、同輪追問、取消、重啟核對、覆核、改派與設定保留通過。正式權限及公司來源待內驗。[架構](docs/planning/ONCALL_ENVIRONMENT.md) |
 | v2.80.0 | [從 GitLab 查看版本說明與安裝更新](docs/reports/v2.80.html) | 本機 GitLab CE 私有專案完成 3 條 macOS arm64 升級、重啟、舊版備份、查證中與 4 項失敗保護。公司 Runner、正式簽章及 Ubuntu 桌面仍待驗證。[部署手冊](docs/handoff/GITLAB_UPDATES.md) |
 | v2.79 | [在工作總覽查看指派給自己的公司工單](docs/reports/v2.79.html) | macOS arm64 建置與簽章、本機合成 MCP、兩次 SQLite 重啟、Rust 274 項、隔離 OpenCode、18 題離線回放、Node 171 項、原型 9 項及多來源演練通過。清單測試零模型呼叫、零外部寫入。未驗證正式公司服務或 Ubuntu。 |

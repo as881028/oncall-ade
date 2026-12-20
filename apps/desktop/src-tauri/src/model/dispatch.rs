@@ -107,7 +107,7 @@ fn case_input(
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
     }
-    accept_chat(b, q, Some(id.to_owned()), vec![id.to_owned()], t);
+    accept_chat(b, q, Some(id.to_owned()), vec![id.to_owned()], t)?;
     b.model.scope_prefixed = !ids.contains(id);
     b.model.subscription = b.model.cloud_chat;
     Ok(())
@@ -163,7 +163,7 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
         if cases.iter().any(|id| !available(b, id)) {
             return Err("請核對案件狀態，再送出問題".into());
         }
-        accept_chat(b, text.to_owned(), None, cases, t);
+        accept_chat(b, text.to_owned(), None, cases, t)?;
         b.model.subscription = true;
     }
     // Consume the old action only after validation, in the same transaction.
@@ -337,6 +337,10 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
         return Some(job);
     }
     let worker = match job.target {
+        Target::Chat(_) if ticket::explicit(b) => {
+            job.input["investigate"] = json!(true);
+            "investigation"
+        }
         Target::Runner(_) => "monitor",
         Target::Chat(_) if b.unified && job.topics.len() > 1 => "correlation",
         _ if b.kuma.is_some() && !b.unified && (!b.model.company || job.topics.is_empty()) => {

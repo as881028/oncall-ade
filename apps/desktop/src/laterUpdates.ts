@@ -22,7 +22,8 @@ export function checkedTopics(b: Board, m: Message): string[] {
 // A standalone Kuma alert has no signal. Its evidence still carries the
 // same exact source and incident key as a shared workspace.
 export function matchesSource(b: Board, c: Item, line: string) {
-  const origin = b.unified ? c.signal?.origin : b.kuma && c.alert && c.kuma_id > 0 ? "Uptime Kuma" : undefined;
+  const origin = b.unified || (b.model.company && !c.alert && c.signal?.origin === "Jira")
+    ? c.signal?.origin : b.kuma && c.alert && c.kuma_id > 0 ? "Uptime Kuma" : undefined;
   if (!origin) return false;
   const key = origin + " " + c.id + " · ";
   return line.startsWith(key) && !!line.slice(key.length).trim();

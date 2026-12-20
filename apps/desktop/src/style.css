@@ -303,7 +303,13 @@ header button {
   color: var(--blue);
   border-bottom-color: currentColor;
 }
-.tabs .detailResults { margin-left: auto; }
+.tabs .detailResults {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
 .tabs .detailQuestionResult {
   color: white;
   background: #14655c;
@@ -370,6 +376,10 @@ pre {
   margin: 4px 0;
   background: #f3f6fa;
   border-left: 2px solid #abc6e4;
+}
+.compose .dispatchHint {
+  display: block;
+  margin-bottom: 6px;
 }
 .compose:not(:empty) {
   border-top: 1px solid var(--line);

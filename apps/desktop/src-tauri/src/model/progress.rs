@@ -188,6 +188,7 @@ pub(super) fn delegated(b: &mut Board, j: &Job, tool: Option<(&str, &str)>, t: u
     }
     p.delegated = true;
     refresh(b, t);
+    ticket::delegated(b, t);
 }
 impl Progress {
     fn valid(&self, b: &Board, t: u64) -> bool {
@@ -252,7 +253,8 @@ pub(crate) fn requested(
         return None;
     }
     let id = match op {
-        "standard" => id,
+        "standard" | "investigate" => id,
+        "agent" if ticket::explicit(b) => &b.model.ticket.as_ref()?.id,
         "agent" | "local_command" => {
             let receipt = b.agent.messages.last()?;
             if receipt.number <= serial || receipt.topics.len() != 1 {
@@ -271,7 +273,8 @@ pub(crate) fn requested(
         || s.state != "running"
         || s.generation != b.model.generation
         || s.new_alert
-        || manual_intent(&s.question, s.turns.last().is_some_and(|v| v.sop)).is_some()
+        || (!s.agent_dispatch
+            && manual_intent(&s.question, s.turns.last().is_some_and(|v| v.sop)).is_some())
     {
         return None;
     }
@@ -281,6 +284,7 @@ pub(crate) fn requested(
 // Called inside the committed claim, after the host rechecked the target and inputs.
 pub(super) fn accepted(b: &mut Board, j: &Job) {
     b.model.executing = match &j.target {
+        Target::Chat(_) if owns(b, j) => ticket::executing(b),
         Target::Case(id, round, generation) if round == "standard" => {
             Some((id.clone(), *generation))
         }
@@ -388,8 +392,14 @@ mod tests {
             .query_row("SELECT data FROM workspace WHERE id=1", [], |r| r.get(0))
             .unwrap();
         assert!(!raw.contains("question_links"));
-        let same = app
+        // The active chat now reserves the Ticket's standard investigation.
+        // A competing request is rejected without affecting the active link.
+        assert!(app
             .operator_action("standard", ID, |b| b.apply("standard", ID, "重新查證", t))
+            .is_err());
+        assert_eq!(active_question(&app.board.lock().unwrap()), Some(1));
+        let same = app
+            .operator_action("personal", ID, |b| b.apply("personal", ID, "重新查證", t))
             .unwrap();
         assert!(same.model.question_links.unwrap().interrupted.is_none());
         let other = app

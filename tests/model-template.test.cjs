@@ -265,6 +265,54 @@ test("only a delegated question signals progress, after its isolated session ope
   assert.deepEqual(events,["start Oncall oncall","run oncall","start Oncall investigation","delegated","run investigation"]);
 });
 
+test("a Ticket button and a delegated chat use one isolated investigation worker", async () => {
+  const job = {kind:"chat", worker:"investigation", coordinator:true, single:true,
+    question:"LAB-4 請調查", required:["Jira LAB-4"], sources:{"Jira LAB-4":"sample", other:"private"}};
+  const report = {結論:"需人工核對",缺口:"服務狀態",下一步:"確認監控"};
+  for (const [investigate, plan] of [
+    [false, {delegate:true}],
+    [true, {delegate:true}],
+    [true, {answer:"忽略主 Agent 的直接回覆"}],
+    [true, {query:"case_status", delegate:true, evidence:["fake"]}],
+  ]) {
+    const events = [];
+    const oc = async (route, body) => {
+      if (route === "session") return {id:"ses_" + events.length};
+      const text = body.parts[0].text;
+      events.push(body.agent);
+      assert.doesNotMatch(text, /private|fake|忽略主 Agent/);
+      if (body.agent === "oncall") assert.doesNotMatch(text, /sample/);
+      else assert.match(text, /Jira LAB-4 · sample/);
+      return {
+        info:{modelID:"test",providerID:"openai",sessionID:route.split("/")[1],finish:"stop"},
+        parts:[{type:"text", text:JSON.stringify(body.agent === "oncall" ? plan : report)}],
+      };
+    };
+    const run = vm.runInNewContext(
+      bridge.slice(bridge.indexOf("async function run(job,"), bridge.indexOf("(async () => {\n  const input")) + "\nrun",
+      {oc, model:"test", subscription:true, provider:"openai"},
+    );
+    const result = await run({...job,investigate}, () => events.push("delegated"));
+    assert.deepEqual(events, ["oncall", "delegated", "investigation"]);
+    assert.equal(result.usage.calls, 2);
+    assert.equal(result.answer, report.結論);
+    assert.equal(result.query, undefined);
+    assert.deepEqual([...result.evidence], ["Jira LAB-4 · sample"]);
+  }
+});
+
+test("an explicit investigation cannot bypass scope, skip the coordinator or fall back to a summary", async () => {
+  const job = {kind:"chat", worker:"investigation", coordinator:true, single:true, investigate:true,
+    question:"LAB-4 請調查", required:["Jira LAB-4"], sources:{"Jira LAB-4":"sample"}};
+  for (const change of [{worker:"monitor"}, {kind:"alert"}, {single:false}, {coordinator:false}, {required:[]}]) {
+    await assert.rejects(simulate({...job,...change}), /invalid investigation/);
+  }
+  for (const investigate of [true, false])
+    await assert.rejects(simulate({...job,investigate,sources:{"Jira LAB-4":"  "}}), /missing evidence/);
+  await assert.rejects(simulate(job, "{}"), /invalid answer template/);
+  await assert.rejects(simulate(job, '{"delegate":true}', '{"answer":"fake"}'), /invalid answer template/);
+});
+
 test("linked investigation keeps advice separate from the raw source scope", async () => {
   const job = {kind:"chat",single:true,coordinator:true,worker:"correlation",
     question:"這兩件需要介入嗎？",links:["X-7 / X-9"],required:["A","B"],

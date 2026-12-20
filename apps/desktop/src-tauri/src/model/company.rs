@@ -62,9 +62,12 @@ impl Config {
         (!text.trim().is_empty()).then_some(text)
     }
 }
+type OnDelegated<'a> = &'a dyn Fn(Option<(&str, &str)>);
+
 struct Gateway<'a> {
     cfg: &'a Config,
-    delegated: &'a dyn Fn(Option<(&str, &str)>),
+    delegated: OnDelegated<'a>,
+    active: &'a dyn Fn() -> bool,
     http: ureq::Agent,
 }
 impl<'a> Gateway<'a> {
@@ -75,6 +78,7 @@ impl<'a> Gateway<'a> {
         Self {
             cfg,
             delegated: &|_| {},
+            active: &|| true,
             http: ureq::Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)
@@ -118,6 +122,12 @@ impl<'a> Gateway<'a> {
             req = req
                 .header("Accept", "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", VERSION);
+        }
+        // An assignment can be withdrawn while the coordinator or an earlier
+        // MCP request is pending. Recheck before each send, including the
+        // worker request after the host's delegation callback.
+        if !(self.active)() {
+            return Err(Denied);
         }
         let mut res = req.send_json(&body).map_err(|_| Unavailable)?;
         if matches!(res.status().as_u16(), 401 | 403) {
@@ -188,7 +198,7 @@ impl<'a> Gateway<'a> {
             return None;
         }
         let out=self.post(true,json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":name,"arguments":{"question":q}}}))?;
-        if out["isError"] == true {
+        if out.get("isError").is_some_and(|flag| flag != false) {
             return None;
         }
         let data = out["content"]
@@ -199,7 +209,7 @@ impl<'a> Gateway<'a> {
             .collect::<Vec<_>>()
             .join("\n");
         check_text(&data).ok()?;
-        (!data.trim().is_empty()).then(|| short(&data, 320))
+        (!data.trim().is_empty()).then(|| short(data.trim(), 320))
     }
     fn complete(&self, system: &str, payload: Value) -> Option<String> {
         validate(&payload).ok()?;
@@ -273,8 +283,30 @@ impl platform::Worker for Gateway<'_> {
     fn run(&self, input: &Value) -> Option<Reply> {
         let q = input["question"].as_str()?;
         let mut data = input["sources"].as_object()?.clone();
+        if data
+            .values()
+            .any(|v| v.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return None;
+        }
+        // Only the host can bind an explicit investigation to a single Ticket.
+        // A model's query or direct answer must never replace its worker result.
+        let investigate = input["investigate"] == true;
+        if investigate
+            && (input["kind"] != "chat"
+                || input["worker"] != "investigation"
+                || input["single"] != true
+                || data.is_empty())
+        {
+            return None;
+        }
         if input["kind"] == "chat" {
-            let response = self.complete(
+            let instructions = if investigate {
+                concat!(
+                    "你是值班主 Agent。值班人員已指定調查這張 Ticket。請將問題交給查證子 Agent，依問題和現有來源選擇是否補查一項核准的唯讀工具。",
+                    r#"只輸出 JSON {"delegate":true}，需要工具時加入 tool 欄位，只填清單中的工具名稱。不要直接回答、改查清單或執行操作。"#
+                )
+            } else {
                 concat!(
                     r#"你是值班主 Agent。只輸出 JSON。一般對話用 {"answer":"回答"}，工作區唯讀查詢用 {"query":"open"}。"#,
                     "open 全部未結，tickets 工單，alerts 告警，attention 整個工作區的所有待處理項目，first_task 從全部待辦選最優先的一件並解釋理由，包含已讀案件，另附未讀待辦與未完成編輯。",
@@ -286,23 +318,30 @@ impl platform::Worker for Gateway<'_> {
                     "指定一張單，單純詢問處理進度、調查是否在跑或已完成、回覆登記、等待狀態、跟進期限、回覆後有無他人留言或最新留言時間，一律用 case_status。平台會核對這張單的最新跟進、公開留言證據與共用調查。依問題中的單號判斷，即使來源含關聯告警也不派工。只回查詢名稱，不填單號或猜測狀態。",
                     "單一工單的目的只是閱讀對方最近的回覆或查看最新留言內容，也用 case_status。平台會提供可用的唯讀入口或說明缺少的資料。預覽只有值班人員按下後才能看，不要轉述、猜測原文或宣稱已開啟。",
                     r#"若要求摘要、解讀留言、判斷影響、建議處置、查服務或監控現況、解讀證據或結果、找原因、撰寫回覆、核對關聯、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。即使同時想看留言，也優先處理查證需求。禁止虛構操作。"#,
-                ),
+                )
+            };
+            let response = self.complete(
+                instructions,
                 json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}),
             )?;
             let plan: Value = serde_json::from_str(&response).ok()?;
             if let Some(v) = plan.get("query") {
-                return query_reply(v);
-            }
-            if plan["delegate"] != true {
-                return Some(Reply {
-                    advice: None,
-                    query: None,
-                    answer: plan["answer"].as_str()?.into(),
-                    draft: String::new(),
-                    evidence: vec![],
-                });
-            }
-            if let Some(k) = plan.get("tool") {
+                let query = query_reply(v)?;
+                if !investigate {
+                    return Some(query);
+                }
+            } else if plan["delegate"] != true {
+                let answer = plan["answer"].as_str().filter(|s| !s.trim().is_empty())?;
+                if !investigate {
+                    return Some(Reply {
+                        advice: None,
+                        query: None,
+                        answer: answer.into(),
+                        draft: String::new(),
+                        evidence: vec![],
+                    });
+                }
+            } else if let Some(k) = plan.get("tool") {
                 let name = k.as_str()?;
                 if data.len() >= 8 {
                     return None;
@@ -319,6 +358,9 @@ impl platform::Worker for Gateway<'_> {
             String::new()
         };
         if input["kind"] == "chat" {
+            if !(self.active)() {
+                return None;
+            }
             let tool = data
                 .iter()
                 .find_map(|(name, text)| Some((name.strip_prefix("MCP ")?, text.as_str()?)));
@@ -348,12 +390,28 @@ impl platform::Worker for Gateway<'_> {
         })
     }
 }
-pub(super) fn execute(job: &Job, delegated: &dyn Fn(Option<(&str, &str)>)) -> Option<Reply> {
-    if crate::testing() || cfg!(test) {
+pub(super) fn execute(
+    job: &Job,
+    delegated: OnDelegated<'_>,
+    active: &dyn Fn() -> bool,
+) -> Option<Reply> {
+    // profile::company also rejects unit tests and non-company test profiles.
+    // Only the isolated desktop fixture may talk to its shared loopback listener.
+    let cfg = crate::profile::company()?;
+    if crate::testing()
+        && !(std::env::var("ADE_INVESTIGATION_TEST").as_deref() == Ok("1")
+            && cfg.model == "investigation-fixture"
+            && cfg.mcp_port == Some(cfg.model_port)
+            && std::env::var("ADE_COMPANY_MODEL_TOKEN").as_deref() == Ok("fixture-model")
+            && std::env::var("ADE_COMPANY_MCP_TOKEN").as_deref() == Ok("fixture-mcp"))
+    {
         return None;
     }
-    let mut gateway = Gateway::new(crate::profile::current().company.as_ref()?);
+    let mut gateway = Gateway::new(cfg);
     gateway.delegated = delegated;
+    if job.input["kind"] == "chat" {
+        gateway.active = active;
+    }
     platform::execute(job, &job.input["sources"], &gateway, &gateway)
 }
 
@@ -412,6 +470,14 @@ mod tests {
     }
 
     fn respond(server: &TcpListener, content: &Value) -> Value {
+        respond_before_send(server, content, || {})
+    }
+
+    fn respond_before_send(
+        server: &TcpListener,
+        content: &Value,
+        before_send: impl FnOnce(),
+    ) -> Value {
         let (mut stream, _) = server.accept().unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
@@ -442,6 +508,7 @@ mod tests {
         } else {
             ("200 OK", content.to_string())
         };
+        before_send();
         write!(stream,"HTTP/1.1 {code}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
         body
     }
@@ -484,6 +551,141 @@ mod tests {
         assert!(matches!(reply.query, Some(ReadQuery::CaseStatus)));
         assert_eq!(reply.answer, "工作總覽");
         assert!(reply.draft.is_empty() && reply.evidence.is_empty() && reply.advice.is_none());
+    }
+
+    fn investigation_job() -> Job {
+        Job {
+            target: Target::Chat(1),
+            topics: vec!["LAB-4".into()],
+            manual: None,
+            input: json!({
+                "kind":"chat", "worker":"investigation", "investigate":true, "single":true,
+                "question":"LAB-4 請調查", "required":["Jira LAB-4"],
+                "sources":{"Jira LAB-4":"sample", "other":"private"}
+            }),
+        }
+    }
+
+    fn completion(value: Value) -> Value {
+        json!({"choices":[{"finish_reason":"stop","message":{"content":value.to_string()}}]})
+    }
+
+    #[test]
+    fn cancelled_chat_sends_no_mcp_or_worker_request() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        for cancel_in_plan in [true, false] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let c = config(server.local_addr().unwrap().port());
+            let job = investigation_job();
+            let cancelled = AtomicBool::new(false);
+            let delegated = std::cell::Cell::new(false);
+            let active = || !cancelled.load(Ordering::SeqCst);
+            let report = |_: Option<(&str, &str)>| {
+                assert!(!delegated.replace(true));
+                cancelled.store(true, Ordering::SeqCst);
+            };
+            let mut gateway = Gateway::with_timeout(&c, Duration::from_secs(2));
+            gateway.active = &active;
+            gateway.delegated = &report;
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let plan = if cancel_in_plan {
+                        json!({"delegate":true,"tool":"status"})
+                    } else {
+                        json!({"delegate":true})
+                    };
+                    respond_before_send(&server, &completion(plan), || {
+                        if cancel_in_plan {
+                            cancelled.store(true, Ordering::SeqCst);
+                        }
+                    });
+                });
+                assert!(
+                    platform::execute(&job, &job.input["sources"], &gateway, &gateway).is_none()
+                );
+            });
+            assert_eq!(delegated.get(), !cancel_in_plan);
+            // Request failure alone would also return None. Verify the test
+            // listener never received a connection for an additional request.
+            server.set_nonblocking(true).unwrap();
+            assert!(
+                matches!(server.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_investigation_always_uses_one_worker_and_its_own_evidence() {
+        for plan in [
+            json!({"delegate":true}),
+            json!({"answer":"fake"}),
+            json!({"query":"case_status","delegate":true,"tool":"status","evidence":["fake"]}),
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let c = config(server.local_addr().unwrap().port());
+            let thread = std::thread::spawn(move || {
+                let route = respond(&server, &completion(plan));
+                assert!(route["messages"][0]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("已指定調查"));
+                assert!(!route.to_string().contains("sample"));
+                let worker = respond(
+                    &server,
+                    &completion(json!({"結論":"確認 sample","缺口":"","下一步":"確認影響"})),
+                );
+                let body: Value =
+                    serde_json::from_str(worker["messages"][1]["content"].as_str().unwrap())
+                        .unwrap();
+                assert_eq!(body["role"], "investigation");
+                assert_eq!(body["sources"], json!({"Jira LAB-4":"sample"}));
+                assert!(!body.to_string().contains("fake"));
+            });
+            let job = investigation_job();
+            let mut gateway = Gateway::new(&c);
+            let observed = std::cell::Cell::new(false);
+            let report = |tool: Option<(&str, &str)>| {
+                assert!(tool.is_none());
+                assert!(!observed.replace(true));
+            };
+            gateway.delegated = &report;
+            let reply = platform::execute(&job, &job.input["sources"], &gateway, &gateway).unwrap();
+            assert!(observed.get());
+            assert!(reply.query.is_none());
+            assert_eq!(reply.answer, "確認 sample");
+            assert_eq!(reply.evidence, ["Jira LAB-4 · sample"]);
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn explicit_investigation_rejects_unlisted_tools_and_invalid_worker_answers() {
+        for (plan, worker_requested) in [
+            (json!({"delegate":true,"tool":"unlisted"}), false),
+            (json!({}), false),
+            (json!({"delegate":true}), true),
+        ] {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let c = config(server.local_addr().unwrap().port());
+            let thread = std::thread::spawn(move || {
+                respond(&server, &completion(plan));
+                if worker_requested {
+                    respond(
+                        &server,
+                        &completion(json!({"answer":"invalid worker reply"})),
+                    );
+                }
+            });
+            let job = investigation_job();
+            let mut gateway = Gateway::new(&c);
+            let observed = std::cell::Cell::new(false);
+            let report = |_: Option<(&str, &str)>| assert!(!observed.replace(true));
+            gateway.delegated = &report;
+            assert!(platform::execute(&job, &job.input["sources"], &gateway, &gateway).is_none());
+            assert_eq!(observed.get(), worker_requested);
+            thread.join().unwrap();
+        }
     }
 
     #[test]

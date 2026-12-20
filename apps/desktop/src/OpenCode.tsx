@@ -203,7 +203,7 @@ function EnvironmentPanel({client, settings = false}: {client: Client; settings?
 export function OpenCodeSettings({client}: {client: Client}) {
   return <section aria-labelledby="openCodeTitle">
     <h2 id="openCodeTitle">查案環境 · OpenCode</h2>
-    <p>在工單的「OpenCode」分頁手動提問。這個入口與值班對話分開，不會自動切換模型。</p>
+    <p>在 Ticket 的「OpenCode」分頁手動提問。這個入口與值班對話分開，不會自動切換模型。</p>
     <EnvironmentPanel client={client} settings/>
   </section>;
 }
@@ -235,7 +235,8 @@ export function OpenCodeCase({client, item, sourceReady}: {
   const limit = turns.filter(t => t.round === record?.round).length >= 6;
   const follow = complete && !limit && !fresh;
   const allowed = !item.closed && !item.unlisted && sourceReady;
-  const disabled = busy !== undefined || !ready || !allowed;
+  const investigating = item.sessions.standard?.agent_dispatch && item.sessions.standard.state === "running";
+  const disabled = busy !== undefined || !ready || !allowed || !!investigating;
   useEffect(() => { if (allowed) autoCheck(); }, [allowed, autoCheck]);
   useEffect(() => { scroll.current?.scrollTo(0, 0); }, [record?.revision]);
 
@@ -250,7 +251,8 @@ export function OpenCodeCase({client, item, sourceReady}: {
     <div className="scroll" ref={scroll}>
       <section>
         <EnvironmentPanel client={client}/>
-        {!allowed && <p className="warning">{item.closed ? "工單已結束。" : "請等工單來源與指派狀態確認後再查案。"}</p>}
+        {!allowed && <p className="warning">{item.closed ? "Ticket 已結束。" : "請等 Ticket 來源與指派狀態確認後再查案。"}</p>}
+        {investigating && <p className="warning" role="status">主 Agent 已在調查這張 Ticket，可到「調查」分頁查看進度。</p>}
         {record && !complete && <>
           <div className="ocRow ocProgress">
             <b role="status">第 {record.round} 輪 · {openCodeStatus(record)}</b>

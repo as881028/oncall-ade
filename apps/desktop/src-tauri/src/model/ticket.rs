@@ -1,0 +1,244 @@
+//! A chat dispatch and its standard Ticket investigation are one job. The
+//! worker only consumes Target::Chat. The Ticket session is its durable view.
+use super::*;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct Binding {
+    pub(super) id: String,
+    source: String,
+    button: bool,
+    generation: Option<u64>,
+}
+
+pub(crate) fn reserved(b: &Board, id: &str) -> bool {
+    b.model.ticket.as_ref().is_some_and(|link| link.id == id)
+}
+
+pub(super) fn explicit(b: &Board) -> bool {
+    b.model.ticket.as_ref().is_some_and(|link| link.button)
+}
+
+pub(super) fn executing(b: &Board) -> Option<(String, u64)> {
+    let link = b.model.ticket.as_ref()?;
+    Some((link.id.clone(), link.generation?))
+}
+
+// Use only the operator's explicit selection. Recalled Tickets, correlated
+// peers and text produced by the model must never select a write target.
+pub(super) fn capture(
+    b: &Board,
+    cases: &[String],
+    question: &str,
+    t: u64,
+) -> Result<Option<Binding>, String> {
+    let [id] = cases else { return Ok(None) };
+    if !b.model.enabled || !b.model.cloud_chat || !dispatch::available(b, id) || b.cases[id].alert {
+        return Ok(None);
+    }
+    if crate::native::active_ticket(b, id) {
+        return Err("這張 Ticket 正由 OpenCode 調查，請先查看原任務".into());
+    }
+    if workspace::has_row_reference(question) {
+        // A scoped subscription chat may ask for clarification, but an
+        // unresolved list position never selects a Ticket to update.
+        if b.model.company {
+            return Err("請確認清單序號或直接指定 Ticket 編號".into());
+        }
+        return Ok(None);
+    }
+    if !dispatch::within_ticket(b, id, question, t)
+        || (b.model.company
+            && dispatch::tokens(question)
+                .iter()
+                .any(|token| company::assigned::valid_id(token) && !token.eq_ignore_ascii_case(id)))
+    {
+        return Err("請核對問題中的 Ticket 編號與目前查證對象".into());
+    }
+    let c = &b.cases[id];
+    if c.followup().is_some()
+        || c.sessions
+            .get("standard")
+            .is_some_and(|s| s.state == "running")
+    {
+        // A question may read an existing local task or a follow-up. Never
+        // replace it, or clear an operator's pending response deadline.
+        return Ok(None);
+    }
+    let source = crate::native::source(b, id, t).ok_or("Ticket 來源待確認，請先更新")?;
+    Ok(Some(Binding {
+        id: id.clone(),
+        source,
+        button: false,
+        generation: None,
+    }))
+}
+
+pub(super) fn current(b: &Board, t: u64) -> bool {
+    let Some(link) = &b.model.ticket else {
+        return true;
+    };
+    crate::native::source(b, &link.id, t).as_deref() == Some(link.source.as_str())
+        && link.generation.is_none_or(|generation| {
+            b.cases[&link.id].sessions.get("standard").is_some_and(|s| {
+                s.agent_dispatch && s.generation == generation && s.state == "running"
+            })
+        })
+}
+
+// Explicit actions reserve immediately. Ordinary chat only reserves a
+// standard investigation when the adapter actually delegates to the worker.
+fn reserve(b: &mut Board, t: u64) -> Result<(), String> {
+    let link = b
+        .model
+        .ticket
+        .as_ref()
+        .ok_or("請確認這張 Ticket 目前是否可調查")?;
+    let id = link.id.clone();
+    if !current(b, t) || b.cases[&id].followup().is_some() {
+        return Err("Ticket 已異動或正在等待回覆，請先核對狀態".into());
+    }
+    if link.generation.is_some() {
+        return Ok(());
+    }
+    // This is an investigation even if the question mentions a runbook.
+    b.start_agent_session(&id, t)?;
+    let s = b
+        .cases
+        .get_mut(&id)
+        .unwrap()
+        .sessions
+        .get_mut("standard")
+        .unwrap();
+    s.agent_dispatch = true;
+    s.question = b.model.question.clone();
+    s.runtime = if b.model.company {
+        "公司主 Agent"
+    } else {
+        "ChatGPT 主 Agent"
+    }
+    .into();
+    if b.model.company {
+        if let Some(cfg) = crate::profile::company() {
+            s.model.clone_from(&cfg.model);
+        }
+    }
+    b.model.ticket.as_mut().unwrap().generation = Some(s.generation);
+    Ok(())
+}
+
+pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Result<(), String> {
+    if !b.model.enabled || !b.model.cloud_chat || !b.config.onboarded {
+        return Err("請先啟用核准的主 Agent 模型，未送出調查".into());
+    }
+    if !b.model.question.is_empty() || !b.model.queued.is_empty() {
+        return Err("主 Agent 正在處理問題，請先查看進度".into());
+    }
+    if !dispatch::available(b, id)
+        || b.cases[id].alert
+        || !dispatch::source_current(b, &b.cases[id], t)
+    {
+        return Err("請先確認本人未結 Ticket 與最新來源".into());
+    }
+    if b.cases[id].followup().is_some()
+        || b.cases[id]
+            .sessions
+            .get("standard")
+            .is_some_and(|s| s.state == "running")
+    {
+        return Err("已有調查或回覆跟進，請先核對狀態".into());
+    }
+    let text = if question.trim().is_empty() {
+        "請派工調查這張 Ticket，依可用的唯讀資料核對影響、原因與處理進度，列出證據、缺口和下一步。"
+    } else {
+        question.trim()
+    };
+    let (target, mut q) = dispatch::native_target(b, id, text, None, t)?;
+    if workspace::has_row_reference(&q) {
+        return Err("查案已指定 Ticket，請勿混用清單序號".into());
+    }
+    let prefixed = !dispatch::tokens(&q).contains(&target.to_ascii_uppercase());
+    if prefixed {
+        q = format!("{target} {q}");
+    }
+    if q.chars().count() > 900 {
+        return Err("請縮短問題，含 Ticket 編號最多 900 字".into());
+    }
+    check_text(&q)?;
+    accept_chat(b, q, Some(target.clone()), vec![target], t)?;
+    b.model.scope_prefixed = prefixed;
+    b.model.subscription = true;
+    b.model
+        .ticket
+        .as_mut()
+        .ok_or("請先核對 Ticket 狀態")?
+        .button = true;
+    reserve(b, t)
+}
+
+pub(super) fn delegated(b: &mut Board, t: u64) {
+    if b.model.ticket.is_none() || b.model.progress.as_ref().is_none_or(|p| p.stale) {
+        return;
+    }
+    if reserve(b, t).is_ok() {
+        b.model.executing = executing(b);
+    }
+}
+
+// Cancellation, reassignment and expiry invalidate the chat receipt too.
+// A delayed answer cannot attach to a new request with an identical question.
+pub(crate) fn reconcile(b: &mut Board, t: u64) {
+    if current(b, t) {
+        return;
+    }
+    if let Some((id, generation)) = executing(b) {
+        if let Some(s) = b
+            .cases
+            .get_mut(&id)
+            .and_then(|c| c.sessions.get_mut("standard"))
+        {
+            if s.generation == generation && s.state == "running" {
+                s.state = "blocked".into();
+            }
+        }
+    }
+    b.model.end_chat(t, false);
+    b.model.status = "調查已停止，請核對 Ticket 最新狀態".into();
+}
+
+pub(super) fn settle(b: &mut Board, binding: Option<Binding>, t: u64) {
+    let Some(link) = binding else { return };
+    let Some(generation) = link.generation else {
+        return;
+    };
+    let valid = crate::native::source(b, &link.id, t).as_deref() == Some(link.source.as_str());
+    let Some(s) = b
+        .cases
+        .get_mut(&link.id)
+        .and_then(|c| c.sessions.get_mut("standard"))
+    else {
+        return;
+    };
+    if s.generation != generation || !s.agent_dispatch || s.state != "running" {
+        return;
+    }
+    b.model.executing = None;
+    let m = b.agent.messages.last().unwrap();
+    if !valid || m.evidence.is_empty() || m.text.trim().is_empty() {
+        s.state = "blocked".into();
+        b.model.status = "調查受阻，請核對來源與模型設定".into();
+        b.notice(format!("{} 調查受阻，請核對資料後重試", link.id));
+        return;
+    }
+    s.state = "done".into();
+    s.turns.push(Turn {
+        chat_message: Some(m.number),
+        after_message: Some(m.number),
+        advice: m.advice.clone(),
+        sop: false,
+        time: m.time,
+        question: m.question.clone(),
+        answer: m.text.clone(),
+        evidence: m.evidence.clone(),
+    });
+    b.notice(format!("查證完成 1 件 · {}", link.id))
+}

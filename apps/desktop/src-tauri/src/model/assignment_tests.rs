@@ -150,3 +150,207 @@ fn discard_in_flight_evidence_after_revision_gap_or_removal() {
         assert!(!reply.text.contains("等待服務重啟"));
     }
 }
+
+fn delegated_ticket(b: &mut Board) -> Job {
+    let job = next(b, T).unwrap();
+    assert!(matches!(job.target, Target::Chat(_)));
+    assert_eq!(job.input["worker"], "investigation");
+    assert_eq!(job.input["required"], json!(["Jira APP-42"]));
+    assert!(claim(b, &job).unwrap());
+    progress::accepted(b, &job);
+    progress::delegated(b, &job, Some(("read", "測試證據")), T);
+    let s = &b.cases[ID].sessions["standard"];
+    assert!(s.agent_dispatch && s.state == "running");
+    assert_eq!(b.model.executing, Some((ID.into(), s.generation)));
+    job
+}
+
+#[test]
+fn ai_button_general_scoped_and_ordinal_share_one_result_each() {
+    let mut b = board();
+    for (index, mode) in ["button", "general", "scoped", "recheck", "ordinal"]
+        .iter()
+        .enumerate()
+    {
+        let before = b.clone();
+        match *mode {
+            "button" => ticket::investigate(&mut b, ID, "", T).unwrap(),
+            "general" => dispatch::submit(&mut b, "請調查 APP-42 的影響", T).unwrap(),
+            "scoped" => dispatch::submit_case(&mut b, ID, "請補充原因", T).unwrap(),
+            "recheck" => dispatch::submit(&mut b, "重查 APP-42", T).unwrap(),
+            _ => {
+                dispatch::submit(&mut b, "值班有什麼", T).unwrap();
+                let n = b
+                    .agent
+                    .messages
+                    .last()
+                    .unwrap()
+                    .topics
+                    .iter()
+                    .position(|x| x == ID)
+                    .unwrap()
+                    + 1;
+                dispatch::submit(&mut b, &format!("請調查第 {n} 張"), T).unwrap();
+            }
+        }
+        let forced = matches!(*mode, "button" | "recheck");
+        assert_eq!(ticket::explicit(&b), forced);
+        assert_eq!(b.model.generation, index as u64 + u64::from(forced));
+        assert!(ticket::investigate(&mut b, ID, "", T).is_err());
+        let job = delegated_ticket(&mut b);
+        assert_eq!(job.input["investigate"] == true, forced);
+        let generation = b.model.generation;
+        assert_eq!(generation, index as u64 + 1);
+        dispatch::submit(&mut b, "查狀態 APP-42", T).unwrap();
+        assert!(b.agent.messages.last().unwrap().case_status);
+        assert!(dispatch::submit_case(&mut b, ID, "再查一次", T).is_err());
+        assert!(ticket::investigate(&mut b, ID, "", T).is_err());
+        let mut result = platform::local(&job).unwrap();
+        result.answer = format!("已核對 {mode}");
+        result.evidence.push("MCP read · 測試證據".into());
+        finish(&mut b, &job, Some(result), T);
+        crate::reconcile_board(&before, &mut b, T, false);
+        let s = &b.cases[ID].sessions["standard"];
+        let m = b.agent.messages.last().unwrap();
+        assert_eq!(s.turns.len(), index + 1);
+        let turn = s.turns.last().unwrap();
+        assert_eq!(turn.chat_message, Some(m.number));
+        assert_eq!(turn.answer, m.text);
+        assert_eq!(turn.evidence, m.evidence);
+        assert_eq!(follow::compare(&b, &b.cases[ID], T), follow::Check::Same);
+        assert_eq!(s.state, "done");
+        assert_eq!(
+            b.cases[ID].prompt.as_ref().unwrap().kind,
+            crate::attention::Kind::Review
+        );
+        assert!(b.cases["APP-83"].sessions.is_empty());
+        assert!(b.model.executing.is_none() && next(&b, T).is_none());
+        finish(&mut b, &job, None, T);
+        assert_eq!(b.cases[ID].sessions["standard"].turns.len(), index + 1);
+    }
+}
+
+#[test]
+fn no_ticket_mutation_for_chat_answers_queries_manuals_or_comparisons() {
+    for q in [
+        "APP-42 你好",
+        "比較 APP-42 和 APP-83",
+        "APP-42 請查 SOP",
+        "查狀態 APP-42",
+    ] {
+        let mut b = board();
+        let before = b.cases.clone();
+        dispatch::submit(&mut b, q, T).unwrap();
+        if let Some(job) = next(&b, T) {
+            claim(&mut b, &job).unwrap();
+            if job.topics.len() > 1 {
+                progress::delegated(&mut b, &job, None, T);
+            }
+            finish(&mut b, &job, platform::local(&job), T);
+        }
+        assert!(before == b.cases, "{q}");
+        assert!(next(&b, T).is_none());
+    }
+}
+
+#[test]
+fn cancelled_chat_does_not_publish_into_an_identical_new_generation() {
+    let mut b = board();
+    ticket::investigate(&mut b, ID, "", T).unwrap();
+    let old = delegated_ticket(&mut b);
+    let before = b.clone();
+    control::cancel_standard(&mut b, ID, "1", T).unwrap();
+    crate::reconcile_board(&before, &mut b, T, false);
+    assert_eq!(b.cases[ID].sessions["standard"].state, "cancelled");
+    assert!(next(&b, T).is_none());
+    ticket::investigate(&mut b, ID, "", T).unwrap();
+    let current = delegated_ticket(&mut b);
+    assert!(current.target != old.target);
+    progress::delegated(&mut b, &old, None, T);
+    finish(&mut b, &old, platform::local(&old), T);
+    assert!(control::cancel_standard(&mut b, ID, "1", T).is_err());
+    assert_eq!(b.model.executing, Some((ID.into(), 2)));
+    assert!(b.cases[ID].sessions["standard"].turns.is_empty());
+    finish(&mut b, &current, platform::local(&current), T);
+    assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 1);
+}
+
+#[test]
+fn failure_no_proof_changed_source_and_restart_never_finish_a_ticket() {
+    for outcome in [
+        "error",
+        "no-proof",
+        "no-handoff",
+        "changed",
+        "expired",
+        "restart",
+    ] {
+        let mut b = board();
+        ticket::investigate(&mut b, ID, "查 SOP 與實際影響", T).unwrap();
+        let job = if outcome == "no-handoff" {
+            let j = next(&b, T).unwrap();
+            assert!(claim(&mut b, &j).unwrap());
+            j
+        } else {
+            delegated_ticket(&mut b)
+        };
+        let mut result = platform::local(&job).unwrap();
+        let before = b.clone();
+        match outcome {
+            "no-proof" => result.evidence.clear(),
+            "changed" => {
+                b.cases.get_mut(ID).unwrap().updated += 1;
+                crate::reconcile_board(&before, &mut b, T, false);
+            }
+            "expired" => crate::model::ticket::reconcile(&mut b, T + 91),
+            "restart" => {
+                // Unit tests have no actual company profile. Use the monitored
+                // workspace on startup to keep the sample Jira generator off.
+                b.kuma = Some(Default::default());
+                let reload: Board =
+                    serde_json::from_slice(&serde_json::to_vec(&b).unwrap()).unwrap();
+                b = reload;
+                b.interrupt();
+                prepare(&mut b, T);
+            }
+            _ => {}
+        }
+        finish(&mut b, &job, (outcome != "error").then_some(result), T);
+        let s = &b.cases[ID].sessions["standard"];
+        assert!(
+            s.turns.is_empty() && matches!(s.state.as_str(), "blocked" | "interrupted"),
+            "{outcome}"
+        );
+        assert!(next(&b, T).is_none(), "{outcome}");
+        assert!(b.agent.messages.iter().all(|m| m.evidence.is_empty()));
+    }
+}
+
+#[test]
+fn button_rejects_unavailable_model_unauthorized_or_mismatched_scope() {
+    let mut b = board();
+    assert!(ticket::investigate(&mut b, ID, "請調查 PAY-999", T).is_err());
+    assert!(ticket::investigate(&mut b, ID, "請調查第二張", T).is_err());
+    assert!(dispatch::submit_case(&mut b, ID, "請調查 OTHER_KEY-428", T).is_err());
+    assert!(dispatch::submit(&mut b, "請比對 APP-42 與 PAY-999", T).is_err());
+    assert!(ticket::investigate(&mut b, ID, "請查 APP-83", T).is_err());
+    assert!(ticket::investigate(&mut b, ID, "", T + 91).is_err());
+    assert!(ticket::investigate(&mut b, "APP-500", "", T).is_err());
+    dispatch::select_model(&mut b, "platform").unwrap();
+    assert!(ticket::investigate(&mut b, ID, "", T).is_err());
+    assert!(b.cases[ID].sessions.is_empty() && next(&b, T).is_none());
+}
+
+#[test]
+fn pending_route_excludes_same_ticket_rechecks_and_scheduled_follow() {
+    let mut b = board();
+    dispatch::submit(&mut b, "請調查 APP-42 原因", T).unwrap();
+    assert_eq!(follow::compare(&b, &b.cases[ID], T), follow::Check::Busy);
+    assert!(control::local_command(&mut b, "重查 APP-42", T).is_err());
+    assert!(b.schedule(ID, "standard", "重新查證", T).is_err());
+    assert!(b.cases[ID].sessions.is_empty());
+    let job = delegated_ticket(&mut b);
+    finish(&mut b, &job, platform::local(&job), T);
+    assert_eq!(b.cases[ID].sessions["standard"].turns.len(), 1);
+    assert!(next(&b, T).is_none());
+}

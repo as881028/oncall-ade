@@ -1,4 +1,5 @@
 import type {DetailOrigin} from "./questionReturn";
+import type {Item} from "./main";
 
 export type DetailVisit = {
   origin: DetailOrigin;
@@ -6,7 +7,7 @@ export type DetailVisit = {
   restore: () => void;
 };
 
-export type DetailShortcut = {slot:HTMLElement; open:() => void};
+export type DetailShortcut = {slot:HTMLElement; ticket:Item; open:() => void};
 
 // Keep the existing editors mounted. Only retain positions on the actual
 // elements, so a refreshed or replaced editor never receives another draft.

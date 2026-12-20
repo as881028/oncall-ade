@@ -119,7 +119,10 @@ fn resolved_list_question_can_look_like_an_action() {
     // The same string through the ordinary composer really would be an action.
     let mut ordinary = b.clone();
     submit(&mut ordinary, &q, t + 2).unwrap();
-    assert!(ordinary.model.question.is_empty());
+    // V2.82 routes an explicit recheck action to the AI coordinator.
+    // Retrying a failed question must still preserve its original text.
+    assert!(ticket::explicit(&ordinary));
+    assert_eq!(next(&ordinary, t + 2).unwrap().input["investigate"], true);
     assert_eq!(
         ordinary.cases[&target].sessions["standard"].state,
         "running"
@@ -127,6 +130,7 @@ fn resolved_list_question_can_look_like_an_action() {
     let original = b.cases.clone();
     submit(&mut b, "未結告警", t + 2).unwrap();
     submit_retry(&mut b, &number, &q, t + 2).unwrap();
+    assert!(!ticket::explicit(&b));
     assert_eq!(b.model.question, q);
     assert_eq!(b.model.scope, None);
     assert!(b.model.subscription && original == b.cases);

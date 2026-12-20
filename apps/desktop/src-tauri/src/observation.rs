@@ -257,6 +257,7 @@ mod tests {
             .unwrap();
         s.state = "done".into();
         s.turns.push(Turn {
+            chat_message: None,
             after_message: None,
             advice: None,
             sop: false,

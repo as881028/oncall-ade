@@ -26,6 +26,7 @@ mod live_queries;
 mod platform;
 pub(crate) mod progress;
 pub(crate) mod recovery;
+pub(crate) mod ticket;
 pub(crate) mod workspace;
 use dispatch::next;
 pub mod follow;
@@ -45,6 +46,9 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    // One in-memory reservation for the active model question. Never replay on boot.
+    #[serde(skip)]
+    ticket: Option<ticket::Binding>,
     // Only populated on the copy returned to the WebView.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(crate) question_links: Option<progress::QuestionLinks>,
@@ -120,6 +124,7 @@ impl State {
     }
 
     fn end_chat(&mut self, t: u64, answered_sop: bool) -> (String, Option<Sent>) {
+        self.ticket = None;
         self.claimed = false;
         self.subscription = false;
         self.progress = None;
@@ -135,7 +140,14 @@ impl State {
     }
 }
 
-fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<String>, t: u64) {
+fn accept_chat(
+    b: &mut Board,
+    q: String,
+    scope: Option<String>,
+    cases: Vec<String>,
+    t: u64,
+) -> Result<(), String> {
+    let ticket = ticket::capture(b, &cases, &q, t)?;
     // Assign once at acceptance. Identical questions may enter the queue
     // in the same second and remain distinct as they move to the worker.
     b.model.chat_serial += 1;
@@ -150,7 +162,7 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
     };
     if !b.model.question.is_empty() {
         b.model.queued.push_back(q);
-        return;
+        return Ok(());
     }
     let following = b
         .agent
@@ -170,6 +182,8 @@ fn accept_chat(b: &mut Board, q: String, scope: Option<String>, cases: Vec<Strin
                 && scope.as_deref().is_none_or(|id| m.topics == [id])
         });
     b.model.begin_chat(q, scope, t, following);
+    b.model.ticket = ticket;
+    Ok(())
 }
 pub fn tickets(t: u64) -> Vec<Case> {
     const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
@@ -211,6 +225,7 @@ pub fn recheck(b: &mut Board, t: u64) -> Result<(), String> {
 }
 
 pub fn prepare(b: &mut Board, t: u64) {
+    b.model.ticket = None;
     b.model.enabled = true;
     b.model.executing = None;
     b.model.sent = None;
@@ -277,8 +292,7 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if !b.model.question.is_empty() && b.model.queued.len() >= 8 {
         return Err("已有 8 個問題排隊，請稍後再試".into());
     }
-    accept_chat(b, q.trim().into(), None, cases.into_iter().collect(), t);
-    Ok(())
+    accept_chat(b, q.trim().into(), None, cases.into_iter().collect(), t)
 }
 fn short(s: &str, n: usize) -> String {
     if n == 0 {
@@ -589,7 +603,7 @@ fn pending_case(b: &Board) -> Option<(&Case, &String, &crate::domain::Session)> 
     b.cases
         .values()
         .flat_map(|c| c.sessions.iter().map(move |(k, s)| (c, k, s)))
-        .filter(|(_, _, s)| s.state == "running")
+        .filter(|(_, _, s)| s.state == "running" && !s.agent_dispatch)
         .min_by_key(|(c, _, s)| (s.started, c.opened))
 }
 // Use exactly the same incident members for the local comparison and a dispatched job.
@@ -645,7 +659,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     {
         return None;
     }
-    if !q.is_empty() {
+    if !q.is_empty() && !ticket::explicit(b) {
         let prompt = scope
             .and_then(|id| q.strip_prefix(id))
             .map_or(q.as_str(), str::trim_start);
@@ -813,7 +827,7 @@ enum ReadQuery {
     List(workspace::Query),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Reply {
     #[serde(default)]
     advice: Option<Advice>,
@@ -888,7 +902,16 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
             return;
         }
     }
-    let stale_preview = progress::finish(b, j, t);
+    let dispatched = !progress::hidden(&b.model.progress);
+    let stale_preview = progress::finish(b, j, t)
+        || (matches!(j.target, Target::Chat(_)) && !ticket::current(b, t));
+    // Once a Ticket is reserved, neither an ungrounded answer nor a list query
+    // may masquerade as the result of its investigation.
+    let result = if matches!(j.target, Target::Chat(_)) && ticket::executing(b).is_some() {
+        result.filter(|reply| dispatched && reply.query.is_none() && !reply.evidence.is_empty())
+    } else {
+        result
+    };
     // Read-only query decisions never reuse a stale model snapshot or invoke actions.
     if let Target::Chat(id) = &j.target {
         if b.model.subscription {
@@ -1040,6 +1063,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 prefixed: b.model.scope_prefixed,
                 company: b.model.company,
             });
+            let binding = b.model.ticket.take();
             let (q, sent) = b.model.end_chat(t, j.manual.is_some());
             // Candidate topics are not citations. A direct answer or failure
             // must not replace the last confirmed investigation.
@@ -1087,6 +1111,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                 m.advice = r.advice;
                 m.evidence = r.evidence
             }
+            ticket::settle(b, binding, t);
         }
         Target::Case(id, round, generation) => {
             let Some(c) = b.cases.get_mut(id) else { return };
@@ -1106,6 +1131,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
                     s.draft = r.draft;
                 }
                 s.turns.push(Turn {
+                    chat_message: None,
                     after_message: Some(b.agent.serial),
                     advice: r.advice,
                     sop: j.manual.is_some(),
@@ -1238,12 +1264,27 @@ pub fn start(app: Arc<App>) {
             job.input["single"] = json!(true);
         }
         let delegated = |tool: Option<(&str, &str)>| {
-            if let Ok(mut board) = app.board.lock() {
-                progress::delegated(&mut board, &job, tool, now());
-            }
+            // The hand-off may create a Ticket session. Commit it before the worker returns.
+            let _ = app.change(|board| {
+                progress::delegated(board, &job, tool, now());
+                Ok(())
+            });
         };
         let mut reply = if company_mode && (cloud || job.manual.is_some()) {
-            company::execute(&job, &delegated)
+            // Recheck authorization before each request in a multi-step
+            // company lookup. A cancelled coordinator must not start a child.
+            let active = || {
+                app.board.lock().is_ok_and(|b| {
+                    job.target == Target::Chat(b.model.chat_id)
+                        && b.model.claimed
+                        && !b.model.question.is_empty()
+                        && !dispatch::lost_scope(&b)
+                        && !dispatch::source_gap(&b, &job.topics, now())
+                        && ticket::current(&b, now())
+                        && b.model.progress.as_ref().is_some_and(|p| !p.stale)
+                })
+            };
+            company::execute(&job, &delegated, &active)
         } else if cloud {
             platform::execute(
                 &job,
@@ -1262,7 +1303,9 @@ pub fn start(app: Arc<App>) {
                     .insert_str(0, "監控子 Agent 未取得有效回覆，已保留來源資料。\n");
             }
         }
-        let _ = app.change(|b| {
+        // A temporary SQLite failure must only retry committing this result.
+        // Keep the original chat ID and never send another model request.
+        let commit = |b: &mut Board| {
             if automatic && !fallback {
                 if let Target::Case(id, round, generation) = &job.target {
                     if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
@@ -1278,9 +1321,12 @@ pub fn start(app: Arc<App>) {
                     }
                 }
             }
-            finish(b, &job, reply, now());
+            finish(b, &job, reply.clone(), now());
             Ok(())
-        });
+        };
+        while app.change(commit).is_err() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
     });
 }
 pub fn configure(s: &mut crate::domain::Session, generation: u64, q: &str) -> bool {

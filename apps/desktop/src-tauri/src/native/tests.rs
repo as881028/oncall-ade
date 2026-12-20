@@ -31,6 +31,23 @@ fn environment() -> Environment {
 }
 
 #[test]
+fn chat_and_opencode_cannot_both_dispatch_the_same_ticket() {
+    let mut b = board();
+    b.model.cloud_chat = true;
+    let env = environment();
+    let t = now();
+    let id = "OPS-401";
+    let mut other = b.clone();
+    model::ticket::investigate(&mut b, id, "", t).unwrap();
+    assert!(reserve(&mut b, "start", id, "查案", 0, &env, t).is_err());
+    assert!(reserve(&mut b, "start", "OPS-402", "查案", 0, &env, t).is_ok());
+    reserve(&mut other, "start", id, "查案", 0, &env, t).unwrap();
+    assert!(model::ticket::investigate(&mut other, id, "", t).is_err());
+    assert!(model::dispatch::submit(&mut other, "請調查 OPS-401 這次問題", t).is_err());
+    assert!(other.model.question.is_empty());
+}
+
+#[test]
 fn reservation_is_scoped_and_source_changes_revoke_outstanding_work() {
     let mut b = board();
     let env = environment();

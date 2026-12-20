@@ -57,6 +57,8 @@ pub struct Case {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub agent_dispatch: bool,
     pub draft: String,
     pub generation: u64,
     #[serde(skip)]
@@ -80,6 +82,9 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
+    // Link the durable case result to its one visible chat answer, even in the same second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_message: Option<u64>,
     // Chat serial at completion resolves equal timestamps. Old turns have no ordering hint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_message: Option<u64>,
@@ -453,6 +458,17 @@ impl Board {
         }
     }
     pub fn schedule(&mut self, id: &str, round: &str, q: &str, now: u64) -> Result<(), String> {
+        if round == "standard" && crate::model::ticket::reserved(self, id) {
+            return Err("主 Agent 正在處理這張 Ticket，請先查看進度".into());
+        }
+        self.start_session(id, round, q, now)
+    }
+
+    pub(crate) fn start_agent_session(&mut self, id: &str, now: u64) -> Result<(), String> {
+        self.start_session(id, "standard", "重新查證", now)
+    }
+
+    fn start_session(&mut self, id: &str, round: &str, q: &str, now: u64) -> Result<(), String> {
         if !matches!(round, "standard" | "personal") {
             return Err("未知輪次".into());
         }
@@ -506,6 +522,7 @@ impl Board {
             ..Default::default()
         };
         session.new_alert = false;
+        session.agent_dispatch = false;
         session.partial.clear();
         session.events.clear();
         session.stream = None;

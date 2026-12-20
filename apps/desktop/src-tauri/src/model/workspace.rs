@@ -912,6 +912,7 @@ mod tests {
             .or_default()
             .turns
             .push(Turn {
+                chat_message: None,
                 after_message: Some(b.agent.serial),
                 advice: None,
                 sop,
@@ -1290,6 +1291,7 @@ mod tests {
             let s = c.sessions.entry("standard".into()).or_default();
             s.state = "done".into();
             s.turns.push(Turn {
+                chat_message: None,
                 after_message: None,
                 time: 90,
                 question: "q".into(),
@@ -1458,6 +1460,7 @@ mod tests {
             Session {
                 state: "done".into(),
                 turns: vec![Turn {
+                    chat_message: None,
                     after_message: None,
                     advice: None,
                     sop: false,

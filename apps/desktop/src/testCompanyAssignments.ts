@@ -6,6 +6,10 @@ export async function testCompanyAssignments(
   initial: Board, wait: (test: () => boolean) => Promise<void>, read: () => Promise<Board>,
   enter: (el: HTMLInputElement, text: string) => void, release: (step:number) => Promise<void>,
 ) {
+  if (initial.config.scenario === "company-investigation") {
+    const {testCompanyInvestigation} = await import("./testCompanyInvestigation");
+    return testCompanyInvestigation(wait, read, enter, release);
+  }
   const input = document.querySelector<HTMLInputElement>(".composer input")!;
   const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]')!;
   const command = "值班有什麼";

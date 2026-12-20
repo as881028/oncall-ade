@@ -285,7 +285,7 @@ test("clearing completed rows preserves pending work and never discards a newer 
 });
 
 test("a rapid result can arrive in the same render batch as a manual request without opening a list", () => {
-  for (const op of ["standard","agent","local_command"]) {
+  for (const op of ["standard","agent","local_command","investigate"]) {
     const {b,x,a} = setup();
     b.agent.messages = [];
     const first = receiveWorkspace(undefined, structuredClone(b), "read");

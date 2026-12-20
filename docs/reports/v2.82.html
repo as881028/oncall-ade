@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.82　對話和按鈕共用 Ticket 調查｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.82.md">規格書</a>　<a href="../planning/ONCALL_ENVIRONMENT.md">系統架構</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.82.0　/　2026.12.20</small><em>macOS arm64 · 隔離驗收</em></div>
+    <h1>對話和按鈕共用 Ticket 調查</h1>
+    <p class="lead">現在從 Ticket 按「請 AI 調查」，主 Agent 會派工給查證子 Agent。直接在對話指定 Ticket 時，主 Agent 判斷是否需要查證。派工後，兩處顯示同一輪進度、結論和依據，值班人員可以接續覆核。</p>
+
+    <h2>用同一張 Ticket 驗證四個入口</h2>
+    <p>打包後的桌面程式讀取兩張合成 Jira Ticket。我們只調查 OPS-101，讓本機模型服務在每輪回覆前等待，先核對畫面與執行狀態，再放行結果。每輪刻意提供不同數值，以確認畫面拿到本次證據。</p>
+    <table>
+      <thead><tr><th scope="col">值班人員的操作</th><th scope="col">MCP 合成讀值</th><th scope="col">驗收結果</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">連點對話卡的「請 AI 調查」</th><td>401 ms</td><td>只派工一次，執行中可見本輪取證來源。</td></tr>
+        <tr><th scope="row">在主對話輸入完整 Ticket 編號</th><td>402 ms</td><td>對話答案與 Ticket 的第二筆調查相符。</td></tr>
+        <tr><th scope="row">選擇「追問這件事」</th><td>403 ms</td><td>未重打編號仍綁定 OPS-101，對話只顯示一次回答。</td></tr>
+        <tr><th scope="row">在詳情送出自訂問題</th><td>404 ms</td><td>詳情看到第四次證據，回到值班對話也能找到同一筆結果。</td></tr>
+      </tbody>
+    </table>
+    <p><strong>四次主 Agent 判讀、四次唯讀工具查詢、四次子 Agent 回覆、四筆 SQLite 調查結果。</strong>查狀態沒有增加模型請求。OPS-102 沒有新增調查，沒有 Jira 寫入。上述讀值用來辨認各輪，不能用來評估系統效能或模型準確率。</p>
+
+    <h2>這次修正了哪些問題</h2>
+    <ul>
+      <li>過去按鈕只整理來源摘要，AI 回答又只留在對話。現在兩個入口共用主 Agent，依派工輪次及訊息序號核對結果。模型未啟用時按鈕明示「查看來源摘要」。</li>
+      <li>規劃中的同一張 Ticket 會暫停競爭的排程及本機重查。定時追蹤只比對可重讀的來源，避免把 AI 額外取得的 MCP 摘錄誤判為 Jira 更新。</li>
+      <li>指定公司 Ticket 時，遇到不同的 Ticket 編號或未解析的清單序號會要求核對。多案比較及一般聊天不會批次改動 Ticket 狀態。</li>
+      <li>公司代理的每次新請求前都核對調查是否仍有效。取消、改派、版本異動、資料過期或舊輪結果晚到，均不能完成新一輪調查。已送出的請求仍可能完成。</li>
+      <li>關聯事件已有共用調查時，保留「另行查證本單」提示。已在外部回覆的 Ticket 仍保留原有跟進期限。</li>
+    </ul>
+
+    <h2>驗證結果</h2>
+    <ul>
+      <li>Rust 一般測試通過 303 項，測試執行器預設略過 6 項。另跑六項值班情境、離線提問回放與原生 OpenCode 整合。Node 測試執行器通過 180 項，另通過原型及介面文案檢查。</li>
+      <li>11 組桌面操作涵蓋收單、AI 派工、調查捷徑、共用事件、詳情、查狀態、結果順序、最近查證、工作總覽與排程。修正共用調查提示後已重跑失敗案例及四入口測試。</li>
+      <li>TypeScript、前端建置、Rust 格式檢查、macOS 打包及本機簽章驗證通過。Clippy 在測試程式留下 11 項預設值初始化寫法警告。</li>
+      <li>打包後再跑四入口驗收及 OpenCode 1.19.6 合成模型、Skill、MCP 隱藏視窗測試。兩張 Ticket 各自保留對話，未重複送查。測試結束後確認相關測試程序關閉。</li>
+    </ul>
+    <h2>公司試點需要確認的事</h2>
+    <p>帶入 V2.82 後，先確認值班對話顯示「公司主 Agent」。以核准測試 Ticket 同時比對公司代理紀錄及「查證依據」。公司模型可按需使用一項核准的唯讀工具。若只看到 Jira 標題、服務或更新時間，仍需確認公司 MCP 能否提供留言與診斷資訊。</p>
+    <p>V2.81 的「交給 OpenCode」保留手動確認、獨立授權及原對話復原。預設 AI 調查沿用值班對話選定的模型，未自動切到個人 OpenCode。值班人員仍要核對實際影響，在 Jira 公開回覆 User，並依公司規則轉回或結案。</p>
+    <p>本次沒有使用個人訂閱或正式公司服務。正式 Jira、模型與工具權限、實際答案品質、Ubuntu 桌面和正式發行簽章尚待驗證。</p>
+    <h2>重跑驗收</h2>
+    <p>在 repo 根目錄執行 <code>sh scripts/verify.sh</code> 可跑一般檢查。完成桌面建置後執行 <code>node tests/company-assignments.cjs --investigate</code> 驗證四個入口，或執行 <code>node tests/company-assignments.cjs</code> 驗證只收單。兩者使用合成公司服務。原生查案另外執行 <code>sh scripts/test-native-opencode.sh</code>。</p>
+    <p><a href="../handoff/INTERNAL_HANDOFF.md">公司內部驗收清單</a>　·　<a href="v2.81.html">上一版原生 OpenCode</a></p>
+  </main>
+</body>
+</html>

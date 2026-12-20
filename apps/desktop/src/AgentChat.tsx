@@ -1,4 +1,5 @@
 import React, { useState, useRef, useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Sparkles,
   ArrowUp,
@@ -39,6 +40,7 @@ import { replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
 import { companyAssignments } from "./companyAssignments";
+import { cancelDispatchHint, currentTicketQuestion, ticketInvestigation, ticketReplies } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { OpenCodeQueue, openCodeStatus, type useOpenCode } from "./OpenCode";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
@@ -182,6 +184,9 @@ function position(sent: Board["model"]["sent"], time: number, order?: number) {
 
 function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Line[] {
   const rows: Line[] = [];
+  const replyOf = ticketReplies(b);
+  const joined = new Map<number, Line>();
+  let waiting: Line | undefined;
   const cases = Object.values(b.cases).filter(visibleCase);
   const groups = recoveryGroups(b.unified && b.model.enabled ? cases : []);
   for (const c of cases) {
@@ -210,7 +215,8 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
     let previous:Turn|undefined;
     turns.forEach((t, i) => {
       const order = t.after_message === undefined ? undefined : t.after_message * 2 + 1;
-      if (!["首次唯讀查證", "重新查證"].includes(t.question))
+      const message = replyOf(c, t);
+      if (!message && !["首次唯讀查證", "重新查證"].includes(t.question))
         rows.push({
           id: c.id + "-q" + i,
           order,
@@ -220,7 +226,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           text: t.question,
         });
       const current = i === turns.length - 1 && !c.closed && !c.changed && s.state === "done";
-      rows.push({
+      const result: Line = {
         id: c.id + "-a" + i,
         order,
         time: t.time,
@@ -235,19 +241,24 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           t === draftTurn && !c.closed && s.state === "done" &&
           !c.alert && !c.changed && c.contact?.next == null && !c.review?.at && (!b.model.enabled || !!s.draft),
         current,
-      });
+      };
+      if (message) joined.set(message, result);
+      else rows.push(result);
       if(!t.sop) previous=t;
     });
     if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
-      const status = c.unlisted ? "未列於最近一次完整 Jira 清單，請確認工單狀態。"
+      const activeQuestion = currentTicketQuestion(b, c);
+      const status = c.unlisted ? "未列於最近一次完整 Jira 清單，請確認 Ticket 狀態。"
         : assignments && !c.alert && !assignments.ready && s?.state !== "running"
           ? assignments.title + "，請等清單更新後再查證。"
-        : c.changed && !s ? "工單有更新，請核對最新資料。"
+        : c.changed && !s ? "Ticket 有更新，請核對最新資料。"
         : !s
         ? shared ? (shared.closed
             ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
-          : assignments && !c.alert ? "尚未查證。需要時可手動開始查證。"
+          : assignments && !c.alert ? b.model.cloud_chat
+            ? "待調查。可請主 Agent 派工，或直接追問這張 Ticket。"
+            : "待調查。目前僅提供來源摘要，未使用模型。"
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
@@ -260,9 +271,9 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           : s.state === "interrupted" ? "調查已中斷，可重新查證。"
           : c.changed
             ? "案件內容有更新，請重新查證。"
-            : "這次調查沒有完成。請在設定裡查看連線狀態，再按「重新查證」。";
+            : "這次調查沒有完成。請在設定裡核對連線狀態後重試。";
       if (
-        s?.state === "running" &&
+        !activeQuestion && s?.state === "running" &&
         !["首次唯讀查證", "重新查證"].includes(s.question)
       )
         rows.push({
@@ -272,7 +283,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           title: c.id,
           text: s.question,
         });
-      rows.push({
+      const pending: Line = {
         id: c.id + "-pending",
         time: s?.started || c.opened,
         title: turns.length ? "重新查證 · " + c.title : title,
@@ -281,7 +292,9 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         sharingActive,
         topics: shared ? [shared.id] : undefined,
         current: true,
-      });
+      };
+      if (activeQuestion) waiting = pending;
+      else rows.push(pending);
     }
     // A closed ticket still needs a stable place for its unread version, even
     // when there was no investigation. Keep it separate from alert recovery.
@@ -304,9 +317,6 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         recovered: groups.byAlert.get(c.id),
         item: c,
       });
-  }
-  for (const row of rows) {
-    if (row.current && row.item && groups.hosted.has(row.item.id)) row.reviewMoved = true;
   }
   const w = b.watch;
   for (const index of [w.triggered, w.recovered]) {
@@ -384,7 +394,11 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
     if (question) rows.push(question);
     const checked = taskLinks ? checkedTopics(b, m) : undefined;
     const target = b.model.answer_comments?.[m.number];
+    // The ticket owns the current review controls and evidence. Keep the
+    // chat message's identity, position and navigation links on that row.
+    const result = joined.get(m.number);
     rows.push({
+      ...result,
       id: key,
       original: sent ? question : undefined,
       revision: revisionFor(b, m),
@@ -405,13 +419,13 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       latestOverview: m === latestList,
       order: m.number * 2,
       time: m.time,
-      title: m.title,
+      title: result?.item ? m.title + " · " + result.item.title : m.title,
       text: overview ? (day ? tw(m.text.split("\n", 1)[0]) : "")
         : lookup ? lookup.id + " · 歷史查詢，請以最新案件狀態為準。"
         : ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
         : m.advice ? m.text : tw(m.text),
       advice: m.advice,
-      evidence: m.evidence,
+      evidence: result?.turn?.evidence ?? m.evidence,
       checked,
       answerComment: target && checked?.includes(target) && sent?.cases?.length === 1 &&
         sent.cases[0] === target && b.cases[target]?.id === target ? b.cases[target] : undefined,
@@ -422,7 +436,8 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       digest: m.through === undefined || m.number <= b.model.reset_at ? undefined : {number:m.number,through:m.through},
       linked: b.unified && (m.title.startsWith("平台") || m.title.startsWith("OpenCode") || m.title.startsWith("公司主 Agent")) && m.topics.length > 1 &&
         m.topics.every(id => b.cases[id]?.signal?.owner === b.cases[m.topics[0]]?.signal?.owner),
-      topics: m.case_status || m.return_status || overview ? undefined : m.topics,
+      topics: m.case_status || m.return_status || overview ? undefined :
+        result ? m.topics.filter(id => id !== result.item?.id) : m.topics,
     });
   }
   if (b.model.question && !hidden(b.model.sent)) {
@@ -436,9 +451,11 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         text: b.model.question,
       },
       {
+        ...waiting,
         id: "waiting",
         ...active,
-        title: b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
+        title: waiting?.item ? "AI 調查中 · " + waiting.item.title
+          : b.model.subscription ? (b.model.company ? "公司模型" : "ChatGPT 訂閱") : "平台",
         text: b.model.subscription ? "正在確認查詢範圍…" : "正在比對案件和最新資料…",
       },
     );
@@ -452,6 +469,9 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         text: q.question,
       });
     });
+  }
+  for (const row of rows) {
+    if (row.current && row.item && groups.hosted.has(row.item.id)) row.reviewMoved = true;
   }
   return rows.sort(
     (a, b) => a.time - b.time || (a.order ?? 0) - (b.order ?? 0),
@@ -926,6 +946,15 @@ export function AgentChat({
     e.preventDefault();
     void send(q, {submitted: true});
   }
+  async function requestInvestigation(id: string) {
+    if (sending || busy) return;
+    lock(true);
+    try {
+      if (await act("investigate", id, "")) end();
+    } finally {
+      lock(false);
+    }
+  }
   const idleCommand = b.model.enabled && !busy && !command && (scope || draft) &&
     <button type="button" className="localToggle" onClick={() => switchMode("command")}>本機指令</button>;
   return (
@@ -943,12 +972,22 @@ export function AgentChat({
           </button>}
           <ResultShortcut queue={resultQueue} sending={sending} open={openResults}/>
           {questions.buttons}
+          {!visible && detailShortcut && detailShortcut.ticket.sessions.standard?.agent_dispatch &&
+            canReview(detailShortcut.ticket) && createPortal(
+              <button type="button" className="detailQuestionResult"
+                onMouseDown={e => e.preventDefault()}
+                onClick={() => {
+                  detailShortcut.open();
+                  visitCase({id:detailShortcut.ticket.id, mode:"task", focusTarget:"editor"}, true);
+                }}>
+                {currentTarget(detailShortcut.ticket, sourcesReady).label} →
+              </button>, detailShortcut.slot)}
           <small>
             {b.model.enabled && (cloud
               ? (b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
               : "平台 · 來源摘要（無模型）")}
             {b.model.enabled && "　"}
-            <span>{assignments && !b.kuma ? "工單手動查證"
+            <span>{assignments && !b.kuma ? "Ticket 按需調查"
               : (assignments ? "告警" : "") + (b.config.auto ? "自動調查開啟" : "自動調查關閉")}</span>
           </small>
         </div>
@@ -1022,6 +1061,8 @@ export function AgentChat({
           )}
           {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            const investigation = row.current && c
+              ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
             const comment = row.current && c && replyComment(c, !sourcesReady);
             const work = row.overview && overviewPage(b, row.overview, now, totals);
             const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
@@ -1175,7 +1216,7 @@ export function AgentChat({
                   )}
                   {row.reminderAt !== undefined && row.topics?.length === 1 &&
                     <ReminderReceipt at={row.reminderAt} item={b.cases[row.topics[0]]}/>}
-                  {row.topics && row.title !== "確認對象" && (
+                  {!!row.topics?.length && row.title !== "確認對象" && (
                     <div className="topicLinks">
                       {row.taskLinks && row.topics.length > 0 && <span>目前</span>}
                       {row.topics.map(id => {
@@ -1256,23 +1297,36 @@ export function AgentChat({
                   )}
                   {c && row.current && (
                     <div className="contextActions">
+                      {investigation && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
+                        <button type="button" className="recheckCase" data-investigate={c.id}
+                          disabled={sending || !!investigation.reason}
+                          title={investigation.reason ?? ("交給主 Agent 派工 · " + investigation.provider)}
+                          onClick={() => void requestInvestigation(c.id)}>
+                          {row.sharingActive ? "另行查證本單" : investigation.label}
+                        </button>}
                       {!c.unlisted && c.sessions.standard?.state !== "running" && (
                         <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
                       )}
                       {b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
                         disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
                       {b.model.enabled && !c.alert && checkReturn(c.id)}
-                      {!c.unlisted && c.contact?.next == null &&
+                      {!investigation && !c.unlisted && c.contact?.next == null &&
                         (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&
                         c.sessions.standard?.state !== "running" && (
                           <button className="recheckCase"
                             onClick={() => act("standard", c.id, "重新查證")}
                           >
-                            {row.sharingActive ? "另行查證本單" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
+                            {row.sharingActive ? "另行查證本單" : b.model.enabled && !c.alert && !cloud
+                              ? "查看來源摘要" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
                           </button>
                         )}
                       {b.model.enabled && c.sessions.standard?.state === "running" && (
-                        <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>取消調查</button>
+                        <>
+                          <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>
+                            取消調查
+                          </button>
+                          {c.sessions.standard.agent_dispatch && <small>{cancelDispatchHint}</small>}
+                        </>
                       )}
                       {b.model.enabled && !c.alert && !c.unlisted && (
                         <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>

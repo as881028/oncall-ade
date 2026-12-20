@@ -41,6 +41,7 @@ fn now() -> u64 {
 fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> notify::Brief {
     native::reconcile(after, t, restart);
     model::dispatch::expire_scope(after, t);
+    model::ticket::reconcile(after, t);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
@@ -127,6 +128,9 @@ fn action(
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {
+        if op == "investigate" {
+            return model::ticket::investigate(b, &id, &value, now());
+        }
         if op == "ask_case" {
             return model::dispatch::submit_case(b, &id, &value, now());
         }

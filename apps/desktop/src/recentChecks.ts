@@ -10,10 +10,14 @@ export type RecentCheck = Pick<Turn, "question" | "answer" | "evidence" | "advic
 
 // A conclusion can mention any of its sources. Don't preview a mixed
 // conclusion if even one source has disappeared or changed scope.
-function scope(b: Board, c: Item, evidence: string[], allowed: Item[]) {
-  if (!b.unified && !b.kuma) return [c.id];
+function scope(b: Board, c: Item, evidence: string[], allowed: Item[], scoped: boolean) {
+  const companyTicket = b.model.company && !c.alert && c.signal?.origin === "Jira";
+  if (!b.unified && !b.kuma && !companyTicket) return [c.id];
   const ids = new Set<string>();
   for (const line of evidence) {
+    // The tool reading can accompany a single identified Ticket, but only
+    // the Jira reading below can establish the preview's owning Ticket.
+    if (companyTicket && scoped && /^MCP [a-zA-Z0-9._-]+ · \S/.test(line)) continue;
     const source = allowed.find(peer => matchesSource(b, peer, line));
     if (!source) return [];
     ids.add(source.id);
@@ -27,6 +31,7 @@ export function recentChecks(b: Board, id: string): RecentCheck[] {
   const group = b.unified ? Object.values(b.cases).filter(peer =>
     visibleCase(peer) && (peer.signal?.owner || peer.id) === (c.signal?.owner || id)) : [c];
   const checks: RecentCheck[] = [];
+  const linked = new Set<number>();
   for (const kind of ["standard", "personal"] as const) {
     const turns = c.sessions[kind]?.turns ?? [];
     for (let index = turns.length - 1; index >= 0; index--) {
@@ -34,8 +39,9 @@ export function recentChecks(b: Board, id: string): RecentCheck[] {
       if (!turn.time || turn.sop || !turn.answer.trim()) continue;
       const evidence = turn.evidence.filter(line => line.trim());
       if (!evidence.length) continue;
-      const topics = scope(b, c, evidence, group);
+      const topics = scope(b, c, evidence, group, !!turn.chat_message);
       if (!topics.includes(id)) continue;
+      if (kind === "standard" && turn.chat_message) linked.add(turn.chat_message);
       checks.push({
         key: [kind, index, turn.time].join("-"), kind, topics, evidence,
         order: turn.after_message === undefined ? undefined : turn.after_message * 2 + 1,
@@ -44,11 +50,12 @@ export function recentChecks(b: Board, id: string): RecentCheck[] {
     }
   }
   for (const m of b.agent.messages) {
-    if (!m.topics.includes(id)) continue;
+    if (linked.has(m.number) || !m.topics.includes(id)) continue;
     const topics = retainedTopics(b, m);
     if (!topics.includes(id)) continue;
     const evidence = m.evidence.filter(line => line.trim());
-    if (!scope(b, c, evidence, topics.map(key => b.cases[key])).includes(id)) continue;
+    const scoped = m.sent?.cases?.length === 1 && m.sent.cases[0] === id && m.topics.length === 1;
+    if (!scope(b, c, evidence, topics.map(key => b.cases[key]), scoped).includes(id)) continue;
     checks.push({
       key: "chat-" + m.number, kind: "chat", topics, evidence, order: m.number * 2,
       time: m.time, question: m.question, answer: m.text, advice: m.advice,

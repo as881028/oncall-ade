@@ -109,7 +109,7 @@ function StartFollow({id, act}: {id: string; act: Action}) {
       <small className="followPreview" role="status" data-invalid={!!error || undefined}>
         {error || step + " 分鐘後首次比對，最多 " + count + " 次，" + total + " 分鐘後停止。"}
       </small>
-      <small>程式執行時才會比對。來源有變或缺少查證時由平台重查，不使用 ChatGPT 額度。</small>
+      <small>程式執行時才會比對。排程只更新來源摘要，不會呼叫模型或重查 AI 使用的 MCP 工具。</small>
       <button type="button" className="confirmFollow" disabled={!!error || saving}
         onClick={start}>{saving ? "設定中…" : "確認追蹤"}</button>
       <button type="button" className="cancelFollow" disabled={saving} onClick={cancel}>取消</button>
