@@ -4,6 +4,7 @@ import {visibleCase} from "./laterUpdates.ts";
 import {sourceGap, active, priorityReason, taskOrder} from "./workPriority.ts";
 import {returnStatus} from "./returnStatus.ts";
 import {localMidnight, registeredReply} from "./dailyReplies.ts";
+import {companyAssignments} from "./companyAssignments.ts";
 import type {unfinishedEdits} from "./reviewEdits";
 
 type Message = Board["agent"]["messages"][number];
@@ -242,6 +243,9 @@ export function overviewPage(b: Board, m: Message, now: number, totals = overvie
   const query = key as Query;
   const [label, command] = queries[query];
   const gap = sourceGap(b, now);
+  const assignments = query === "alerts" || query === "observing" ? undefined : companyAssignments(b, now);
+  const uncertain = assignments && !assignments.ready;
+  const total = totals.counts[query];
   const saved = m.page_state;
   const original = saved && saved.rows.length === m.topics.length &&
     saved.rows.every((r, i) => r.id === m.topics[i]) ? saved : undefined;
@@ -262,9 +266,14 @@ export function overviewPage(b: Board, m: Message, now: number, totals = overvie
   });
   return {
     query, label, command:m.daily_start !== undefined ? "每日總結" : command,
-    index, pages:m.pages ?? 1, original, rows, gap, total:totals.counts[query],
+    index, pages:m.pages ?? 1, original, rows, gap, total, assignments,
+    // The original page is never renumbered by a poll. An incomplete list
+    // can still contain useful work, but cannot establish that none exists.
+    totalLabel: uncertain ? (total ? "已載入 " + total + " 件" : "") : "目前共 " + total + " 件",
+    showOriginalCount: !assignments || (!uncertain && !original?.gap),
+    relist: assignments?.ready && original && original.total !== total,
     changed:rows.filter(r => r.changed).length,
-    summary:query === "open" ? totals.openSummary : query === "waiting" ? totals.followSummary
+    summary:uncertain ? "" : query === "open" ? totals.openSummary : query === "waiting" ? totals.followSummary
       : query === "reply_tasks" ? totals.replySummary : "",
   };
 }

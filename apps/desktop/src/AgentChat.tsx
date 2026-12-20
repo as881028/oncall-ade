@@ -38,6 +38,8 @@ import { DailySummary } from "./DailySummary";
 import { replyComment, replyDays } from "./dailyReplies";
 import { AnswerComment, ReplyCommentButton } from "./ReplyComment";
 import { OverviewActions, OverviewCard } from "./OverviewCard";
+import { companyAssignments } from "./companyAssignments";
+import { AssignmentStatus } from "./AssignmentStatus";
 import { isOverview, nextOverviewTask, numberedDraft, numberedPage, numberedPreview, overviewCounts, overviewPage, taskPriority, type ChatDraft } from "./workOverview";
 import { RecentCheckHint } from "./RecentCheckHint";
 import { dailyQuestions } from "./dailyQuestions";
@@ -177,7 +179,7 @@ function position(sent: Board["model"]["sent"], time: number, order?: number) {
   return sent ? {time: sent.time, order: sent.after_message * 2 + 1} : {time, order};
 }
 
-function lines(b: Board): Line[] {
+function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Line[] {
   const rows: Line[] = [];
   const cases = Object.values(b.cases).filter(visibleCase);
   const groups = recoveryGroups(b.unified && b.model.enabled ? cases : []);
@@ -237,11 +239,14 @@ function lines(b: Board): Line[] {
     });
     if (!c.closed && (!s || !turns.length || s.state !== "done" || c.changed)) {
       const status = c.unlisted ? "未列於最近一次完整 Jira 清單，請確認工單狀態。"
+        : assignments && !c.alert && !assignments.ready && s?.state !== "running"
+          ? assignments.title + "，請等清單更新後再查證。"
         : c.changed && !s ? "工單有更新，請核對最新資料。"
         : !s
         ? shared ? (shared.closed
             ? shared.id + " 已回報恢復。此單仍未結案。"
             : "與 " + shared.id + " 共用調查，可查看關聯事件或直接追問。")
+          : assignments && !c.alert ? "尚未查證。需要時可手動開始查證。"
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
@@ -516,9 +521,10 @@ export function AgentChat({
   const [edits, keep] = useState<Record<string, string>>({});
 
   const {board:b, view:viewed, running} = workspace;
-  const events = lines(b);
-  const {updates, latest} = caseTimeline(b, events);
   const now = Math.floor(Date.now() / 1000);
+  const assignments = companyAssignments(b, now);
+  const events = lines(b, assignments);
+  const {updates, latest} = caseTimeline(b, events);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
   const currentView = updateView(b, viewed, running, visible);
@@ -906,7 +912,8 @@ export function AgentChat({
               ? (b.model.company ? "公司主 Agent · 僅使用公司介面" : "ChatGPT · 提問與異常查證會使用額度")
               : "平台 · 來源摘要（無模型）")}
             {b.model.enabled && "　"}
-            <span>{b.config.auto ? "自動調查開啟" : "自動調查關閉"}</span>
+            <span>{assignments && !b.kuma ? "工單手動查證"
+              : (assignments ? "告警" : "") + (b.config.auto ? "自動調查開啟" : "自動調查關閉")}</span>
           </small>
         </div>
         <div className="chatActions">
@@ -958,14 +965,15 @@ export function AgentChat({
                 <Sparkles size={26} />
               </div>
               <h2>今天的值班動態</h2>
+              {assignments && <AssignmentStatus status={assignments}/>}
               <p>
                 {requests.count
                   ? "有待回覆的問題，請從上方清單查看。"
+                  : assignments ? "輸入「值班有什麼」列出已載入的工作。"
                   : b.unified ? "多來源主動巡檢已啟動。" : b.kuma ? "Uptime Kuma 主動巡檢已啟動。" : b.jira_at || b.sample
                     ? "目前沒有新的值班訊息。"
                     : "尚未連接 Jira 與監控來源。"}
-                <br />
-                新派單、異常通知和調查結果都會出現在這裡。
+                {!assignments && <><br />新派單、異常通知和調查結果都會出現在這裡。</>}
               </p>
               <button onClick={sources}>查看來源狀態</button>
             </div>

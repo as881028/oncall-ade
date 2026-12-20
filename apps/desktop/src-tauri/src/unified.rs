@@ -435,6 +435,9 @@ pub fn evidence(b: &Board, c: &Case) -> (String, String) {
         "Jira" if !b.jira_error.is_empty() => {
             format!("{}。上次回報：{}，目前狀態待確認。", b.jira_error, c.title)
         }
+        "Jira" if b.model.company => {
+            format!("來源更新時間 {} · {} · {}", c.updated, c.service, c.title)
+        }
         "Jira" => format!(
             "{}，已指派，尚未確認結案。{}",
             c.title,

@@ -42,6 +42,44 @@
 | 原型 Jira、Grafana 記憶體介面 | 無分頁或來源完整性保證，沒有正式告警 API | P2 先確認範圍與新鮮度，失敗保留舊資料和時間 |
 | OpenCode mock@1、training@1.0.0 | 停用後拒絕追問且不新增假回答。未驗證真實工具事件 | 不相容時保留案件與監控瀏覽，提供人工 OpenCode 路徑。Session 不明不重送 |
 
+## V2.79 公司未結工單清單
+
+[公司設定](../specs/Oncall-ADE-Spec-v2.79.md)的 `company.assigned` 指定清單工具和工作區。工具名稱限 1 到 64 個英數字、點、底線或連字號，與模型能使用的 `read_tools` 不得同名，忽略大小寫。工具只由桌面程式呼叫。代理須依已驗證的帳號與來源決定工作區，僅回傳本人未結工單，並在伺服器端限制為唯讀。
+
+沿用 [V2.13 本機代理](../specs/Oncall-ADE-Spec-v2.13.md)。桌面程式對 `http://127.0.0.1:<mcp_port>/mcp` 送出帶有 Bearer 憑證的 JSON-RPC 請求，使用 MCP `2025-06-18`，停用轉址與代理轉送。只支援無工作階段的 JSON 回應，每份回應上限 128 KiB，不處理 SSE 或分頁。
+
+1. `initialize` 確認協定版本及 `tools` 能力。`notifications/initialized` 須回 HTTP 202。
+2. `tools/list` 中指定工具必須恰好出現一次。`annotations.readOnlyHint` 須為 `true`，若有 `destructiveHint` 須為 `false`。`inputSchema.type` 須為 `object`，`properties`、`required` 可省略或為空。
+3. `tools/call` 只送設定中的工具名稱及 `arguments: {}`。不傳問題、帳號、篩選式或現有工單。下列為合成的 `result` 範例。
+
+```json
+{
+  "isError": false,
+  "structuredContent": {
+    "workspace": "assigned-lab",
+    "complete": true,
+    "total": 1,
+    "issues": [
+      {
+        "id": "OPS-101",
+        "title": "付款失敗",
+        "service": "payments",
+        "severity": 3,
+        "opened": 1700000000,
+        "updated": 1700000060,
+        "assigned_to_me": true,
+        "open": true
+      }
+    ]
+  }
+}
+```
+
+- `structuredContent` 與各筆工單欄位必須完整，不接受額外欄位。`complete` 須為真，`total` 須等於陣列長度且最多 250 筆。只有完整回應中的 `total: 0` 和 `issues: []` 能確認清單為空。
+- 單號須唯一，符合 `^[A-Z][A-Z0-9_]*-[1-9][0-9]*$`，最長 64 字元，保留 `KUMA-` 給監控。標題、服務各限 1 到 160 字元，禁止首尾空白、控制字元及未通過本機敏感文字檢查的內容。嚴重度為 1 到 5 的整數。`opened`、`updated` 皆為 Unix 秒，須符合 `0 < opened <= updated <= 主機目前時間`。
+- 每筆的 `assigned_to_me` 和 `open` 須為真。工作區不符或明示他人持有時，優先撤下公司清單，即使回應同時不完整。改派或結案時，代理應從下一份完整清單移除該工單。
+- 同一單號的建立時間保持不變。更新時間不得倒退，標題、服務或嚴重度變化須有更新的時間。任一筆格式或版本衝突時整批不套用。桌面利用已確認的清單判斷異動，不把被移除的項目記成由值班人員結案。
+
 ## 桌面合成介面
 
 ### Jira 公開留言的異動證據

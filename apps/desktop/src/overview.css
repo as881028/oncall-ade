@@ -16,6 +16,22 @@
 .workOverview header, .overviewHint { justify-content: space-between; }
 .overviewNow { margin: 5px 0; }
 .overviewNow b { color: #20463f; font-size: 14px; }
+.assignmentStatus {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  padding: 7px 12px;
+  background: #fff5df;
+  color: #78490d;
+  font-size: 13px;
+}
+.assignmentStatus[data-state="ready"] { background: var(--soft); color: #215752; }
+.workOverview .assignmentStatus, .preferences .assignmentStatus {
+  margin: 6px 0;
+  border-radius: 6px;
+}
+.chatWelcome .assignmentStatus { justify-content: center; border-radius: 6px; }
 .chat .workOverview .refreshOverview, .chat .workOverview .overviewGap {
   padding: 4px 8px;
   font-size: 13px;

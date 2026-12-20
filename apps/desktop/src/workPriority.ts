@@ -1,10 +1,12 @@
 import type {Board, Item} from "./main";
 import type {Task} from "./NextAction";
 import {visibleCase} from "./laterUpdates.ts";
+import {companyAssignments} from "./companyAssignments.ts";
 
 // Match the host's heartbeat window. The clock also advances between polls.
 export function sourceGap(b: Board, now = Math.floor(Date.now() / 1000)) {
   return !!(b.unknown || b.monitor_error || b.jira_error ||
+    (b.assignments?.state === "ready" && companyAssignments(b, now)?.ready === false) ||
     (b.kuma && (!b.sample || now > b.sample + 2 * b.kuma.interval + 5)));
 }
 

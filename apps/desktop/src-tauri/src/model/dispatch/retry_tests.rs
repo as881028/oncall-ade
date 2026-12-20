@@ -3,11 +3,37 @@ use super::*;
 fn board(t: u64, company: bool) -> Board {
     let mut b = Board::default();
     b.config.onboarded = true;
-    prepare(&mut b, t);
-    while let Some(job) = next(&b, t) {
-        finish(&mut b, &job, platform::local(&job), t);
+    if company {
+        b.model.enabled = true;
+        b.model.company = true;
+        b.config.jira = "company".into();
+        b.jira_at = t;
+        b.assignments =
+            Some(serde_json::from_value(json!({"state":"ready","at":t,"count":2})).unwrap());
+        for id in ["CI-3142", "REL-4827"] {
+            let case = Case {
+                id: id.into(),
+                assignee: "demo".into(),
+                title: format!("待查證工單 {id}"),
+                service: "catalog".into(),
+                opened: t,
+                updated: t,
+                source_version: t.to_string(),
+                signal: Some(crate::unified::Signal {
+                    origin: "Jira".into(),
+                    owner: id.into(),
+                    symptom: String::new(),
+                }),
+                ..Default::default()
+            };
+            b.cases.insert(id.into(), case);
+        }
+    } else {
+        prepare(&mut b, t);
+        while let Some(job) = next(&b, t) {
+            finish(&mut b, &job, platform::local(&job), t);
+        }
     }
-    b.model.company = company;
     select_model(&mut b, if company { "company" } else { "subscription" }).unwrap();
     b
 }

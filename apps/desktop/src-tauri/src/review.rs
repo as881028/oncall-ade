@@ -63,6 +63,7 @@ impl Gate {
 }
 pub(crate) fn source_gap(b: &Board, t: u64) -> bool {
     b.unknown
+        || crate::model::company::assigned::stale(b, t)
         || !b.monitor_error.is_empty()
         || !b.jira_error.is_empty()
         || b.kuma.as_ref().is_some_and(|k| !k.fresh(b.sample, t))

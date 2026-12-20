@@ -30,6 +30,32 @@ pub(super) fn available(b: &Board, id: &str) -> bool {
         .is_some_and(|c| control::visible(c) && !c.closed && !c.unlisted)
 }
 
+pub(crate) const ASSIGNMENT_GAP: &str = "公司工單清單尚待確認，請更新後再查證";
+
+// A cached assignment remains visible during a gap, but cannot supply evidence.
+pub(crate) fn source_current(b: &Board, c: &Case, t: u64) -> bool {
+    if !b.model.company {
+        return true;
+    }
+    if c.alert {
+        return b.kuma.is_some();
+    }
+    control::visible(c)
+        && !c.closed
+        && !c.unlisted
+        && c.signal
+            .as_ref()
+            .is_some_and(|s| s.origin == "Jira" && s.owner == c.id)
+        && company::assigned::fresh(b, t)
+}
+
+pub(super) fn source_gap(b: &Board, topics: &[String], t: u64) -> bool {
+    b.model.company
+        && topics
+            .iter()
+            .any(|id| b.cases.get(id).is_none_or(|c| !source_current(b, c, t)))
+}
+
 // A scoped lookup is read-only. Never run management actions or resolve list ordinals here.
 pub fn submit_case(b: &mut Board, id: &str, text: &str, t: u64) -> Result<(), String> {
     case_input(b, id, text, t, true)
@@ -56,7 +82,7 @@ fn case_input(
     {
         return Ok(());
     }
-    let ids = check_scope(b, text)?;
+    let ids = check_scope(b, text, t)?;
     if ids.iter().any(|other| other != id) {
         return Err("問題包含其他單號。要比對多件，請回一般對話並指定單號。".into());
     }
@@ -74,6 +100,9 @@ fn case_input(
     }
     if allow_lookup && control::return_status(b, text, Some(id), t)? {
         return Ok(());
+    }
+    if !source_current(b, &b.cases[id], t) {
+        return Err(ASSIGNMENT_GAP.into());
     }
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
@@ -127,7 +156,7 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
         if workspace::resolve(b, text)? != text {
             return Err("重新編輯時請直接指定完整單號".into());
         }
-        let cases = check_scope(b, text)?.into_iter().collect::<Vec<_>>();
+        let cases = check_scope(b, text, t)?.into_iter().collect::<Vec<_>>();
         if !sent.cases.is_empty() && cases != sent.cases {
             return Err("請保留原問題的單號。若要改問其他案件，請另開提問。".into());
         }
@@ -182,7 +211,7 @@ pub(super) fn tokens(q: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn check_scope(b: &Board, q: &str) -> Result<BTreeSet<String>, String> {
+pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
     for key in tokens(q) {
         if let Some(c) = b
@@ -192,6 +221,9 @@ pub(super) fn check_scope(b: &Board, q: &str) -> Result<BTreeSet<String>, String
         {
             if !control::visible(c) {
                 return Err("找不到可見的案件".into());
+            }
+            if !source_current(b, c, t) {
+                return Err(ASSIGNMENT_GAP.into());
             }
             ids.insert(c.id.clone());
         } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
@@ -230,7 +262,9 @@ pub(super) fn next(b: &Board, t: u64) -> Option<Job> {
     let worker = match job.target {
         Target::Runner(_) => "monitor",
         Target::Chat(_) if b.unified && job.topics.len() > 1 => "correlation",
-        _ if b.kuma.is_some() && !b.unified => "monitor",
+        _ if b.kuma.is_some() && !b.unified && (!b.model.company || job.topics.is_empty()) => {
+            "monitor"
+        }
         Target::Chat(_) if job.topics.len() > 1 => "correlation",
         _ if job.topics.first().is_some_and(|id| b.cases[id].alert) => "monitor",
         _ => "investigation",

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.79 在工作總覽查看指派給自己的公司工單｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.79.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.79</small><em>macOS arm64 · 合成演練</em></div>
+<h1>在工作總覽查看指派給自己的公司工單</h1>
+<p class="lead">問「值班有什麼」就能核對自己的未結工單和更新時間。來源暫時中斷時，畫面標出上次成功讀取的時間。只有收到完整的空清單才會確認目前沒有公司工單。</p>
+<h2>值班人員在桌面上看到的變化</h2>
+<table>
+<thead><tr><th scope="col">合成來源回應</th><th scope="col">工作總覽</th><th scope="col">值班操作</th></tr></thead>
+<tbody>
+<tr><th scope="row">初次載入</th><td>正在讀取公司工單</td><td>等待首份完整清單</td></tr>
+<tr><th scope="row">兩張工單，隨後重播</th><td>維持 2 件，同一版不重複提醒</td><td>選擇要查證的單號</td></tr>
+<tr><th scope="row">部分回應、HTTP 503</th><td>標明上次成功時間，保留 2 件</td><td>可看先前狀態，暫停新查證</td></tr>
+<tr><th scope="row">完整清單只剩一張</th><td>撤下已改派工單及相關對話</td><td>繼續處理仍屬於自己的 1 件</td></tr>
+<tr><th scope="row">HTTP 403</th><td>顯示存取已拒絕，撤下公司工單</td><td>確認公司授權和帳號</td></tr>
+<tr><th scope="row">恢復後依序收到一張、零張</th><td>先恢復 1 件，再確認沒有未結工單</td><td>另行核對監控告警</td></tr>
+</tbody></table>
+<h2>避免舊單重現</h2>
+<p>測試重現兩個問題。已改派的單號曾留在到期提醒中，重啟時也曾顯示尚未重新核對的工單。修正後，移除 OPS-1 會保留 OPS-10 的提醒和對話。以同一份 SQLite 連續重啟兩次，斷線期間舊單保持隱藏，成功核對後只恢復仍指派給本人的項目，沒有重複提醒。</p>
+<p>公司清單由平台透過指定的唯讀 MCP 工具取得。整段桌面清單演練沒有呼叫模型，沒有產生待送資料或寫回外部工單。查證需由值班人員另行發起。來源明示異常或清單超過 90 秒未更新時，舊資料僅供參考。</p>
+<h2>驗證範圍與限制</h2>
+<p>macOS arm64 建置與本機簽章、Rust 274 項、Node 171 項及原型 9 項通過。Rust 預設略過的 5 項另以隔離 OpenCode 與 18 題離線回放驗證。未呼叫 ChatGPT。</p>
+<p>另一次多來源演練在本機啟動 Uptime Kuma、Grafana 和 Prometheus，搭配合成 Jira、GitLab 和 Harbor。共 5 筆事件、3 次調查、2 筆關聯、2 次恢復，沒有重複派工或外部寫入。</p>
+<p>公司清單使用本機合成代理，尚未驗證正式 Jira、公司模型、Skill、MCP、帳號授權或 Ubuntu。下一階段讓值班人員在桌面查看新功能並自行選擇更新時間。</p>
+</main></body></html>

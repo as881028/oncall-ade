@@ -277,22 +277,37 @@ fn display(
     } else {
         Vec::new()
     };
-    lines.push(format!(
-        "{}共 {total} 件 · 第 {}/{} 頁",
-        query.label(),
-        page + 1,
-        pages
-    ));
-    if query == Query::Open {
+    let uncertain = b.model.company
+        && !matches!(query, Query::Alerts | Query::Observing)
+        && !super::company::assigned::fresh(b, t);
+    if uncertain {
+        lines.push(super::company::assigned::summary(b, t).into());
+        if total > 0 {
+            lines.push(format!(
+                "{}已載入 {total} 件 · 第 {}/{} 頁",
+                query.label(),
+                page + 1,
+                pages
+            ));
+        }
+    } else {
+        lines.push(format!(
+            "{}共 {total} 件 · 第 {}/{} 頁",
+            query.label(),
+            page + 1,
+            pages
+        ));
+    }
+    if query == Query::Open && !uncertain {
         lines.push(counts(&cases));
-    } else if query == Query::Waiting {
+    } else if query == Query::Waiting && !uncertain {
         let due = cases.iter().filter(|c| c.followup() == Some(0)).count();
         lines.push(format!(
             "等待更新 {} 件 · 已到期 {due} 件（已列入待處理）",
             total - due
         ));
     }
-    let gap = crate::review::source_gap(b, t);
+    let gap = uncertain || crate::review::source_gap(b, t);
     if gap {
         lines.push("部分來源狀態未知，僅統計目前工作區已知資料。".into());
     }

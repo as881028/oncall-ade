@@ -37,6 +37,17 @@ static PROFILE: OnceLock<Profile> = OnceLock::new();
 pub fn current() -> &'static Profile {
     PROFILE.get_or_init(Profile::default)
 }
+pub fn company() -> Option<&'static crate::model::company::Config> {
+    if cfg!(test)
+        || (crate::testing()
+            && !(env::var("ADE_COMPANY_TEST").as_deref() == Ok("1")
+                && env::var_os("ADE_PROFILE").is_some()
+                && crate::model::enabled()))
+    {
+        return None;
+    }
+    current().company.as_ref()
+}
 fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").expect("需要 HOME"))
 }
@@ -119,6 +130,16 @@ pub fn startup() -> Result<bool, String> {
             .and_then(|db| db.query_row("SELECT sqlite_version()", [], |row| row.get(0)))
             .map_err(|_| "SQLite 記憶體自檢失敗")?;
         println!("OK 平台 · SQLite {version}");
+        if let Some(company) = &profile.company {
+            println!(
+                "公司工單清單{}，未測試連線",
+                if company.assigned.is_some() {
+                    "已設定"
+                } else {
+                    "未設定"
+                }
+            );
+        }
 
         println!(
             "預設模式 {}，未測試連線",

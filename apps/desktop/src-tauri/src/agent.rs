@@ -129,6 +129,16 @@ impl Agent {
     }
     pub fn forget(&mut self, id: &str) {
         self.reset();
+        // A withdrawn OPS-1 must not discard the unrelated OPS-10 reply.
+        let mentions = |s: &str| {
+            s.to_ascii_uppercase()
+                .match_indices(&id.to_ascii_uppercase())
+                .any(|(i, _)| {
+                    !s.as_bytes()
+                        .get(i + id.len())
+                        .is_some_and(u8::is_ascii_digit)
+                })
+        };
         self.messages.retain_mut(|m| {
             m.daily_activity.retain(|activity| activity.id != id);
             let keep = !m.topics.iter().any(|key| key == id)
@@ -137,13 +147,13 @@ impl Agent {
                     .sent
                     .as_ref()
                     .is_some_and(|s| s.cases.iter().any(|key| key == id))
-                && !m.question.to_uppercase().contains(id)
-                && !m.text.contains(id)
-                && !m.evidence.iter().any(|line| line.contains(id))
+                && !mentions(&m.question)
+                && !mentions(&m.text)
+                && !m.evidence.iter().any(|line| mentions(line))
                 && !m
                     .advice
                     .as_ref()
-                    .is_some_and(|a| a.gap.contains(id) || a.next.contains(id));
+                    .is_some_and(|a| mentions(&a.gap) || mentions(&a.next));
             if !keep && m.page.is_some() {
                 self.removed_page = Some(self.removed_page.unwrap_or(0).max(m.number));
             }

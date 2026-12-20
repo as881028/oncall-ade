@@ -395,12 +395,15 @@ fn main() {
                 std::process::exit(0)
             };
             app.manage(lock);
-            let enterprise = profile::current().company.is_some() && !testing();
+            let enterprise = profile::company().is_some();
             let dir = if enterprise {
                 if !model::enabled() || std::env::var_os("ADE_WORKSPACE_SOURCES").is_some() {
                     return Err("公司模式不支援實驗來源或其他啟動模式".into());
                 }
-                let path = dir.join("company");
+                let mut path = dir.join("company");
+                if let Some(source) = profile::company().and_then(|c| c.assigned.as_ref()) {
+                    path = path.join(format!("assigned-{}", source.workspace));
+                }
                 std::fs::create_dir_all(&path)?;
                 path
             } else {
@@ -456,6 +459,9 @@ fn main() {
             });
             if model::enabled() {
                 attention::start(state.clone());
+                if let Some(cfg) = profile::company().filter(|c| c.assigned.is_some()) {
+                    model::company::assigned::start(state.clone(), cfg);
+                }
             }
             if let Some(cfg) = kuma {
                 model::start(state.clone());

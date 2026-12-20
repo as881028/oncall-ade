@@ -198,17 +198,27 @@ impl Progress {
         }) {
             return false;
         }
-        if let Some(state) = &b.kuma {
+        if b.kuma.is_some() || b.model.company {
             // Compare only selected sources. Independent feeds may fail or
             // recover during a lookup without changing its evidence.
-            if !state.fresh(b.sample, t)
-                || (self.readings.contains_key("Uptime Kuma") && !b.monitor_error.is_empty())
-            {
+            if dispatch::source_gap(b, &self.topics, t) {
                 return false;
             }
             let (_, mut selected) = incident_sources(b, self.topics.clone());
-            if self.topics.is_empty() {
-                selected.insert("Uptime Kuma".into(), json!(state.summary()));
+            if let Some(state) = &b.kuma {
+                let uses_kuma = !b.model.company
+                    || self.topics.is_empty()
+                    || self.topics.iter().any(|id| b.cases[id].alert);
+                if uses_kuma
+                    && (!state.fresh(b.sample, t)
+                        || (self.readings.contains_key("Uptime Kuma")
+                            && !b.monitor_error.is_empty()))
+                {
+                    return false;
+                }
+                if self.topics.is_empty() {
+                    selected.insert("Uptime Kuma".into(), json!(state.summary()));
+                }
             }
             return selected.len()
                 == self
@@ -221,9 +231,6 @@ impl Progress {
                         .get(key)
                         .is_some_and(|v| value.as_str().is_some_and(|s| short(s, 320) == *v))
                 });
-        }
-        if b.model.company {
-            return true;
         }
         let latest = sources(b);
         self.readings.iter().all(|(key, value)| {

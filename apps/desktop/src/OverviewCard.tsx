@@ -4,6 +4,7 @@ import type {Item} from "./main";
 import type {nextOverviewTask, overviewPage} from "./workOverview";
 import {Deadline} from "./ReminderDialog";
 import {taskTitle} from "./dailyReplies";
+import {AssignmentStatus} from "./AssignmentStatus";
 import "./overview.css";
 
 export function OverviewActions({page, next, gap, back, advance, sources}: {
@@ -36,10 +37,10 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
   refresh: (query: string) => void;
   sources: () => void;
 }) {
-  const {original, rows, label, command, changed, total, summary, gap} = page;
+  const {original, rows, label, command, changed, total, summary, gap, assignments} = page;
   return <section className="workOverview" data-query={page.query} data-legacy={!original || undefined} aria-label={label + "的目前狀態"}>
     <header>
-      <span>{original ? "查詢時 · " + label + "共 " + original.total + " 件" : "舊版清單 · " + label}
+      <span>{original ? "查詢時 · " + label + (page.showOriginalCount ? "共 " + original.total + " 件" : "") : "舊版清單 · " + label}
         {" · 第 " + (page.index + 1) + "/" + page.pages + " 頁"}</span>
       <button type="button" className="refreshOverview" disabled={sending} onClick={() => refresh(command)}
         title={"重新查詢「" + command + "」，從第一頁列出"}>
@@ -47,11 +48,14 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
       </button>
     </header>
     {original?.restarted && <div>清單已變動，從第一頁重新列出。</div>}
-    <div className="overviewNow">
-      <b>目前共 {total} 件</b>{summary && <span>{summary}</span>}
-    </div>
-    {gap ? <button className="overviewGap" type="button" onClick={sources}>來源不完整，查看來源狀態</button>
+    {assignments && <AssignmentStatus status={assignments}/>}
+    {page.totalLabel && <div className="overviewNow">
+      <b>{page.totalLabel}</b>{summary && <span>{summary}</span>}
+    </div>}
+    {gap || (assignments && !assignments.ready)
+      ? <button className="overviewGap" type="button" onClick={sources}>來源不完整，查看來源狀態</button>
       : original?.gap && <div>查詢時來源不完整，現已恢復。</div>}
+    {page.relist && rows.length > 0 && <div>件數已變動，本頁保留原順序。按「重新列出」查看最新清單。</div>}
     {rows.length > 0 && <>
       <div className="overviewHint">
         <span>{latest ? "可問「第 1 張查狀態」" + (rows[0].c.alert ? "" : "或「第 1 張可以轉回嗎？」")

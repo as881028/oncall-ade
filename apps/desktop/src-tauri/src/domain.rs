@@ -95,6 +95,10 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    #[serde(skip)]
+    pub(crate) unconfirmed: crate::model::company::assigned::Cache,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignments: Option<crate::model::company::assigned::Status>,
     pub unified: bool,
     // Revoke outstanding local previews even if the source recovers in flight.
     #[serde(skip)]
@@ -450,6 +454,15 @@ impl Board {
             return Err("未知輪次".into());
         }
         check_text(q)?;
+        if self.model.company
+            && (!self.model.enabled
+                || self
+                    .cases
+                    .get(id)
+                    .is_some_and(|c| !crate::model::dispatch::source_current(self, c, now)))
+        {
+            return Err(crate::model::dispatch::ASSIGNMENT_GAP.into());
+        }
         let case = self.cases.get_mut(id).ok_or("找不到案件")?;
         if case.unlisted {
             return Err("最近一次 Jira 未結清單未列出此工單，請先到來源核對".into());
@@ -461,7 +474,7 @@ impl Board {
             .sessions
             .entry(round.to_string())
             .or_insert_with(|| Session {
-                id: if self.config.jira == "preview" {
+                id: if self.model.company || self.config.jira == "preview" {
                     format!("{id} · {round}")
                 } else {
                     format!("demo:{id}:{round}")
@@ -518,7 +531,7 @@ impl Board {
         self.last_check = 0;
     }
     pub fn tick(&mut self, now: u64) {
-        if self.kuma.is_some() {
+        if self.kuma.is_some() || self.model.company {
             return;
         }
         if !self.config.onboarded {

@@ -69,6 +69,9 @@ pub enum Check {
 }
 
 fn source_gap(b: &Board, c: &Case, t: u64) -> bool {
+    if b.model.company && !c.alert {
+        return !dispatch::source_current(b, c, t);
+    }
     crate::review::source_gap(b, t)
         || (b.kuma.is_none()
             && (b.model.company
@@ -95,7 +98,7 @@ pub(super) fn compare(b: &Board, c: &Case, t: u64) -> Check {
     if previous.is_none() && !shared {
         return Check::Recheck;
     }
-    let (data, keys) = if b.kuma.is_some() {
+    let (data, keys) = if b.kuma.is_some() || b.model.company {
         let (_, map) = incident_sources(b, vec![c.id.clone()]);
         let keys = map.keys().cloned().collect::<Vec<_>>();
         (Value::Object(map), keys)
@@ -169,6 +172,9 @@ pub fn update(b: &mut Board, id: &str, input: &str, t: u64) -> Result<(), String
 fn start(b: &mut Board, id: &str, step: u64, total: u64, t: u64) -> Result<String, String> {
     if !dispatch::available(b, id) {
         return Err("找不到可追蹤的案件".into());
+    }
+    if !dispatch::source_current(b, &b.cases[id], t) {
+        return Err(dispatch::ASSIGNMENT_GAP.into());
     }
     if b.cases[id].followup().is_some() {
         return Err("已設定回覆跟進，請先確認此單".into());

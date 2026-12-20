@@ -92,6 +92,20 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
             serde_json::to_string(c)?
         ])?;
     }
+    // A complete company inventory can withdraw an assignment. This is
+    // neither a local closure nor a request to purge the audit history.
+    if let Some(previous) = old.filter(|_| b.model.company && b.assignments.is_some()) {
+        for c in previous
+            .cases
+            .values()
+            .chain(previous.unconfirmed.cases.values())
+            .filter(|c| {
+                !c.alert && !b.cases.contains_key(&c.id) && !b.unconfirmed.cases.contains_key(&c.id)
+            })
+        {
+            tx.execute("DELETE FROM cases WHERE id=?", [&c.id])?;
+        }
+    }
     for id in &b.cleared {
         if old.is_some_and(|o| o.cleared.contains(id)) {
             continue;
@@ -144,7 +158,15 @@ fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
     let links = b.model.question_links.take();
     let answer_comments = std::mem::take(&mut b.model.answer_comments);
     let queued = std::mem::take(&mut b.model.queued);
-    let data = serde_json::to_string(b);
+    let data = if b.unconfirmed.cases.is_empty() {
+        serde_json::to_string(b)
+    } else {
+        // Preserve local conversation history while it is hidden at startup.
+        // The original case rows stay in SQLite until the first authoritative poll.
+        let mut snapshot = b.clone();
+        crate::model::company::assigned::restore_overview(&mut snapshot);
+        serde_json::to_string(&snapshot)
+    };
     b.model.queued = queued;
     b.model.progress = preview;
     b.model.executing = executing;

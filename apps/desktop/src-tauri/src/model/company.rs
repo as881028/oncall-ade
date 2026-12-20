@@ -2,6 +2,8 @@
 use super::*;
 use serde::Serialize;
 use std::{collections::BTreeSet, path::PathBuf};
+pub(crate) mod assigned;
+use assigned::Failure;
 const VERSION: &str = "2025-06-18";
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +16,15 @@ pub struct Config {
     pub mcp_port: Option<u16>,
     #[serde(default)]
     pub read_tools: BTreeSet<String>,
+    // A host-only inventory tool. It never appears in the model's tool list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assigned: Option<assigned::Config>,
+}
+fn tool_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|v| v.is_ascii_alphanumeric() || b"._-".contains(&v))
 }
 impl Config {
     pub fn validate(&self) -> Result<(), String> {
@@ -25,14 +36,15 @@ impl Config {
                 .as_ref()
                 .is_some_and(|p| !p.is_absolute() || p.extension().is_none_or(|x| x != "md"))
             || self.mcp_port == Some(0)
-            || self.mcp_port.is_some() == self.read_tools.is_empty()
+            || self.mcp_port.is_some() != (!self.read_tools.is_empty() || self.assigned.is_some())
             || self.read_tools.len() > 8
-            || self.read_tools.iter().any(|k| {
-                k.is_empty()
-                    || k.len() > 64
-                    || !k
-                        .bytes()
-                        .all(|v| v.is_ascii_alphanumeric() || b"._-".contains(&v))
+            || self.read_tools.iter().any(|k| !tool_name(k))
+            || self.assigned.as_ref().is_some_and(|a| {
+                !a.valid()
+                    || self
+                        .read_tools
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&a.tool))
             })
         {
             return Err("公司設定無效，請核對模型、連接埠、手冊路徑及唯讀工具清單".into());
@@ -57,20 +69,32 @@ struct Gateway<'a> {
 }
 impl<'a> Gateway<'a> {
     fn new(cfg: &'a Config) -> Self {
+        Self::with_timeout(cfg, Duration::from_secs(45))
+    }
+    fn with_timeout(cfg: &'a Config, timeout: Duration) -> Self {
         Self {
             cfg,
             delegated: &|_| {},
             http: ureq::Agent::config_builder()
                 .proxy(None)
                 .max_redirects(0)
-                .timeout_global(Some(Duration::from_secs(45)))
+                .http_status_as_error(false)
+                .timeout_global(Some(timeout))
                 .build()
                 .into(),
         }
     }
     fn post(&self, rpc: bool, body: Value) -> Option<Value> {
+        self.request(rpc, body).ok()
+    }
+    fn request(&self, rpc: bool, body: Value) -> Result<Value, Failure> {
+        use Failure::*;
         let (port, path, key) = if rpc {
-            (self.cfg.mcp_port?, "mcp", "ADE_COMPANY_MCP_TOKEN")
+            (
+                self.cfg.mcp_port.ok_or(Unavailable)?,
+                "mcp",
+                "ADE_COMPANY_MCP_TOKEN",
+            )
         } else {
             (
                 self.cfg.model_port,
@@ -81,10 +105,10 @@ impl<'a> Gateway<'a> {
         let token = if cfg!(test) {
             "stub".to_string()
         } else {
-            std::env::var(key).ok()?
+            std::env::var(key).map_err(|_| Denied)?
         };
         if token.is_empty() || !token.bytes().all(|c| c.is_ascii_graphic()) {
-            return None;
+            return Err(Denied);
         }
         let mut req = self
             .http
@@ -95,50 +119,71 @@ impl<'a> Gateway<'a> {
                 .header("Accept", "application/json, text/event-stream")
                 .header("MCP-Protocol-Version", VERSION);
         }
-        let mut res = req.send_json(&body).ok()?;
-        if rpc && body.get("id").is_none() {
-            return (res.status() == 202).then_some(Value::Null);
+        let mut res = req.send_json(&body).map_err(|_| Unavailable)?;
+        if matches!(res.status().as_u16(), 401 | 403) {
+            return Err(Denied);
         }
-        if res.status() != 200 || res.headers().contains_key("mcp-session-id") {
-            return None;
+        if res.headers().contains_key("mcp-session-id") {
+            return Err(Unavailable);
+        }
+        if rpc && body.get("id").is_none() {
+            return (res.status() == 202)
+                .then_some(Value::Null)
+                .ok_or(Unavailable);
+        }
+        if res.status() != 200 {
+            return Err(Unavailable);
         }
         let value: Value = res
             .body_mut()
             .with_config()
             .limit(128 * 1024)
             .read_json()
-            .ok()?;
+            .map_err(|_| Partial)?;
         if !rpc {
-            return Some(value);
+            return Ok(value);
         }
         if value["jsonrpc"] != "2.0" || value["id"] != body["id"] || value.get("error").is_some() {
-            return None;
+            return Err(Unavailable);
         }
-        value.get("result").cloned()
+        value.get("result").cloned().ok_or(Partial)
     }
-    fn tool(&self, name: &str, q: &str) -> Option<String> {
-        if !self.cfg.read_tools.contains(name) {
-            return None;
-        }
-        let init=self.post(true,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"oncall-ade","version":env!("CARGO_PKG_VERSION")}}}))?;
+    fn read_tool(&self, name: &str) -> Result<Value, Failure> {
+        use Failure::*;
+        let init=self.request(true,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"oncall-ade","version":env!("CARGO_PKG_VERSION")}}}))?;
         if init["protocolVersion"] != VERSION || !init["capabilities"]["tools"].is_object() {
-            return None;
+            return Err(Unavailable);
         }
-        self.post(
+        self.request(
             true,
             json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
         )?;
-        let list = self.post(
+        let list = self.request(
             true,
             json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
         )?;
-        let tool = list["tools"]
-            .as_array()?
+        if !list["nextCursor"].is_null() {
+            return Err(Partial);
+        }
+        let mut matches = list["tools"]
+            .as_array()
+            .ok_or(Partial)?
             .iter()
-            .find(|t| t["name"] == name)?;
-        if tool["annotations"]["readOnlyHint"] != true
-            || tool["annotations"]["destructiveHint"] == true
-            || tool["inputSchema"]["properties"]["question"]["type"] != "string"
+            .filter(|t| t["name"] == name);
+        let tool = matches.next().ok_or(Denied)?;
+        if matches.next().is_some()
+            || tool["annotations"]["readOnlyHint"] != true
+            || tool["annotations"]
+                .get("destructiveHint")
+                .is_some_and(|v| v != false)
+        {
+            return Err(Denied);
+        }
+        Ok(tool["inputSchema"].clone())
+    }
+    fn tool(&self, name: &str, q: &str) -> Option<String> {
+        if !self.cfg.read_tools.contains(name)
+            || self.read_tool(name).ok()?["properties"]["question"]["type"] != "string"
         {
             return None;
         }

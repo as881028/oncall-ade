@@ -18,6 +18,8 @@ import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { useRequests } from "./Requests";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
+import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
+import { AssignmentStatus } from "./AssignmentStatus";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
 import { rememberDetail, type DetailVisit } from "./detailVisit";
@@ -104,6 +106,7 @@ import { PreviewTools } from "./PreviewTools";
 type QuestionPosition = {time: number; after_message: number; cases?: string[]};
 export type Board = {
   unified:boolean;
+  assignments?: AssignmentSnapshot;
   kuma: null | {
     interval: number;
     monitors: Record<string, {name: string; up: boolean | null; active: string | null}>;
@@ -959,6 +962,8 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [page]);
   if (!b) return <section>{err || "載入本機資料…"}</section>;
+  const assignments = companyAssignments(b);
+  const uncertain = assignments && !assignments.ready;
   const cfg = b.config,
     cases = Object.values(b.cases),
     matches = (c: Item) =>
@@ -982,9 +987,10 @@ function App() {
     ),
     filtered = !!keyword.trim() || filter !== "全部" || env !== "全部",
     m = b.report?.metrics;
+  const ticketGroup = assignments ? "公司工單" : b.unified ? "來源待辦" : "Jira 待辦";
   const groups = [
     ["全部待辦", Inbox, [...tickets, ...alerts]],
-    [b.unified ? "來源待辦" : "Jira 待辦", Ticket, tickets],
+    [ticketGroup, Ticket, tickets],
     ["監控事件", Radio, alerts],
     ["查證受阻", MessagesSquare, blocked],
     ["已結束", Archive, cases.filter((c) => c.closed)],
@@ -1079,10 +1085,15 @@ function App() {
       {cfg.jira === "preview" && !b.kuma && (
         <p>工單和監控使用本機範例，不會寫入公司系統。</p>
       )}
-      <div className="sourceRow">
+      {assignments ? <>
+        <AssignmentStatus status={assignments}/>
+        <p>{assignments.state === "unconfigured"
+          ? "請在公司設定中指定唯讀清單工具。單次查證不會匯入工單。"
+          : "自動同步指派給你的未結工單。工作總覽的「重新列出」只更新本機清單順序。"}</p>
+      </> : <div className="sourceRow">
         <span>Jira · {b.jira_error || (b.jira_at ? "已更新" : "未連線")}</span>
         <small>{b.jira_at ? clock(b.jira_at) : "還沒有工單資料"}</small>
-      </div>
+      </div>}
       <div className="sourceRow">
         <span>
           監控 · {b.monitor_error || (b.sample ? "已更新" : "未連線")}
@@ -1171,7 +1182,9 @@ function App() {
               <small
                 className={k === "查證受阻" && items.length ? "attention" : ""}
               >
-                {items.length}
+                {uncertain && (k === "全部待辦" || k === ticketGroup)
+                  ? items.length ? "已知 " + items.length : "待確認"
+                  : items.length}
               </small>
             </button>
           ))}
@@ -1196,14 +1209,16 @@ function App() {
           <footer>
             <b>{cfg.team} · 值班</b>
             <br />
-            <span className={b.jira_error ? "attention" : ""}>
+            {assignments ? <span className={uncertain ? "attention" : ""}>
+              {uncertain ? assignments.title : "公司工單　" + clock(assignments.at)}
+            </span> : <span className={b.jira_error ? "attention" : ""}>
               Jira　
               {b.jira_error
                 ? "同步異常"
                 : b.jira_at
                   ? clock(b.jira_at)
                   : "未連線"}
-            </span>
+            </span>}
             <br />
             <span className={b.monitor_error || b.unknown ? "attention" : ""}>
               監控　
@@ -1272,9 +1287,10 @@ function App() {
               </button>
             </div>
           )}
-          {cfg.onboarded && (b.jira_error || b.monitor_error) && (
+          {cfg.onboarded && assignments && inbox && <AssignmentStatus status={assignments}/>}
+          {cfg.onboarded && ((!assignments && b.jira_error) || b.monitor_error) && (
             <div className="warning">
-              {b.jira_error} {b.monitor_error} {b.unknown ? "· 狀態未知" : ""}
+              {!assignments && b.jira_error} {b.monitor_error} {b.unknown ? "· 狀態未知" : ""}
             </div>
           )}
           {err && (
@@ -1316,7 +1332,7 @@ function App() {
             className={cfg.onboarded && keepInbox ? "workspace" : "pane scroll"}
           >
             {page === "主動巡檢" ? (
-              kumaPanel ?? <Overview board={b} act={act} open={open} />
+              kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
                 <section>
@@ -1342,7 +1358,7 @@ function App() {
                       </button>
                     </p>
                   )}
-                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? (b.model.company ? "新異常可派工給公司模型" : "新異常可派工給 ChatGPT") : "來源摘要（無模型）"}</p> : teams}
+                  {b.kuma ? <p>{b.unified ? "多來源主動巡檢" : "Uptime Kuma 主動巡檢"} · {b.model.cloud_chat ? (b.model.company ? "新異常可派工給公司模型" : "新異常可派工給 ChatGPT") : "來源摘要（無模型）"}</p> : !assignments && teams}
                   <div className="setting">
                     <Notifications enabled={cfg.native} act={act} />
                     {b.model.enabled && <>
@@ -1354,21 +1370,24 @@ function App() {
                       <small>開啟桌面通知後，新派單、告警、升級、受阻、待覆核、待辦提醒或跟進到期、觀察有變與恢復會提醒。一般查證結果仍保留在對話中。</small>
                     </>}
                   </div>
-                  <div className="setting">
+                  {assignments && <p>公司新工單只會提醒你。需要查證時，可在對話中按「開始查證」。</p>}
+                  {(!assignments || b.kuma) && <div className="setting">
                     <label>
                       <input
                         type="checkbox"
                         checked={cfg.auto}
                         onChange={() => act("auto")}
                       />{" "}
-                      自動調查
+                      {assignments ? "告警自動調查" : "自動調查"}
                     </label>
                     <small>
                       {cfg.auto
-                        ? "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
+                        ? assignments
+                          ? "收到新的 Uptime Kuma 告警時，Agent 會主動查詢並在對話裡回報。"
+                          : "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
                         : "你可以在案件內按「開始調查」，再請 Agent 協助。"}
                     </small>
-                  </div>
+                  </div>}
                   {cfg.jira === "preview" && !b.kuma && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
@@ -1479,7 +1498,8 @@ function App() {
                         }}
                       >
                         {list.map(render)}
-                        {!list.length && <p>目前篩選範圍沒有案件</p>}
+                        {!list.length && <p>{uncertain && (bucket === "全部待辦" || bucket === ticketGroup)
+                          ? "目前可見的資料中無符合案件，公司工單仍待確認。" : "目前篩選範圍沒有案件"}</p>}
                       </div>
                     </div>
                     <div className="detail">
@@ -1570,6 +1590,16 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.model.company) {
+      try {
+        const {testCompanyAssignments} = await import("./testCompanyAssignments");
+        await testCompanyAssignments(initial, wait, readWorkspace, enterText, step => call<void>("rendered", {step}));
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (["detail-result","detail-result-baseline"].includes(initial.config.scenario)) {
       try {
         await call("action", {op:"chat_model", id:"", value:"subscription"});

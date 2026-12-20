@@ -14,6 +14,8 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+#[cfg(test)]
+mod assignment_tests;
 pub(crate) mod changes;
 pub(crate) mod company;
 pub(crate) mod control;
@@ -218,7 +220,8 @@ pub fn prepare(b: &mut Board, t: u64) {
     b.model.progress = None;
     b.model.subscription = false;
     let active = !cfg!(test) && !crate::testing();
-    b.model.company = active && crate::profile::current().company.is_some();
+    b.model.company = crate::profile::company().is_some();
+    company::assigned::prepare(b);
     b.model.cloud_chat = active && (b.model.company || crate::profile::current().chatgpt);
     b.model.claimed = false;
     b.model.status = "等待調查".into();
@@ -270,7 +273,7 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if q.chars().count() > 900 {
         return Err("請縮短問題，含單號最多 900 個字".into());
     }
-    let cases = dispatch::check_scope(b, q)?;
+    let cases = dispatch::check_scope(b, q, t)?;
     if !b.model.question.is_empty() && b.model.queued.len() >= 8 {
         return Err("已有 8 個問題排隊，請稍後再試".into());
     }
@@ -624,6 +627,13 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
     }
     let topics_for_chat = || match scope {
         Some(id) => vec![id.to_owned()],
+        // Only an explicit binding may attach company data to a question.
+        None if b.model.company => b
+            .model
+            .sent
+            .as_ref()
+            .map(|sent| sent.cases.clone())
+            .unwrap_or_default(),
         None => recall(b, q),
     };
     if b.model.question.is_empty()
@@ -640,10 +650,18 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             .and_then(|id| q.strip_prefix(id))
             .map_or(q.as_str(), str::trim_start);
         if let Some(intent) = manual_intent(prompt, b.model.follows_sop) {
+            if b.model.company {
+                return Some(Job {
+                    target: Target::Chat(b.model.chat_id),
+                    topics: topics_for_chat(),
+                    manual: Some(intent),
+                    input: json!({"kind":"sop","question":q,"required":[],"sources":{}}),
+                });
+            }
             let topics = match scope {
                 Some(id) => vec![id.to_owned()],
-                None if b.kuma.is_some() || b.model.company => vec![],
-                None => dispatch::check_scope(b, q)
+                None if b.kuma.is_some() => vec![],
+                None => dispatch::check_scope(b, q, t)
                     .unwrap_or_default()
                     .into_iter()
                     .collect(),
@@ -651,7 +669,7 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             return Some(sop_job(Target::Chat(b.model.chat_id), topics, q, intent));
         }
     }
-    if let Some(state) = &b.kuma {
+    if b.kuma.is_some() || b.model.company {
         let (target, topics, question, kind) = if !q.is_empty() {
             let topics = topics_for_chat();
             (Target::Chat(b.model.chat_id), topics, q.as_str(), "chat")
@@ -664,13 +682,22 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
                 if c.alert { "alert" } else { "ticket" },
             )
         };
-        let (topics, mut data) = incident_sources(b, topics);
+        // Queued work may outlive the last complete list. Keep its target
+        // so finish can close it, without sending expired readings.
+        let (topics, mut data) = if dispatch::source_gap(b, &topics, t) {
+            (topics, Default::default())
+        } else {
+            incident_sources(b, topics)
+        };
         let context = topics
             .iter()
+            .filter(|id| !b.model.company || b.cases[*id].alert)
             .map(|id| short(&card(&b.cases[id], t), 398))
             .collect::<Vec<_>>();
         if topics.is_empty() {
-            data.insert("Uptime Kuma".into(), json!(state.summary()));
+            if let Some(state) = &b.kuma {
+                data.insert("Uptime Kuma".into(), json!(state.summary()));
+            }
         }
         let keys = data.keys().collect::<Vec<_>>();
         let links = topics
@@ -696,17 +723,6 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             target,
             topics,
             input: json!({"kind":kind,"links":links,"single":kind=="chat","context":context.join("\n"),"question":question,"required":keys,"sources":data}),
-        });
-    }
-    if b.model.company {
-        if q.is_empty() {
-            return None;
-        }
-        return Some(Job {
-            target: Target::Chat(b.model.chat_id),
-            manual: None,
-            topics: vec![],
-            input: json!({"kind":"chat","worker":"investigation","single":true,"context":"","question":q,"required":[],"sources":{}}),
         });
     }
     let data = sources(b);
@@ -934,31 +950,48 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         })
     } else if j.manual.is_some() {
         result
-    } else if let Some(state) = &b.kuma {
-        let stale = if j.topics.is_empty() {
-            j.input["sources"]["Uptime Kuma"] != state.summary()
-        } else {
-            j.topics.iter().any(|id| {
-                b.cases.get(id).is_none_or(|c| {
-                    let (key, value) = crate::unified::evidence(b, c);
-                    j.input["sources"][key] != value
+    } else if b.kuma.is_some() || b.model.company {
+        let stale = dispatch::source_gap(b, &j.topics, t)
+            || if j.topics.is_empty() {
+                b.kuma
+                    .as_ref()
+                    .is_some_and(|state| j.input["sources"]["Uptime Kuma"] != state.summary())
+            } else {
+                j.topics.iter().any(|id| {
+                    b.cases.get(id).is_none_or(|c| {
+                        let (key, value) = crate::unified::evidence(b, c);
+                        j.input["sources"][key] != value
+                    })
                 })
-            })
-        };
+            };
         if stale {
+            let assignment = b.model.company
+                && j.topics
+                    .iter()
+                    .any(|id| b.cases.get(id).is_none_or(|c| !c.alert));
             if let Target::Case(id, round, _) = &j.target {
                 // The generation check above excludes cancelled and recovered sessions.
                 if let Some(s) = b.cases.get_mut(id).and_then(|c| c.sessions.get_mut(round)) {
                     s.state = "blocked".into();
                 }
-                b.model.status = "監控資料已變更，請重新查證".into();
-                b.notice(format!("{id} 調查受阻，監控資料已變更"));
+                let reason = if assignment {
+                    "工單資料已變更或尚待確認"
+                } else {
+                    "監控資料已變更"
+                };
+                b.model.status = format!("{reason}，請重新查證");
+                b.notice(format!("{id} 調查受阻，{reason}"));
                 return;
             }
             Some(Reply {
                 advice: None,
                 query: None,
-                answer: "查證期間監控狀態已更新，已捨棄先前結果。請查看主動巡檢的最新資料。".into(),
+                answer: if assignment {
+                    "查證期間工單資料已變更或尚待確認，已捨棄先前結果。請更新清單後再查證。"
+                } else {
+                    "查證期間監控狀態已更新，已捨棄先前結果。請查看主動巡檢的最新資料。"
+                }
+                .into(),
                 draft: String::new(),
                 evidence: vec![],
             })
@@ -973,6 +1006,7 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
         if let Some(c) = b.cases.get(id) {
             if !c.closed
                 && b.kuma.is_none()
+                && !b.model.company
                 && c.service != "GitLab"
                 && c.sessions
                     .get(round)
@@ -1101,6 +1135,9 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
 // A live first observation can authorize one automatic request. Reopening
 // an interrupted session or polling the same incident cannot recreate it.
 pub fn schedule_event(b: &mut Board, id: &str, t: u64) {
+    if b.model.company && !b.cases.get(id).is_some_and(|c| c.alert) {
+        return;
+    }
     let first = b.model.cloud_chat
         && b.cases
             .get(id)
@@ -1116,6 +1153,14 @@ pub fn schedule_event(b: &mut Board, id: &str, t: u64) {
     }
 }
 fn claim(b: &mut Board, job: &Job) -> Result<bool, String> {
+    if b.model.company
+        && !job.topics.is_empty()
+        && job.input["sources"]
+            .as_object()
+            .is_none_or(|s| s.is_empty())
+    {
+        return Ok(false);
+    }
     // Consume the in-memory authorization before crossing the process boundary.
     if let Target::Case(id, round, generation) = &job.target {
         if b.model.cloud_chat
@@ -1159,8 +1204,10 @@ pub fn start(app: Arc<App>) {
             continue;
         };
         let mut cloud = false;
+        let mut company_mode = false;
         if app
             .change(|b| {
+                company_mode = b.model.company;
                 cloud = claim(b, &job)?;
                 if !next(b, now()).is_some_and(|current| {
                     current.target == job.target
@@ -1195,19 +1242,18 @@ pub fn start(app: Arc<App>) {
                 progress::delegated(&mut board, &job, tool, now());
             }
         };
-        let mut reply =
-            if crate::profile::current().company.is_some() && (cloud || job.manual.is_some()) {
-                company::execute(&job, &delegated)
-            } else if cloud {
-                platform::execute(
-                    &job,
-                    &job.input["sources"],
-                    &platform::Platform,
-                    &platform::Subscription(&|| delegated(None)),
-                )
-            } else {
-                platform::local(&job)
-            };
+        let mut reply = if company_mode && (cloud || job.manual.is_some()) {
+            company::execute(&job, &delegated)
+        } else if cloud {
+            platform::execute(
+                &job,
+                &job.input["sources"],
+                &platform::Platform,
+                &platform::Subscription(&|| delegated(None)),
+            )
+        } else {
+            platform::local(&job)
+        };
         let fallback = automatic && reply.is_none();
         if fallback {
             reply = platform::local(&job);

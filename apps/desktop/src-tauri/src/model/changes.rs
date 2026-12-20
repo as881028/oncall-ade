@@ -197,7 +197,10 @@ pub fn record(before: &Board, after: &mut Board, t: u64) -> crate::notify::Brief
             c.update = None;
             continue;
         }
-        let previous = before.cases.get(&c.id);
+        let previous = before
+            .cases
+            .get(&c.id)
+            .or_else(|| before.unconfirmed.cases.get(&c.id));
         if previous == Some(c) {
             continue;
         }

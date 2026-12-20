@@ -242,7 +242,8 @@ pub fn source_lab() -> bool {
 pub fn rendered(step: u8) {
     if source_lab()
         || (crate::testing()
-            && (std::env::var_os("ADE_KUMA_PORT").is_some()
+            && (crate::profile::company().is_some()
+                || std::env::var_os("ADE_KUMA_PORT").is_some()
                 || std::env::var_os("ADE_TEST_HOLD_CHAT").is_some()))
     {
         println!("ADE rendered {step}")
