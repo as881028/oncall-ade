@@ -90,7 +90,7 @@ async function run(home,scenario) {
         assert.ok(m.evidence.length);
       }
       console.log("PASS",scenario,"three identical platform questions, selected middle reply, preserved draft, no extra queued work or writes",
-        scenario.endsWith("-away") ? "then interrupted first reply" : "");
+        scenario.endsWith("-detail") ? "two round trips via ticket" : scenario.endsWith("-away") ? "then interrupted first reply" : "");
       return;
     }
     assert.equal(b.agent.messages.length,25);
@@ -122,7 +122,7 @@ async function run(home,scenario) {
 }
 
 async function main() {
-  for (const scenario of ["question-queue","question-queue-away","question-return"]) {
+  for (const scenario of ["question-queue","question-queue-away","question-queue-detail","question-return"]) {
     const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(),"ade-question-return-"));
     try { await run(home,scenario); }
     finally { fs.rmSync(home,{recursive:true,force:true,maxRetries:5}); }

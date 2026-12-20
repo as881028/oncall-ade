@@ -13,6 +13,7 @@ import { groupUnread, PriorityUpdate, ReadOne, ReturnHint, useReturnHint, Viewed
 import { selectedUnread, type UnreadVersion } from "./workPriority";
 import { WorkTools, type Panel } from "./WorkTools";
 import { useQuestionLinks } from "./QuestionLinks";
+import type { DetailShortcut } from "./detailVisit";
 import { otherCase, type QuestionEvent } from "./questionReturn";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
@@ -487,6 +488,8 @@ export function AgentChat({
   workspace,
   changeView,
   changeQuestions,
+  detailShortcut,
+  returnToDetail,
   act,
   open,
   watch,
@@ -497,6 +500,8 @@ export function AgentChat({
   visible: boolean;
   workspace: Workspace;
   changeQuestions: (event?:QuestionEvent) => void;
+  detailShortcut?: DetailShortcut;
+  returnToDetail?: React.ReactNode;
   changeView: (update:(view:ViewedInvestigations) => ViewedInvestigations) => void;
   act: Action;
   open: (id: string) => void;
@@ -584,7 +589,7 @@ export function AgentChat({
   const questions = useQuestionLinks(b, events, workspace.questions, changeQuestions, visible, feed, index => {
     stick.current = false;
     expand(n => Math.max(n, events.length - index));
-  });
+  }, detailShortcut);
   function end() {
     const x = feed.current;
     if (x) x.scrollTop = x.scrollHeight;
@@ -883,6 +888,7 @@ export function AgentChat({
         </div>
         <div className="chatIdentity">
           <b>值班 Agent</b>
+          {returnToDetail}
           {running.length > 0 && <button type="button" className="investigationCount" disabled={sending}
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
             調查中 {running.length} 件

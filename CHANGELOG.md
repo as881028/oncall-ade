@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.71 | [從工單查看追問結果，再回到原稿](docs/reports/v2.71.html) | macOS arm64 建置與簽章、Node 159 項、Rust 242 項、七題離線回放、隔離 OpenCode 驗收、九組追問桌面情境及十四組桌面回歸通過。成功回覆來自本機平台，失敗回執來自隔離測試。未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.70 | [處理別張工單後直接找回追問結果](docs/reports/v2.70.html) | macOS arm64 建置與簽章、Node 158 項、Rust 242 項、七題離線回放、隔離 OpenCode 驗收、六組追問桌面情境及十四組桌面回歸通過。成功回覆使用本機平台，失敗回執使用隔離測試。本版未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.69 | [從長對話找回等待中的追問與回覆](docs/reports/v2.69.html) | macOS arm64 建置與簽章、Node 154 項、Rust 240 項、七題離線回放、隔離 OpenCode 驗收、兩組追問桌面驗收及十四組桌面回歸通過。本版使用本機平台及合成工單，未呼叫 ChatGPT，未驗證 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |
 | v2.68 | [在對話頂端區分調查份數與待辦件數](docs/reports/v2.68.html) | macOS arm64 建置與簽章、Node 150 項、Rust 237 項、七題離線回放、隔離 OpenCode 驗收、十一組桌面回歸及兩條覆核路徑通過。共用工單和斷線以合成資料在 WebView 回放。本版未呼叫 ChatGPT，未實測 Ubuntu 或正式公司模型、Skill、MCP 與 Jira。 |

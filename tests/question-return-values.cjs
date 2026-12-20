@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {questionTargets,otherCase,interruptedBy,updateQuestions,availableReplies} = require("../apps/desktop/src/questionReturn.ts");
+const {questionTargets,otherCase,interruptedBy,updateQuestions,availableReplies,canResumeDetail} = require("../apps/desktop/src/questionReturn.ts");
 const {receiveWorkspace} = require("../apps/desktop/src/investigationResults.ts");
 
 const question = "同一題";
@@ -11,6 +11,19 @@ const board = (active, queued, replies = []) => ({
 });
 const lines = (...ids) => ids.map(id => ({id}));
 const answer = number => ({id:"agent-" + number, original:{id:"agent-" + number + "-q"}});
+
+test("returning from a reply requires the same visible ticket in the filtered list", () => {
+  const origin = {id:"B", opened:20, closed:false, alert:false, assignee:"demo"};
+  assert.equal(canResumeDetail(origin),true);
+  assert.equal(canResumeDetail({...origin,assignee:"other"}),false);
+  assert.equal(canResumeDetail({...origin,unlisted:true}),false);
+  assert.equal(canResumeDetail({...origin,updated:25},origin),true);
+  for (const change of [{id:"A"}, {opened:21}, {closed:true}, {assignee:"other"}, {unlisted:true}, {alert:true}])
+    assert.equal(canResumeDetail({...origin,...change},origin),false);
+  assert.equal(canResumeDetail(undefined,origin),false);
+  const alert = {...origin,alert:true,assignee:""};
+  assert.equal(canResumeDetail(alert,{...alert}),true);
+});
 
 test("a committed interruption is retained across immediate polls and consumed once", () => {
   function snapshot(active, replies) {

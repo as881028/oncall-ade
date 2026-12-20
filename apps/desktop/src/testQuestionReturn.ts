@@ -28,7 +28,8 @@ export async function testQuestionReturn(
     return;
   }
 
-  const interrupted = initial.config.scenario === "question-queue-away";
+  const viaDetail = initial.config.scenario === "question-queue-detail";
+  const interrupted = initial.config.scenario === "question-queue-away" || viaDetail;
   if (initial.config.scenario === "question-queue" || interrupted) {
     // In platform mode a second question can queue behind the same text.
     for (let count = 1; count <= 3; count++) {
@@ -70,14 +71,34 @@ export async function testQuestionReturn(
       throw Error("Queue progress changed the selected question or draft");
     if (interrupted && !result()!.textContent?.includes("2 件"))
       throw Error("Lost the automatic or explicitly selected result");
-    result()!.click();
+    const firstShortcut = result()!;
+    if (viaDetail) {
+      button('.msg[data-current][data-case="ASK-102"] .byline button')!.click();
+      await wait("two ready in detail", () => !!button(".detailQuestionResult")?.textContent?.includes("2 件"));
+      const link = button(".detailQuestionResult")!;
+      link.focus();
+      link.click();
+    } else firstShortcut.click();
     await wait("selected second answer", () => !!result() === interrupted && document.activeElement === row("agent-2"));
+    if (firstShortcut.isConnected) throw Error("The next result reused the previous button");
     if (input.value !== draft || !row("agent-2")!.textContent?.includes("來源摘要"))
       throw Error("The middle question did not receive its own platform reply");
     if (interrupted) {
-      result()!.click();
+      if (viaDetail) {
+        button(".returnToDetail")!.click();
+        await wait("remaining result in detail", () => !!button(".detailQuestionResult")?.getClientRects().length &&
+          document.activeElement === button('.detail .tabs [aria-pressed="true"]'));
+        const remaining = button(".detailQuestionResult")!;
+        if (remaining.textContent !== "查看追問結果") throw Error("Consumed result remained in the count");
+        remaining.click();
+      } else result()!.click();
       await wait("automatic answer after selection", () => !result() && document.activeElement === row("agent-1"));
       if (input.value !== draft) throw Error("Automatic result displaced the general draft");
+      if (viaDetail) {
+        button(".returnToDetail")!.click();
+        await wait("last return", () => !!document.querySelector(".detail")?.getClientRects().length);
+        if (button(".detailQuestionResult") || button(".returnToDetail")) throw Error("A shortcut remained after both visits");
+      }
     }
     return;
   }

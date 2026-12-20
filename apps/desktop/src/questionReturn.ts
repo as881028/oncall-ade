@@ -1,10 +1,20 @@
-import type {Board} from "./main";
+import type {Board, Item} from "./main";
 import {visibleCase} from "./laterUpdates.ts";
 
 type Line = {id:string; original?:{id:string}};
 export type QuestionPoint = {token:number; line:string};
 export type QuestionHistory = {saved:number[]; opened:number[]};
 export type QuestionEvent = {keep:number} | {opened:number};
+
+export type DetailOrigin = Pick<Item,"id" | "opened" | "alert" | "closed" | "assignee">;
+
+// The inbox normally falls back to the first match. A return trip must
+// never follow that fallback, a new occurrence, or a reassigned ticket.
+export function canResumeDetail(current?:Item, origin?:DetailOrigin) {
+  return !!current && !!visibleCase(current) && !current.unlisted &&
+    (!origin || (current.id === origin.id && current.opened === origin.opened && current.alert === origin.alert &&
+      current.closed === origin.closed && current.assignee === origin.assignee));
+}
 
 // Only deliberate ticket navigation counts. A changing default selection in
 // the inbox or a background source update is not a visit.

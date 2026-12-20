@@ -45,6 +45,20 @@
 .chat .pendingQuestions:hover { background: #deebfb; }
 .chat .questionResult { background: var(--accent); color: white; border-color: var(--accent); }
 .chat .questionResult:hover { background: #0e514a; }
+.chat .returnToDetail {
+  display: inline-block;
+  max-width: min(100%, 24ch);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  margin-left: 10px;
+  padding: 2px 8px;
+  background: var(--soft);
+  color: var(--accent);
+  border-color: #b8d7ce;
+}
+.chat .returnToDetail:hover { background: #d9efe7; }
 .questionSteps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .chat .questionSteps button { font-size: 12px; padding: 3px 7px; }
 .questionSteps button:focus-visible,

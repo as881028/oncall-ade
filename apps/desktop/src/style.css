@@ -303,6 +303,17 @@ header button {
   color: var(--blue);
   border-bottom-color: currentColor;
 }
+.tabs .detailResults { margin-left: auto; }
+.tabs .detailQuestionResult {
+  color: white;
+  background: #14655c;
+  border: 0;
+  border-radius: 7px;
+  font-weight: 600;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+.tabs .detailQuestionResult:hover { background: #0e514a; }
 .investigation,
 .detailBody > section,
 aside.scroll {

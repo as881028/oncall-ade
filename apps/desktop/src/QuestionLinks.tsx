@@ -1,10 +1,13 @@
 import React, {useLayoutEffect, useState} from "react";
+import {createPortal} from "react-dom";
+import type {DetailShortcut} from "./detailVisit";
 import type {Board} from "./main";
 import {availableReplies, questionTargets, type QuestionEvent, type QuestionHistory, type QuestionPoint} from "./questionReturn";
 
 export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTargets>[1],
   history:QuestionHistory, change:(event:QuestionEvent) => void, visible: boolean,
-  feed: React.RefObject<HTMLDivElement | null>, showFrom: (index:number) => void) {
+  feed: React.RefObject<HTMLDivElement | null>, showFrom: (index:number) => void,
+  detail?:DetailShortcut) {
   const [selected, select] = useState<number>();
   const [jump, move] = useState<QuestionPoint>();
   const {pending, reply:chosen} = questionTargets(b, lines, selected);
@@ -47,15 +50,23 @@ export function useQuestionLinks(b: Board, lines: Parameters<typeof questionTarg
     }
   }, [jump, visible, feed, current, ready, selected, change]);
 
+  const label = "查看追問結果" + (ready.length > 1 ? " · " + ready.length + " 件" : "");
   const buttons = <span role="status" aria-atomic="true">
     {pending.length > 0 && <button type="button" className="pendingQuestions"
       title="前往等待中的問題與查證進度" onClick={() => visit(current ?? pending[0])}>
       追問待回覆 {pending.length} 件
     </button>}
-    {reply && <button type="button" className="questionResult" onClick={() => visit(reply)}
+    {reply && <button key={reply.token} type="button" className="questionResult" onClick={() => visit(reply)}
       title={chosen ? "查看剛才選取的追問" : "查看處理其他工作時收到的回覆"}>
-      查看追問結果{ready.length > 1 && " · " + ready.length + " 件"}
+      {label}
     </button>}
+    {reply && detail && !visible && createPortal(
+      <button key={reply.token} type="button" className="detailQuestionResult"
+        title="前往值班對話查看回覆，之後可返回這張工單"
+        onMouseDown={event => event.preventDefault()}
+        onClick={() => { detail.open(); visit(reply); }}>
+        {label}
+      </button>, detail.slot)}
   </span>;
   function steps(line:string) {
     if (pending.length < 2) return null;

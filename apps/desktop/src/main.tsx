@@ -19,7 +19,8 @@ import { useRequests } from "./Requests";
 import { unreadCase } from "./workPriority";
 import { AgentChat } from "./AgentChat";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
-import { otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
+import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
+import { rememberDetail, type DetailVisit } from "./detailVisit";
 import { FollowControl } from "./FollowControl";
 import { lastInvestigation } from "./reviewFacts";
 import { ReviewEditors, ReviewPanel, reviewFacts as buildReviewFacts } from "./Review";
@@ -238,11 +239,13 @@ export type Action = (
 ) => Promise<boolean>;
 function Details({
   item: c,
+  resultSlot,
   board: b,
   act,
   open,
 }: {
   item: Item;
+  resultSlot: React.Ref<HTMLSpanElement>;
   board: Board;
   act: Action;
   open: (id: string) => void;
@@ -298,6 +301,7 @@ function Details({
             {String(title)}
           </button>
         ))}
+        <span className="detailResults" role="status" aria-atomic="true" ref={resultSlot}/>
       </nav>
       <div className="detailBody" key={tab}>
         {tab === "調查" && (
@@ -863,12 +867,20 @@ function App() {
     searchBox = React.useRef<HTMLInputElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>(),
     [err, error] = useState(""),
-    [page, go] = useState("值班對話"),
+    [route, go] = useState<string | DetailVisit>("值班對話"),
+    [resultSlot, setResultSlot] = useState<HTMLSpanElement | null>(null),
     [id, select] = useState(""),
     [filter, team] = useState("全部"),
     [env, setEnv] = useState("全部"),
     [keyword, search] = useState("");
   const b = workspace?.board;
+  const visit = typeof route === "string" ? undefined : route;
+  const page = typeof route === "string" ? route : route.returning ? "值班首頁" : "值班對話";
+  React.useLayoutEffect(() => {
+    if (!visit?.returning) return;
+    visit.restore();
+    go("值班首頁");
+  }, [visit]);
   const changeQuestions = React.useCallback((event?:QuestionEvent) => {
     if (event) setWorkspace(old => old && {...old, questions:updateQuestions(old.board,old.questions,event)});
   }, []);
@@ -976,7 +988,22 @@ function App() {
   ] as const;
   const list = groups.find(([k]) => k === bucket)![2].filter(matches),
     current = list.find((c) => c.id === id) ?? list[0],
-    inbox = page === "值班首頁";
+    inbox = page === "值班首頁",
+    keepInbox = inbox || !!visit;
+  // Discard a lost destination before painting, even on the render where
+  // the user requests a return. A later reassignment cannot revive it.
+  if (visit && (!cfg.onboarded || !canResumeDetail(current, visit.origin))) {
+    go("值班對話");
+    return null;
+  }
+  const detailShortcut = inbox && resultSlot && current && canResumeDetail(current)
+    ? {slot:resultSlot, open:() => {
+        const host = resultSlot.closest<HTMLElement>(".workspace");
+        if (!host) return;
+        select(current.id);
+        go(rememberDetail(current, host));
+      }}
+    : undefined;
   const render = (c: Item) => (
     <button
       key={c.id}
@@ -1089,7 +1116,7 @@ function App() {
           <button
             disabled={!cfg.onboarded}
             className={page === "值班對話" ? "active" : ""}
-            onClick={() => go("值班對話")}
+            onClick={() => { if (page !== "值班對話") go("值班對話"); }}
           >
             <MessagesSquare size={17} />
             值班對話
@@ -1265,6 +1292,12 @@ function App() {
                 workspace={workspace}
                 changeView={changeView}
                 changeQuestions={changeQuestions}
+                detailShortcut={detailShortcut}
+                returnToDetail={visit && !visit.returning &&
+                  <button type="button" className="returnToDetail" title={"回到 " + visit.origin.id}
+                    onClick={() => go({...visit,returning:true})}>
+                    ← 回到 {visit.origin.id}
+                  </button>}
                 act={act}
                 open={open}
                 watch={() => go("主動巡檢")}
@@ -1277,7 +1310,7 @@ function App() {
                 ? { display: "none" }
                 : undefined
             }
-            className={cfg.onboarded && inbox ? "workspace" : "pane scroll"}
+            className={cfg.onboarded && keepInbox ? "workspace" : "pane scroll"}
           >
             {page === "主動巡檢" ? (
               kumaPanel ?? <Overview board={b} act={act} open={open} />
@@ -1375,7 +1408,7 @@ function App() {
               </>
             ) : (
               <>
-                {inbox ? (
+                {keepInbox ? (
                   <>
                     <div className="queue">
                       <header>
@@ -1449,8 +1482,9 @@ function App() {
                     <div className="detail">
                       {current ? (
                         <Details
-                          key={current.id}
+                          key={JSON.stringify([current.id, current.opened])}
                           item={current}
+                          resultSlot={setResultSlot}
                           board={b}
                           act={act}
                           open={open}
@@ -1533,6 +1567,17 @@ void call<boolean>("testing").then(async (enabled) => {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (["detail-result","detail-result-baseline"].includes(initial.config.scenario)) {
+      try {
+        await call("action", {op:"chat_model", id:"", value:"subscription"});
+        const {testDetailResult} = await import("./testDetailResult");
+        await testDetailResult(initial, wait, readWorkspace, enterText, done, step => call<void>("rendered", {step}));
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (["interrupted-command","interrupted-case","interrupted-rejected","interrupted-reopen"].includes(initial.config.scenario)) {
       try {
         if (initial.config.scenario !== "interrupted-reopen")
@@ -1545,7 +1590,7 @@ void call<boolean>("testing").then(async (enabled) => {
       }
       return;
     }
-    if (["question-return", "question-return-reopen", "question-queue", "question-queue-away"].includes(initial.config.scenario)) {
+    if (["question-return", "question-return-reopen", "question-queue", "question-queue-away", "question-queue-detail"].includes(initial.config.scenario)) {
       try {
         if (initial.config.scenario === "question-return")
           await call("action", {op:"chat_model", id:"", value:"subscription"});
