@@ -19,6 +19,47 @@ oncall-ade
 
 打包不會安裝套件。若只需試跑，可直接執行 apps/desktop/src-tauri/target/release/oncall-ade。只開一個正常執行的實例。測試使用獨立目錄並停用系統通知。ADE_TEST_VISIBLE=1 只在測試目錄模式下生效。
 
+## 中文輸入
+
+V2.83.1 起在 Linux 的既有 WebKitGTK 視窗開啟組字預覽。打開「找案」測試，這個欄位只做本機搜尋。先切到中文、輸入「中文」並選字，再測貼上。確認候選窗位置、字串、焦點與取消功能。主對話另驗證組字中的 Enter 不會送出。測試期間避免輸入公司資料。
+
+### 若其他程式可打中文，只有 ADE 叫不出候選字
+
+1. 確認側欄版本。先另存未送出的草稿，確認此刻可以暫停巡檢，再用 Ctrl+Q 或在設定結束程式。Linux 關閉視窗只會最小化，已開著的實例不會套用下次的啟動參數。
+2. 用平常使用 ADE 的桌面帳號執行下列查核。空值可能代表桌面自動選擇。終端機與桌面圖示的環境可能不同，這些值僅供比對。
+
+```sh
+printf 'session=%s GTK_IM_MODULE=%s XMODIFIERS=%s\n' "$XDG_SESSION_TYPE" "$GTK_IM_MODULE" "$XMODIFIERS"
+dpkg-query -W ibus-gtk3 fcitx5-frontend-gtk3
+```
+
+3. 沿用公司原本的啟動環境，依正在使用的輸入法只選一行試跑。若執行檔未在 PATH，請替換為原來的完整路徑。這個測試不會寫入桌面設定。兩套模組不需要同時安裝。
+
+```sh
+# IBus，例如 IBus 新酷音
+env GTK_IM_MODULE=ibus oncall-ade
+# Fcitx 5
+env GTK_IM_MODULE=fcitx oncall-ade
+```
+
+4. 若只在指定模組後成功，請核對 ADE 原本的啟動器與對應的 GTK 3 模組。若使用 Wayland，另測 `env -u GTK_IM_MODULE oncall-ade`，讓桌面自行選擇。不建議直接改全域設定。請保留 Ubuntu 版本、ADE 版本、桌面類型、輸入法與啟動方式，以便比對。不要提供完整環境變數、原始案件或登入內容。
+
+參考 [Ubuntu 的 IBus GTK 3 套件](https://packages.ubuntu.com/noble/ibus-gtk3) 與 [Fcitx 的 Wayland 說明](https://fcitx-im.org/wiki/Using_Fcitx_5_on_Wayland)。
+
+### 可重現的 Ubuntu X11 鍵盤測試
+
+在隔離的 Ubuntu 24.04 測試環境執行。測試使用獨立 HOME、Xvfb、D-Bus、剪貼簿與無模型設定。以系統 Python 讀取無障礙介面上的實際文字，並用 xdotool 操作原生視窗。每次只啟動指定的輸入法。從 repo 根目錄執行，亦可把執行檔換成已安裝的版本。
+
+```sh
+sudo apt install xvfb xauth dbus-x11 xdotool xclip at-spi2-core libatk-adaptor python3-pyatspi fonts-noto-cjk ibus ibus-gtk3 ibus-chewing ibus-libpinyin fcitx5 fcitx5-frontend-gtk3 fcitx5-chinese-addons
+bin=apps/desktop/src-tauri/target/debug/oncall-ade
+/usr/bin/python3 tests/ubuntu_ime.py "$bin" chewing
+/usr/bin/python3 tests/ubuntu_ime.py "$bin" libpinyin
+/usr/bin/python3 tests/ubuntu_ime.py "$bin" fcitx
+```
+
+[實測紀錄與候選窗截圖](../reports/v2.83.1.html)涵蓋 X11。實際桌面的候選窗定位、Wayland、不同縮放倍率與桌面圖示啟動仍需另外確認。
+
 ## Ubuntu 待實機驗證
 
 - 從應用程式清單啟動。確認繁體中文、輸入法、Enter 送出、文字選取及建議回覆複製。剪貼簿 API 不可用時應自動選取文字供手動複製。

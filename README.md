@@ -1,6 +1,6 @@
 # Oncall ADE 值班工作平台
 
-[V2.83 規格書](docs/specs/Oncall-ADE-Spec-v2.83.md) · [階段報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.83 規格書](docs/specs/Oncall-ADE-Spec-v2.83.md) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 

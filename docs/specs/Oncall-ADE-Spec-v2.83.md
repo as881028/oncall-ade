@@ -4,6 +4,10 @@
 
 [架構圖](../planning/ONCALL_ENVIRONMENT.md) · [階段報告與 Dot 盤點](../reports/v2.83.html) · [內部驗收清單](../handoff/INTERNAL_HANDOFF.md)
 
+## V2.83.1　Linux 中文輸入
+
+主對話及找案欄使用桌面的輸入法。組字跨越工作區更新時，輸入框仍應顯示尚未確認的文字。選字後保留焦點，確認鍵不得送出問題。從找案返回仍保有草稿，再單獨按 Enter 才送出。保留貼上及英文輸入行為。ADE 不指定輸入法框架，外部候選窗與桌面整合另依[Ubuntu 驗收步驟](../validation/ubuntu.md#中文輸入)核對。
+
 ## 從收到資料到回覆 User
 
 | 階段 | 責任與操作 | 不可破壞的條件 |

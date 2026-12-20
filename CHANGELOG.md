@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.83.1 | [Ubuntu 中文組字預覽](docs/reports/v2.83.1.html) | Ubuntu 24.04 ARM64、X11 虛擬桌面。新酷音與兩種拼音實測，確認主對話與找案可組字、選字及貼上。公司桌面和 Wayland 待驗。[輸入法排查](docs/validation/ubuntu.md#中文輸入) |
 | v2.83.0 | [公司 Ticket 和監控事件自動初查](docs/reports/v2.83.html) | 已用 OpenCode 1.19.6、合成公司模型、Skill 與 MCP 驗證接單、告警、單案、跨案、一般問答、SOP、重啟及撤權。公司正式權限待驗。[規格](docs/specs/Oncall-ADE-Spec-v2.83.md) |
 | v2.82.0 | [對話和按鈕共用 Ticket 調查](docs/reports/v2.82.html) | macOS arm64 合成公司服務。四個入口各一筆主 Agent 派工、MCP 取證與子 Agent 回覆。核對 Ticket 進度、覆核、取消、重啟及重複提交。公司路由與正式資料待驗。[規格](docs/specs/Oncall-ADE-Spec-v2.82.md) |
 | v2.81.0 | [從主對話交給既有 OpenCode 查案](docs/reports/v2.81.html) | macOS arm64、OpenCode 1.19.6，合成終端機與桌面取證一致。雙案並行、同輪追問、取消、重啟核對、覆核、改派與設定保留通過。正式權限及公司來源待內驗。[架構](docs/planning/ONCALL_ENVIRONMENT.md) |

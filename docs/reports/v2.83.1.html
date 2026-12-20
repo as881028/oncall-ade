@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>V2.83.1　Ubuntu 中文輸入｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+  <style>
+    figure { margin: 1.25rem 0 }
+    figure img { display: block; width: 100%; aspect-ratio: 1180 / 810; object-fit: cover; object-position: left top; border: 1px solid var(--line) }
+    figcaption { color: var(--muted); margin-top: .5rem }
+  </style>
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.83.md">規格</a>　<a href="../validation/ubuntu.md#中文輸入">輸入法排查</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.83.1　/　2026.12.20</small><em>Ubuntu 24.04 ARM64 · X11</em></div>
+    <h1>中文選字前，輸入框能看到正在組的字</h1>
+    <p class="lead">原版 ADE 在 Linux 關閉了輸入框內的組字預覽。修正版沿用桌面選定的輸入法，重新開啟預覽。主對話和找案欄都能保留選好的「中文」。</p>
+    <h2>兩種現象要分開查</h2>
+    <table>
+      <thead><tr><th>測試條件</th><th>按鍵與畫面</th><th>結果</th></tr></thead>
+      <tbody>
+        <tr><td>V2.83.0 與相符的輸入法</td><td>貼上成功。組字中欄位空白，浮動候選窗仍可出現。確認後有「中文」。</td><td>已重現行內組字缺失。Wry 0.58.2 建立 WebKitGTK 視窗時停用了預覽。</td></tr>
+        <tr><td>V2.83.1 與相符的輸入法</td><td>選字前欄位可見文字。組字經過背景更新仍保留，確認鍵不會誤送。離開找案時保留原問題。</td><td>只在 Linux 主視窗的既有輸入法環境開啟預覽。保持原有快捷鍵、送出與貼上方式。</td></tr>
+        <tr><td>桌面使用 IBus 新酷音，刻意指定 fcitx 模組</td><td>兩版都能貼上，實際按鍵只打出 <code>5j/ jp6</code>。按 Enter 可能將鍵位當成問題送出。</td><td>指定相符的 ibus 後可以組字。若完全沒有候選字，先用「找案」做<a href="../validation/ubuntu.md#中文輸入">單次啟動對照</a>，避免在主對話送出測試字串。</td></tr>
+      </tbody>
+    </table>
+    <h2>實際輸入畫面</h2>
+    <p>以下為原生執行檔、合成資料、無模型模式。按圖可查看完整虛擬桌面。位置只代表此次 X11 測試。</p>
+    <figure>
+      <a href="assets/v2.83.1-chewing.png"><img src="assets/v2.83.1-chewing.png" alt="主對話輸入框顯示有底線的中文，按下方向鍵後下方展開新酷音候選窗"></a>
+      <figcaption>IBus 新酷音。以標準注音鍵位輸入「中文」，下方向鍵展開候選窗，數字鍵選字。</figcaption>
+    </figure>
+    <figure>
+      <a href="assets/v2.83.1-fcitx.png"><img src="assets/v2.83.1-fcitx.png" alt="Fcitx 5 的 zhong wen 組字下方出現一排候選字，第一個選項為中文"></a>
+      <figcaption>Fcitx 5 拼音。組字與候選窗同時可見，空白鍵選字後保留焦點。</figcaption>
+    </figure>
+    <h2>驗證範圍</h2>
+    <p>Ubuntu 24.04 ARM64、Xvfb、GTK 3.24.41、WebKitGTK 2.52.6，使用原生除錯建置。<a href="../../tests/ubuntu_ime.py">鍵盤回歸測試</a>以 X11 鍵盤事件操作主對話及找案，透過無障礙介面讀取文字。新酷音、IBus 拼音、Fcitx 5 拼音三組通過。另把相同的 Linux 修正套用至 V2.80.0，在該版建置並驗證新酷音與 Fcitx 5。</p>
+    <p>Ubuntu Rust 測試通過 320 項，macOS 通過 321 項，各有 6 項依原設定略過。版本與發布測試通過 12 項。Linux 建置保留原有的一項未使用 mut 警告。未使用公司帳號、模型或正式資料。測試容器和虛擬機已停止。</p>
+    <p>尚未在回報的公司電腦、Wayland、其他縮放倍率或正式安裝套件驗證。原版在本次環境仍有浮動候選窗，無法從這次結果判定公司環境沒有候選窗的實際原因。</p>
+  </main>
+</body>
+</html>

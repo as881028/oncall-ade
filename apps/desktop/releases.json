@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.83.1",
+    "title": "Ubuntu 中文輸入時顯示組字",
+    "changes": [
+      "在 Linux 恢復輸入框內的組字預覽，方便在對話、找案和草稿中確認選字。",
+      "沿用桌面輸入法設定，保留原有貼上與送出方式。"
+    ]
+  },
+  {
     "version": "2.83.0",
     "title": "公司 Ticket 由 OpenCode 自動初查",
     "changes": [

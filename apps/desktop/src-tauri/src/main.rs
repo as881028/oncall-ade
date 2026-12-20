@@ -407,6 +407,19 @@ fn main() {
     let builder = builder.activate_ignoring_other_apps(!hidden);
     let mut app = builder
         .setup(|app| {
+            // Wry disables inline preedit on WebKitGTK. Restore it on the
+            // existing context so the desktop still owns the IME and keymap.
+            #[cfg(target_os = "linux")]
+            if let Some(main) = app.get_webview_window("main") {
+                if let Err(error) = main.with_webview(|view| {
+                    use webkit2gtk::{InputMethodContextExt, WebViewExt};
+                    if let Some(context) = view.inner().input_method_context() {
+                        context.set_enable_preedit(true);
+                    }
+                }) {
+                    eprintln!("無法啟用輸入法組字預覽：{error}");
+                }
+            }
             let dir = if let Some(dir) = std::env::var_os("ADE_TEST_HOME") {
                 PathBuf::from(dir)
             } else {
