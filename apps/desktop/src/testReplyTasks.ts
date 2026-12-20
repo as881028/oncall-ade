@@ -60,6 +60,10 @@ export async function testReplyTasks(
       throw Error("Retimed or revoked reply still shown as active on page " + n);
   };
 
+  if (!initial.config.advanced_ui) {
+    document.querySelector<HTMLButtonElement>(".shiftChatButton")!.click();
+    await wait(() => !!shortcut()?.getClientRects().length);
+  }
   if (initial.agent.messages.length) {
     await wait(() => !!page(4) && !!page(7));
     if (input.value || !total(9) || [3, 6, 8].some(n => page(n)) ||

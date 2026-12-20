@@ -695,7 +695,7 @@
   color: #14655c;
   background: #f0f8f6;
 }
-.messages:has(.chatWelcome) {
+.messages:not([hidden]):has(.chatWelcome) {
   display: flex;
   align-items: center;
 }

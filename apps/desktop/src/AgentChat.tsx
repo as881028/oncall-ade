@@ -13,6 +13,8 @@ import type { useRequests } from "./Requests";
 import "./chat.css";
 import { groupUnread, PriorityUpdate, ReadOne, ReturnHint, useReturnHint, ViewedChange, type BriefVisit } from "./ChangeBrief";
 import { selectedUnread, type UnreadVersion } from "./workPriority";
+import { ShiftHome, ShiftPreview } from "./ShiftHome";
+import { shiftCard, shiftLabels } from "./shiftStatus";
 import { WorkTools, type Panel } from "./WorkTools";
 import { useQuestionLinks } from "./QuestionLinks";
 import type { DetailShortcut } from "./detailVisit";
@@ -90,6 +92,7 @@ type Line = {
   advice?: Advice;
   item?: Item;
   turn?: Turn;
+  automatic?: boolean;
   reply?: boolean;
   current?: boolean;
   recovered?: Item[];
@@ -407,6 +410,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
     const result = joined.get(m.number);
     rows.push({
       ...result,
+      automatic: m.sent?.automatic,
       id: key,
       original: sent ? question : undefined,
       revision: revisionFor(b, m),
@@ -555,6 +559,8 @@ export function AgentChat({
 
   const {board:b, view:viewed, running} = workspace;
   const advanced = b.config.advanced_ui;
+  const [overview, setOverview] = useState(true);
+  const home = !advanced && b.model.enabled && overview;
   const now = Math.floor(Date.now() / 1000);
   const assignments = companyAssignments(b, now);
   const ticketAI = ticketOpenCode(b);
@@ -562,7 +568,7 @@ export function AgentChat({
   const {updates, latest} = caseTimeline(b, events);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
-  const currentView = updateView(b, viewed, running, visible);
+  const currentView = updateView(b, viewed, running, visible && !home);
   useLayoutEffect(() => {
     if (currentView !== viewed) changeView(old => old === viewed ? currentView : old);
   }, [currentView, viewed, changeView]);
@@ -642,6 +648,7 @@ export function AgentChat({
     stick = useRef(true);
   const tail = events.slice(-1)[0];
   const questions = useQuestionLinks(b, events, workspace.questions, changeQuestions, visible, feed, index => {
+    setOverview(false);
     stick.current = false;
     expand(n => Math.max(n, events.length - index));
   }, detailShortcut);
@@ -652,7 +659,7 @@ export function AgentChat({
     more(false);
   }
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!visible || home) return;
     if (feed.current?.contains(document.activeElement) &&
         document.activeElement?.matches("textarea, input")) {
       more(true);
@@ -661,7 +668,7 @@ export function AgentChat({
       // A full page can be taller than the conversation window.
       if (list.current) list.current.scrollIntoView({block: "start"});
     } else more(true);
-  }, [visible, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
+  }, [visible, home, tail?.id, tail?.text, events.length, b.model.progress?.stale]);
   const [revealResults, reveal] = useState(false);
   useLayoutEffect(() => {
     if (!revealResults) return;
@@ -670,10 +677,11 @@ export function AgentChat({
     if (visible && card) focusResults(card);
   }, [revealResults, visible]);
   function openResults() {
+    setOverview(false);
     // Reuse the latest card. While jobs are running a fresh list request
     // still needs to capture the current rounds and their shared tickets.
     const card = !running.length && list.current?.querySelector<HTMLElement>(".investigations");
-    if (card) focusResults(card);
+    if (card) reveal(true);
     else void send("調查結果", {localOnly:true, results:true});
   }
   const [destination, navigate] = useState<Jump>();
@@ -795,10 +803,24 @@ export function AgentChat({
       if (!stayInChat) open(next.id);
       return;
     }
+    setOverview(false);
     changeQuestions(otherCase(b,next.id));
     stick.current = false;
     expand(n => Math.max(n, events.length - start));
     navigate(next);
+  }
+  function inspectShift(id: string) {
+    // A scoped reply must not be sent to the previous Ticket. Its draft
+    // remains available via the existing resume controls.
+    if (scope && scope !== id && visibleCase(b.cases[id])) {
+      const item = b.cases[id];
+      selectScope(item.closed || item.unlisted ? "" : id);
+      setEditing(undefined);
+      changeMode(undefined);
+    }
+    // Opening a summary locates the original result, without running a query.
+    // A shared recovery can host this Ticket's only live review controls.
+    visitCase({id, mode:events.some(row => row.current && row.reviewMoved && row.item?.id === id) ? "task" : "case"});
   }
   function visitChange(origin: BriefVisit) {
     visitCase({id: origin.id, mode: "task", brief: origin, focusTarget:origin.refreshed ? "unread" : undefined});
@@ -865,6 +887,7 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    setOverview(false);
     changeQuestions(otherCase(b,id));
     setEditing(undefined);
     changeMode(undefined);
@@ -914,6 +937,7 @@ export function AgentChat({
   }
   async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number; localOnly?: boolean; results?: boolean} = {}) {
     if (!text.trim() || sending || (options.submitted && blocked)) return;
+    setOverview(false);
     lock(true);
     try {
       if (options.submitted && editing !== undefined) {
@@ -979,7 +1003,7 @@ export function AgentChat({
         <div className="chatIdentity">
           <b>值班 Agent</b>
           {returnToDetail}
-          {running.length > 0 && <button type="button" className="investigationCount" disabled={sending}
+          {!home && running.length > 0 && <button type="button" className="investigationCount" disabled={sending}
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
             調查中 {running.length} 件
           </button>}
@@ -1006,11 +1030,12 @@ export function AgentChat({
         </div>
         <div className="chatActions">
           <CaseFinder b={b} visible={visible} button={searchButton} latest={latest}
-            status={c => initialTicketLabel(b, c) ?? currentTarget(c, sourcesReady).label}
+            status={c => advanced || !b.model.enabled ? initialTicketLabel(b, c) ?? currentTarget(c, sourcesReady).label
+              : shiftLabels[shiftCard(b,c,now).status]}
             inspect={(id, proof) => jump(id, undefined, proof, true)} ask={focus}/>
           {requests.button}
           {b.model.enabled ? (
-            <WorkTools b={b} brief={brief} panel={panel} setPanel={showPanel} act={act}
+            <WorkTools b={b} home={home} changeHome={setOverview} brief={brief} panel={panel} setPanel={showPanel} act={act}
               restore={restore} visit={visitChange}
               rows={schedule} now={now} openSchedule={origin => visitCase({id: origin.id, mode: "task", schedule: origin})}
               visible={visible} send={send} sources={sources} watch={watch}/>
@@ -1028,7 +1053,8 @@ export function AgentChat({
             hint.dismiss();
             void send("優先建議", {localOnly:true});
           }} : undefined}/>}
-      {b.model.enabled && <NextAction b={b} act={act} jump={jump} sources={sources} priority={priority}
+      {!advanced && b.model.enabled && <ShiftHome b={b} now={now} active={home} visit={inspectShift} sources={sources}/>}
+      {b.model.enabled && !home && <NextAction b={b} now={now} act={act} jump={jump} sources={sources} priority={priority}
         summary={returnSummary(returns) || (returns.later.length ? "轉回清單" : "")}
         replyTasks={replyTasks}
         toggleReturns={() => showPanel(panel === "returns" ? null : "returns")}
@@ -1036,6 +1062,7 @@ export function AgentChat({
           panel={{restore: restore && "returnId" in restore ? restore.returnId : undefined}}/>}/>}
       <div
         ref={feed}
+        hidden={home}
         className="scroll messages"
         role="log"
         aria-label="值班對話"
@@ -1073,6 +1100,18 @@ export function AgentChat({
           )}
           {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            // Unopened automatic results stay short even when they arrive
+            // while the operator is writing a general question.
+            if (!advanced && b.model.enabled && row.current && c &&
+                (row.turn?.automatic || row.automatic ||
+                  (!row.turn?.chat_message && row.turn?.question === "首次唯讀查證")) &&
+                row !== landing && !edited(c)) {
+              return <div className="line" key={questions.key(row.id)}>
+                <div className="msg" data-line={row.id} data-case={c.id} data-current tabIndex={-1}>
+                  <ShiftPreview c={c} card={shiftCard(b,c,now)} visit={inspectShift}/>
+                </div>
+              </div>;
+            }
             const investigation = row.current && c
               ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
             const activity = row.current && c && assignmentComment(c, !sourcesReady, now);
@@ -1216,7 +1255,7 @@ export function AgentChat({
                     row.turn === c.sessions.standard.turns.at(-1) &&
                     <small data-runtime="">{c.sessions.standard.runtime} · {c.sessions.standard.model}</small>}
                   {questions.steps(row.id)}
-                  {work && <OverviewCard page={work} latest={!!row.latestOverview} sending={sending}
+                  {work && <OverviewCard board={b} now={now} page={work} latest={!!row.latestOverview} sending={sending}
                     target={ticket => currentTarget(ticket, sourcesReady).kind}
                     refresh={command => void send(command, {localOnly:true})}
                     visit={id => visitCase({id, mode:"task", from:row.id, overviewSeen:new Map()}, true)}
@@ -1372,7 +1411,7 @@ export function AgentChat({
       </div>
       <div className="composer chatWidth">
         {b.model.enabled && <OpenCodeQueue client={native} board={b} open={openNative}/>}
-        {unseen && (
+        {!home && unseen && (
           <button className="newer" onClick={end}>
             <ArrowDown size={15} />
             最新訊息
@@ -1518,7 +1557,7 @@ export function AgentChat({
                   ? "輸入編號，或直接問新的問題…"
                   : context.length
                     ? "接著追問，或直接提另一件事…"
-                    : advanced ? "詢問值班狀況，或輸入案件編號…" : "例如「值班有什麼？」或輸入 Ticket 編號"
+                    : home ? "問值班 Agent，或輸入 Ticket 編號…" : advanced ? "詢問值班狀況，或輸入案件編號…" : "例如「值班有什麼？」或輸入 Ticket 編號"
               }
             />
             {canRoute && <button type="button" className="ocRoute" disabled={sending}

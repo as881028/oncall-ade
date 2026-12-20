@@ -4,6 +4,7 @@ import type { Action, Board, Item } from "./main";
 import { Deadline, ReminderDialog } from "./ReminderDialog";
 import { replyCheckLabel, type taskPriority } from "./workOverview";
 import { taskTitle } from "./dailyReplies";
+import { shiftCard } from "./shiftStatus";
 import { initialTicketLabel } from "./ticketInvestigation";
 export { sourceGap } from "./workPriority";
 
@@ -72,8 +73,9 @@ function SourceChecks({items, replyChecks, jump}: {
   </>;
 }
 
-export function NextAction({b, act, jump, sources, priority, summary, returnPanel, toggleReturns, replyTasks}: {
+export function NextAction({b, now, act, jump, sources, priority, summary, returnPanel, toggleReturns, replyTasks}: {
   b: Board;
+  now: number;
   act: Action;
   jump: (id: string) => void;
   sources: () => void;
@@ -100,7 +102,9 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
   const reminder = tasks.find(c => c.id === saved && !c.observation.since &&
     c.prompt.kind !== "follow_up" && c.prompt.until > 0);
   if (!tasks.length && !gap && !checks && !editing && !returnPanel) return null;
-  const counts = `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
+  const counts = !b.config.advanced_ui
+    ? `待我處理 ${items.filter(c => shiftCard(b,c,now).status === "mine").length} 件`
+    : `待處理 ${active} 件` + (waiting ? ` · 稍後 ${waiting} 件` : "") +
     (following ? ` · 等待更新 ${following} 件` : "") +
     (watching ? ` · 觀察中 ${watching} 件` : "");
   const compact = !gap && !summary && !returnPanel && !replyTasks && !checks && !waiting && !watching && !following && !(expanded && tasks.length > 1);
@@ -134,7 +138,7 @@ export function NextAction({b, act, jump, sources, priority, summary, returnPane
       </button>}
       {(summary || returnPanel) && <button type="button" className="returnToggle" aria-expanded={!!returnPanel}
         onClick={() => {setExpanded(false); toggleReturns();}}>
-        <span role="status">{summary || "轉回清單"}</span>
+        <span role="status" title={summary}>{b.config.advanced_ui ? summary || "轉回清單" : "回覆草稿"}</span>
         {returnPanel ? <ChevronUp size={14}/> : <ChevronDown size={14}/>}
       </button>}
       {gap && <button className="gap" onClick={sources}>來源不完整，查看連線</button>}

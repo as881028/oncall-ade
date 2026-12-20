@@ -11,10 +11,10 @@ export function sourceGap(b: Board, now = Math.floor(Date.now() / 1000)) {
 }
 
 // For tasks due together, explain the comparison that actually determines their order.
-function rank(a: Task, b: Task) {
+function rank(a: Item, b: Item) {
   const severity = b.severity - a.severity;
   if (severity) return {order: severity, reason: "嚴重度較高"};
-  const retry = Number(b.prompt.kind === "retry") - Number(a.prompt.kind === "retry");
+  const retry = Number(b.prompt?.kind === "retry") - Number(a.prompt?.kind === "retry");
   if (retry) return {order: retry, reason: "同級優先重查"};
   const age = a.opened - b.opened;
   if (age) return {order: age, reason: "同順位較早開單"};
@@ -25,9 +25,9 @@ export function priorityReason(first: Task, second?: Task) {
   return second ? rank(first, second).reason : "目前唯一可立即處理的案件";
 }
 
-export function taskOrder(a: Task, b: Task) {
+export function taskOrder(a: Item, b: Item) {
   return Number(!!a.observation.since) - Number(!!b.observation.since) ||
-    a.prompt.until - b.prompt.until || rank(a, b).order;
+    (a.prompt?.until ?? 0) - (b.prompt?.until ?? 0) || rank(a, b).order;
 }
 
 export type Unread = Item & {update: NonNullable<Item["update"]>};

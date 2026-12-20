@@ -22,7 +22,7 @@ export function testReplyChecks(initial: Board, ids: string[]) {
   const unexpected = () => {throw Error("Unexpected action while refreshing the task bar")};
   const render = (summary:string, first = urgent.id) => {
     const count = overviewCounts(b,now).counts.reply_tasks;
-    flushSync(() => root.render(<NextAction b={b} priority={taskPriority(b,now)}
+    flushSync(() => root.render(<NextAction b={b} now={now} priority={taskPriority(b,now)}
       jump={unexpected} act={unexpected} sources={unexpected} summary="" toggleReturns={unexpected}
       replyTasks={count ? {count, sending:false, open:unexpected} : undefined}/>));
     const actual = example.querySelector(".replyCheckSummary")?.textContent ?? "";

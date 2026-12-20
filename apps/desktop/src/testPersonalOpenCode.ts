@@ -97,7 +97,11 @@ export async function testPersonalOpenCode(
     await wait("runtime " + session.model, () => document.querySelector('.msg[data-current][data-case="' + id + '"] [data-runtime]')
       ?.textContent === session.runtime + " · " + session.model);
   }
-  await wait("Ticket button", () => !!investigate());
+  const preview = document.querySelector<HTMLButtonElement>('.messages [data-shift-id="' + id + '"]');
+  if (!preview?.getClientRects().length || investigate())
+    throw Error("Expected a compact initial result before opening the Ticket");
+  preview.click();
+  await wait("Ticket button", () => !!investigate()?.getClientRects().length);
   investigate()!.click();
   const result = await observe("Ticket button", b => !!b.cases[id].sessions.standard?.turns.at(-1)?.chat_message);
   await verify(result);

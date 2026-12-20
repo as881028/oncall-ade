@@ -31,6 +31,10 @@ export async function testDisplayMode(initial: Board, wait: Wait, read: Read,
     if (!by(".moreTools") || sidebar().length !== 10) throw Error("Display mode lost on restart");
     await setDisplay(false, wait);
   }
+  const ticket = by<HTMLButtonElement>('.shiftHome [data-shift-id="OPS-101"]');
+  if (!ticket?.getClientRects().length) throw Error("Ticket missing from home");
+  ticket.click();
+  await wait(() => !!by(".reviewPanel")?.getClientRects().length);
   if (sidebar().length !== 4 || by(extended) || !by(".dailyShortcut") ||
       !by(".workStrip button")?.innerText.includes("工作總覽") || !by(".findCase") ||
       !by(".askCase") || !by(".reviewPanel")) throw Error("Wrong default Ticket actions");

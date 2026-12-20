@@ -61,6 +61,15 @@ export async function testCompanyAssignments(
     throw Error("No company snapshot for step " + step + " (" + state + ")");
   }
   if (initial.assignments?.state !== "loading") throw Error("Expected loading before first complete snapshot");
+  const home = () => document.querySelector<HTMLElement>(".shiftHome");
+  const checkHome = (unknown: boolean) => {
+    const view = home();
+    if (!view?.getClientRects().length || document.querySelector(".messages")?.getClientRects().length ||
+        !!view.querySelector(".shiftWarning") !== unknown ||
+        !view.innerText.includes(unknown ? "暫無可顯示的資料" : "目前沒有需要你處理的案件"))
+      throw Error("The empty home mixed in the chat welcome or misreported the source");
+  };
+  checkHome(true);
   await overview(initial, [], "正在讀取公司工單");
   const first = await next(51, "ready", 2);
   await overview(first, both, "公司未結工單 2 件");
@@ -100,12 +109,19 @@ export async function testCompanyAssignments(
     throw Error("The reassigned ticket remained visible in an old message");
   await expectDenied();
   const denied = await next(56, "denied", 0);
+  const back = () => document.querySelector<HTMLButtonElement>(".shiftHomeButton")!.click();
+  back();
+  await wait(() => !!home()?.getClientRects().length && !!home()?.querySelector(".shiftWarning"));
+  checkHome(true);
   await overview(denied, [], "公司工單存取已拒絕");
   if (denied.assignments!.at || /OPS-10[12]|結帳重試/.test(document.querySelector(".messages")!.textContent!))
     throw Error("Access denial left a previous assignment visible");
   const recovered = await next(57, "ready", 1, restored.assignments!.at);
   await overview(recovered, ["OPS-102"], "公司未結工單 1 件");
   const empty = await next(58, "ready", 0, recovered.assignments!.at);
+  back();
+  await wait(() => !!home()?.getClientRects().length && !home()?.querySelector("[data-shift-id]"));
+  checkHome(false);
   await overview(empty, [], "已確認目前沒有公司未結工單");
   if (/OPS-10[12]|OPS-999|付款失敗/.test(document.querySelector(".messages")!.textContent!))
     throw Error("The confirmed empty list exposed a removed or partial ticket");

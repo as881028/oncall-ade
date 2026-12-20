@@ -26,7 +26,10 @@ export async function testShiftReplay(
   const original = initial.cases[first].sessions.standard.turns[0];
   if (!initial.config.auto || !original.automatic || Object.keys(initial.cases).length !== 1)
     throw Error("Expected exactly one automatic investigation before leaving");
-  await wait(() => !!document.querySelector(card(first) + " .askCase:enabled"));
+  const onHome = (id:string) => document.querySelector<HTMLButtonElement>('.shiftHome [data-shift-id="' + id + '"]');
+  await wait(() => !!onHome(first)?.getClientRects().length);
+  onHome(first)!.click();
+  await wait(() => !!document.querySelector(card(first) + " .askCase:enabled")?.getClientRects().length);
   document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!.click();
   await wait(() => scoped(first));
   enter(input(), draft);
@@ -63,6 +66,11 @@ export async function testShiftReplay(
 
   if (document.querySelector("[data-jira]")) throw Error("Unconfigured Jira destination was offered");
   const note = "其他人新增公開留言";
+  document.querySelector<HTMLButtonElement>(card(second) + " .shiftEntry")!.click();
+  await wait(() => !document.querySelector(card(second) + " .shiftEntry") && scoped(second) && !!resume(first));
+  if (input().value) throw Error("Opening another initial result brought the previous Ticket's draft");
+  resume(first)!.click();
+  await wait(() => scoped(first) && input().value === draft);
   if (!original.answer.includes("Modify，尚需確認影響時段") ||
       !document.querySelector(card(second))?.textContent?.includes("Adopt，延遲數據與初判相符"))
     throw Error("Missing the original evaluation or the second Ticket's independent reason");
@@ -95,8 +103,18 @@ export async function testShiftReplay(
 
   // Take the same path as the operator, including the link into the second Ticket.
   const overview = '.workOverview[data-query="open"]';
-  document.querySelector<HTMLButtonElement>('.workStrip button[title="列出待辦與目前進度"]')!.click();
-  await wait(() => !!document.querySelector(overview));
+  document.querySelector<HTMLButtonElement>(".workStrip .shiftHomeButton")!.click();
+  await wait(() => !!onHome(first)?.getClientRects().length && !!onHome(second)?.getClientRects().length);
+  if (!onHome(first)?.textContent?.includes(note) || onHome(alarm) || !scoped(first) || input().value !== draft)
+    throw Error("Work home lost the scoped draft, supplement, or recovery");
+  document.querySelector<HTMLButtonElement>(".composer .leaveCase")!.click();
+  await wait(() => !scoped(first) && !input().value && !!resume(first));
+  enter(input(), "工作總覽");
+  await wait(() => input().value === "工作總覽");
+  document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled')!.click();
+  await wait(() => !!document.querySelector(overview) && !!resume(first));
+  resume(first)!.click();
+  await wait(() => scoped(first) && input().value === draft);
   const list = document.querySelector(overview)!;
   const links = Array.from(list.querySelectorAll<HTMLButtonElement>("[data-topic]"));
   if (list.querySelector(".overviewNow b")?.textContent !== "目前共 2 件" ||

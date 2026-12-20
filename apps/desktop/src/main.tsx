@@ -23,6 +23,7 @@ import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./O
 import { sourceGap, unreadCase } from "./workPriority";
 import { assignmentComment } from "./dailyReplies";
 import { JiraTicket } from "./JiraTicket";
+import { shiftCard, shiftLabels } from "./shiftStatus";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
 import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
@@ -1153,7 +1154,8 @@ function App() {
       </small></div>}
       <div>
         <small>
-          {initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
+          {!advanced && b.model.enabled ? shiftLabels[shiftCard(b,c,Math.floor(Date.now()/1000)).status] :
+            initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
             : c.prompt?.kind === "review" && c.sessions.standard?.state === "done" ? "待人工覆核"
             : states[c.sessions.standard?.state] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
         </small>
@@ -1767,6 +1769,16 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     const {testDisplayMode, setDisplay} = await import("./testDisplayMode");
+    if (initial.config.scenario === "shift-home") {
+      try {
+        const {testShiftHome} = await import("./testShiftHome");
+        await testShiftHome(initial, wait, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
+      return;
+    }
     if (initial.config.scenario === "display-mode") {
       try {
         await testDisplayMode(initial, wait, readWorkspace, enterText);

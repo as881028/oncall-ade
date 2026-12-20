@@ -1,6 +1,7 @@
 import React from "react";
 import {ChevronRight, RefreshCw} from "lucide-react";
-import type {Item} from "./main";
+import {shiftCard, shiftLabels} from "./shiftStatus";
+import type {Board, Item} from "./main";
 import type {nextOverviewTask, overviewPage} from "./workOverview";
 import {Deadline} from "./ReminderDialog";
 import {taskTitle} from "./dailyReplies";
@@ -28,7 +29,9 @@ export function OverviewActions({page, next, gap, back, advance, sources}: {
   </div>;
 }
 
-export function OverviewCard({page, latest, sending, target, visit, refresh, sources}: {
+export function OverviewCard({board, now, page, latest, sending, target, visit, refresh, sources}: {
+  board: Board;
+  now: number;
   page: NonNullable<ReturnType<typeof overviewPage>>;
   latest: boolean;
   sending: boolean;
@@ -38,6 +41,7 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
   sources: () => void;
 }) {
   const {original, rows, label, command, changed, total, summary, gap, assignments} = page;
+  const simple = !board.config.advanced_ui && page.query === "open";
   return <section className="workOverview" data-query={page.query} data-legacy={!original || undefined} aria-label={label + "的目前狀態"}>
     <header>
       <span>{original ? "查詢時 · " + label + (page.showOriginalCount ? "共 " + original.total + " 件" : "") : "舊版清單 · " + label}
@@ -50,7 +54,7 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
     {original?.restarted && <div>清單已變動，從第一頁重新列出。</div>}
     {assignments && <AssignmentStatus status={assignments}/>}
     {page.totalLabel && <div className="overviewNow">
-      <b>{page.totalLabel}</b>{summary && <span>{summary}</span>}
+      <b>{page.totalLabel}</b>{!simple && summary && <span>{summary}</span>}
     </div>}
     {gap || (assignments && !assignments.ready)
       ? <button className="overviewGap" type="button" onClick={sources}>來源不完整，查看來源狀態</button>
@@ -75,7 +79,7 @@ export function OverviewCard({page, latest, sending, target, visit, refresh, sou
               {owner && <small>關聯 {owner}</small>}
               {!c.closed && c.observation.reason && <small>停止觀察 · {c.observation.reason}</small>}
             </span>
-            <span className="overviewAction">{label}
+            <span className="overviewAction">{simple ? shiftLabels[shiftCard(board,c,now).status] : label}
               {!!until && <small><Deadline at={until}/> {follow ? "跟進" : "提醒"}</small>}
             </span>
             <ChevronRight size={15} aria-hidden="true"/>

@@ -2,7 +2,9 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
-[V2.95 規格書](docs/specs/Oncall-ADE-Spec-v2.95.md) · [V2.95 階段報告](docs/reports/v2.95.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.96 規格書](docs/specs/Oncall-ADE-Spec-v2.96.md) · [V2.96 階段報告](docs/reports/v2.96.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**V2.96 四種狀態與三行初查**　精簡首頁只展開「待我處理」，嚴重告警排在最前面。每張卡片只列單號與報案大綱、「你要做」、「系統已做」。點進原案再看完整調查和證據。
 
 **V2.95 從回覆草稿開啟 Jira 原案**　設定 Jira 入口後，工程師可從草稿直接開啟原案，核對後親自公開回覆。一般問答與 SOP 保留下一步，跟進結束後仍能辨認後續公開留言。
 

@@ -7,9 +7,11 @@ import type { Action, Board } from "./main";
 
 export type Panel = "more" | "schedule" | "changes" | "returns" | null;
 
-export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore,
+export function WorkTools({ b, send, sources, watch, visible, brief, panel, setPanel, act, visit, restore, home, changeHome,
   rows, now, openSchedule }: {
   b: Board;
+  home: boolean;
+  changeHome: (active: boolean) => void;
   send: (text: string) => void;
   sources: () => void;
   watch: () => void;
@@ -70,7 +72,14 @@ export function WorkTools({ b, send, sources, watch, visible, brief, panel, setP
   }
   return (
     <div className="workStrip" ref={strip}>
-      <button title="列出待辦與目前進度" onClick={() => command("工作總覽")}>工作總覽</button>
+      {advanced
+        ? <button title="列出待辦與目前進度" onClick={() => command("工作總覽")}>工作總覽</button>
+        : <>
+          <button type="button" className="shiftHomeButton" aria-pressed={home}
+            onClick={() => {setPanel(null); changeHome(true);}}>工作總覽</button>
+          <button type="button" className="shiftChatButton" aria-pressed={!home}
+            onClick={() => {setPanel(null); changeHome(false);}}>對話紀錄</button>
+        </>}
       {!advanced && <button className="dailyShortcut" title="查看今天的處理紀錄和未結工作"
         onClick={() => command("每日總結")}>每日總結</button>}
       {showChanges && <button className="changesButton" aria-expanded={panel === "changes"}

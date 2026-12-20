@@ -10,6 +10,13 @@ export async function testCompanyOpenCode(
 ) {
   const first = "OPS-401", second = "OPS-402";
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
+  async function showDetails(id: string) {
+    if (document.querySelector(".shiftHome")?.getClientRects().length)
+      document.querySelector<HTMLButtonElement>(".shiftChatButton")!.click();
+    await wait(() => !!document.querySelector(card(id))?.getClientRects().length);
+    document.querySelector<HTMLButtonElement>(card(id) + " .shiftEntry")?.click();
+    await wait(() => !document.querySelector(card(id) + " .shiftEntry"));
+  }
   const recheck = () => document.querySelector<HTMLButtonElement>(card(first) + ' [data-investigate="' + first + '"]:enabled');
   const ready = (b: Board) => b.assignments?.state === "ready" && b.assignments.count === 2;
   const replay = (b: Board) => observe("repeat poll", next => ready(next) && next.jira_at > b.jira_at);
@@ -37,6 +44,7 @@ export async function testCompanyOpenCode(
         !session.turns[0]?.answer.includes(result) ||
         !session.turns[0].evidence.some(s => s.includes("checkout 目前狀態異常 (0)")))
       throw Error("Kuma investigation did not use OpenCode and the current metrics");
+    await showDetails("KUMA-1");
     await wait(() => !!document.querySelector(card("KUMA-1"))?.textContent?.includes(result));
     const again = await observe("Kuma replay", b => b.sample > alert.sample);
     if (again.cases["KUMA-1"].sessions.standard.turns.length !== 1 || Object.keys(again.cases).length !== 1)
@@ -65,6 +73,7 @@ export async function testCompanyOpenCode(
       if (session.state !== "blocked" || session.turns.length || !msg || msg.evidence.length ||
           msg.text !== session.issue?.text || !msg.text.includes(id + " 服務延遲"))
         throw Error("Unverified Ticket was lost or promoted");
+      await showDetails(id);
       const marker = msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
       if (msg.text.includes("## ")) {
@@ -96,6 +105,7 @@ export async function testCompanyOpenCode(
       if (!session.agent_dispatch || session.runtime !== "OpenCode · watcher" || session.model !== "fixture/analyst" ||
           !["skill", "desk_ticket", "desk_monitor"].every(name => session.events.includes(name)))
         throw Error("Standard Ticket did not use OpenCode");
+      await showDetails(id);
       const evidence = id + " 監控 " + (id === first ? "231" : "608") + "ms";
       for (const [index, turn] of session.turns.entries()) {
         const m = done.agent.messages.find(m => m.number === turn.chat_message);
@@ -113,6 +123,7 @@ export async function testCompanyOpenCode(
     }
     if (document.querySelector(".composer .ocRoute, [data-native-open]"))
       throw Error("Company Ticket still has a second investigation entry");
+    await showDetails(first);
     return done;
   }
   const firstPass = await results(restored ? 3 : 1);

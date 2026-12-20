@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>V2.96　四種狀態與三行初查｜Oncall ADE</title>
+  <link rel="stylesheet" href="report.css">
+</head>
+<body>
+  <header><div class="bar">
+    <a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+    <nav><a href="../specs/Oncall-ADE-Spec-v2.96.md">規格與驗收</a>　<a href="../../GOAL.md">產品目標</a></nav>
+  </div></header>
+  <main>
+    <div class="heading"><small>V2.96.0　/　2026.12.21</small><em>macOS · 合成資料</em></div>
+    <h1>打開 ADE，先看待我處理</h1>
+    <p class="lead">這個班次有七件事，四件需要你接手。先看紅色的訂單 API 告警，再依各張卡片的「你要做」繼續。底下三組可以等需要時再展開。</p>
+    <figure><a href="home-v2.96.png"><img src="home-v2.96.png" width="1180" height="810" alt="精簡首頁只展開四張待我處理的三行卡片" style="max-width:100%;height:auto"></a>
+      <figcaption>初查只列單號與報案大綱、你要做、系統已做。左側全部待辦計入尚未結束的案件，包含正在調查與等待回覆。</figcaption></figure>
+
+    <h2>四種狀態，按下一步分類</h2>
+    <table><thead><tr><th>首頁</th><th>什麼時候會出現</th><th>這一班怎麼做</th></tr></thead><tbody>
+      <tr><td>待我處理</td><td>嚴重告警、留言、覆核、待回覆、跟進到期或查證需要協助</td><td>先確認告警影響。草稿由工程師核對後公開回覆。</td></tr>
+      <tr><td>AI 調查中</td><td>已有排隊或執行紀錄</td><td>可展開查看進度，不必重送。</td></tr>
+      <tr><td>等待回覆</td><td>已登記外部回覆，尚未到跟進時間</td><td>留意新留言。到期會回待我處理。</td></tr>
+      <tr><td>已完成</td><td>Ticket 已結束或告警已恢復</td><td>需要回顧時再打開。</td></tr>
+    </tbody></table>
+    <figure><a href="groups-v2.96.png"><img src="groups-v2.96.png" alt="展開其餘三組後仍能看到嚴重告警件數" width="1100" height="810" style="max-width:100%;height:auto"></a>
+      <figcaption>每案只列一次。即使手動收合待我處理，仍會提醒未解除的嚴重告警。</figcaption></figure>
+    <h2>從卡片接回同一案</h2>
+    <p>點 OPS-102 查看完整分析、第一代回答的評價、缺口與證據。系統直接定位現有調查，不會再呼叫模型。返回工作總覽保留群組開合與覆核筆記。切換有追問草稿的案件時，舊草稿可從原單號接回。</p>
+    <figure><a href="detail-v2.96.png"><img src="detail-v2.96.png" width="1100" height="1150" alt="OPS-102 的完整初查、待確認項目、第一代比較和查證依據" style="max-width:100%;height:auto"></a>
+      <figcaption>查證依據可另行展開。若答案太長、與現況不符或欠缺本案依據，首頁只顯示目前能確認的進度。</figcaption></figure>
+    <h2>本機驗收</h2>
+    <ul>
+      <li>TypeScript、正式建置、macOS 本機簽章、Rust 格式與正式程式 Clippy 通過。Node 測試 188 項通過，Rust 380 項通過，7 項依預設略過。另跑六個值班情境及離線查詢。</li>
+      <li>實際桌面 WebView 驗證分組、嚴重告警順序、鍵盤焦點、原案證據、切換與返回、草稿保留及無額外派工。公司清單涵蓋載入、失聯、改派、拒絕存取與確認清空。</li>
+      <li>驗收時發現空清單仍會顯示舊歡迎區。已修正樣式並加入桌面回歸測試。<a href="outage-v2.96.png">來源失聯畫面</a>顯示「暫無可顯示的資料」，可直接查看來源。</li>
+      <li>個人模式原測試直接尋找調查按鈕，改為先點三行卡片，再驗證按鈕、實際調查和追問。兩種隔離的 OpenCode 設定均通過。</li>
+      <li>以 OpenCode 1.19.6、相同模擬模型、Skill 與 MCP 對照直接查案及 ADE。兩條路徑各四次調查，結果與讀值一致。用來源時間模擬中斷十分鐘、第二張派單、重複告警、恢復和補件，未出現重複自動派工或草稿串案。</li>
+    </ul>
+    <p>畫面來自本版前端建置，透過本機 Chrome 載入合成資料擷取。桌面驗收另由 macOS 程式執行。沒有連線公司服務、寫回 Jira 或使用個人訂閱。尚未驗證公司 Ubuntu、實際模型品質、真人接續時間和工具偏好。</p>
+    <p>升級沿用現有資料與個人設定。已開啟進階模式的使用者可在設定關閉進階功能，回到精簡首頁。原有派工、覆核、跟進與結案規則不變。</p>
+    <p><a href="../handoff/V2.93_SHIFT_REVIEW.md">公司複驗步驟</a>　<a href="v2.95.html">上一版報告</a></p>
+  </main>
+</body>
+</html>

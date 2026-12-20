@@ -4,7 +4,7 @@
 
 ## 首次接手
 
-本機最新交接基準為 [V2.95](../specs/Oncall-ADE-Spec-v2.95.md)。先看[公司驗收表](V2.93_SHIFT_REVIEW.md)，核對收單、第一代回傳與真人多案班次。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
+本機最新交接基準為 [V2.96](../specs/Oncall-ADE-Spec-v2.96.md)。依[公司驗收表](V2.93_SHIFT_REVIEW.md)核對收單、首頁分類與三行初查，再核對第一代回傳與真人多案班次。先在 repo 根目錄執行 `git status --short` 和 `git log -1 --oneline`，比對 [版本紀錄](../../CHANGELOG.md) 及下方回填結果。若已升版，依當前程式核對差異。未勾選代表尚缺公司驗收證據。
 
 **V2.88 更新後優先處理**　若已能收單，請依[內部 Agent 任務單](V2.88_INTERNAL_AGENT.md)自行核對現有 OpenCode 工具，設定 `ADE_OPENCODE_REFERENCE_TOOLS`，驗證以關鍵字搜尋歷史時能否保留本案初判。缺少權限時，先做合成驗證並記錄缺口。更新程式碼不會自動套用公司設定。
 
