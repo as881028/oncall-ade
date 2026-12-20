@@ -1,6 +1,8 @@
 # Oncall ADE 值班工作平台
 
-[V2.80 規格書](docs/specs/Oncall-ADE-Spec-v2.80.md) · [階段報告](docs/reports/v2.80.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+[V2.80 規格書](docs/specs/Oncall-ADE-Spec-v2.80.md) · [階段報告](docs/reports/v2.80.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [沿用既有 OpenCode 查案（設計，待實作）](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
+
+**公司內部接手**　請從[內部工作清單](docs/handoff/INTERNAL_HANDOFF.md)開始。先確認 Jira 收單方式、既有 OpenCode 和查案授權。給內部 Agent 的入口見 [AGENTS.md](AGENTS.md)。
 
 在「設定 → 應用程式更新」查看目前版本與近期更新說明。設定團隊 GitLab 後，程式會在啟動及每六小時檢查一次。新版下載並驗證完成後，側欄顯示「有新版」。可以先處理手上的工單，稍後按「安裝更新」。重開前請另存未送出的草稿。首次部署請見 [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md)。
 
