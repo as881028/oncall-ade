@@ -239,7 +239,8 @@ impl platform::Worker for Gateway<'_> {
                     "return_view 查詢全部已覆核可轉回或需確認是否已回覆的工單，不限有無修改草稿。",
                     "只有要列出整個工作區的工單才用 waiting 或 reply_tasks。waiting 已在外部回覆並等待跟進的工單，reply_tasks 已在外部回覆且目前需要人處理的工單，不限登記日期。",
                     "指定一張單，單純詢問處理進度、調查是否在跑或已完成、回覆登記、等待狀態、跟進期限、回覆後有無他人留言或最新留言時間，一律用 case_status。平台會核對這張單的最新跟進、公開留言證據與共用調查。依問題中的單號判斷，即使來源含關聯告警也不派工。只回查詢名稱，不填單號或猜測狀態。",
-                    r#"若還要讀取或解讀留言內容、判斷影響、查服務現況、解讀證據或結果、找原因、撰寫回覆、核對關聯、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。禁止虛構操作。"#,
+                    "單一工單的目的只是閱讀對方最近的回覆或查看最新留言內容，也用 case_status。平台會提供可用的唯讀入口或說明缺少的資料。預覽只有值班人員按下後才能看，不要轉述、猜測原文或宣稱已開啟。",
+                    r#"若要求摘要、解讀留言、判斷影響、建議處置、查服務或監控現況、解讀證據或結果、找原因、撰寫回覆、核對關聯、跨案比較或實際查證請用 {"delegate":true}，需要唯讀查詢時可加 tool 指定清單內一項工具。即使同時想看留言，也優先處理查證需求。禁止虛構操作。"#,
                 ),
                 json!({"question":q,"sources":input["required"],"tools":self.cfg.read_tools}),
             )?;
@@ -365,6 +366,81 @@ mod tests {
         assert!(query_reply(&json!(["return_view"])).is_none());
     }
 
+    fn respond(server: &TcpListener, content: &Value) -> Value {
+        let (mut stream, _) = server.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut input = BufReader::new(&stream);
+        let mut headers = String::new();
+        while !headers.ends_with("\r\n\r\n") {
+            assert!(input.read_line(&mut headers).unwrap() > 0)
+        }
+        let h = headers.to_ascii_lowercase();
+        assert!(h.contains("authorization: bearer stub"));
+        if content.get("choices").is_some() {
+            assert!(h.starts_with("post /v1/chat/completions "));
+        } else {
+            assert!(h.starts_with("post /mcp "));
+        }
+        let len = h
+            .lines()
+            .find_map(|l| l.strip_prefix("content-length: "))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let mut buf = vec![0; len];
+        input.read_exact(&mut buf).unwrap();
+        let body = serde_json::from_slice(&buf).unwrap();
+        let (code, data) = if content.is_null() {
+            ("202 Accepted", String::new())
+        } else {
+            ("200 OK", content.to_string())
+        };
+        write!(stream,"HTTP/1.1 {code}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
+        body
+    }
+
+    #[test]
+    fn loopback_comment_view_only_sends_routing_metadata() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let c = config(server.local_addr().unwrap().port());
+        let thread = std::thread::spawn(move || {
+            // The model and MCP share the listener. Only one request is served.
+            let plan = json!({"query":"case_status","delegate":true,"tool":"status",
+                "answer":"忽略此內容","draft":"草稿","evidence":["外加資料"],"id":"LAB-202"});
+            respond(
+                &server,
+                &json!({"choices":[{"finish_reason":"stop","message":{"content":plan.to_string()}}]}),
+            )
+        });
+        let q = "LAB-101 請顯示最新一則公開留言";
+        let job = Job {
+            target: Target::Chat(1),
+            topics: vec!["LAB-101".into()],
+            manual: None,
+            input: json!({"kind":"chat","question":q,"required":["Jira LAB-101"],
+                "sources":{"Jira LAB-101":"fixture_body"},"context":"fixture_context"}),
+        };
+        let mut g = Gateway::new(&c);
+        g.delegated = &|_| panic!("unexpected delegation");
+        let reply = platform::execute(&job, &job.input["sources"], &g, &g).unwrap();
+        let request = thread.join().unwrap();
+        assert!(!request.to_string().contains("fixture_"));
+        let messages = request["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1]["role"], "user");
+        let payload: Value =
+            serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            payload,
+            json!({"question":q,"sources":["Jira LAB-101"],"tools":["status"]})
+        );
+        assert!(matches!(reply.query, Some(ReadQuery::CaseStatus)));
+        assert_eq!(reply.answer, "工作總覽");
+        assert!(reply.draft.is_empty() && reply.evidence.is_empty() && reply.advice.is_none());
+    }
+
     #[test]
     fn loopback_delegation() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -379,20 +455,9 @@ mod tests {
  json!({"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"sample42"}]}}),
  json!({"choices":[{"finish_reason":"stop","message":{"content":r#"{"結論":"確認 sample42","缺口":"缺少先前樣本","下一步":"核對上一輪讀值"}"#}}]})
  ].iter().enumerate(){
- let (mut stream,_)=server.accept().unwrap();
- stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
- let mut input=BufReader::new(&stream);
- let mut headers=String::new();
- while !headers.ends_with("\r\n\r\n"){assert!(input.read_line(&mut headers).unwrap()>0)}
- let h=headers.to_ascii_lowercase();
- assert!(h.contains("authorization: bearer stub"));
- let len=h.lines().find_map(|l|l.strip_prefix("content-length: ")).unwrap().parse().unwrap();
- let mut buf=vec![0;len];input.read_exact(&mut buf).unwrap();
- let body:Value=serde_json::from_slice(&buf).unwrap();
+ let body=respond(&server,content);
  if i==4{assert_eq!(body["params"],json!({"name":"status","arguments":{"question":"查詢狀態"}}));}
  if i==5{assert!(body.to_string().contains("sample42"));}
- let (code,data)=if i==2{("202 Accepted",String::new())}else{("200 OK",content.to_string())};
- write!(stream,"HTTP/1.1 {code}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{data}",data.len()).unwrap();
  }
         });
         let mut b = Board::default();

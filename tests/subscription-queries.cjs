@@ -40,17 +40,23 @@ function query(job) {
   });
 }
 
-async function linkedCases(live, followup = false) {
-  const test = followup ? "reply_routing_contract" : "case_routing_contract";
+const linkedGroups = {
+  case: ["case_status","case_status","delegate","delegate"],
+  reply: ["case_status","case_status","delegate"],
+  comment: ["case_status","case_status","case_status","delegate"],
+};
+
+async function linkedCases(live, group) {
+  const followup = group !== "case";
+  const test = group + "_routing_contract";
   const jobs = contract(undefined,test).filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
-  assert.deepEqual(jobs.map(j => j.expected),followup
-    ? ["case_status","case_status","delegate"] : ["case_status","case_status","delegate","delegate"]);
+  assert.deepEqual(jobs.map(j => j.expected),linkedGroups[group]);
   const replies = [];
   for (const [index,{job,expected}] of jobs.entries()) {
     assert.deepEqual(job.required,["Jira LAB-101","Uptime Kuma KUMA-1"]);
     assert.deepEqual(Object.keys(job.sources),job.required);
     assert.equal(job.worker,"correlation");
-    if (followup) assert.doesNotMatch(JSON.stringify(job),/reply_comment|verifiedActor|lab-reporter|contact|登記回覆後/);
+    if (followup) assert.doesNotMatch(JSON.stringify(job),/reply_comment|comment_epoch|verifiedActor|lab-reporter|contact|登記回覆後/);
     const evidence = job.required.map(k => k + " · " + job.sources[k]);
     const delegated = expected === "delegate";
     let result = delegated
@@ -60,11 +66,11 @@ async function linkedCases(live, followup = false) {
       const events = (await query(job)).map(JSON.parse);
       result = events.pop();
       if (result.error) throw Error(result.error);
-      console.log(followup ? "Follow-up" : "Case",index+1,result.model,"calls",result.usage?.calls,
+      console.log(group,index+1,result.model,"calls",result.usage?.calls,
         "delegations",events.length,"query",result.query ?? "none");
       if (followup && delegated) {
         console.log("Worker",result.answer,"Gap",result.advice?.gap,"Next",result.advice?.next);
-        assert.ok(result.advice?.gap.trim(), "The synthetic source has no comment text or user impact data");
+        assert.ok(result.advice?.gap.trim(), "The worker has no comment text or user impact data");
       }
       assert.deepEqual(events,delegated ? [{event:"delegated"}] : []);
       assert.equal(result.usage?.calls,delegated ? 2 : 1);
@@ -82,34 +88,42 @@ async function linkedCases(live, followup = false) {
   const {caseStatus} = require("../apps/desktop/src/caseStatus.ts");
   const {scheduleRows} = require("../apps/desktop/src/schedule.ts");
   const cards = output.filter(s=>s.startsWith("ADE card ")).map(s=>JSON.parse(s.slice(9)));
-  assert.equal(cards.length,2);
+  assert.equal(cards.length,linkedGroups[group].filter(route => route === "case_status").length);
   for (const [index,b] of cards.entries()) {
     const m = b.agent.messages[0], lookup = statusQueries(b,"case_status");
     assert.equal(lookup.latest.get("LAB-101"),m.number);
+    assert.deepEqual(m.topics,["LAB-101"]);
     const view = caseStatus(b,lookup.visible.get(m.number).id,b.now);
     assert.equal(view.main.id,"LAB-101");
     assert.equal(view.main.progress,undefined);
     if (followup) {
+      // In both groups the second ticket is waiting without a verified
+      // incoming comment. Do not infer read access from a timestamp alone.
+      const waiting = index === 1;
       const deadlines = scheduleRows(b,b.now).filter(r=>r.kind==="follow_up").map(r=>[r.id,r.at]);
-      assert.equal(view.reply.state,index ? "waiting" : "comment");
-      assert.equal(view.reply.at,index ? undefined : 1797678017);
-      assert.match(view.reply.text,index ? /無法確認/ : /其他人新增公開留言/);
-      assert.deepEqual(deadlines,index ? [["LAB-101",1797678912]] : []);
+      const ticket = b.cases[view.main.id];
+      assert.equal(view.gap,false);
+      assert.equal(ticket.signal.origin,"Jira");
+      assert.equal(!!ticket.comment_epoch,!waiting);
+      assert.equal(view.reply.state,waiting ? "waiting" : "comment");
+      assert.equal(view.reply.at,waiting ? undefined : 1797678017);
+      assert.match(view.reply.text,waiting ? /無法確認/ : /其他人新增公開留言/);
+      assert.deepEqual(deadlines,waiting ? [["LAB-101",1797678912]] : []);
       assert.equal(caseStatus(b,"KUMA-1",b.now).reply,undefined);
-      assert.doesNotMatch(JSON.stringify(m),/reply_comment|登記回覆後|新留言時間/);
+      assert.doesNotMatch(JSON.stringify(m),/reply_comment|comment_epoch|登記回覆後|新留言時間/);
       console.log("Card",view.main.id,view.reply.text,view.reply.at ?? deadlines[0][1]);
       continue;
     }
     assert.deepEqual(view.related.map(row=>[row.id,row.role,row.progress.label]),
       [["KUMA-1","共用調查","等待執行"]]);
   }
-  console.log(live ? "Subscription" : "Offline", followup ? "reply progress" : "shared investigation",checks.join(", "));
+  console.log(live ? "Subscription" : "Offline",group,checks.join(", "));
 }
 
 async function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case", "--live-replies"].includes(args[0]))) {
-    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case | --live-replies]");
+  if (args.length > 1 || (args.length && !["--live", "--live-investigations", "--live-case", "--live-replies", "--live-comments"].includes(args[0]))) {
+    throw Error("Usage: node tests/subscription-queries.cjs [--live | --live-investigations | --live-case | --live-replies | --live-comments]");
   }
   const [mode] = args;
   const jobs = contract().filter(s => s.startsWith("ADE query ")).map(s => JSON.parse(s.slice(10)));
@@ -143,8 +157,9 @@ async function main() {
   assert.equal(checks.length, jobs.length);
   assert.deepEqual(checks, jobs.map(({expected}, index) => `PASS host ${expected} #${index + 1}`));
   console.log("Host replay", liveCount, "subscription,", jobs.length - liveCount, "offline", checks.join(", "));
-  await linkedCases(mode === "--live" || mode === "--live-case");
-  await linkedCases(mode === "--live" || mode === "--live-replies",true);
+  await linkedCases(mode === "--live" || mode === "--live-case","case");
+  await linkedCases(mode === "--live" || mode === "--live-replies","reply");
+  await linkedCases(mode === "--live" || mode === "--live-comments","comment");
 }
 
 main().catch(error => {console.error(error.message); process.exitCode = 1;});

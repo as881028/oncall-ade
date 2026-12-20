@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V2.77 看留言時直接回到工單，需要判斷時才派工｜Oncall ADE</title><link rel="stylesheet" href="report.css"></head>
+<body><header><div class="bar"><a class="brand" href="index.html">ONCALL <b>ADE</b>　開發報告</a>
+<nav><a href="../specs/Oncall-ADE-Spec-v2.77.md">規格書</a></nav></div></header>
+<main><div class="heading"><small>V2.77</small><em>macOS arm64</em></div>
+<h1>看留言時直接回到工單，需要判斷時才派工</h1><p class="lead">四題合成工單實測，模型呼叫由 8 次降到 5 次，子 Agent 派工由 4 次降到 1 次。要求判斷付款影響時仍保留獨立查證。</p><h2>相同四題的派工結果</h2>
+<table>
+<thead><tr><th scope="col">值班人員的需求</th><th scope="col">V2.76</th><th scope="col">V2.77</th></tr></thead>
+<tbody>
+<tr><th scope="row">指定單號，想自己看留言</th><td>派工</td><td>原單可預覽</td></tr>
+<tr><th scope="row">看回覆後的新留言</th><td>派工</td><td>證據不足，保留跟進期限</td></tr>
+<tr><th scope="row">在工單追問對方最後說了什麼</th><td>派工</td><td>原單可預覽</td></tr>
+<tr><th scope="row">對照監控，判斷誰無法付款</th><td>派工</td><td>派工並列明缺口</td></tr>
+</tbody></table><h2>結果與限制</h2><p>V2.76 在四題中都派了子 Agent。這些查證能看到合成 Jira 摘要與監控狀態，沒有公開留言原文。三題只想閱讀，查完仍需人員自行找回原單。</p><p>V2.77 讓主 Agent 沿用單案狀態卡。前三題各呼叫一次主 Agent，兩張卡可預覽，另一張仍在等待，保留跟進期限並提示到 Jira 確認。按「查看留言」才會取得原文。</p><p>第四題請助手判斷付款影響，兩版都派工。新版指出仍缺最新留言及使用者付款失敗的證據。即使監控已恢復，也沒有據此宣稱使用者都能付款。</p><p>兩版使用 OpenCode 1.19.6 與同一 ChatGPT 訂閱模型 gpt-6.1-sol。先比對四筆合成輸入，再分別執行兩版橋接程式。新版實際結果交回主機核對單號和可讀狀態。每題各跑一次，尚無法估算正式輪值節省的工時。</p><p>另以本機 Uptime Kuma、Grafana、Prometheus 與合成 Jira、GitLab、Harbor 驗證桌面操作。原單和狀態卡各查看一次，共讀取兩次。草稿、位置與未讀狀態保留，原文未存入工作區。三張待辦沒有漏列或重複派工。</p><p>本次修正測試以完整巡檢判定狀態卡能否預覽。桌面測試一度將卡片顯示時的正常查詢視為錯誤，修正後七組回歸均通過。</p><p>下一步處理第四題留下的操作負擔，讓人員能從查證回答直接核對目前可看的原文，並清楚區分查證時的資料與後來的更新。查證速度延後處理。</p>
+<h2>驗證範圍</h2><p>macOS arm64 建置與簽章、Node 167 項、原型 9 項、Rust 258 項、18 題離線回放、隔離 OpenCode、七組桌面回歸及多來源演練通過。ChatGPT 訂閱新舊版各四題，測試程序已關閉。公司介面僅以本機回環測試，未驗證正式 Jira、公司模型、Skill、MCP 或 Ubuntu。</p></main></body></html>

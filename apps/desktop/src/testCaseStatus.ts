@@ -4,6 +4,13 @@ export function checkReplyProgress(row: HTMLButtonElement, state: "missing" | "w
   const progress = row.querySelector<HTMLElement>(".replyProgress");
   if (!progress?.getClientRects().length || progress.dataset.replyState !== state || !progress.innerText.trim())
     throw Error("Expected " + state + " reply progress on " + row.dataset.statusId);
+  const entries = row.closest(".caseStatus")!.querySelectorAll<HTMLButtonElement>(".viewReplyComment");
+  if (entries.length !== (state === "comment" ? 1 : 0) ||
+      (entries.length && (entries[0].previousElementSibling !== row || entries[0].disabled ||
+        !entries[0].getClientRects().length)))
+    throw Error("Unexpected public comment entry for " + state);
+  if ((state === "gap" || state === "comment") && progress.innerText.includes("原文請到 Jira"))
+    throw Error("Duplicate comment guidance next to a source gap or live preview");
   if (state === "comment") {
     if (!progress.innerText.includes("其他人新增公開留言") || !at ||
         progress.querySelector<HTMLTimeElement>("time[datetime]")?.dateTime !== new Date(at * 1000).toISOString())

@@ -51,7 +51,7 @@ function Reader({id, expected, epoch, load}: {id:string; expected:Proof; epoch:n
     } catch (error) {
       // Never pass through raw network or parsing errors to the conversation.
       const message = error === "來源暫時限制讀取，請稍後再試。" ? error
-        : "目前無法核對這則公開留言，請回原單確認。";
+        : "目前無法核對這則公開留言，請到工單來源確認。";
       if (token === request.current) setPreview({state:"failed", message});
     }
   }

@@ -1676,9 +1676,13 @@ void call<boolean>("testing").then(async (enabled) => {
       return;
     }
     if (initial.config.scenario === "reply-tasks") {
-      const {testReplyTasks} = await import("./testReplyTasks");
-      await testReplyTasks(initial, wait, readWorkspace, enterText);
-      await call("smoke_done");
+      try {
+        const {testReplyTasks} = await import("./testReplyTasks");
+        await testReplyTasks(initial, wait, readWorkspace, enterText);
+        await call("smoke_done");
+      } catch (error) {
+        await call("smoke_done", {failure:String(error)});
+      }
       return;
     }
     if (["priority-read", "priority-read-baseline", "priority-read-expiry", "priority-read-expiry-after-read"].includes(initial.config.scenario)) {

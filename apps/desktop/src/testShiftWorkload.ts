@@ -22,10 +22,12 @@ export async function checkCommentViews(id:string, draft:string, read:()=>Promis
   };
   const work = (b:Board) => JSON.stringify([
     b.model.generation, b.model.question, b.model.queued, b.pending, b.agent.messages.at(-1)?.number,
-    Object.values(b.cases).map(c => [c.id,c.update?.seq,c.prompt,c.contact,c.reply_comment]),
+    Object.values(b.cases).map(c => [c.id,c.update?.seq,c.prompt,c.contact,c.reply_comment,c.comment_epoch]),
   ]);
-  const baseline = work(await read());
-  if (!selected?.textContent?.includes("值班對話") || document.querySelectorAll(".viewReplyComment").length !== 2 ||
+  const before = await read();
+  const baseline = work(before);
+  if (!before.cases[id].comment_epoch || !selected?.textContent?.includes("值班對話") ||
+      document.querySelectorAll(".viewReplyComment").length !== 2 ||
       document.body.textContent?.includes("結帳重試")) throw Error("Unexpected comment access before preview");
   for (const [index,entry] of entries.entries()) {
     if (!entry?.getClientRects().length || entry.disabled) throw Error("Missing public comment entry " + index);

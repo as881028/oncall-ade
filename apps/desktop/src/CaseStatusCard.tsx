@@ -119,6 +119,10 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources, vi
   const status = caseStatus(b, id, now);
   if (!status) return null;
   const {main, related, unavailable, gap, reply} = status;
+  const ticket = b.cases[id];
+  const active = visible && b.unified && ticket.signal?.origin === "Jira";
+  const preview = active && reply?.state === "comment" && !!ticket.comment_epoch;
+  const sourceHint = active && !preview && !gap && !ticket.unlisted;
   return <section className="caseStatus" data-case={id} aria-label={id + " 目前案件狀態"}>
     {gap && <button type="button" className="statusGap" onClick={sources}>來源待確認，查看來源狀態</button>}
     {[main, ...related].map(row => {
@@ -129,6 +133,7 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources, vi
         <span className="statusObject"><small>{row.role}</small><b>{row.id}</b>{row.title}
           {row === main && reply && <span className="replyProgress" data-reply-state={reply.state}>
             {reply.text}{reply.at && <> · <Deadline at={reply.at}/></>}
+            {sourceHint && <>{reply.at ? " · " : ""}原文請到 Jira 查看。</>}
           </span>}
         </span>
         <span className="statusWork"><strong>{row.label}</strong>
@@ -138,8 +143,7 @@ export function CaseStatusCard({b, id, now, schedule, target, visit, sources, vi
         </span>
         <ChevronRight size={15} aria-hidden="true"/>
       </button>
-      {row === main && visible && b.unified && reply?.state === "comment" &&
-        <ReplyCommentButton item={b.cases[id]}/>}
+      {row === main && preview && <ReplyCommentButton item={ticket}/>}
       </React.Fragment>;
     })}
     {unavailable && <div className="statusNote">目前無法核對原關聯，請查看本案。</div>}

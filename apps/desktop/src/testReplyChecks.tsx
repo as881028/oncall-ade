@@ -2,6 +2,7 @@ import {flushSync} from "react-dom";
 import {createRoot} from "react-dom/client";
 import type {Board} from "./main";
 import {NextAction} from "./NextAction";
+import {CaseStatusCard} from "./CaseStatusCard";
 import {ReplyCommentButton} from "./ReplyComment";
 import {overviewCounts, taskPriority} from "./workOverview";
 
@@ -73,6 +74,34 @@ export function testReplyChecks(initial: Board, ids: string[]) {
     reason(true);
     read.source_version = "replacement";
     reason(false);
+
+    // A comment time is evidence of activity, not permission to fetch text.
+    b.unified = true;
+    const card = (state:string, entry:"preview" | "source" | "none") => {
+      flushSync(() => root.render(<CaseStatusCard b={b} id={read.id} now={now} schedule={[]}
+        target={c => c.source_check ?? "case"} visit={unexpected} sources={unexpected} visible/>));
+      const progress = example.querySelector<HTMLElement>(".replyProgress");
+      if (progress?.dataset.replyState !== state ||
+          !!example.querySelector(".viewReplyComment") !== (entry === "preview") ||
+          progress.innerText.includes("原文請到 Jira 查看") !== (entry === "source") ||
+          !!progress.querySelector("time") !== (state === "comment"))
+        throw Error("Unexpected public comment guidance for " + state + ": " + example.innerText);
+    };
+    card("changed", "source");
+    read.source_version = read.reply_comment.through;
+    card("comment", "source");
+    read.comment_epoch = 1;
+    card("comment", "preview");
+    b.jira_error = "來源暫停";
+    card("gap", "none");
+    b.jira_error = "";
+    read.comment_epoch = undefined;
+    read.reply_comment = undefined;
+    read.contact!.next = now + 600;
+    read.changed = false;
+    card("waiting", "source");
+    read.signal = undefined;
+    card("waiting", "none");
   } finally {
     root.unmount();
     example.remove();

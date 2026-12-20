@@ -78,18 +78,45 @@ fn reply_routing_contract() {
             "請讀一下對方最新一則留言的原文，結合監控證據判斷付款失敗的影響範圍。",
         ),
     ];
-    replay_linked(&scenarios, |index| {
+    replay_replies(&scenarios);
+}
+
+#[test]
+#[ignore = "Use tests/subscription-queries.cjs to replay public comment requests"]
+fn comment_routing_contract() {
+    let scenarios = [
+        (
+            "case_status",
+            false,
+            "幫我把 LAB-101 對方剛補的留言打開，我想自己看。",
+        ),
+        (
+            "case_status",
+            true,
+            "我想看回覆之後，對方最近一次留言的原文。",
+        ),
+        ("case_status", true, "那他最後又說了什麼？"),
+        (
+            "delegate",
+            false,
+            "看完 LAB-101 的最新留言，請對照監控幫我判斷還有誰無法付款，以及接下來怎麼處理。",
+        ),
+    ];
+    replay_replies(&scenarios);
+}
+
+fn replay_replies(scenarios: &[(&str, bool, &str)]) {
+    replay_linked(scenarios, |index| {
         // Fixed source times keep the synthetic jobs identical across builds.
         let t = 1_797_678_020;
         let mut b = linked_case(t - 15);
-        crate::kuma::apply(
-            &mut b,
+        let up = || {
             Some(crate::kuma::Rows::from([(
                 1,
                 ("ade-payment".into(), Some(true)),
-            )])),
-            t - 10,
-        );
+            )]))
+        };
+        crate::kuma::apply(&mut b, up(), t - 10);
         let ticket = b.cases.get_mut("LAB-101").unwrap();
         ticket.source_version = "2026-12-19T11:00:10Z".into();
         ticket.contact = Some(crate::review::Contact {
@@ -97,7 +124,12 @@ fn reply_routing_contract() {
             next: Some(t + 892),
             stopped_follow: false,
         });
+        let before = b.clone();
+        // Exercise a full poll so that both the host and the actual card
+        // can check freshness and the lifetime of the read permission.
+        crate::kuma::apply(&mut b, up(), t);
         if index != 1 {
+            let ticket = &b.cases["LAB-101"];
             let row = crate::unified::Ticket {
                 id: ticket.id.clone(),
                 service: ticket.service.clone(),
@@ -121,9 +153,10 @@ fn reply_routing_contract() {
                 t,
             );
         }
-        crate::review::reconcile(&mut b, t);
+        crate::reconcile_board(&before, &mut b, t, false);
         let c = &b.cases["LAB-101"];
         assert_eq!(c.reply_comment.is_some(), index != 1);
+        assert_eq!(c.comment_epoch.is_some(), index != 1);
         assert_eq!(c.followup().is_some(), index == 1);
         (b, t)
     });
@@ -166,7 +199,8 @@ fn replay_linked(scenarios: &[(&str, bool, &str)], setup: impl Fn(usize) -> (Boa
                 "ADE card {}",
                 json!({
                     "model":b.model, "cases":b.cases, "agent":{"messages":[m]}, "unified":b.unified,
-                    "sample":b.sample, "unknown":b.unknown, "now":t + 1
+                    "sample":b.sample, "kuma":b.kuma, "unknown":b.unknown, "now":t + 1,
+                    "jira_error":b.jira_error, "monitor_error":b.monitor_error
                 })
             );
         } else {
