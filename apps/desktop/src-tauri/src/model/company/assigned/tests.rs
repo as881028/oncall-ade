@@ -740,3 +740,37 @@ fn new_comment_and_another_tickets_deadline_survive_the_same_poll() {
         assert!(b.cases[other].assignment_comment.is_some() && b.cases[other].contact.is_none());
     }
 }
+
+#[test]
+fn source_audit_unknown_inventory_shapes_remain_partial_not_empty_or_denied() {
+    for bad in [
+        json!({"result":complete(vec![ticket("OPS-1")])}),
+        json!({"content":[{"type":"text","text":"合成清單包裝不支援"}]}),
+        {
+            let mut page = complete(vec![ticket("OPS-1")]);
+            page["structuredContent"]["issues"][0]["ticket_id"] = json!("OPS-1");
+            page
+        },
+    ] {
+        let mut b = board();
+        sync(&mut b, complete(vec![ticket("OPS-1")]), TIME);
+        sync(&mut b, bad, TIME + 1);
+        assert_eq!(b.assignments.as_ref().unwrap().state, Phase::Partial);
+        assert!(b.cases.contains_key("OPS-1"));
+    }
+}
+
+#[test]
+fn source_audit_inventory_mcp_error_preserves_list_but_denial_still_withdraws() {
+    let mut b = board();
+    sync(&mut b, complete(vec![ticket("OPS-1")]), TIME);
+    let mut error = complete(vec![ticket("OPS-1")]);
+    error["isError"] = json!(true);
+    sync(&mut b, error.clone(), TIME + 1);
+    assert_eq!(b.assignments.as_ref().unwrap().state, Phase::Unavailable);
+    assert!(b.cases.contains_key("OPS-1"));
+    error["structuredContent"]["workspace"] = json!("other");
+    sync(&mut b, error, TIME + 2);
+    assert_eq!(b.assignments.as_ref().unwrap().state, Phase::Denied);
+    assert!(!b.cases.contains_key("OPS-1"));
+}

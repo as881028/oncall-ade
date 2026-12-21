@@ -1,6 +1,12 @@
 use super::*;
 
-fn receipt(name: &str, input: Value, output: Value, current: bool, answer: Value) -> Value {
+pub(super) fn receipt(
+    name: &str,
+    input: Value,
+    output: Value,
+    current: bool,
+    answer: Value,
+) -> Value {
     let mut parts = vec![
         json!({"type":"tool","sessionID":"ses_1234","messageID":"msg_2","tool":name,
         "state":{"status":"completed","input":input,"output":output.to_string()}}),
@@ -22,7 +28,7 @@ fn receipt(name: &str, input: Value, output: Value, current: bool, answer: Value
         {"info":{"id":"msg_2","role":"assistant","parentID":"msg_1","sessionID":"ses_1234",
         "providerID":"local","modelID":"test","agent":"ops","finish":"stop","time":{"completed":1}},"parts":parts}])
 }
-fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
+pub(super) fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
     let binding = Binding {
         session: "ses_1234".into(),
         message: "msg_1".into(),
@@ -47,7 +53,7 @@ fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
 fn search() -> Value {
     json!({"kb":{"area":"release"},"result":{"results":[{"key":"OPS-402","summary":"舊環境已豁免"}]}})
 }
-fn draft() -> Value {
+pub(super) fn draft() -> Value {
     json!({"conclusion":"需再確認部署條件","evidence":["待確認版本","舊環境已豁免"],"next":"回覆草稿：請提供版本"})
 }
 

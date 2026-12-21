@@ -3,6 +3,8 @@
 mod observations;
 #[cfg(test)]
 mod reference_tests;
+#[cfg(test)]
+mod source_audit_tests;
 use super::*;
 use crate::privacy::answer_text;
 pub(crate) use observations::source_contains;
@@ -251,6 +253,7 @@ struct ToolOutput<'a> {
     raw: Cow<'a, str>,
     input: Option<&'a Value>,
     reference: Option<Reference>,
+    unavailable: bool,
 }
 
 pub(super) struct Answer<'a> {
@@ -284,6 +287,7 @@ impl Answer<'_> {
             raw: output,
             input,
             reference,
+            unavailable,
         } in &mut self.outputs
         {
             if output.len() > 65536 {
@@ -293,6 +297,22 @@ impl Answer<'_> {
             // All other tasks keep their original scope and source policy.
             if ticket.is_none() {
                 *reference = None;
+            }
+            // A completed OpenCode invocation can still carry a failed MCP result.
+            // Do not count its error text as an observation, or skip scope/privacy checks.
+            if let Some(restricted) = observations::failed_result(output) {
+                if !observations::in_scope(output, within) {
+                    return Err(Stop("工具錯誤回傳涉及範圍外的 Ticket，已停止本輪".into()));
+                }
+                *unavailable = true;
+                self.failed = true;
+                if reference.is_some() {
+                    self.history = self.history.max(History::Quarantined);
+                }
+                if restricted {
+                    self.history = self.history.max(History::Restricted);
+                }
+                continue;
             }
             if let Some(role) = *reference {
                 let disposition = observations::reference(
@@ -354,7 +374,16 @@ impl Answer<'_> {
         let mut has_current = false;
         let mut bound_reading = false;
         let mut has_reference = false;
+        let unavailable = self.outputs.iter().any(|output| output.unavailable);
+        let failed_reference = self
+            .outputs
+            .iter()
+            .any(|output| output.unavailable && output.reference.is_some());
         for output in &self.outputs {
+            if output.unavailable {
+                observations.exclude(&output.raw);
+                continue;
+            }
             if output.reference.is_some() {
                 has_reference = true;
                 observations.exclude(&output.raw);
@@ -376,7 +405,10 @@ impl Answer<'_> {
             observations.add(line);
         }
         if ticket.is_some() && !has_current && self.history == History::None {
-            return Err(Stop(if self.tools.iter().all(|name| name == "skill") {
+            return Err(Stop(if unavailable {
+                "[TOOL_RESULT_UNAVAILABLE] 工具回傳失敗或無效的 MCP 狀態，沒有可核對的本案來源"
+                    .into()
+            } else if self.tools.iter().all(|name| name == "skill") {
                 "本輪沒有成功的查詢工具紀錄，無法確認依據".into()
             } else {
                 "工具已執行，但未回傳可核對的內容".into()
@@ -438,7 +470,11 @@ impl Answer<'_> {
                         .iter()
                         .any(|s| text.contains(s) && !observations.matches(s))
                 });
-        let failed_note = "部分工具查詢失敗，請覆核來源";
+        let failed_note = if unavailable {
+            "[TOOL_RESULT_UNAVAILABLE] 部分工具回傳失敗或無效的 MCP 狀態，已排除該來源，請覆核其餘本案資料"
+        } else {
+            "部分工具查詢失敗，請覆核來源"
+        };
         if matches!(self.history, History::Summaries | History::References)
             && !unsafe_reference
             && (bound_reading || !answer.evidence.is_empty())
@@ -483,6 +519,8 @@ impl Answer<'_> {
             answer.evidence.clear();
             let reason = if self.history == History::Restricted {
                 "[REF_RESTRICTED] 參考資料未通過隱私或安全限制，已排除模型推論與草稿"
+            } else if failed_reference && self.history == History::Quarantined {
+                "參考來源查詢失敗，已隔離該來源並排除模型推論與草稿；僅保留本案已核對引文"
             } else if unsafe_reference {
                 "[REF_MODEL_REFERENCE] 回覆明示跨案、重用參考原文或超出顯示限制，已排除模型推論與草稿"
             } else if matches!(self.history, History::Quarantined | History::Unclassified) {
@@ -493,7 +531,9 @@ impl Answer<'_> {
                 "已排除歷史與關聯資料，未採用可能混入其他案件的模型結論"
             };
             answer.gaps = vec![reason.into()];
-            answer.next = if matches!(self.history, History::Quarantined | History::Unclassified) {
+            answer.next = if failed_reference && self.history == History::Quarantined {
+                "請核對參考來源是否可用，或停用該來源後重查本案"
+            } else if matches!(self.history, History::Quarantined | History::Unclassified) {
                 "請核對已設定參考工具的回傳欄位形狀（不含值），或停用該來源後重查本案"
             } else {
                 "請限縮查詢至本案後重新調查"
@@ -641,6 +681,7 @@ pub(super) fn inspect<'a>(
                                     raw,
                                     input: state.get("input"),
                                     reference,
+                                    unavailable: false,
                                 });
                             }
                         }
@@ -862,6 +903,7 @@ mod tests {
                 raw: output.into(),
                 input: None,
                 reference: None,
+                unavailable: false,
             }],
             tools: vec!["monitor".into()],
             failed: false,
@@ -1074,6 +1116,7 @@ mod tests {
             raw: "231ms".into(),
             input: None,
             reference: None,
+            unavailable: false,
         });
         let turn = unmatched.turn("調查", 1, None).unwrap();
         assert!(turn.evidence.is_empty() && turn.gaps[0].contains("2 筆工具輸出"));
@@ -1099,6 +1142,7 @@ mod tests {
                 raw: "608ms".into(),
                 input: None,
                 reference: None,
+                unavailable: false,
             }],
             tools: vec!["monitor".into()],
             failed: false,
@@ -1141,6 +1185,7 @@ mod tests {
                 raw: observed.into(),
                 input: None,
                 reference: None,
+                unavailable: false,
             }],
             tools: vec!["monitor".into()],
             failed: false,

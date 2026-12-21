@@ -274,9 +274,10 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   // These tools return only previous cases, without the current Ticket ID
   // in the query or the envelope. Neither may supply current case proof.
   exports.references = true;
-  for (const variant of ["references", "natural", "quarantine"]) {
+  for (const variant of ["references", "natural", "quarantine", "mcp-error"]) {
     exports.freeText = variant === "natural";
     exports.quarantine = variant === "quarantine";
+    exports.mcpError = variant === "mcp-error";
     const references = home + "/" + variant;
     const offset = started.length;
     for (const phase of [variant, variant + "-restart"]) {
@@ -293,7 +294,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const book = db.prepare("SELECT data FROM investigations").get().data;
         const {data} = db.prepare("SELECT data FROM workspace").get();
         assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點/);
-        assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}), []);
+        assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}).sort(), []);
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
         assert.equal(rows.length, 2);
         for (const {body} of rows) {
@@ -306,9 +307,13 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
           assert(session.issue.text.startsWith("AI 初判"));
-          assert(session.issue.text.includes(item.id + (exports.quarantine ? " 工單延遲" : " 服務延遲")));
+          assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError) ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
-          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine);
+          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError);
+          if (exports.mcpError) {
+            assert(session.issue.text.includes("TOOL_RESULT_UNAVAILABLE"));
+            assert.doesNotMatch(session.issue.text, /合成來源暫停|服務延遲|可能引用他案|REF_FORMAT/);
+          }
           if (exports.quarantine) {
             assert(session.issue.text.includes(item.id === "OPS-401" ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop"));
             assert.doesNotMatch(session.issue.text, /可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類/);
@@ -321,13 +326,16 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           }
         }
       } finally { db.close(); }
-      console.log("PASS", phase, exports.quarantine
+      console.log("PASS", phase, exports.mcpError
+        ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
+        : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
         : "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
     }
   }
   exports.references = false;
   exports.quarantine = false;
+  exports.mcpError = false;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
@@ -338,6 +346,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 13, "Alert also dispatched a Ticket");
+  assert.equal(started.length, 15, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

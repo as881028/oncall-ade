@@ -85,7 +85,7 @@ impl Observations {
             Value::Array(a) => a.iter().for_each(|v| self.collect(v, depth, private)),
             Value::Object(o) => {
                 for (k, v) in o {
-                    if k == "type" && v == "text" {
+                    if (k == "type" && v == "text") || k == "isError" {
                         continue;
                     }
                     // Never index credentials by their bare values or flatten
@@ -124,6 +124,27 @@ fn parse(raw: &str) -> Option<Value> {
         .starts_with(['{', '[', '"'])
         .then(|| serde_json::from_str(raw).ok())
         .flatten()
+}
+
+// Recognize only the MCP result's own status, not a business field nested in data.
+// Some runtimes serialize the result once more. Preserve the existing decode bound.
+// Some(true) also failed the privacy gate; it must suppress model interpretation.
+pub(super) fn failed_result(raw: &str) -> Option<bool> {
+    let mut value = parse(raw)?;
+    for _ in 0..2 {
+        if let Value::String(s) = &value {
+            if let Some(inner) = parse(s) {
+                value = inner;
+                continue;
+            }
+        }
+        break;
+    }
+    let status = value.as_object()?.get("isError")?;
+    if status == false {
+        return None;
+    }
+    Some(crate::privacy::validate(&value).is_err())
 }
 
 pub(crate) fn source_contains(source: &str, quote: &str) -> bool {

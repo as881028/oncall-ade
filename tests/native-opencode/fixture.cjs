@@ -167,9 +167,15 @@ async function model(req, res) {
   let next = "確認影響範圍";
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
-    if (returned.length === 3) return stream(res, null, reference, {keywords: company.quarantine ? "格式隔離" : "服務延遲"});
+    if (returned.length === 3) return stream(res, null, reference, {keywords: company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : "服務延遲"});
     const data = JSON.parse(returned[3].content);
     const history = reference === "desk_search";
+    if (company.mcpError) {
+      assert.deepEqual(data, {isError: true, content: [{type: "text", text: "合成來源暫停"}]});
+      completed.push(id);
+      return stream(res, JSON.stringify({conclusion: history ? conclusion : "合成來源暫停", evidence: [...evidence, "合成來源暫停"], gaps: [],
+        next: "回覆草稿（未送出）請提供影響時段"}));
+    }
     if (company.quarantine) {
       assert.deepEqual(data, history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}});
       completed.push(id);
