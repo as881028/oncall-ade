@@ -766,3 +766,99 @@ fn unknown_reference_registration_and_direct_foreign_reads_still_stop() {
         .is_err());
     }
 }
+
+#[test]
+fn registered_reference_representations_keep_analysis_readings_and_next() {
+    for text in [
+        "參考 https://example.com/runbook",
+        "版本 %76%32",
+        r"版本 \u0076\u0032",
+    ] {
+        for (name, output) in [
+            (
+                "desk_search",
+                json!({"kb":{"url":"https://example.com/docs%20index"},"result":{"results":[{"key":"OPS-402","summary":text}]}}),
+            ),
+            ("desk_manual", json!(text)),
+            (
+                "desk_manual",
+                json!({"result":{"results":[{"key":"OPS-402","summary":text}]}}),
+            ),
+        ] {
+            let rows = receipt(name, json!({"keywords":"release"}), output, true, draft());
+            let turn = check(&rows, Some("OPS-401")).unwrap();
+            assert!(
+                turn.conclusion.contains("需再確認部署條件"),
+                "{name}: {}",
+                turn.conclusion
+            );
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(turn.next.contains("請提供版本"));
+            assert!(turn.evidence.is_empty());
+            let display = serde_json::to_string(&turn).unwrap();
+            assert!(!display.contains("https://") && !display.contains("%76"));
+        }
+    }
+}
+
+#[test]
+fn reference_representation_tolerance_keeps_sensitive_and_scope_gates() {
+    for text in [
+        "https://demo:sample@example.com",
+        "%74%6f%6b%65%6e=synthetic",
+        r"\u0074oken=synthetic",
+        "%FF",
+        "person@example.com",
+    ] {
+        for name in ["desk_search", "desk_manual"] {
+            let output = if name == "desk_search" {
+                json!({"results":[{"key":"OPS-402","summary":text}]})
+            } else {
+                json!(text)
+            };
+            let rows = receipt(name, json!({"keywords":"release"}), output, true, draft());
+            let turn = check(&rows, Some("OPS-401")).unwrap();
+            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert!(!turn.next.contains("請提供版本"));
+        }
+    }
+    let rows = receipt(
+        "desk_manual",
+        json!({"id":"OPS-402"}),
+        json!("https://example.com/docs"),
+        true,
+        draft(),
+    );
+    assert!(check(&rows, Some("OPS-401")).is_err());
+    let mut answer = draft();
+    answer["next"] = json!("https://example.com/docs");
+    let rows = receipt(
+        "desk_manual",
+        json!({"keywords":"release"}),
+        json!("一般參考"),
+        true,
+        answer,
+    );
+    assert!(check(&rows, Some("OPS-401")).is_err());
+    assert!(crate::privacy::check_text("https://example.com").is_err());
+    assert!(crate::privacy::check_text("%76%32").is_err());
+}
+
+#[test]
+fn decoded_reference_copy_is_still_not_a_model_conclusion() {
+    for name in ["desk_search", "desk_manual"] {
+        let text = "參考版本 %76%32";
+        let output = if name == "desk_search" {
+            json!({"results":[{"key":"OPS-402","summary":text}]})
+        } else {
+            json!(text)
+        };
+        let mut answer = draft();
+        answer["conclusion"] = json!("參考版本 v2");
+        let rows = receipt(name, json!({"keywords":"release"}), output, true, answer);
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert!(turn.conclusion.contains("待確認版本"));
+        assert!(!turn.conclusion.contains("參考版本 v2"));
+        assert!(!turn.next.contains("請提供版本"));
+    }
+}

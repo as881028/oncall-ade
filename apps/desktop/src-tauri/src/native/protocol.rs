@@ -1,6 +1,7 @@
 //! The on-call coordinator dispatches a single scoped question and admits
 //! only tool observations and a final reply owned by that exact request.
 mod observations;
+mod reference_privacy;
 #[cfg(test)]
 mod reference_tests;
 #[cfg(test)]

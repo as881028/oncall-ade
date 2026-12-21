@@ -293,7 +293,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
         const book = db.prepare("SELECT data FROM investigations").get().data;
         const {data} = db.prepare("SELECT data FROM workspace").get();
-        assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點/);
+        assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點|https:\/\/example.com|%76%32/);
         assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}).sort(), []);
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
         assert.equal(rows.length, 2);

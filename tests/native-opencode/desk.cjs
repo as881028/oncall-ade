@@ -31,9 +31,9 @@ lines.on("line", line => {
         : params.arguments.keywords === "格式隔離"
         ? (history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}})
         : {
-        kb: {kind: history ? "history" : "sop"},
-        result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點"}
-          : {key: "ARCH-902", summary: "手冊範例曾重啟節點"}]},
+        kb: {kind: history ? "history" : "sop", url: "https://example.com/docs%20index"},
+        result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點 https://example.com/runbook%20v2"}
+          : {key: "ARCH-902", summary: "手冊範例曾重啟節點 https://example.com/sop 版本 %76%32"}]},
       });
     } else {
       const issue = params.arguments.id;

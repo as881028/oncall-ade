@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.4 | [參考表示法修補](docs/audits/v2.97.4-reference-representation.md) | 已登錄 history/SOP 的 URL、percent、JSON escape 合成驗證；公司待驗。 |
 | v2.97.3 | [來源路徑稽核](docs/audits/v2.97.3-source-paths.md) | 隔離完成回條中的 MCP 錯誤，保留其他本案證據；合成矩陣與桌面重開驗證。 |
 | v2.97.2 | [參考來源隔離與診斷](docs/reports/v2.97.2.html) | 合成 feedback/SOP 正反例、混合來源與桌面重開；公司格式尚待確認。 |
 | v2.97.1 | [歷史搜尋欄位相容](docs/reports/v2.97.1.html) | 僅放寬核准歷史搜尋資料列，保留本案與隱私邊界。 |

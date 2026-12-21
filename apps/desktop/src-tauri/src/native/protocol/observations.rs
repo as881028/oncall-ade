@@ -211,9 +211,9 @@ pub(super) fn reference(
             && !s.trim().is_empty()
             && serde_json::from_str::<Value>(s).is_err()
             && !s.trim_start().starts_with(['{', '[', '"'])
-            && crate::privacy::check_text(s).is_ok();
+            && super::reference_privacy::check_text(s).is_ok();
         if allowed {
-            summaries.push(normalize(s));
+            reference_copy(summaries, s);
         }
         allowed
     };
@@ -223,7 +223,7 @@ pub(super) fn reference(
             for k in IDENTIFIERS {
                 if obj
                     .get(k)
-                    .is_some_and(|id| !in_scope(&id.to_string(), within))
+                    .is_some_and(|id| !super::reference_privacy::in_scope(id, within))
                 {
                     return None;
                 }
@@ -254,16 +254,13 @@ pub(super) fn reference(
                     {
                         return false;
                     }
-                    summaries.extend(
-                        items
-                            .iter()
-                            .filter_map(|hit| hit["summary"].as_str())
-                            .map(normalize),
-                    );
+                    for text in items.iter().filter_map(|hit| hit["summary"].as_str()) {
+                        reference_copy(summaries, text);
+                    }
                     true
                 }
-            }) && in_scope(&v.to_string(), within)
-                && crate::privacy::validate(&v).is_ok()
+            }) && super::reference_privacy::in_scope(&v, within)
+                && super::reference_privacy::validate(&v).is_ok()
         }
     };
     Some(if allowed {
@@ -285,8 +282,8 @@ fn unsupported_reference(
         v => !v.is_array() && !v.is_object(),
     };
     let private = match value {
-        Some(v) => crate::privacy::validate(v).is_err(),
-        None => crate::privacy::check_text(raw).is_err(),
+        Some(v) => super::reference_privacy::validate(v).is_err(),
+        None => super::reference_privacy::check_text(raw).is_err(),
     };
     if private {
         return History::Restricted;
@@ -392,6 +389,16 @@ pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (boo
 }
 
 // Only the explicitly configured history search gets the lenient row format.
+fn reference_copy(copies: &mut Vec<String>, text: &str) {
+    copies.push(normalize(text));
+    if let Ok(decoded) = super::reference_privacy::decoded(text) {
+        let decoded = normalize(&decoded);
+        if decoded != normalize(text) {
+            copies.push(decoded);
+        }
+    }
+}
+
 fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
     if items.len() > 64 {
         return false;
@@ -403,7 +410,7 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
         };
         // The upstream model has already seen the raw result. Keep the
         // existing failure behavior for sensitive or full-detail responses.
-        if crate::privacy::validate(item).is_err()
+        if super::reference_privacy::validate(item).is_err()
             || row.iter().any(|(field, value)| {
                 matches!(
                     field.to_ascii_lowercase().as_str(),
@@ -426,12 +433,13 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
         }
         // None of these values become evidence. Keep text from discarded
         // metadata and malformed rows in the copy guard as well.
-        copies.extend(
-            row.values()
-                .filter_map(Value::as_str)
-                .map(normalize)
-                .filter(|s| !s.is_empty()),
-        );
+        for text in row
+            .values()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            reference_copy(copies, text);
+        }
         let key = row.get("key").or_else(|| row.get("ticket_id"));
         if row
             .get("key")
@@ -446,15 +454,20 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
         let summary = row.get("summary").or_else(|| row.get("title"));
         usable |= summary
             .and_then(Value::as_str)
-            .is_some_and(|s| summary_text(s, within));
+            .is_some_and(|s| summary_text(s, within, true));
     }
     usable || items.is_empty()
 }
 
-fn summary_text(s: &str, within: &dyn Fn(&str) -> bool) -> bool {
+fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool {
     !s.trim().is_empty()
         && s.len() <= 1024
-        && crate::privacy::check_text(s).is_ok()
+        && if reference {
+            super::reference_privacy::check_text(s).is_ok()
+                && super::reference_privacy::decoded(s).is_ok_and(|s| within(&s))
+        } else {
+            crate::privacy::check_text(s).is_ok()
+        }
         && parse(s).is_none()
         && within(s)
 }
@@ -471,7 +484,7 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
             && row
                 .get("summary")
                 .and_then(Value::as_str)
-                .is_some_and(|s| summary_text(s, within))
+                .is_some_and(|s| summary_text(s, within, ranked))
     })
 }
 
