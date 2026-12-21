@@ -1,3 +1,4 @@
+import {SafeDiagnostics} from "./SafeDiagnostics";
 import {
   Activity,
   Inbox,
@@ -1463,6 +1464,7 @@ function App() {
               kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
+                <SafeDiagnostics/>
                 <section className="displaySettings">
                   <h2>工作區設定</h2>
                   <label>

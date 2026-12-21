@@ -197,6 +197,10 @@ impl Output {
 }
 
 pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Request) {
+    use crate::diagnostics::{Reason, Run, Stage};
+    let mut trace = Run::new();
+    let _context = trace.context();
+    trace.begin(Stage::Runtime);
     let result = match &request {
         Request::Ticket {
             id,
@@ -219,6 +223,10 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         )
         .map(Output::Separate),
     };
+    if result.is_err() && !trace.has_failure() {
+        trace.fail(Reason::Rejected);
+    }
+    trace.begin(Stage::Delivery);
     // Retry only the SQLite commit. A retried commit cannot resend the prompt.
     let commit = |b: &mut Board| {
         let t = now();
@@ -260,8 +268,10 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         Ok(())
     };
     while app.change(commit).is_err() {
+        trace.fail(Reason::Unavailable);
         std::thread::sleep(Duration::from_secs(1));
     }
+    trace.success(Stage::Delivery);
 }
 
 #[cfg(test)]

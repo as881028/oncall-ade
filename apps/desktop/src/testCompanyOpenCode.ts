@@ -140,11 +140,16 @@ export async function testCompanyOpenCode(
     return;
   }
 
+  const {enableSafeDiagnostics, verifySafeDiagnostics} = await import("./testSafeDiagnostics");
+  await enableSafeDiagnostics(wait);
+  await showDetails(first);
   await wait(() => !!recheck());
   const button = recheck()!;
   button.click();
   button.click();
   await results(2);
+  await verifySafeDiagnostics(wait);
+  await showDetails(first);
   async function ask(text: string) {
     const chat = document.querySelector<HTMLInputElement>(".composer input")!;
     const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');

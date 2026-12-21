@@ -413,6 +413,20 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
 }
 
 fn poll(g: &Inventory<'_>, cfg: &Config) -> Result<List, Failure> {
+    use crate::diagnostics::{Reason, Run, Stage};
+    let mut run = Run::new();
+    run.begin(Stage::JiraRead);
+    let result = poll_inner(g, cfg);
+    match &result {
+        Ok(_) => run.success(Stage::JiraRead),
+        Err(Failure::Unavailable) => run.fail(Reason::Unavailable),
+        Err(Failure::Partial) => run.fail(Reason::FormatUnsupported),
+        Err(Failure::Denied) => run.fail(Reason::Rejected),
+    }
+    result
+}
+
+fn poll_inner(g: &Inventory<'_>, cfg: &Config) -> Result<List, Failure> {
     let schema = g.read_tool(&cfg.tool)?;
     if schema["type"] != "object"
         || schema

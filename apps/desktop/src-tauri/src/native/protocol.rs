@@ -7,6 +7,7 @@ mod reference_tests;
 #[cfg(test)]
 mod source_audit_tests;
 use super::*;
+use crate::diagnostics::{Reason, Run, Stage, Status};
 use crate::privacy::answer_text;
 pub(crate) use observations::source_contains;
 use observations::{History, Reference};
@@ -272,7 +273,16 @@ pub(super) struct Answer<'a> {
     reference_notes: Vec<String>,
 }
 impl Answer<'_> {
+    #[cfg(test)]
     pub fn constrain(&mut self, within: &dyn Fn(&str) -> bool, ticket: Option<&str>) -> Result<()> {
+        self.constrain_observed(within, ticket, None)
+    }
+    fn constrain_observed(
+        &mut self,
+        within: &dyn Fn(&str) -> bool,
+        ticket: Option<&str>,
+        mut trace: Option<&mut Run>,
+    ) -> Result<()> {
         for input in &self.inputs {
             let raw = input.to_string();
             if raw.len() > 16384 {
@@ -307,6 +317,17 @@ impl Answer<'_> {
                 }
                 *unavailable = true;
                 self.failed = true;
+                if let Some(trace) = trace.as_deref_mut() {
+                    trace.event(
+                        reference_stage(*reference),
+                        Status::Failed,
+                        if restricted {
+                            Reason::PrivacyRejected
+                        } else {
+                            Reason::ToolFailed
+                        },
+                    );
+                }
                 if reference.is_some() {
                     self.history = self.history.max(History::Quarantined);
                 }
@@ -326,6 +347,18 @@ impl Answer<'_> {
                 .ok_or_else(|| {
                     Stop("參考工具未提供有效查詢條件或指向其他 Ticket，已停止本輪".into())
                 })?;
+                if let Some(trace) = trace.as_deref_mut() {
+                    let reason = match disposition {
+                        History::Restricted => Some(Reason::PrivacyRejected),
+                        History::Quarantined => Some(Reason::FormatUnsupported),
+                        History::Unclassified => Some(Reason::FormatUnclassified),
+                        History::Mixed => Some(Reason::ReferenceIsolated),
+                        _ => None,
+                    };
+                    if let Some(reason) = reason {
+                        trace.event(reference_stage(Some(role)), Status::Failed, reason);
+                    }
+                }
                 if let Some(note) = observations::reference_note(role, disposition) {
                     if !self.reference_notes.contains(&note) {
                         self.reference_notes.push(note);
@@ -734,6 +767,59 @@ pub(super) fn inspect<'a>(
     Ok((None, note))
 }
 
+fn reference_stage(role: Option<Reference>) -> Stage {
+    match role {
+        Some(Reference::History) => Stage::History,
+        Some(Reference::Sop) => Stage::Sop,
+        None => Stage::CurrentRead,
+    }
+}
+fn diagnostic_reason(error: &Failure) -> Reason {
+    match error {
+        Unavailable(_) => Reason::Unavailable,
+        Stop(s) if s.contains("逾時") => Reason::Timeout,
+        Stop(s) if s.contains("回覆格式不完整") => Reason::FormatUnsupported,
+        Stop(s) if s.contains("憑證") || s.contains("個資") || s.contains("受限") => {
+            Reason::PrivacyRejected
+        }
+        Stop(s) if s.contains("範圍") || s.contains("其他 Ticket") => Reason::ScopeRejected,
+        _ => Reason::Rejected,
+    }
+}
+fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &Binding) {
+    if !trace.recording() {
+        return;
+    }
+    let Some(rows) = messages.as_array() else {
+        return;
+    };
+    let Some(start) = rows.iter().position(|r| r["info"]["id"] == binding.message) else {
+        return;
+    };
+    for row in rows.iter().skip(start + 1) {
+        for part in row["parts"].as_array().into_iter().flatten() {
+            if part["type"] != "tool" || part["tool"] == "skill" {
+                continue;
+            }
+            let stage = match part["tool"]
+                .as_str()
+                .and_then(|n| env.reference_tools.get(n))
+                .map(String::as_str)
+            {
+                Some("history") => Stage::History,
+                Some("sop") => Stage::Sop,
+                _ => Stage::CurrentRead,
+            };
+            trace.event(stage, Status::Started, Reason::Begin);
+            match part["state"]["status"].as_str() {
+                Some("completed") => trace.success(stage),
+                Some("error") => trace.event(stage, Status::Failed, Reason::ToolFailed),
+                _ => (),
+            }
+        }
+    }
+}
+
 // Every entry point uses the same authenticated transport, per-session
 // restrictions, ownership checks, evidence gate and timeout.
 pub(super) struct Request<'a> {
@@ -757,12 +843,37 @@ impl Request<'_> {
     }
 
     pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Turn> {
+        let mut trace = Run::new();
+        let result = self.execute_observed(binding, rt, &mut trace);
+        if let Err(error) = &result {
+            trace.fail(diagnostic_reason(error));
+        }
+        trace.skip_unseen(&[
+            Stage::CurrentRead,
+            Stage::History,
+            Stage::Sop,
+            Stage::Receipt,
+            Stage::Validation,
+            Stage::Evidence,
+            Stage::Output,
+        ]);
+        result
+    }
+    fn execute_observed(
+        &self,
+        binding: &mut Binding,
+        rt: &Runtime,
+        trace: &mut Run,
+    ) -> Result<Turn> {
+        trace.begin(Stage::Runtime);
         // Use the live OpenCode selection for this request. No installation
         // or login state is persisted as part of a Ticket.
         self.current()?;
         let env = rt.probe().map_err(Unavailable)?;
         env.ready().map_err(Unavailable)?;
         self.current()?;
+        trace.success(Stage::Runtime);
+        trace.begin(Stage::Dispatch);
         if let Some(prompt) = self.prompt {
             binding.prepare(rt)?;
             self.current()?;
@@ -772,6 +883,8 @@ impl Request<'_> {
         } else {
             binding.verify(rt)?;
         }
+        trace.success(Stage::Dispatch);
+        trace.begin(Stage::ModelWait);
         let start = std::time::Instant::now();
         let mut last = String::new();
         loop {
@@ -785,15 +898,26 @@ impl Request<'_> {
                 continue;
             };
             self.current()?;
+            trace.begin(Stage::Receipt);
             let (reply, note) = inspect(&messages, binding, &env)?;
+            trace.success(Stage::Receipt);
+            trace_tools(trace, &messages, &env, binding);
+            trace.begin(Stage::ModelWait);
+
             if let Some(mut answer) = reply {
+                trace.success(Stage::ModelWait);
+                trace.begin(Stage::Receipt);
                 self.current()?;
                 rt.probe()
                     .map_err(Unavailable)?
                     .ready()
                     .map_err(Unavailable)?;
                 binding.verify(rt)?;
-                answer.constrain(self.scoped, self.ticket)?;
+                trace.success(Stage::Receipt);
+                trace.begin(Stage::Validation);
+                answer.constrain_observed(self.scoped, self.ticket, Some(trace))?;
+                trace.success(Stage::Validation);
+                trace.begin(Stage::Evidence);
                 let turn = answer.scoped_turn(
                     self.question,
                     self.round,
@@ -801,6 +925,12 @@ impl Request<'_> {
                     self.ticket,
                     self.scoped,
                 )?;
+                if turn.evidence.is_empty() {
+                    trace.event(Stage::Evidence, Status::Skipped, Reason::EvidenceMissing);
+                } else {
+                    trace.success(Stage::Evidence);
+                }
+                trace.begin(Stage::Output);
                 for text in std::iter::once(&turn.conclusion)
                     .chain(&turn.evidence)
                     .chain(&turn.gaps)
@@ -811,6 +941,7 @@ impl Request<'_> {
                     }
                 }
                 self.current()?;
+                trace.success(Stage::Output);
                 return Ok(turn);
             }
             if note != last && !note.is_empty() {

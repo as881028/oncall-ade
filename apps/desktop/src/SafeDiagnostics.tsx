@@ -1,0 +1,28 @@
+import React, {useEffect, useRef, useState} from "react";
+type Snapshot = {enabled: boolean; runs: unknown[]};
+const invoke = window.__TAURI__.core.invoke;
+export function SafeDiagnostics() {
+  const [data,setData] = useState<Snapshot>({enabled:false,runs:[]});
+  const [status,setStatus] = useState("");
+  const area = useRef<HTMLTextAreaElement>(null);
+  const refresh = async (enabled?: boolean) => {
+    try { setData(await invoke<Snapshot>("safe_diagnostics", {enabled: enabled ?? null})); }
+    catch { setStatus("無法讀取安全診斷，請重試。"); }
+  };
+  useEffect(() => { void refresh(); const timer=setInterval(()=>void refresh(),1000); return ()=>clearInterval(timer); },[]);
+  const text = JSON.stringify(data,null,2);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(text); setStatus("已複製安全診斷"); }
+    catch { area.current?.focus(); area.current?.select(); setStatus("請按 Command+C 或 Ctrl+C 複製已選取的診斷"); }
+  };
+  return <section className="displaySettings" data-safe-diagnostics>
+    <h2>安全診斷</h2>
+    <label>記錄本次啟動的查案診斷<input type="checkbox" data-diagnostics-toggle checked={data.enabled} onChange={e=>void refresh(e.currentTarget.checked)}/></label>
+    <p>先開啟，再回到案件按「重新查證」。只記錄隨機 run ID、固定階段、狀態、原因碼與耗時；不記案件或來源內容，也不傳送遠端。</p>
+    <small>最多保留最近 20 次。關閉或退出程式即清除。first_failure 是最早觀察到的失敗；skipped 表示未觀察或未採用，不代表來源正常。耗時從首次觀察階段起算。</small>
+    <p>階段：jira_read 清單讀取 · current_read 本案工具 · history 歷史回饋 · sop 手冊 · model_wait 模型等待 · validation 來源驗證 · evidence 引文與回覆檢查 · output 結果範圍 · delivery 本機保存。</p>
+    <button data-diagnostics-copy onClick={()=>void copy()}>複製安全診斷</button>
+    <textarea ref={area} data-diagnostics-text readOnly aria-label="安全診斷內容" value={text} rows={12} style={{width:"100%"}}/>
+    <p role="status" data-diagnostics-status>{status}</p>
+  </section>;
+}

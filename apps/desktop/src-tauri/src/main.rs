@@ -2,6 +2,7 @@ mod adapters;
 mod agent;
 mod attention;
 mod commands;
+mod diagnostics;
 mod domain;
 mod feedback;
 mod jira;
@@ -530,6 +531,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             action,
+            diagnostics::safe_diagnostics,
             native::native_route,
             native::native_status,
             native::native_action,

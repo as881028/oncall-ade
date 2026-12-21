@@ -862,3 +862,87 @@ fn decoded_reference_copy_is_still_not_a_model_conclusion() {
         assert!(!turn.next.contains("請提供版本"));
     }
 }
+
+#[test]
+fn safe_diagnostics_identify_reference_failures_without_values() {
+    let _guard = crate::diagnostics::TEST_LOCK.lock().unwrap();
+    crate::diagnostics::safe_diagnostics(Some(true));
+    for (name, role) in [("desk_search", "history"), ("desk_manual", "sop")] {
+        for (output, expected) in [
+            (json!({"results":[]}), None),
+            (
+                json!({"message":"SENTINEL_PRIVATE_VALUE"}),
+                Some("FORMAT_UNSUPPORTED"),
+            ),
+            (
+                json!({"token":"SENTINEL_PRIVATE_VALUE"}),
+                Some("PRIVACY_REJECTED"),
+            ),
+            (
+                json!({"isError":true,"content":"SENTINEL_PRIVATE_VALUE"}),
+                Some("TOOL_FAILED"),
+            ),
+        ] {
+            let mut rows = receipt(
+                name,
+                json!({"keywords":"SENTINEL_QUERY"}),
+                output,
+                true,
+                draft(),
+            );
+            rows[1]["parts"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|p| p["state"]["status"] != "error");
+            let binding = Binding {
+                session: "ses_1234".into(),
+                message: "msg_1".into(),
+                ..Default::default()
+            };
+            let env = Environment {
+                reference_tools: [(name.into(), role.into())].into(),
+                agent: "ops".into(),
+                model: "local/test".into(),
+                ..Default::default()
+            };
+            let mut trace = Run::new();
+            let mut answer = inspect(&rows, &binding, &env).unwrap().0.unwrap();
+            trace_tools(&mut trace, &rows, &env, &binding);
+            trace.begin(Stage::Validation);
+            answer
+                .constrain_observed(
+                    &|s| !s.contains("OPS-402"),
+                    Some("OPS-401"),
+                    Some(&mut trace),
+                )
+                .unwrap();
+            trace.success(Stage::Validation);
+            let record = trace.test_record();
+            let text = record.to_string();
+            for forbidden in [
+                "SENTINEL",
+                "OPS-",
+                "desk_",
+                "local/test",
+                "token",
+                "keywords",
+            ] {
+                assert!(!text.contains(forbidden));
+            }
+            match expected {
+                Some(code) => {
+                    assert_eq!(record["first_failure"], role);
+                    assert!(text.contains(code));
+                }
+                None => assert!(record["first_failure"].is_null()),
+            }
+        }
+    }
+    let mut trace = Run::new();
+    trace.begin(Stage::ModelWait);
+    trace.fail(diagnostic_reason(&Stop("查案逾時 SENTINEL_ERROR".into())));
+    assert_eq!(trace.test_record()["first_failure"], "model_wait");
+    assert!(trace.test_record().to_string().contains("TIMEOUT"));
+    assert!(!trace.test_record().to_string().contains("SENTINEL"));
+    crate::diagnostics::safe_diagnostics(Some(false));
+}
