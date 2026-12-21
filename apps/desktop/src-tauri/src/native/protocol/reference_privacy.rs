@@ -5,8 +5,19 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn decoded(raw: &str) -> Result<String, ()> {
+    decoded_limit(raw, 4096)
+}
+pub(super) fn decoded_sop_body(raw: &str) -> Result<String, ()> {
+    let text = decoded_limit(raw, 16 * 1024)?;
+    if text.len() > 16 * 1024 {
+        reject(Rule::P001);
+        return Err(());
+    }
+    Ok(text)
+}
+fn decoded_limit(raw: &str, limit: usize) -> Result<String, ()> {
     let _decoded = Field::child("$decoded");
-    if raw.len() > 4096 {
+    if raw.len() > limit {
         reject(Rule::P001);
         return Err(());
     }

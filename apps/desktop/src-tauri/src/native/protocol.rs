@@ -4,6 +4,9 @@ mod observations;
 mod reference_privacy;
 #[cfg(test)]
 mod reference_tests;
+mod sop_body;
+#[cfg(test)]
+mod sop_body_tests;
 #[cfg(test)]
 mod source_audit_tests;
 use super::*;

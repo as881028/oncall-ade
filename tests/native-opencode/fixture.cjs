@@ -167,7 +167,7 @@ async function model(req, res) {
   let next = "確認影響範圍";
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
-    if (returned.length === 3) return stream(res, null, reference, {keywords: company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : "服務延遲"});
+    if (returned.length === 3) return stream(res, null, reference, {keywords: company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
     const data = JSON.parse(returned[3].content);
     const history = reference === "desk_search";
     if (company.mcpError) {
@@ -181,9 +181,15 @@ async function model(req, res) {
       completed.push(id);
       return stream(res, JSON.stringify({conclusion, evidence, gaps: [], next: "回覆草稿（未送出）請提供影響時段"}));
     }
-    assert.equal(data.kb.kind, history ? "history" : "sop");
-    const hit = data.result.results[0];
-    assert.equal(hit.key, history ? "ARCH-901" : "ARCH-902");
+    if (history) assert.equal(data.kb.kind, "history");
+    else {
+      assert.deepEqual(Object.keys(data).sort(), ["kb","result"]);
+      assert.equal(data.kb, "SYNTHETIC_SOP_SOURCE");
+      assert.equal(typeof data.result, "string");
+      assert.equal(Buffer.byteLength(data.result), company.freeText ? 4096 : 14*1024);
+    }
+    const hit = history ? data.result.results[0] : null;
+    if (history) assert.equal(hit.key, "ARCH-901");
     if (company.freeText) {
       completed.push(id);
       const context = id + " \u670d\u52d9\u5ef6\u9072";
@@ -194,7 +200,7 @@ async function model(req, res) {
         : ["[\u521d\u5224] " + context, evidence[1], "\u672a\u78ba\u8a8d\u5f71\u97ff\u4eba\u6578", draft].join("\n"));
     }
     // Deliberately mix a reference quote with two valid current readings.
-    evidence.push(hit.summary);
+    if (history) evidence.push(hit.summary);
     next = "回覆草稿（未送出）請提供影響時段";
   } else if (company && company.unverified) {
     evidence.splice(0, evidence.length, ...Array.from({length: 6}, (_, n) => "未取得的量測 " + n));

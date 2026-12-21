@@ -218,6 +218,11 @@ pub(super) fn reference(
         }
         break;
     }
+    if matches!(role, Reference::Sop) && raw.trim_start().starts_with('{') {
+        if let Some(value) = value.as_ref().filter(|v| super::sop_body::matches(v)) {
+            return super::sop_body::classify(value, raw, within, summaries);
+        }
+    }
     let fallback = unsupported_reference(value.as_ref(), raw, within);
     let mut text = |s: &str| {
         let allowed = matches!(role, Reference::Sop)

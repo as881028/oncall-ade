@@ -338,7 +338,7 @@ impl Field {
     }
     pub(crate) fn child(key: &str) -> Self {
         let segment = match key {
-            "id" | "key" | "ticket_id" | "ticketId" | "issueKey" | "result" | "results"
+            "id" | "key" | "ticket_id" | "ticketId" | "issueKey" | "kb" | "result" | "results"
             | "content" | "structuredContent" | "text" | "type" | "summary" | "title" | "rank"
             | "score" | "status" | "isError" | "conclusion" | "evidence" | "gaps" | "next"
             | "nextCursor" | "service" | "workspace" | "issues" | "complete" | "total"

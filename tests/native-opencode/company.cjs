@@ -294,7 +294,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
         const book = db.prepare("SELECT data FROM investigations").get().data;
         const {data} = db.prepare("SELECT data FROM workspace").get();
-        assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點|https:\/\/example.com|%76%32/);
+        assert.doesNotMatch([book, data, ...rows.map(r => r.body)].join(" "), /ARCH-90[12]|前例曾調整節點|手冊範例曾重啟節點|https:\/\/example.com|%76%32|SYNTHETIC_SOP_SOURCE|Review current service status/);
         assert.deepEqual(Object.keys(JSON.parse(book).continuations ?? {}).sort(), []);
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
         assert.equal(rows.length, 2);
@@ -331,7 +331,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
-        : "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
+        : "keyword history and bounded SOP result body preserve analysis, current quote and next; no reference proof or retry");
     }
   }
   exports.references = false;

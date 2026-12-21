@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.7 | [SOP 正文格式與有界額度](docs/audits/v2.97.7-sop-result-body.md) | 已登錄 SOP 的 result 純文字、全文保護及 4/14 KiB 桌面合成驗證；E001 不變。 |
 | v2.97.6 | [拒絕欄位與規則診斷](docs/audits/v2.97.6-field-rules.md) | 實際拒絕分支、安全欄位佔位、固定規則碼與桌面複製驗證。 |
 | v2.97.5 | [可選安全診斷](docs/audits/v2.97.5-safe-diagnostics.md) | 固定階段、原因與隨機 run ID；設定開關、重查及複製 smoke，無原始資料。 |
 | v2.97.4 | [參考表示法修補](docs/audits/v2.97.4-reference-representation.md) | 已登錄 history/SOP 的 URL、percent、JSON escape 合成驗證；公司待驗。 |

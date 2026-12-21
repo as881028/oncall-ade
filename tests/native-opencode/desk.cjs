@@ -23,13 +23,14 @@ lines.on("line", line => {
     let text;
     if (params.name === "search" || params.name === "manual") {
       assert(!("ADE_OPENCODE_REFERENCE_TOOLS" in process.env), "ADE receipt classification leaked to MCP");
-      assert(["服務延遲", "格式隔離", "來源暫停"].includes(params.arguments.keywords));
+      assert(["服務延遲", "格式隔離", "來源暫停", "正文短版"].includes(params.arguments.keywords));
       assert.deepEqual(Object.keys(params.arguments), ["keywords"]);
       const history = params.name === "search";
       text = JSON.stringify(params.arguments.keywords === "來源暫停"
         ? {isError: true, content: [{type: "text", text: "合成來源暫停"}]}
         : params.arguments.keywords === "格式隔離"
         ? (history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}})
+        : !history ? {kb:"SYNTHETIC_SOP_SOURCE", result:"Review current service status. ".repeat(600).slice(0,params.arguments.keywords === "正文短版" ? 4096 : 14*1024)}
         : {
         kb: {kind: history ? "history" : "sop", url: "https://example.com/docs%20index"},
         result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點 https://example.com/runbook%20v2"}

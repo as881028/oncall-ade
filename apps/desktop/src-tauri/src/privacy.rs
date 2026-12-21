@@ -23,7 +23,15 @@ fn normalized(value: &str) -> String {
 }
 
 pub fn check_text(value: &str) -> Result<(), String> {
-    if value.len() > 4096 {
+    check_text_limit(value, 4096)
+}
+// Called only after the registered SOP result-envelope contract is checked.
+// Scan the whole bounded body with exactly the shared sensitive rules.
+pub(crate) fn check_sop_body(value: &str) -> Result<(), String> {
+    check_text_limit(value, 16 * 1024)
+}
+fn check_text_limit(value: &str, limit: usize) -> Result<(), String> {
+    if value.len() > limit {
         reject(Rule::P001);
         return Err(DENIED.into());
     }
