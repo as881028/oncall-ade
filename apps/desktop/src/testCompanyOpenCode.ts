@@ -70,11 +70,16 @@ export async function testCompanyOpenCode(
     for (const id of [first, second]) {
       const session = dispatch.cases[id].sessions.standard;
       const msg = dispatch.agent.messages.find(m => m.number === session.issue?.chat_message);
+      const isolated = msg?.text.includes("[REF_FORMAT_");
       if (session.state !== "blocked" || session.turns.length || !msg || msg.evidence.length ||
-          msg.text !== session.issue?.text || !msg.text.includes(id + " 服務延遲"))
+          msg.text !== session.issue?.text || !msg.text.includes(id + (isolated ? " 工單延遲" : " 服務延遲")))
         throw Error("Unverified Ticket was lost or promoted");
       await showDetails(id);
-      const marker = msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
+      const code = id === first ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop";
+      if (isolated && (!msg.text.includes(code) || !msg.text.includes(id + " 監控 ") ||
+          /回覆草稿（未送出）|可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類/.test(msg.text)))
+        throw Error("Reference isolation lost current readings or exposed a draft/source");
+      const marker = isolated ? code : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
       if (msg.text.includes("## ")) {
         const reply = document.querySelector(card(id) + " .answerText");

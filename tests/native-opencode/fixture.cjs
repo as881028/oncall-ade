@@ -167,9 +167,14 @@ async function model(req, res) {
   let next = "確認影響範圍";
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
-    if (returned.length === 3) return stream(res, null, reference, {keywords: "服務延遲"});
+    if (returned.length === 3) return stream(res, null, reference, {keywords: company.quarantine ? "格式隔離" : "服務延遲"});
     const data = JSON.parse(returned[3].content);
     const history = reference === "desk_search";
+    if (company.quarantine) {
+      assert.deepEqual(data, history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}});
+      completed.push(id);
+      return stream(res, JSON.stringify({conclusion, evidence, gaps: [], next: "回覆草稿（未送出）請提供影響時段"}));
+    }
     assert.equal(data.kb.kind, history ? "history" : "sop");
     const hit = data.result.results[0];
     assert.equal(hit.key, history ? "ARCH-901" : "ARCH-902");

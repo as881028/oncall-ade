@@ -265,6 +265,7 @@ pub(super) struct Answer<'a> {
     failed: bool,
     history: History,
     reference_summaries: Vec<String>,
+    reference_notes: Vec<String>,
 }
 impl Answer<'_> {
     pub fn constrain(&mut self, within: &dyn Fn(&str) -> bool, ticket: Option<&str>) -> Result<()> {
@@ -304,6 +305,11 @@ impl Answer<'_> {
                 .ok_or_else(|| {
                     Stop("參考工具未提供有效查詢條件或指向其他 Ticket，已停止本輪".into())
                 })?;
+                if let Some(note) = observations::reference_note(role, disposition) {
+                    if !self.reference_notes.contains(&note) {
+                        self.reference_notes.push(note);
+                    }
+                }
                 self.history = self.history.max(disposition);
                 continue;
             }
@@ -470,20 +476,32 @@ impl Answer<'_> {
                 "已排除參考或關聯資料，未找到能單獨核對的本案引文".into()
             } else {
                 format!(
-                    "無法確認參考資料的範圍，僅列出本案引文供人工確認\n{}",
+                    "參考來源已隔離，僅列出可單獨核對的本案引文\n{}",
                     answer.evidence.join("\n")
                 )
             };
             answer.evidence.clear();
-            let reason = if unsafe_reference {
-                "回覆可能引用他案或超出可顯示範圍，已排除模型推論與草稿"
+            let reason = if self.history == History::Restricted {
+                "[REF_RESTRICTED] 參考資料未通過隱私或安全限制，已排除模型推論與草稿"
+            } else if unsafe_reference {
+                "[REF_MODEL_REFERENCE] 回覆明示跨案、重用參考原文或超出顯示限制，已排除模型推論與草稿"
+            } else if matches!(self.history, History::Quarantined | History::Unclassified) {
+                "參考格式尚未支援或資格未確認；僅保留本案已核對引文，未發布模型草稿"
             } else if has_reference && self.history == History::Mixed {
                 "無法分離參考資料，請核對搜尋摘要或 SOP 的回傳格式"
             } else {
                 "已排除歷史與關聯資料，未採用可能混入其他案件的模型結論"
             };
             answer.gaps = vec![reason.into()];
-            answer.next = "請限縮查詢至本案後重新調查".into();
+            answer.next = if matches!(self.history, History::Quarantined | History::Unclassified) {
+                "請核對已設定參考工具的回傳欄位形狀（不含值），或停用該來源後重查本案"
+            } else {
+                "請限縮查詢至本案後重新調查"
+            }
+            .into();
+        }
+        if !self.reference_notes.is_empty() {
+            answer.gaps.push(self.reference_notes.join("；"));
         }
         let safe = |s: &str| {
             if s.len() > 4096 {
@@ -662,6 +680,7 @@ pub(super) fn inspect<'a>(
                     failed,
                     history: History::None,
                     reference_summaries: Vec::new(),
+                    reference_notes: Vec::new(),
                 }),
                 note,
             ));
@@ -848,6 +867,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         }
     }
 
@@ -1084,6 +1104,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         };
         let sources = ["Uptime Kuma KUMA-1 · 231ms".to_string()];
         let turn = answer.turn("比較", 1, Some(&sources)).unwrap();
@@ -1100,6 +1121,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         };
         let turn = direct.turn("SOP", 1, Some(&[])).unwrap();
         assert!(turn.evidence.is_empty() && turn.gaps.is_empty() && turn.next.is_empty());
@@ -1124,6 +1146,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         };
         let turn = answer.turn("查證", 1, None).unwrap();
         assert_eq!(turn.evidence, [observed]);
@@ -1138,6 +1161,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         };
         let turn = skill.turn("查證", 1, None).unwrap();
         assert!(turn.evidence.is_empty() && !turn.gaps.is_empty());
@@ -1151,6 +1175,7 @@ mod tests {
             failed: false,
             history: History::None,
             reference_summaries: Vec::new(),
+            reference_notes: Vec::new(),
         };
         assert!(unsafe_text.turn("查證", 1, None).is_err());
     }

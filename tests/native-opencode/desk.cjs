@@ -23,9 +23,12 @@ lines.on("line", line => {
     let text;
     if (params.name === "search" || params.name === "manual") {
       assert(!("ADE_OPENCODE_REFERENCE_TOOLS" in process.env), "ADE receipt classification leaked to MCP");
-      assert.deepEqual(params.arguments, {keywords: "服務延遲"});
+      assert(["服務延遲", "格式隔離"].includes(params.arguments.keywords));
+      assert.deepEqual(Object.keys(params.arguments), ["keywords"]);
       const history = params.name === "search";
-      text = JSON.stringify({
+      text = JSON.stringify(params.arguments.keywords === "格式隔離"
+        ? (history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}})
+        : {
         kb: {kind: history ? "history" : "sop"},
         result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點"}
           : {key: "ARCH-902", summary: "手冊範例曾重啟節點"}]},

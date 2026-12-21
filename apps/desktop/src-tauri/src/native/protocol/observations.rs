@@ -144,6 +144,9 @@ pub(super) enum History {
     None,
     Summaries,
     References,
+    Quarantined,
+    Unclassified,
+    Restricted,
     Mixed,
 }
 
@@ -181,9 +184,11 @@ pub(super) fn reference(
         }
         break;
     }
+    let fallback = unsupported_reference(value.as_ref(), raw, within);
     let mut text = |s: &str| {
         let allowed = matches!(role, Reference::Sop)
             && !s.trim().is_empty()
+            && serde_json::from_str::<Value>(s).is_err()
             && !s.trim_start().starts_with(['{', '[', '"'])
             && crate::privacy::check_text(s).is_ok();
         if allowed {
@@ -191,22 +196,27 @@ pub(super) fn reference(
         }
         allowed
     };
+    // Direct foreign reads remain a hard stop even if the response is also private.
+    if let Some(v) = &value {
+        for obj in [v, &v["result"]] {
+            for k in IDENTIFIERS {
+                if obj
+                    .get(k)
+                    .is_some_and(|id| !in_scope(&id.to_string(), within))
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    // Privacy failure is never just a format mismatch, including envelope metadata.
+    if fallback == History::Restricted {
+        return Some(fallback);
+    }
     let allowed = match value {
         None => text(raw),
         Some(Value::String(s)) => text(&s),
         Some(mut v) => {
-            // No direct foreign Ticket at either envelope level, even if a
-            // lookup tool was misclassified. Never index the result list.
-            for obj in [&v, &v["result"]] {
-                for k in IDENTIFIERS {
-                    if obj
-                        .get(k)
-                        .is_some_and(|id| !in_scope(&id.to_string(), within))
-                    {
-                        return None;
-                    }
-                }
-            }
             let hits = if v.is_array() {
                 v.take()
             } else if v["result"].is_object() {
@@ -238,8 +248,76 @@ pub(super) fn reference(
     Some(if allowed {
         History::References
     } else {
-        History::Mixed
+        fallback
     })
+}
+
+// Classify only; no value from this path enters observations or supports a draft.
+// Nested/encoded/foreign content is deliberately not treated as a safe flat result.
+fn unsupported_reference(
+    value: Option<&Value>,
+    raw: &str,
+    within: &dyn Fn(&str) -> bool,
+) -> History {
+    let safe_scalar = |v: &Value| match v {
+        Value::String(s) => parse(s).is_none() && !s.trim_start().starts_with(['{', '[', '"']),
+        v => !v.is_array() && !v.is_object(),
+    };
+    let private = match value {
+        Some(v) => crate::privacy::validate(v).is_err(),
+        None => crate::privacy::check_text(raw).is_err(),
+    };
+    if private {
+        return History::Restricted;
+    }
+    let flat = match value {
+        Some(Value::Object(o)) => o.iter().all(|(k, v)| {
+            !matches!(
+                k.to_ascii_lowercase().as_str(),
+                "description"
+                    | "body"
+                    | "content"
+                    | "comment"
+                    | "comments"
+                    | "changelog"
+                    | "fields"
+                    | "history"
+                    | "attachment"
+                    | "attachments"
+                    | "worklog"
+            ) && safe_scalar(v)
+        }),
+        Some(v) => safe_scalar(v),
+        None => !raw.trim_start().starts_with(['{', '[', '"']),
+    };
+    if flat && in_scope(raw, within) {
+        History::Quarantined
+    } else {
+        History::Unclassified
+    }
+}
+
+pub(super) fn reference_note(role: Reference, state: History) -> Option<String> {
+    let role = match role {
+        Reference::History => "history",
+        Reference::Sop => "sop",
+    };
+    let (code, reason) = match state {
+        History::Quarantined => (
+            "REF_FORMAT_UNSUPPORTED",
+            "不支援的參考格式已隔離，未採用為證據或草稿依據",
+        ),
+        History::Unclassified => (
+            "REF_FORMAT_UNCLASSIFIED",
+            "參考格式或內容範圍尚未確認，已隔離來源及模型草稿",
+        ),
+        History::Restricted => (
+            "REF_RESTRICTED",
+            "參考資料未通過隱私或安全限制，已排除模型推論與草稿",
+        ),
+        _ => return None,
+    };
+    Some(format!("[{code}/{role}] {reason}"))
 }
 
 const IDENTIFIERS: [&str; 5] = ["key", "ticketId", "ticket_id", "issueKey", "id"];

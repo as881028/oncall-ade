@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.2｜參考來源隔離與診斷</title>
+<style>body{font:1rem/1.7 system-ui;max-width:58rem;margin:3rem auto;padding:0 1rem;color:#1a2633}code{background:#eef2f5}td,th{padding:.6rem;text-align:left;border-bottom:1px solid #ddd}table{border-collapse:collapse;width:100%}</style>
+<h1>v2.97.2：參考來源隔離與診斷</h1>
+<p>基於公開 main <code>95b44a6fa1c9f16824264ad39d90f7ff56a550d8</code>。只使用合成資料；沒有取得公司原案、內網回傳或憑證，不能宣稱已修復公司實際案件。</p>
+<h2>診斷與窄修</h2>
+<p>原本 reference() 用同一個 Mixed 結果處理不支援格式與不安全內容。scoped_turn() 又依模型欄位中的跨案標記、參考原文比對或顯示長度決定泛稱的「可能引用他案」。僅憑此畫面無法確定公司實際觸發哪一條路徑。</p>
+<p>現在只對明確設定的 history / sop 參考來源區分隔離原因。正常且已支援的摘要或純文字 SOP 保持原有初判流程；未支援格式不擴充成可信來源。隔離後只顯示本輪可單獨比對的本案引文，不發布模型結論或草稿，也不建立可接續的成功 Session。UI 的覆核仍可保持 blocked，代表草稿資格未通過，不代表本案資訊全部消失。</p>
+<table><tr><th>狀態碼</th><th>含意／下一步</th></tr>
+<tr><td><code>REF_FORMAT_UNSUPPORTED/history|sop</code></td><td>平坦或空結果通過既有範圍與隱私檢查，但不符合支援的參考契約。來源隔離，保留本案引文。</td></tr>
+<tr><td><code>REF_FORMAT_UNCLASSIFIED/history|sop</code></td><td>巢狀、編碼、明細或其他範圍無法確認的形狀，不把它判成已安全或可信；來源與模型輸出隔離。</td></tr>
+<tr><td><code>REF_RESTRICTED</code></td><td>未通過既有隱私／安全限制，保留限制；不得用轉換格式繞過。</td></tr>
+<tr><td><code>REF_MODEL_REFERENCE</code></td><td>模型欄位出現範圍外標記、參考原文比對命中或超過顯示限制。排除模型推論與草稿，仍可保留本案引文。</td></tr></table>
+<p>直接讀其他 Ticket、跨案查詢參數、未登錄工具、敏感資料與缺少本案來源的原有保護未放寬。純量 null / 數值也不再當成有效的純文字 SOP。這些都是 ADE 收到回條後的顯示與證據檢查，不會撤回 OpenCode 已看見的原始工具輸出；公司端仍須先限制核准工具與回傳欄位。</p>
+<h2>合成驗證</h2>
+<ul><li>新增重現測試在 v2.97.1 失敗，修正後通過。7 個新增 Rust 測試涵蓋兩路正常／不支援／不明格式、空值、無本案來源、敏感結果、明示跨案、原文搬運、混合順序與未登錄工具。</li>
+<li>完整 Rust：394 通過、7 依預設略過；相關前端文字與案件測試：30 通過。前端 TypeScript / esbuild 與 macOS debug build 通過。</li>
+<li>隔離 OpenCode 1.19.6 + 本機合成模型 + 唯讀 MCP 的 --company 桌面流程：正常參考、自然文字、格式隔離及各自重開；檢查可見診斷、本案讀值、草稿禁用、SQLite 結果、零 outbox、無重複送查或續接。</li></ul>
+<h2>公司還需提供／確認</h2>
+<p>請先確認 ADE_OPENCODE_REFERENCE_TOOLS 的工具名稱精確匹配及 history / sop 用途。只回填：狀態碼、角色、參數的型別與去值欄位形狀、輸出包裝與型別（例如 <code>result.results: array&lt;object&gt;</code> 或 <code>document.text: string</code>）、是否有本案來源。不要提供值、單號、原文、端點或憑證；欄位名稱本身若敏感也應代換。</p>
+<p>用核准的原案在公司內複驗。尚未驗證公司的實際工具格式、模型行為、授權、Ubuntu 或正式發布套件；本次沒有部署、公司寫回或公開資料上傳。若資格仍不明，維持草稿停用，不擴大接受任意 JSON。</p>
+<p><a href="../handoff/INTERNAL_HANDOFF.md">接手清單</a> · <a href="v2.97.1.html">前版</a></p></html>

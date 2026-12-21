@@ -274,8 +274,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   // These tools return only previous cases, without the current Ticket ID
   // in the query or the envelope. Neither may supply current case proof.
   exports.references = true;
-  for (const variant of ["references", "natural"]) {
+  for (const variant of ["references", "natural", "quarantine"]) {
     exports.freeText = variant === "natural";
+    exports.quarantine = variant === "quarantine";
     const references = home + "/" + variant;
     const offset = started.length;
     for (const phase of [variant, variant + "-restart"]) {
@@ -305,9 +306,13 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
           assert(session.issue.text.startsWith("AI 初判"));
-          assert(session.issue.text.includes(item.id + " 服務延遲"));
+          assert(session.issue.text.includes(item.id + (exports.quarantine ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
-          assert(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"));
+          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine);
+          if (exports.quarantine) {
+            assert(session.issue.text.includes(item.id === "OPS-401" ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop"));
+            assert.doesNotMatch(session.issue.text, /可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類/);
+          }
           if (exports.freeText) {
             assert(session.issue.text.includes("未確認影響人數"));
             assert(session.issue.text.includes(item.id === "OPS-401"
@@ -316,10 +321,13 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           }
         }
       } finally { db.close(); }
-      console.log("PASS", phase, "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
+      console.log("PASS", phase, exports.quarantine
+        ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
+        : "keyword history and SOP preserve provisional findings and drafts, no foreign proof or retry");
     }
   }
   exports.references = false;
+  exports.quarantine = false;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
@@ -330,6 +338,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 11, "Alert also dispatched a Ticket");
+  assert.equal(started.length, 13, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

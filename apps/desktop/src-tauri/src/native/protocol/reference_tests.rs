@@ -526,3 +526,237 @@ fn alias_history_with_sensitive_or_detailed_fields_remains_blocked() {
         assert!(turn.conclusion.contains("待確認版本"));
     }
 }
+
+#[test]
+fn unsupported_reference_formats_have_precise_isolation_status() {
+    for (name, output, code) in [
+        (
+            "desk_search",
+            json!({"message":"no matching records"}),
+            "REF_FORMAT_UNSUPPORTED",
+        ),
+        (
+            "desk_manual",
+            json!({"document":{"text":"僅供參考的步驟"}}),
+            "REF_FORMAT_UNCLASSIFIED",
+        ),
+    ] {
+        let rows = receipt(name, json!({"query":"release"}), output, true, draft());
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert!(turn.conclusion.contains("待確認版本"));
+        assert!(!turn.next.contains("請提供版本"));
+        assert!(
+            turn.gaps.iter().any(|s| s.contains(code)),
+            "{:?}",
+            turn.gaps
+        );
+        assert!(!turn.gaps.iter().any(|s| s.contains("可能引用他案")));
+        assert!(turn.evidence.is_empty());
+    }
+}
+
+#[test]
+fn both_reference_roles_keep_their_normal_contract_but_never_supply_proof() {
+    for (name, output) in [
+        ("desk_search", search()),
+        ("desk_manual", json!("先確認版本並核對變更時間")),
+    ] {
+        for current in [false, true] {
+            let rows = receipt(
+                name,
+                json!({"query":"release"}),
+                output.clone(),
+                current,
+                draft(),
+            );
+            let turn = check(&rows, Some("OPS-401")).unwrap();
+            assert_eq!(turn.conclusion.contains("需再確認部署條件"), current);
+            assert_eq!(turn.next.contains("請提供版本"), current);
+            assert!(turn.evidence.is_empty());
+            assert!(!turn.gaps.iter().any(|s| s.contains("REF_FORMAT")));
+        }
+    }
+}
+
+#[test]
+fn unsupported_flat_and_nested_results_never_authorize_a_draft_for_either_role() {
+    for name in ["desk_search", "desk_manual"] {
+        for (output, code) in [
+            (
+                json!({"message":"來源暫未提供摘要"}),
+                "REF_FORMAT_UNSUPPORTED",
+            ),
+            (
+                json!({"document":{"text":"來源暫未提供摘要"}}),
+                "REF_FORMAT_UNCLASSIFIED",
+            ),
+            (
+                json!({"content":"來源暫未提供摘要"}),
+                "REF_FORMAT_UNCLASSIFIED",
+            ),
+            (json!("{invalid"), "REF_FORMAT_UNCLASSIFIED"),
+            (Value::Null, "REF_FORMAT_UNSUPPORTED"),
+        ] {
+            for current in [false, true] {
+                let mut reply = draft();
+                reply["conclusion"] = json!("來源暫未提供摘要，沿用既有作法");
+                reply["evidence"] = json!(["待確認版本", "來源暫未提供摘要"]);
+                let turn = check(
+                    &receipt(
+                        name,
+                        json!({"query":"release"}),
+                        output.clone(),
+                        current,
+                        reply,
+                    ),
+                    Some("OPS-401"),
+                )
+                .unwrap();
+                let stored = serde_json::to_string(&turn).unwrap();
+                assert_eq!(turn.conclusion.contains("待確認版本"), current);
+                assert!(turn.evidence.is_empty());
+                assert!(stored.contains(code), "{name}: {stored}");
+                for hidden in [
+                    "來源暫未提供摘要",
+                    "沿用既有作法",
+                    "請提供版本",
+                    "可能引用他案",
+                ] {
+                    assert!(!stored.contains(hidden), "{hidden}: {stored}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn reference_privacy_failure_is_not_reported_as_a_format_error() {
+    for name in ["desk_search", "desk_manual"] {
+        for output in [
+            json!({"token":"synthetic_hidden_secret"}),
+            json!({"results":[{"key":"OPS-402","summary":"前例","token":"synthetic_hidden_secret"}]}),
+            json!({"document":{"token":"synthetic_hidden_secret"}}),
+        ] {
+            let mut reply = draft();
+            reply["next"] = json!("synthetic_hidden_secret");
+            let turn = check(
+                &receipt(name, json!({"query":"release"}), output, true, reply),
+                Some("OPS-401"),
+            )
+            .unwrap();
+            let stored = serde_json::to_string(&turn).unwrap();
+            assert!(stored.contains("REF_RESTRICTED"));
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(!stored.contains("synthetic_hidden_secret"));
+            assert!(!stored.contains("需再確認部署條件"));
+            assert!(!stored.contains("REF_FORMAT_UNSUPPORTED"));
+        }
+    }
+}
+
+#[test]
+fn copying_or_explicit_foreign_citation_remains_distinct_from_format_failure() {
+    for (name, output, forbidden) in [
+        ("desk_search", search(), "舊環境已豁免"),
+        (
+            "desk_manual",
+            json!("先核對特殊合成步驟"),
+            "先核對特殊合成步驟",
+        ),
+    ] {
+        for text in [forbidden, "沿用 OPS-402 的結論"] {
+            let mut reply = draft();
+            reply["next"] = json!(text);
+            let turn = check(
+                &receipt(
+                    name,
+                    json!({"query":"release"}),
+                    output.clone(),
+                    true,
+                    reply,
+                ),
+                Some("OPS-401"),
+            )
+            .unwrap();
+            let stored = serde_json::to_string(&turn).unwrap();
+            assert!(stored.contains("REF_MODEL_REFERENCE"));
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(!stored.contains(text));
+            assert!(turn.evidence.is_empty());
+        }
+    }
+}
+
+#[test]
+fn mixed_reference_order_cannot_restore_a_quarantined_draft() {
+    for swap in [false, true] {
+        for (manual, code) in [
+            (
+                json!({"format":"unavailable"}),
+                "REF_FORMAT_UNSUPPORTED/sop",
+            ),
+            (
+                json!({"document":{"text":"不可信內容"}}),
+                "REF_FORMAT_UNCLASSIFIED/sop",
+            ),
+            (
+                json!({"token":"synthetic_hidden_secret"}),
+                "REF_RESTRICTED/sop",
+            ),
+        ] {
+            let mut rows = receipt(
+                "desk_search",
+                json!({"query":"release"}),
+                search(),
+                true,
+                draft(),
+            );
+            let extra = receipt(
+                "desk_manual",
+                json!({"query":"release"}),
+                manual,
+                false,
+                draft(),
+            )[1]["parts"][0]
+                .clone();
+            rows[1]["parts"].as_array_mut().unwrap().insert(0, extra);
+            if swap {
+                rows[1]["parts"].as_array_mut().unwrap().swap(0, 1);
+            }
+            let turn = check(&rows, Some("OPS-401")).unwrap();
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(!turn.next.contains("請提供版本"));
+            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert!(turn.gaps.iter().any(|s| s.contains(code)));
+            assert!(turn.evidence.is_empty());
+        }
+    }
+}
+
+#[test]
+fn unknown_reference_registration_and_direct_foreign_reads_still_stop() {
+    for name in ["desk_search", "desk_manual", "unregistered"] {
+        for output in [
+            json!({"key":"OPS-402","body":"他案明細"}),
+            json!({"key":"OPS-402","token":"synthetic_hidden_secret"}),
+            json!({"result":{"ticket_id":"OPS-402"}}),
+        ] {
+            assert!(check(
+                &receipt(name, json!({"query":"release"}), output, true, draft()),
+                Some("OPS-401")
+            )
+            .is_err());
+        }
+        assert!(check(
+            &receipt(
+                name,
+                json!({"id":"OPS-402"}),
+                json!({"message":"empty"}),
+                true,
+                draft()
+            ),
+            Some("OPS-401")
+        )
+        .is_err());
+    }
+}
