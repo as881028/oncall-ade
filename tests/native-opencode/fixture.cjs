@@ -180,9 +180,14 @@ async function model(req, res) {
   }
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
-    if (returned.length === 3) return stream(res, null, reference, {keywords: company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
+    if (returned.length === 3) return stream(res, null, reference, {keywords: company.restricted ? "受限參考" : company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
     const data = JSON.parse(returned[3].content);
     const history = reference === "desk_search";
+    if (company.restricted) {
+      assert.equal(data.token,"SYNTHETIC_RESTRICTED_SENTINEL");
+      completed.push(id);
+      return stream(res, JSON.stringify({conclusion, evidence, next:"回覆草稿（未送出）請提供影響時段"}));
+    }
     if (company.mcpError) {
       assert.deepEqual(data, {isError: true, content: [{type: "text", text: "合成來源暫停"}]});
       completed.push(id);

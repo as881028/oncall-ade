@@ -23,6 +23,15 @@ static PROSE: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+// References admit only an explicit status vocabulary, not arbitrary prose
+// following a sensitive term. Output's established prose policy is unchanged.
+static REFERENCE_STATUS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:(?:(?:is|has)[ ]+)?(?:expired|invalid|missing|revoked|required)|",
+        r#"已過期|已失效|已撤銷|不存在|未設定|缺少必要資訊)(?:$|[，。！？、；.,;!?」』”"'\s])"#
+    ))
+    .unwrap()
+});
 // The interrogative 是否 (whether) does not assign a value. PROSE must
 // still match, and the full display copy must pass the shared check.
 static ASSIGNMENT: LazyLock<Regex> =
@@ -57,12 +66,26 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
         return Err(DENIED.into());
     }
 
+    let out = operational_prose(&display, true)?;
+    check_text(&out)?;
+    Ok(out)
+}
+
+// Shared narrow recognition of operational status prose, never assignments.
+// References use the stricter mode: a bare sensitive term is not accepted.
+// This helper neither hides URLs nor removes any text except recognized terms.
+pub(super) fn operational_prose(display: &str, allow_bare: bool) -> Result<String, String> {
+    if GITLAB_CREDENTIAL.is_match(&normalized(display)) {
+        reject(Rule::P002);
+        return Err(DENIED.into());
+    }
     let mut out = String::with_capacity(display.len());
     let mut cursor = 0;
     for term in TERM.find_iter(&display) {
         let before = display[..term.start()].chars().next_back();
         let after = display[term.end()..].trim_start_matches([' ', '\t', '　']);
-        if before.is_some_and(|c| c.is_ascii_alphanumeric() || "_-./+=".contains(c))
+        if (!allow_bare && !REFERENCE_STATUS.is_match(after))
+            || before.is_some_and(|c| c.is_ascii_alphanumeric() || "_-./+=".contains(c))
             || ASSIGNMENT.is_match(after)
             || !PROSE.is_match(after)
         {
@@ -80,7 +103,6 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
         cursor = term.end();
     }
     out.push_str(&display[cursor..]);
-    check_text(&out)?;
     Ok(out)
 }
 

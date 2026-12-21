@@ -275,7 +275,8 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   // These tools return only previous cases, without the current Ticket ID
   // in the query or the envelope. Neither may supply current case proof.
   exports.references = true;
-  for (const variant of ["references", "natural", "quarantine", "mcp-error"]) {
+  for (const variant of ["references", "natural", "quarantine", "mcp-error", "restricted"]) {
+    exports.restricted = variant === "restricted";
     exports.freeText = variant === "natural";
     exports.quarantine = variant === "quarantine";
     exports.mcpError = variant === "mcp-error";
@@ -308,9 +309,13 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
           assert(session.issue.text.startsWith("AI 初版回覆｜尚未驗證"));
-          assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError) ? " 工單延遲" : " 服務延遲")));
+          assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError || exports.restricted) ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
-          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError);
+          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError && !exports.restricted);
+          if (exports.restricted) {
+            assert(session.issue.text.includes("REF_RESTRICTED"));
+            assert.doesNotMatch(body,/SYNTHETIC_RESTRICTED_SENTINEL/);
+          }
           if (exports.mcpError) {
             assert(session.issue.text.includes("TOOL_RESULT_UNAVAILABLE"));
             assert.doesNotMatch(session.issue.text, /合成來源暫停|服務延遲|可能引用他案|REF_FORMAT/);
@@ -327,13 +332,14 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           }
         }
       } finally { db.close(); }
-      console.log("PASS", phase, exports.mcpError
+      console.log("PASS", phase, exports.restricted ? "genuine restricted reference remains isolated, current quotes retained, no draft" : exports.mcpError
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
         : "keyword history and bounded SOP result body preserve analysis, current quote and next; no reference proof or retry");
     }
   }
+  exports.restricted = false;
   exports.references = false;
   exports.quarantine = false;
   exports.mcpError = false;

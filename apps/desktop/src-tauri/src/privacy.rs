@@ -26,9 +26,30 @@ pub fn check_text(value: &str) -> Result<(), String> {
     check_text_limit(value, 4096)
 }
 // Called only after the registered SOP result-envelope contract is checked.
-// Scan the whole bounded body with exactly the shared sensitive rules.
+// Recognize narrow reference status prose, then scan the entire bounded body.
 pub(crate) fn check_sop_body(value: &str) -> Result<(), String> {
-    check_text_limit(value, 16 * 1024)
+    check_reference_limit(value, 16 * 1024)
+}
+pub(crate) fn check_reference_text(value: &str) -> Result<(), String> {
+    check_reference_limit(value, 4096)
+}
+fn check_reference_limit(value: &str, limit: usize) -> Result<(), String> {
+    if value.len() > limit {
+        reject(Rule::P001);
+        return Err(DENIED.into());
+    }
+    let prose = {
+        let _mute = crate::diagnostics::Mute::new();
+        answer::operational_prose(value, false)
+    }
+    .map_err(|_| {
+        reject(Rule::P002);
+        DENIED.to_owned()
+    })?;
+    // Input/decoded bytes were bounded above. Recognition may expand a term
+    // into Chinese; scan all of that bounded temporary copy without charging
+    // the display expansion against the source input budget a second time.
+    check_text_limit(&prose, prose.len())
 }
 fn check_text_limit(value: &str, limit: usize) -> Result<(), String> {
     if value.len() > limit {

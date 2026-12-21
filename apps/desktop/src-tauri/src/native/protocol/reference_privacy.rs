@@ -82,7 +82,7 @@ fn decoded_limit(raw: &str, limit: usize) -> Result<String, ()> {
 pub(super) fn check_text(raw: &str) -> Result<(), ()> {
     // Removing only the scheme delimiter leaves userinfo, credential names,
     // personal data and decoded sensitive content subject to the global gate.
-    crate::privacy::check_text(&decoded(raw)?.replace("://", "/")).map_err(|_| ())
+    crate::privacy::check_reference_text(&decoded(raw)?.replace("://", "/")).map_err(|_| ())
 }
 
 pub(super) fn validate(value: &Value) -> Result<(), ()> {
@@ -98,7 +98,9 @@ pub(super) fn validate(value: &Value) -> Result<(), ()> {
                     let _field = Field::child(key);
                     {
                         let _key = Field::child("$key");
-                        check_text(key)?;
+                        // Keys remain strict: never translate a credential field name.
+                        crate::privacy::check_text(&decoded(key)?.replace("://", "/"))
+                            .map_err(|_| ())?;
                     }
                     walk(value, depth + 1)?;
                 }

@@ -1052,3 +1052,119 @@ fn actual_structure_scope_and_output_branches_have_field_rules() {
     assert!(!record.to_string().contains("OPS-402"));
     crate::diagnostics::safe_diagnostics(Some(false));
 }
+
+#[test]
+fn registered_operational_status_prose_preserves_complete_safe_draft() {
+    let prose = "GitLab token expired. Authorization header missing. GitLab token 已過期。";
+    assert!(crate::privacy::check_text(prose).is_err());
+    assert!(crate::privacy::answer_text(prose).is_ok());
+    for (name, result) in [
+        (
+            "desk_search",
+            json!({"results":[{"key":"ARCH-901","summary":prose}]}),
+        ),
+        ("desk_manual", json!(prose)),
+        ("desk_manual", json!({"result":prose})),
+        (
+            "desk_manual",
+            json!({"results":[{"key":"ARCH-901","summary":prose}]}),
+        ),
+    ] {
+        let turn = check(
+            &receipt(name, json!({"keywords":"release"}), result, true, draft()),
+            Some("OPS-401"),
+        )
+        .unwrap();
+        assert!(
+            turn.conclusion.contains("需再確認部署條件"),
+            "safe prose isolated"
+        );
+        assert!(turn.conclusion.contains("待確認版本"));
+        assert!(turn.next.contains("請提供版本"));
+        assert!(turn.evidence.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(prose));
+    }
+}
+
+#[test]
+fn operational_prose_keeps_sensitive_keys_values_scope_and_copy_guards() {
+    for text in [
+        "token=SYNTHETIC_SECRET",
+        "Authorization: Bearer SYNTHETIC_SECRET",
+        "token",
+        "token is SYNTHETIC_SECRET",
+        "token合成憑證值",
+        "%74oken=SYNTHETIC_SECRET",
+        r"\u0074oken=SYNTHETIC_SECRET",
+        "test@example.invalid",
+        "https://user:pass@example.invalid",
+        "GitLab token expired. token=SYNTHETIC_SECRET",
+    ] {
+        for name in ["desk_search", "desk_manual"] {
+            let output = if name == "desk_search" {
+                json!({"results":[{"key":"ARCH-901","summary":text}]})
+            } else {
+                json!({"result":text})
+            };
+            let turn = check(
+                &receipt(name, json!({"keywords":"release"}), output, true, draft()),
+                Some("OPS-401"),
+            )
+            .unwrap();
+            assert!(
+                !turn.conclusion.contains("需再確認部署條件"),
+                "restricted reference kept draft"
+            );
+            assert!(!turn.next.contains("請提供版本"));
+            assert!(!serde_json::to_string(&turn)
+                .unwrap()
+                .contains("SYNTHETIC_SECRET"));
+        }
+    }
+    for key in ["token", "authorization", "secret", "api_key"] {
+        assert!(super::reference_privacy::validate(&json!({key:"synthetic-value"})).is_err());
+    }
+    let prose = "GitLab token expired.";
+    let mut copied = draft();
+    copied["conclusion"] = json!(prose);
+    let turn = check(
+        &receipt(
+            "desk_manual",
+            json!({"document":"release"}),
+            json!({"result":prose}),
+            true,
+            copied,
+        ),
+        Some("OPS-401"),
+    )
+    .unwrap();
+    assert!(!turn.conclusion.contains(prose));
+    assert!(!turn.next.contains("請提供版本"));
+    assert!(check(
+        &receipt(
+            "desk_manual",
+            json!({"id":"OPS-402"}),
+            json!({"result":prose}),
+            true,
+            draft()
+        ),
+        Some("OPS-401")
+    )
+    .is_err());
+    assert!(crate::privacy::check_text(prose).is_err());
+    let mut long = "Review current status. ".repeat(800);
+    long.truncate(16 * 1024 - prose.len());
+    long.push_str(prose);
+    let turn = check(
+        &receipt(
+            "desk_manual",
+            json!({"document":"release"}),
+            json!({"result":long}),
+            true,
+            draft(),
+        ),
+        Some("OPS-401"),
+    )
+    .unwrap();
+    assert!(turn.next.contains("請提供版本"));
+}
