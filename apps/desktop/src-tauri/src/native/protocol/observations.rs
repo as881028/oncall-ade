@@ -1,4 +1,5 @@
 //! Compare within a single observation, never across tools or JSON fields.
+use crate::diagnostics::{reject, Field, Rule};
 use serde_json::Value;
 
 pub(super) fn normalize(text: &str) -> String {
@@ -144,6 +145,10 @@ pub(super) fn failed_result(raw: &str) -> Option<bool> {
     if status == false {
         return None;
     }
+    {
+        let _field = Field::child("isError");
+        reject(Rule::F007);
+    }
     Some(crate::privacy::validate(&value).is_err())
 }
 
@@ -187,14 +192,22 @@ pub(super) fn reference(
     within: &dyn Fn(&str) -> bool,
     summaries: &mut Vec<String>,
 ) -> Option<History> {
-    let args = input?.as_object()?;
-    let term = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-    if !args
-        .values()
-        .any(|v| term(v) || v.as_array().is_some_and(|a| a.iter().any(term)))
-    {
-        return None;
-    }
+    let _args = {
+        let _field = Field::root(super::reference_stage(Some(role)), "input");
+        let args = input.and_then(Value::as_object).or_else(|| {
+            reject(Rule::F003);
+            None
+        })?;
+        let term = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+        if !args
+            .values()
+            .any(|v| term(v) || v.as_array().is_some_and(|a| a.iter().any(term)))
+        {
+            reject(Rule::F003);
+            return None;
+        }
+        args
+    };
     let mut value = parse(raw);
     for _ in 0..2 {
         if let Some(Value::String(s)) = &value {
@@ -219,8 +232,14 @@ pub(super) fn reference(
     };
     // Direct foreign reads remain a hard stop even if the response is also private.
     if let Some(v) = &value {
-        for obj in [v, &v["result"]] {
+        for (i, obj) in [v, &v["result"]].into_iter().enumerate() {
+            let _parent = if i == 1 {
+                Some(Field::child("result"))
+            } else {
+                None
+            };
             for k in IDENTIFIERS {
+                let _field = Field::child(k);
                 if obj
                     .get(k)
                     .is_some_and(|id| !super::reference_privacy::in_scope(id, within))
@@ -238,6 +257,8 @@ pub(super) fn reference(
         None => text(raw),
         Some(Value::String(s)) => text(&s),
         Some(mut v) => {
+            let array = v.is_array();
+            let nested = v["result"].is_object();
             let hits = if v.is_array() {
                 v.take()
             } else if v["result"].is_object() {
@@ -247,25 +268,53 @@ pub(super) fn reference(
             } else {
                 Value::Null
             };
-            hits.as_array().is_some_and(|items| match role {
-                Reference::History => history_hits(items, within, summaries),
-                Reference::Sop => {
-                    if items.len() > 64 || !items.iter().all(|hit| summary_only(hit, within, true))
-                    {
-                        return false;
-                    }
-                    for text in items.iter().filter_map(|hit| hit["summary"].as_str()) {
-                        reference_copy(summaries, text);
-                    }
-                    true
+            let allowed = {
+                let _parent = if !array && nested {
+                    Some(Field::child("result"))
+                } else {
+                    None
+                };
+                let _results = if !array {
+                    Some(Field::child("results"))
+                } else {
+                    None
+                };
+                if !hits.is_array() {
+                    reject(Rule::F003);
                 }
-            }) && super::reference_privacy::in_scope(&v, within)
+                hits.as_array().is_some_and(|items| match role {
+                    Reference::History => history_hits(items, within, summaries),
+                    Reference::Sop => {
+                        if items.len() > 64 {
+                            reject(Rule::F004);
+                            return false;
+                        }
+                        if !items.iter().all(|hit| {
+                            let _item = Field::child("[*]");
+                            summary_only(hit, within, true)
+                        }) {
+                            return false;
+                        }
+                        for text in items.iter().filter_map(|hit| hit["summary"].as_str()) {
+                            reference_copy(summaries, text);
+                        }
+                        true
+                    }
+                })
+            };
+            allowed
+                && super::reference_privacy::in_scope(&v, within)
                 && super::reference_privacy::validate(&v).is_ok()
         }
     };
     Some(if allowed {
         History::References
     } else {
+        reject(if fallback == History::Quarantined {
+            Rule::F001
+        } else {
+            Rule::F002
+        });
         fallback
     })
 }
@@ -401,18 +450,22 @@ fn reference_copy(copies: &mut Vec<String>, text: &str) {
 
 fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
     if items.len() > 64 {
+        reject(Rule::F004);
         return false;
     }
     let mut usable = false;
     for item in items {
+        let _item = Field::child("[*]");
         let Some(row) = item.as_object() else {
+            reject(Rule::F003);
             return false;
         };
         // The upstream model has already seen the raw result. Keep the
         // existing failure behavior for sensitive or full-detail responses.
         if super::reference_privacy::validate(item).is_err()
             || row.iter().any(|(field, value)| {
-                matches!(
+                let _field = Field::child(field);
+                let invalid = matches!(
                     field.to_ascii_lowercase().as_str(),
                     "description"
                         | "body"
@@ -426,7 +479,11 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
                         | "attachments"
                         | "worklog"
                 ) || value.is_object()
-                    || value.is_array()
+                    || value.is_array();
+                if invalid {
+                    reject(Rule::F006);
+                }
+                invalid
             })
         {
             return false;
@@ -449,8 +506,19 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
                 .and_then(Value::as_str)
                 .is_some_and(crate::model::company::assigned::valid_id)
         {
+            let _key = Field::child(if row.contains_key("key") {
+                "key"
+            } else {
+                "ticket_id"
+            });
+            reject(Rule::F003);
             continue;
         }
+        let _summary = Field::child(if row.contains_key("summary") {
+            "summary"
+        } else {
+            "title"
+        });
         let summary = row.get("summary").or_else(|| row.get("title"));
         usable |= summary
             .and_then(Value::as_str)
@@ -460,32 +528,67 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
 }
 
 fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool {
-    !s.trim().is_empty()
-        && s.len() <= 1024
-        && if reference {
-            super::reference_privacy::check_text(s).is_ok()
-                && super::reference_privacy::decoded(s).is_ok_and(|s| within(&s))
-        } else {
-            crate::privacy::check_text(s).is_ok()
+    if s.trim().is_empty() {
+        reject(Rule::F003);
+        return false;
+    }
+    if s.len() > 1024 {
+        reject(Rule::P001);
+        return false;
+    }
+    if reference {
+        if super::reference_privacy::check_text(s).is_err() {
+            return false;
         }
-        && parse(s).is_none()
-        && within(s)
+        if !super::reference_privacy::decoded(s).is_ok_and(|s| within(&s)) {
+            reject(Rule::S001);
+            return false;
+        }
+    } else if crate::privacy::check_text(s).is_err() {
+        return false;
+    }
+    if parse(s).is_some() {
+        reject(Rule::F003);
+        return false;
+    }
+    if !within(s) {
+        reject(Rule::S001);
+        return false;
+    }
+    true
 }
 
 fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool {
-    v.as_object().is_some_and(|row| {
-        row.iter().all(|(field, value)| {
-            matches!(field.as_str(), "key" | "summary")
-                || (ranked && matches!(field.as_str(), "rank" | "score") && value.is_number())
-        }) && row
+    let Some(row) = v.as_object() else {
+        reject(Rule::F003);
+        return false;
+    };
+    for (field, value) in row {
+        if !(matches!(field.as_str(), "key" | "summary")
+            || (ranked && matches!(field.as_str(), "rank" | "score") && value.is_number()))
+        {
+            let _field = Field::child(field);
+            reject(Rule::F006);
+            return false;
+        }
+    }
+    {
+        let _key = Field::child("key");
+        if !row
             .get("key")
             .and_then(Value::as_str)
             .is_some_and(crate::model::company::assigned::valid_id)
-            && row
-                .get("summary")
-                .and_then(Value::as_str)
-                .is_some_and(|s| summary_text(s, within, ranked))
-    })
+        {
+            reject(Rule::F003);
+            return false;
+        }
+    }
+    let _summary = Field::child("summary");
+    let Some(text) = row.get("summary").and_then(Value::as_str) else {
+        reject(Rule::F003);
+        return false;
+    };
+    summary_text(text, within, ranked)
 }
 
 pub(super) fn current_only(
@@ -507,10 +610,15 @@ pub(super) fn current_only(
     let mut strip = |obj: &mut serde_json::Map<String, Value>| {
         for key in RELATED_FIELDS {
             if let Some(field) = obj.remove(key) {
+                let _field = Field::child(key);
                 stripped = true;
                 summaries &= key == "history"
                     && field.as_array().is_some_and(|items| {
-                        if items.is_empty() || !items.iter().all(|v| summary_only(v, within, false))
+                        if items.is_empty()
+                            || !items.iter().all(|v| {
+                                let _item = Field::child("[*]");
+                                summary_only(v, within, false)
+                            })
                         {
                             return false;
                         }
@@ -527,6 +635,7 @@ pub(super) fn current_only(
     };
     strip(root);
     if let Some(fields) = root.get_mut("fields").and_then(Value::as_object_mut) {
+        let _field = Field::child("fields");
         strip(fields);
     }
     let current = value.to_string();

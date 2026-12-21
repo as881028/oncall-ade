@@ -7,7 +7,7 @@ mod reference_tests;
 #[cfg(test)]
 mod source_audit_tests;
 use super::*;
-use crate::diagnostics::{Reason, Run, Stage, Status};
+use crate::diagnostics::{reject, Field, Reason, Rule, Run, Stage, Status};
 use crate::privacy::answer_text;
 pub(crate) use observations::source_contains;
 use observations::{History, Reference};
@@ -92,6 +92,7 @@ impl Binding {
     }
     pub fn verify(&self, rt: &Runtime) -> Result<()> {
         if !session_id(&self.session) || self.title.is_empty() {
+            reject(Rule::S002);
             return Err(Stop(UNBOUND.into()));
         }
         let session = rt.get(&self.path("")).map_err(|_| Unknown)?;
@@ -102,6 +103,7 @@ impl Binding {
             || !session["parentID"].is_null()
             || session["permission"] != deny_rules()
         {
+            reject(Rule::S002);
             return Err(Stop(UNBOUND.into()));
         }
         Ok(())
@@ -144,6 +146,7 @@ impl Binding {
                 || latest["info"]["sessionID"] != self.session
                 || self.busy(rt)?
             {
+                reject(Rule::S002);
                 return Err(Stop(UNBOUND.into()));
             }
         }
@@ -200,7 +203,10 @@ struct Summary {
 impl Summary {
     fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
-        let invalid = || Stop("OpenCode 回覆格式不完整，無法辨識結論".into());
+        let invalid = || {
+            reject(Rule::F005);
+            Stop("OpenCode 回覆格式不完整，無法辨識結論".into())
+        };
         let fence = text.strip_prefix("```");
         let json_fence = fence
             .and_then(|body| body.get(..4))
@@ -284,11 +290,14 @@ impl Answer<'_> {
         mut trace: Option<&mut Run>,
     ) -> Result<()> {
         for input in &self.inputs {
+            let _field = Field::root(Stage::Validation, "input");
             let raw = input.to_string();
             if raw.len() > 16384 {
+                reject(Rule::P001);
                 return Err(Stop("工具參數或錯誤訊息過長，無法核對查詢範圍".into()));
             }
             if !observations::in_scope(&raw, within) {
+                reject(Rule::S001);
                 return Err(Stop(
                     "工具參數或錯誤訊息涉及範圍外的 Ticket，已停止本輪".into(),
                 ));
@@ -301,7 +310,9 @@ impl Answer<'_> {
             unavailable,
         } in &mut self.outputs
         {
+            let _field = Field::root(reference_stage(*reference), "source");
             if output.len() > 65536 {
+                reject(Rule::P001);
                 return Err(Stop("工具回傳資料過長，請縮小查詢範圍".into()));
             }
             // Only single-Ticket investigations have the provisional path.
@@ -313,6 +324,7 @@ impl Answer<'_> {
             // Do not count its error text as an observation, or skip scope/privacy checks.
             if let Some(restricted) = observations::failed_result(output) {
                 if !observations::in_scope(output, within) {
+                    reject(Rule::S001);
                     return Err(Stop("工具錯誤回傳涉及範圍外的 Ticket，已停止本輪".into()));
                 }
                 *unavailable = true;
@@ -371,6 +383,7 @@ impl Answer<'_> {
                 let (current, history) = ticket
                     .and_then(|id| observations::current_only(output, *input, id, within, &mut self.reference_summaries))
                     .ok_or_else(|| {
+                        reject(Rule::S001);
                         Stop("無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定".into())
                     })?;
                 self.history = self.history.max(history);
@@ -392,8 +405,14 @@ impl Answer<'_> {
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
     ) -> Result<Turn> {
-        let mut answer = Summary::parse(&self.text)?;
+        let mut answer = {
+            let _field = Field::root(Stage::Evidence, "output");
+            Summary::parse(&self.text)?
+        };
         if answer.conclusion.trim().is_empty() {
+            let _root = Field::root(Stage::Output, "output");
+            let _field = Field::child("conclusion");
+            reject(Rule::F003);
             return Err(Stop("OpenCode 沒有回傳可核對的結論".into()));
         }
         // A single Ticket still requires an observation from the actual tool
@@ -402,6 +421,13 @@ impl Answer<'_> {
         let direct = sources.is_some_and(<[String]>::is_empty);
         let claimed = answer.evidence.len();
         if claimed > 64 || answer.gaps.len() > 16 || self.tools.len() > 32 {
+            let _root = Field::root(Stage::Output, "output");
+            let _field = Field::child(if answer.evidence.len() > 16 {
+                "evidence"
+            } else {
+                "gaps"
+            });
+            reject(Rule::F004);
             return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
         }
         let mut observations = observations::Observations::default();
@@ -426,6 +452,8 @@ impl Answer<'_> {
                     let (usable, bound) =
                         observations::ticket_reading(&output.raw, output.input, id);
                     if !usable {
+                        let _field = Field::root(Stage::CurrentRead, "source");
+                        reject(Rule::E002);
                         observations.exclude(&output.raw);
                         continue;
                     }
@@ -439,6 +467,8 @@ impl Answer<'_> {
             observations.add(line);
         }
         if ticket.is_some() && !has_current && self.history == History::None {
+            let _field = Field::root(Stage::Evidence, "source");
+            reject(Rule::E002);
             return Err(Stop(if unavailable {
                 "[TOOL_RESULT_UNAVAILABLE] 工具回傳失敗或無效的 MCP 狀態，沒有可核對的本案來源"
                     .into()
@@ -450,7 +480,15 @@ impl Answer<'_> {
         }
         let mut hidden = 0;
         answer.evidence.retain_mut(|quote| {
-            if quote.len() > 4096 || !observations.matches(quote) {
+            let _field = Field::root(Stage::Evidence, "output");
+            let _key = Field::child("evidence");
+            let _item = Field::child("[*]");
+            if quote.len() > 4096 {
+                reject(Rule::P001);
+                return false;
+            }
+            if !observations.matches(quote) {
+                reject(Rule::E001);
                 return false;
             }
             match answer_text(quote) {
@@ -490,19 +528,30 @@ impl Answer<'_> {
         // narrative can be read independently of quotes. Neither establishes
         // a verified turn or a resumable session when history was consulted.
         let unsafe_reference = self.history != History::None
-            && [&answer.conclusion, &answer.next]
+            && [("conclusion", &answer.conclusion), ("next", &answer.next)]
                 .into_iter()
-                .chain(&answer.gaps)
-                .any(|field| {
+                .chain(answer.gaps.iter().map(|s| ("gaps", s)))
+                .any(|(name, field)| {
+                    let _root = Field::root(Stage::Output, "output");
+                    let _field = Field::child(name);
                     // A reference in any narrative field taints the model's
                     // interpretation. Keep the independent current quotes.
-                    if field.len() > 4096 || !observations::in_scope(field, within) {
+                    if field.len() > 4096 {
+                        reject(Rule::P001);
+                        return true;
+                    }
+                    if !observations::in_scope(field, within) {
+                        reject(Rule::S001);
                         return true;
                     }
                     let text = observations::normalize(field);
-                    self.reference_summaries
-                        .iter()
-                        .any(|s| text.contains(s) && !observations.matches(s))
+                    self.reference_summaries.iter().any(|s| {
+                        let copied = text.contains(s) && !observations.matches(s);
+                        if copied {
+                            reject(Rule::E003);
+                        }
+                        copied
+                    })
                 });
         let failed_note = if unavailable {
             "[TOOL_RESULT_UNAVAILABLE] 部分工具回傳失敗或無效的 MCP 狀態，已排除該來源，請覆核其餘本案資料"
@@ -577,19 +626,28 @@ impl Answer<'_> {
         if !self.reference_notes.is_empty() {
             answer.gaps.push(self.reference_notes.join("；"));
         }
-        let safe = |s: &str| {
+        let safe = |field: &str, s: &str| {
+            let _root = Field::root(Stage::Output, "output");
+            let _field = Field::child(field);
+            let _item = if field == "gaps" {
+                Some(Field::child("[*]"))
+            } else {
+                None
+            };
             if s.len() > 4096 {
+                reject(Rule::P001);
                 return Err(Stop("OpenCode 回覆過長，請縮小查詢範圍".into()));
             }
             if !observations.allows(s) {
+                reject(Rule::P007);
                 return Err(Stop("回覆含受限欄位的內容，已停止顯示".into()));
             }
             answer_text(s).map_err(|_| Stop("回覆含疑似憑證、個資或受限內容，已停止顯示".into()))
         };
-        answer.conclusion = safe(&answer.conclusion)?;
-        answer.next = safe(&answer.next)?;
+        answer.conclusion = safe("conclusion", &answer.conclusion)?;
+        answer.next = safe("next", &answer.next)?;
         for gap in &mut answer.gaps {
-            *gap = safe(gap)?;
+            *gap = safe("gaps", gap)?;
         }
         if let Some(issue) = issue {
             answer.gaps.insert(0, issue);
@@ -605,6 +663,13 @@ impl Answer<'_> {
             };
         }
         if answer.evidence.len() > 16 || answer.gaps.len() > 18 {
+            let _root = Field::root(Stage::Output, "output");
+            let _field = Field::child(if answer.evidence.len() > 16 {
+                "evidence"
+            } else {
+                "gaps"
+            });
+            reject(Rule::F004);
             return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
         }
         Ok(Turn {
@@ -641,6 +706,7 @@ pub(super) fn inspect<'a>(
     let mut note = String::new();
     let mut selected = None;
     if list[index]["info"]["sessionID"] != binding.session {
+        reject(Rule::S002);
         return Err(Stop(UNBOUND.into()));
     }
     for row in &list[index + 1..] {
@@ -649,6 +715,7 @@ pub(super) fn inspect<'a>(
             || m["sessionID"] != binding.session
             || m["parentID"] != binding.message
         {
+            reject(Rule::S002);
             return Err(Stop(UNBOUND.into()));
         }
         if !m["error"].is_null() {
@@ -676,6 +743,7 @@ pub(super) fn inspect<'a>(
         let mut text = String::new();
         for part in row["parts"].as_array().ok_or(Unknown)? {
             if part["sessionID"] != binding.session || part["messageID"] != m["id"] {
+                reject(Rule::S002);
                 return Err(Stop(UNBOUND.into()));
             }
             if part["type"] == "tool" {
@@ -742,6 +810,7 @@ pub(super) fn inspect<'a>(
                 return Err(Stop("OpenCode 已完成本輪，但沒有回傳文字回答".into()));
             }
             if row != list.last().ok_or(Unknown)? {
+                reject(Rule::S002);
                 return Err(Stop(UNBOUND.into()));
             }
             return Ok((
@@ -777,12 +846,6 @@ fn reference_stage(role: Option<Reference>) -> Stage {
 fn diagnostic_reason(error: &Failure) -> Reason {
     match error {
         Unavailable(_) => Reason::Unavailable,
-        Stop(s) if s.contains("逾時") => Reason::Timeout,
-        Stop(s) if s.contains("回覆格式不完整") => Reason::FormatUnsupported,
-        Stop(s) if s.contains("憑證") || s.contains("個資") || s.contains("受限") => {
-            Reason::PrivacyRejected
-        }
-        Stop(s) if s.contains("範圍") || s.contains("其他 Ticket") => Reason::ScopeRejected,
         _ => Reason::Rejected,
     }
 }
@@ -844,6 +907,7 @@ impl Request<'_> {
 
     pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Turn> {
         let mut trace = Run::new();
+        let _context = trace.context();
         let result = self.execute_observed(binding, rt, &mut trace);
         if let Err(error) = &result {
             trace.fail(diagnostic_reason(error));
@@ -890,6 +954,7 @@ impl Request<'_> {
         loop {
             self.current()?;
             if start.elapsed() >= Duration::from_secs(180) {
+                trace.fail(Reason::Timeout);
                 return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
             }
             // A timed-out GET can be repeated on this binding only. Never
@@ -899,7 +964,10 @@ impl Request<'_> {
             };
             self.current()?;
             trace.begin(Stage::Receipt);
-            let (reply, note) = inspect(&messages, binding, &env)?;
+            let (reply, note) = {
+                let _field = Field::root(Stage::Receipt, "receipt");
+                inspect(&messages, binding, &env)?
+            };
             trace.success(Stage::Receipt);
             trace_tools(trace, &messages, &env, binding);
             trace.begin(Stage::ModelWait);
@@ -931,12 +999,20 @@ impl Request<'_> {
                     trace.success(Stage::Evidence);
                 }
                 trace.begin(Stage::Output);
-                for text in std::iter::once(&turn.conclusion)
-                    .chain(&turn.evidence)
-                    .chain(&turn.gaps)
-                    .chain([&turn.next])
+                for (field, text) in std::iter::once(("conclusion", &turn.conclusion))
+                    .chain(turn.evidence.iter().map(|s| ("evidence", s)))
+                    .chain(turn.gaps.iter().map(|s| ("gaps", s)))
+                    .chain([("next", &turn.next)])
                 {
+                    let _root = Field::root(Stage::Output, "output");
+                    let _field = Field::child(field);
+                    let _item = if matches!(field, "gaps" | "evidence") {
+                        Some(Field::child("[*]"))
+                    } else {
+                        None
+                    };
                     if !(self.scoped)(text) {
+                        reject(Rule::S001);
                         return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
                     }
                 }
@@ -949,6 +1025,7 @@ impl Request<'_> {
                 last = note;
             }
             if start.elapsed() > Duration::from_secs(180) {
+                trace.fail(Reason::Timeout);
                 return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
             }
             if self.prompt.is_none()

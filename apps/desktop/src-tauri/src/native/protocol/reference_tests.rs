@@ -906,6 +906,7 @@ fn safe_diagnostics_identify_reference_failures_without_values() {
                 ..Default::default()
             };
             let mut trace = Run::new();
+            let _context = trace.context();
             let mut answer = inspect(&rows, &binding, &env).unwrap().0.unwrap();
             trace_tools(&mut trace, &rows, &env, &binding);
             trace.begin(Stage::Validation);
@@ -940,9 +941,112 @@ fn safe_diagnostics_identify_reference_failures_without_values() {
     }
     let mut trace = Run::new();
     trace.begin(Stage::ModelWait);
-    trace.fail(diagnostic_reason(&Stop("查案逾時 SENTINEL_ERROR".into())));
+    trace.fail(Reason::Timeout);
     assert_eq!(trace.test_record()["first_failure"], "model_wait");
     assert!(trace.test_record().to_string().contains("TIMEOUT"));
+    assert!(trace.test_record()["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["field_path"].is_null() && e["rule_id"].is_null()));
     assert!(!trace.test_record().to_string().contains("SENTINEL"));
+    crate::diagnostics::safe_diagnostics(Some(false));
+}
+
+#[test]
+fn field_rules_preserve_distinct_rejections_and_hide_dynamic_data() {
+    let _guard = crate::diagnostics::TEST_LOCK.lock().unwrap();
+    crate::diagnostics::safe_diagnostics(Some(true));
+    let mut trace = Run::new();
+    let _context = trace.context();
+    {
+        let _field = Field::root(Stage::History, "source");
+        for value in [
+            json!({"summary":"token=SENTINEL_VALUE"}),
+            json!({"title":"token=SENTINEL_VALUE"}),
+            json!({"summary":"x".repeat(5000)}),
+            json!({"summary":"safe\u{1}"}),
+            json!({"SENTINEL_KEY_A":"token=SENTINEL_VALUE"}),
+            json!({"SENTINEL_KEY_B":"token=SENTINEL_VALUE"}),
+        ] {
+            assert!(super::reference_privacy::validate(&value).is_err());
+        }
+    }
+    trace.skip_unseen(&[Stage::History]);
+    let record = trace.test_record();
+    let events = record["events"].as_array().unwrap();
+    for (path, rule) in [
+        ("source.summary", "P002"),
+        ("source.title", "P002"),
+        ("source.summary.$decoded", "P001"),
+        ("source.summary", "P003"),
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e["field_path"] == path && e["rule_id"] == rule),
+            "{path} {rule}: {record}"
+        );
+    }
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["field_path"] == "source.<field>" && e["rule_id"] == "P002")
+            .count(),
+        2
+    );
+    assert!(!record.to_string().contains("NOT_OBSERVED"));
+    assert!(!record.to_string().contains("SENTINEL"));
+    crate::diagnostics::safe_diagnostics(Some(false));
+}
+
+#[test]
+fn actual_structure_scope_and_output_branches_have_field_rules() {
+    let _guard = crate::diagnostics::TEST_LOCK.lock().unwrap();
+    crate::diagnostics::safe_diagnostics(Some(true));
+    let trace = Run::new();
+    let _context = trace.context();
+    let bad_shape = receipt(
+        "desk_search",
+        json!({"keywords":"release"}),
+        json!({"results":[42]}),
+        true,
+        draft(),
+    );
+    check(&bad_shape, Some("OPS-401")).unwrap();
+    let foreign = receipt(
+        "desk_ticket",
+        json!({"id":"OPS-402"}),
+        json!("SENTINEL_VALUE"),
+        true,
+        draft(),
+    );
+    assert!(check(&foreign, Some("OPS-401")).is_err());
+    let mut answer = draft();
+    answer["next"] = json!("token=SENTINEL_VALUE");
+    let output = receipt(
+        "desk_manual",
+        json!({"keywords":"release"}),
+        json!("一般手冊"),
+        true,
+        answer,
+    );
+    assert!(check(&output, Some("OPS-401")).is_err());
+    let record = trace.test_record();
+    let events = record["events"].as_array().unwrap();
+    for (path, rule) in [
+        ("source.results.[*]", "F003"),
+        ("input", "S001"),
+        ("output.next", "O001"),
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|e| e["field_path"] == path && e["rule_id"] == rule),
+            "{path} {rule}: {record}"
+        );
+    }
+    assert!(!record.to_string().contains("SENTINEL"));
+    assert!(!record.to_string().contains("OPS-402"));
     crate::diagnostics::safe_diagnostics(Some(false));
 }

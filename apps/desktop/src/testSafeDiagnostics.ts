@@ -15,9 +15,10 @@ export async function verifySafeDiagnostics(wait: Wait) {
   const area=()=>document.querySelector<HTMLTextAreaElement>("[data-diagnostics-text]");
   await wait(()=>!!area()?.value.includes('"delivery"'));
   const text=area()!.value, snapshot=JSON.parse(text);
-  if (!snapshot.enabled || /OPS-|desk_|fixture|example|token|服務延遲|工單延遲/.test(text)) throw Error("Unsafe diagnostic export");
+  if (!snapshot.enabled || /OPS-|desk_|fixture|example|token|服務延遲|工單延遲|SENTINEL/.test(text)) throw Error("Unsafe diagnostic export");
   const run=snapshot.runs.find((r:any)=>r.events.some((e:any)=>e.stage==="delivery"&&e.status==="success"));
   if (!run || !/^[a-f0-9]{24}$/.test(run.run_id) || !run.events.some((e:any)=>e.stage==="output"&&e.status==="success")) throw Error("Incomplete diagnostic stages");
+  if (!run.events.every((e:any)=>"field_path" in e && "rule_id" in e) || !run.events.some((e:any)=>e.field_path==="output.evidence.[*]" && e.rule_id==="E001")) throw Error("Missing actual field rejection: " + JSON.stringify(run.events));
   document.querySelector<HTMLButtonElement>("[data-diagnostics-copy]")!.click();
   await wait(()=>!!document.querySelector("[data-diagnostics-status]")?.textContent?.includes("複製"));
   document.querySelector<HTMLInputElement>("[data-diagnostics-toggle]")!.click();

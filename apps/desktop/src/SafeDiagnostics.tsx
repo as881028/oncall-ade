@@ -18,7 +18,7 @@ export function SafeDiagnostics() {
   return <section className="displaySettings" data-safe-diagnostics>
     <h2>安全診斷</h2>
     <label>記錄本次啟動的查案診斷<input type="checkbox" data-diagnostics-toggle checked={data.enabled} onChange={e=>void refresh(e.currentTarget.checked)}/></label>
-    <p>先開啟，再回到案件按「重新查證」。只記錄隨機 run ID、固定階段、狀態、原因碼與耗時；不記案件或來源內容，也不傳送遠端。</p>
+    <p>先開啟，再回到案件按「重新查證」。只記錄隨機 run ID、固定階段、狀態、原因碼、耗時及安全欄位路徑/規則編號；不記案件或來源內容，也不傳送遠端。</p>
     <small>最多保留最近 20 次。關閉或退出程式即清除。first_failure 是最早觀察到的失敗；skipped 表示未觀察或未採用，不代表來源正常。耗時從首次觀察階段起算。</small>
     <p>階段：jira_read 清單讀取 · current_read 本案工具 · history 歷史回饋 · sop 手冊 · model_wait 模型等待 · validation 來源驗證 · evidence 引文與回覆檢查 · output 結果範圍 · delivery 本機保存。</p>
     <button data-diagnostics-copy onClick={()=>void copy()}>複製安全診斷</button>

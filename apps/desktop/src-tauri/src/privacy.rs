@@ -1,4 +1,5 @@
 // Same policy for free text, nested evidence and queued rows. Never echo a rejected value.
+use crate::diagnostics::{reject, Field, Rule};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -23,10 +24,16 @@ fn normalized(value: &str) -> String {
 
 pub fn check_text(value: &str) -> Result<(), String> {
     if value.len() > 4096 {
+        reject(Rule::P001);
         return Err(DENIED.into());
     }
     let text = normalized(value);
-    if SENSITIVE.is_match(&text) || text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+    if SENSITIVE.is_match(&text) {
+        reject(Rule::P002);
+        return Err(DENIED.into());
+    }
+    if text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+        reject(Rule::P003);
         return Err(DENIED.into());
     }
     Ok(())
@@ -34,6 +41,7 @@ pub fn check_text(value: &str) -> Result<(), String> {
 pub fn validate(v: &Value) -> Result<(), String> {
     fn walk(v: &Value, depth: usize) -> Result<(), String> {
         if depth > 12 {
+            reject(Rule::P004);
             return Err(DENIED.into());
         }
         match v {
@@ -41,13 +49,21 @@ pub fn validate(v: &Value) -> Result<(), String> {
             Value::String(s) => check_text(s),
             Value::Object(o) => {
                 for (k, val) in o {
-                    check_text(k)?;
+                    let _field = Field::child(k);
+                    {
+                        let _key = Field::child("$key");
+                        check_text(k)?;
+                    }
                     walk(val, depth + 1)?
                 }
                 Ok(())
             }
-            Value::Array(a) => a.iter().try_for_each(|item| walk(item, depth + 1)),
+            Value::Array(a) => a.iter().try_for_each(|item| {
+                let _field = Field::child("[*]");
+                walk(item, depth + 1)
+            }),
             Value::Number(n) if n.as_u64().is_some_and(|n| n >= 100_000_000_000) => {
+                reject(Rule::P005);
                 Err(DENIED.into())
             }
             _ => Ok(()),

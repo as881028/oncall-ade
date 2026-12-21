@@ -202,6 +202,7 @@ async function model(req, res) {
     evidence[1] = id + "　監控  ６０８ms";
     conclusion += "，GitLab token 已過期，請參考 https://example.invalid/help";
   }
+  if (company && company.fieldDiagnostics && id === "OPS-401") evidence.push("SENTINEL_UNMATCHED_QUOTE");
   completed.push(id);
   stream(res, JSON.stringify({ conclusion, evidence, gaps: ["未確認影響人數"], next }));
 }

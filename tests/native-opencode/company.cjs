@@ -201,6 +201,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
 
   // No manual probe or fixed model before the first automatic investigation.
   for (const phase of ["initial", "restart"]) {
+    exports.fieldDiagnostics = phase === "initial";
     const before = polls;
     const output = await run({...env, ADE_TEST_HOME: state});
     assert.match(output, /ADE smoke passed \(hidden\)/);

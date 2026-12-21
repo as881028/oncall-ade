@@ -2,6 +2,7 @@
 //! checks. Questions, raw source data, tool arguments and exports keep the
 //! original privacy contract.
 use super::{check_text, normalized, LazyLock, Regex, DENIED};
+use crate::diagnostics::{reject, Mute, Rule};
 
 static LINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)https?://[^\s，。！？、；「」『』【】]+").unwrap());
@@ -31,10 +32,19 @@ static GITLAB_CREDENTIAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"gl(?:pat|dt|rt|ft|cbt|soat|ptt)-[a-z0-9_-]+").unwrap());
 
 pub(crate) fn answer_text(text: &str) -> Result<String, String> {
-    if text.len() > 4096 || GITLAB_CREDENTIAL.is_match(&normalized(text)) {
+    if text.len() > 4096 {
+        reject(Rule::P001);
         return Err(DENIED.into());
     }
-    if check_text(text).is_ok() {
+    if GITLAB_CREDENTIAL.is_match(&normalized(text)) {
+        reject(Rule::P002);
+        return Err(DENIED.into());
+    }
+    let clean = {
+        let _mute = Mute::new();
+        check_text(text).is_ok()
+    };
+    if clean {
         return Ok(text.to_owned());
     }
     let display = LINK.replace_all(text, "〔網址已隱藏〕");
@@ -43,6 +53,7 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
         .chars()
         .any(char::is_alphanumeric)
     {
+        reject(Rule::O001);
         return Err(DENIED.into());
     }
 
@@ -55,6 +66,7 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
             || ASSIGNMENT.is_match(after)
             || !PROSE.is_match(after)
         {
+            reject(Rule::O001);
             return Err(DENIED.into());
         }
         out.push_str(&display[cursor..term.start()]);

@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.6 | [拒絕欄位與規則診斷](docs/audits/v2.97.6-field-rules.md) | 實際拒絕分支、安全欄位佔位、固定規則碼與桌面複製驗證。 |
 | v2.97.5 | [可選安全診斷](docs/audits/v2.97.5-safe-diagnostics.md) | 固定階段、原因與隨機 run ID；設定開關、重查及複製 smoke，無原始資料。 |
 | v2.97.4 | [參考表示法修補](docs/audits/v2.97.4-reference-representation.md) | 已登錄 history/SOP 的 URL、percent、JSON escape 合成驗證；公司待驗。 |
 | v2.97.3 | [來源路徑稽核](docs/audits/v2.97.3-source-paths.md) | 隔離完成回條中的 MCP 錯誤，保留其他本案證據；合成矩陣與桌面重開驗證。 |

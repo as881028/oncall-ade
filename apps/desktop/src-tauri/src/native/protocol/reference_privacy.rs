@@ -1,17 +1,23 @@
 //! Representation tolerance only for explicitly registered reference sources.
 //! Never used for model output, current evidence, tool inputs or authorization.
+use crate::diagnostics::{reject, Field, Rule};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn decoded(raw: &str) -> Result<String, ()> {
+    let _decoded = Field::child("$decoded");
     if raw.len() > 4096 {
+        reject(Rule::P001);
         return Err(());
     }
     let mut text: String = raw.nfkc().collect();
     for _ in 0..3 {
         let mut changed = false;
         if text.contains("\\u") {
-            text = serde_json::from_str::<String>(&format!("\"{text}\"")).map_err(|_| ())?;
+            text = serde_json::from_str::<String>(&format!("\"{text}\"")).map_err(|_| {
+                reject(Rule::P006);
+                ()
+            })?;
             changed = true;
         }
         let bytes = text.as_bytes();
@@ -23,8 +29,14 @@ pub(super) fn decoded(raw: &str) -> Result<String, ()> {
                 && bytes[i + 1].is_ascii_hexdigit()
                 && bytes[i + 2].is_ascii_hexdigit()
             {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| ())?;
-                out.push(u8::from_str_radix(hex, 16).map_err(|_| ())?);
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| {
+                    reject(Rule::P006);
+                    ()
+                })?;
+                out.push(u8::from_str_radix(hex, 16).map_err(|_| {
+                    reject(Rule::P006);
+                    ()
+                })?);
                 i += 3;
                 changed = true;
             } else {
@@ -32,7 +44,13 @@ pub(super) fn decoded(raw: &str) -> Result<String, ()> {
                 i += 1;
             }
         }
-        text = String::from_utf8(out).map_err(|_| ())?.nfkc().collect();
+        text = String::from_utf8(out)
+            .map_err(|_| {
+                reject(Rule::P006);
+                ()
+            })?
+            .nfkc()
+            .collect();
         if !changed {
             return Ok(text);
         }
@@ -44,6 +62,7 @@ pub(super) fn decoded(raw: &str) -> Result<String, ()> {
             .windows(3)
             .any(|b| b[0] == b'%' && b[1].is_ascii_hexdigit() && b[2].is_ascii_hexdigit())
     {
+        reject(Rule::P006);
         return Err(());
     }
     Ok(text)
@@ -58,18 +77,26 @@ pub(super) fn check_text(raw: &str) -> Result<(), ()> {
 pub(super) fn validate(value: &Value) -> Result<(), ()> {
     fn walk(value: &Value, depth: usize) -> Result<(), ()> {
         if depth > 12 {
+            reject(Rule::P004);
             return Err(());
         }
         match value {
             Value::String(s) => check_text(s),
             Value::Object(o) => {
                 for (key, value) in o {
-                    check_text(key)?;
+                    let _field = Field::child(key);
+                    {
+                        let _key = Field::child("$key");
+                        check_text(key)?;
+                    }
                     walk(value, depth + 1)?;
                 }
                 Ok(())
             }
-            Value::Array(a) => a.iter().try_for_each(|v| walk(v, depth + 1)),
+            Value::Array(a) => a.iter().try_for_each(|v| {
+                let _field = Field::child("[*]");
+                walk(v, depth + 1)
+            }),
             _ => crate::privacy::validate(value).map_err(|_| ()),
         }
     }
@@ -78,11 +105,25 @@ pub(super) fn validate(value: &Value) -> Result<(), ()> {
 
 pub(super) fn in_scope(value: &Value, within: &dyn Fn(&str) -> bool) -> bool {
     match value {
-        Value::String(s) => decoded(s).is_ok_and(|s| super::observations::in_scope(&s, within)),
-        Value::Object(o) => o
-            .iter()
-            .all(|(k, v)| in_scope(&Value::String(k.clone()), within) && in_scope(v, within)),
-        Value::Array(a) => a.iter().all(|v| in_scope(v, within)),
+        Value::String(s) => decoded(s).is_ok_and(|s| {
+            let ok = super::observations::in_scope(&s, within);
+            if !ok {
+                reject(Rule::S001);
+            }
+            ok
+        }),
+        Value::Object(o) => o.iter().all(|(k, v)| {
+            let _field = Field::child(k);
+            let key_ok = {
+                let _key = Field::child("$key");
+                in_scope(&Value::String(k.clone()), within)
+            };
+            key_ok && in_scope(v, within)
+        }),
+        Value::Array(a) => a.iter().all(|v| {
+            let _field = Field::child("[*]");
+            in_scope(v, within)
+        }),
         _ => true,
     }
 }

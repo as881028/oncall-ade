@@ -45,6 +45,8 @@ pub(crate) enum Reason {
 }
 #[derive(Clone, Serialize)]
 struct Event {
+    field_path: Option<String>,
+    rule_id: Option<Rule>,
     stage: Stage,
     status: Status,
     elapsed_ms: u64,
@@ -55,6 +57,8 @@ struct Record {
     run_id: String,
     events: Vec<Event>,
     first_failure: Option<Stage>,
+    #[serde(skip)]
+    starts: BTreeMap<Stage, Instant>,
 }
 #[derive(Default)]
 struct Store {
@@ -134,6 +138,7 @@ impl Run {
             run_id: id.clone(),
             events: vec![],
             first_failure: None,
+            starts: BTreeMap::new(),
         });
         run.id = Some(id);
         run
@@ -157,16 +162,20 @@ impl Run {
         Context(CONTEXT.with(|c| c.replace(next)))
     }
     pub(crate) fn event(&mut self, stage: Stage, status: Status, reason: Reason) {
+        self.detail(stage, status, reason, None, None);
+    }
+    fn detail(
+        &mut self,
+        stage: Stage,
+        status: Status,
+        reason: Reason,
+        field_path: Option<String>,
+        rule_id: Option<Rule>,
+    ) {
         let Some(id) = &self.id else {
             return;
         };
-        let elapsed = self
-            .starts
-            .entry(stage)
-            .or_insert_with(Instant::now)
-            .elapsed()
-            .as_millis()
-            .min(u64::MAX as u128) as u64;
+        self.starts.entry(stage).or_insert_with(Instant::now);
         let mut s = STORE.lock().unwrap_or_else(|e| e.into_inner());
         if !s.enabled || self.generation != s.generation {
             return;
@@ -174,9 +183,14 @@ impl Run {
         let Some(r) = s.runs.iter_mut().find(|r| &r.run_id == id) else {
             return;
         };
-        if r.events
-            .iter()
-            .any(|e| e.stage == stage && e.status == status && e.reason == reason)
+        if (rule_id.is_none()
+            && r.events.iter().any(|e| {
+                e.stage == stage
+                    && e.status == status
+                    && e.reason == reason
+                    && e.field_path == field_path
+                    && e.rule_id == rule_id
+            }))
             || r.events.len() >= 96
         {
             return;
@@ -184,7 +198,16 @@ impl Run {
         if status == Status::Failed && r.first_failure.is_none() {
             r.first_failure = Some(stage);
         }
+        let elapsed = r
+            .starts
+            .entry(stage)
+            .or_insert_with(Instant::now)
+            .elapsed()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
         r.events.push(Event {
+            field_path,
+            rule_id,
             stage,
             status,
             elapsed_ms: elapsed,
@@ -205,7 +228,15 @@ impl Run {
     }
     pub(crate) fn skip_unseen(&mut self, stages: &[Stage]) {
         for stage in stages {
-            if !self.starts.contains_key(stage) {
+            let seen = self.id.as_ref().is_some_and(|id| {
+                STORE
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .runs
+                    .iter()
+                    .any(|r| &r.run_id == id && r.starts.contains_key(stage))
+            });
+            if !seen {
                 self.event(*stage, Status::Skipped, Reason::NotObserved);
             }
         }
@@ -254,7 +285,7 @@ mod tests {
         let json = serde_json::to_value(record).unwrap();
         assert_eq!(json.as_object().unwrap().len(), 3);
         for e in json["events"].as_array().unwrap() {
-            assert_eq!(e.as_object().unwrap().len(), 4);
+            assert_eq!(e.as_object().unwrap().len(), 6);
         }
         assert_eq!(id.len(), 24);
         assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -262,4 +293,117 @@ mod tests {
         r.fail(Reason::PrivacyRejected);
         assert!(safe_diagnostics(None).runs.is_empty());
     }
+}
+
+// Only literal schema segments survive this constructor. Never retain unknown keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum Rule {
+    P001,
+    P002,
+    P003,
+    P004,
+    P005,
+    P006,
+    P007,
+    F001,
+    F002,
+    F003,
+    F004,
+    F005,
+    F006,
+    F007,
+    S001,
+    S002,
+    E001,
+    E002,
+    E003,
+    O001,
+}
+thread_local! {
+    static FIELD: std::cell::RefCell<Option<(Stage,String)>> = const { std::cell::RefCell::new(None) };
+    static MUTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) struct Field(Option<(Stage, String)>);
+impl Field {
+    pub(crate) fn root(stage: Stage, root: &'static str) -> Self {
+        let root = match root {
+            "input" => "input",
+            "source" => "source",
+            "output" => "output",
+            "receipt" => "receipt",
+            "inventory" => "inventory",
+            _ => "<field>",
+        };
+        Self(FIELD.with(|f| f.replace(Some((stage, root.into())))))
+    }
+    pub(crate) fn child(key: &str) -> Self {
+        let segment = match key {
+            "id" | "key" | "ticket_id" | "ticketId" | "issueKey" | "result" | "results"
+            | "content" | "structuredContent" | "text" | "type" | "summary" | "title" | "rank"
+            | "score" | "status" | "isError" | "conclusion" | "evidence" | "gaps" | "next"
+            | "nextCursor" | "service" | "workspace" | "issues" | "complete" | "total"
+            | "principal" | "assignee" | "fields" | "description" | "body" | "comment"
+            | "comments" | "history" | "changelog" | "attachments" | "worklog" | "properties"
+            | "required" | "sessionID" | "messageID" => key,
+            "[*]" => "[*]",
+            "$key" => "$key",
+            "$decoded" => "$decoded",
+            _ => "<field>",
+        };
+        let next = FIELD.with(|f| {
+            f.borrow().as_ref().map(|(stage, path)| {
+                (
+                    *stage,
+                    if path.len() < 256 {
+                        format!("{path}.{segment}")
+                    } else {
+                        format!("{}.<depth>", path.split('.').next().unwrap_or("<field>"))
+                    },
+                )
+            })
+        });
+        Self(FIELD.with(|f| f.replace(next)))
+    }
+}
+impl Drop for Field {
+    fn drop(&mut self) {
+        FIELD.with(|f| *f.borrow_mut() = self.0.take());
+    }
+}
+pub(crate) struct Mute(bool);
+impl Mute {
+    pub(crate) fn new() -> Self {
+        Self(MUTED.with(|m| m.replace(true)))
+    }
+}
+impl Drop for Mute {
+    fn drop(&mut self) {
+        MUTED.with(|m| m.set(self.0));
+    }
+}
+pub(crate) fn reject(rule: Rule) {
+    if MUTED.with(|m| m.get()) {
+        return;
+    }
+    let Some((stage, path)) = FIELD.with(|f| f.borrow().clone()) else {
+        return;
+    };
+    if CONTEXT.with(|c| c.borrow().is_none()) {
+        return;
+    }
+    let reason = match rule {
+        Rule::P001
+        | Rule::P002
+        | Rule::P003
+        | Rule::P004
+        | Rule::P005
+        | Rule::P006
+        | Rule::P007 => Reason::PrivacyRejected,
+        Rule::F007 => Reason::ToolFailed,
+        Rule::S001 | Rule::S002 => Reason::ScopeRejected,
+        Rule::E001 | Rule::E002 => Reason::EvidenceMissing,
+        Rule::E003 => Reason::ReferenceIsolated,
+        _ => Reason::FormatUnsupported,
+    };
+    Run::new().detail(stage, Status::Failed, reason, Some(path), Some(rule));
 }

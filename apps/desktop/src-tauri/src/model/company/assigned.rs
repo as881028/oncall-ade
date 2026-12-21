@@ -1,6 +1,7 @@
 //! The assignment feed is host-owned. No free-form question, agent output
 //! or incoming MCP text can change the selected tool or the active principal.
 use super::Inventory;
+use crate::diagnostics::{reject, Field, Rule};
 use crate::domain::{Board, Case};
 use crate::unified::Activity;
 use serde::{Deserialize, Serialize};
@@ -358,17 +359,30 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
             .as_array()
             .is_some_and(|rows| rows.iter().any(|r| r["assigned_to_me"] == false))
     {
+        let _field = Field::child("structuredContent");
+        reject(Rule::S001);
         return Err(Denied);
     }
     if result.get("isError").is_some_and(|v| v != false) {
+        let _field = Field::child("isError");
+        reject(Rule::F007);
         return Err(Unavailable);
     }
     if !result["nextCursor"].is_null() {
+        let _field = Field::child("nextCursor");
+        reject(Rule::F003);
         return Err(Partial);
     }
     // Serde also accepts positional arrays for structs. Attestations require
     // named fields so booleans cannot accidentally trade places.
-    for row in data["issues"].as_array().ok_or(Partial)? {
+    let _field = Field::child("structuredContent");
+    for row in data["issues"].as_array().ok_or_else(|| {
+        let _field = Field::child("issues");
+        reject(Rule::F003);
+        Partial
+    })? {
+        let _field = Field::child("issues");
+        let _item = Field::child("[*]");
         let a = &row["activity"];
         if !row.is_object()
             || (!a.is_null() && !a.is_object())
@@ -376,19 +390,28 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
                 .as_array()
                 .is_some_and(|events| events.iter().any(|e| !e.is_object()))
         {
+            reject(Rule::F003);
             return Err(Partial);
         }
     }
-    let page: Snapshot = serde_json::from_value(data.clone()).map_err(|_| Partial)?;
+    let page: Snapshot = serde_json::from_value(data.clone()).map_err(|_| {
+        reject(Rule::F003);
+        Partial
+    })?;
     if page.workspace != workspace {
+        reject(Rule::S001);
         return Err(Denied);
     }
     if !page.complete || page.total != page.issues.len() || page.total > 250 {
+        reject(Rule::F003);
         return Err(Partial);
     }
     let mut rows = List::new();
     for row in page.issues {
+        let _field = Field::child("issues");
+        let _item = Field::child("[*]");
         if !row.assigned_to_me {
+            reject(Rule::S001);
             return Err(Denied);
         }
         if !row.open
@@ -397,7 +420,14 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
             || row.opened == 0
             || row.opened > row.updated
             || row.updated > t
-            || [&row.id, &row.title, &row.service].iter().any(|text| {
+            || [
+                ("id", &row.id),
+                ("title", &row.title),
+                ("service", &row.service),
+            ]
+            .iter()
+            .any(|(name, text)| {
+                let _field = Field::child(name);
                 text.trim().is_empty()
                     || text.trim() != text.as_str()
                     || text.chars().count() > 160
@@ -406,6 +436,7 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
             })
             || rows.insert(row.id.clone(), row).is_some()
         {
+            reject(Rule::F003);
             return Err(Partial);
         }
     }
@@ -416,6 +447,8 @@ fn poll(g: &Inventory<'_>, cfg: &Config) -> Result<List, Failure> {
     use crate::diagnostics::{Reason, Run, Stage};
     let mut run = Run::new();
     run.begin(Stage::JiraRead);
+    let _context = run.context();
+    let _field = Field::root(Stage::JiraRead, "inventory");
     let result = poll_inner(g, cfg);
     match &result {
         Ok(_) => run.success(Stage::JiraRead),
