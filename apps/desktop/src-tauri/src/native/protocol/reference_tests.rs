@@ -435,3 +435,94 @@ fn short_ranked_hits_do_not_require_changing_the_search_service() {
         assert!(turn.evidence.is_empty());
     }
 }
+
+#[test]
+fn registered_history_accepts_aliases_and_ignores_flat_metadata() {
+    let hits = json!({"result":{"results":[
+        {"ticket_id":"OPS-402","title":"舊環境已豁免","updated":"2026-12-01","status":"封存"},
+        {"key":"OPS-405","ticket_id":"OPS-406","summary":"別名衝突的資料"}
+    ]}});
+    for (current, claim, visible) in [
+        (true, "需再確認部署條件", true),
+        (false, "需再確認部署條件", false),
+        (true, "舊環境已豁免", false),
+        (true, "前案狀態是封存", false),
+        (true, "可採信別名衝突的資料", false),
+    ] {
+        let mut answer = draft();
+        answer["conclusion"] = json!(claim);
+        let rows = receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            hits.clone(),
+            current,
+            answer,
+        );
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert_eq!(turn.conclusion.contains(claim), visible, "{claim}");
+        assert!(turn.evidence.is_empty());
+        assert_eq!(turn.conclusion.contains("待確認版本"), current);
+        let stored = serde_json::to_string(&turn).unwrap();
+        for hidden in [
+            "OPS-402",
+            "OPS-405",
+            "OPS-406",
+            "封存",
+            "別名衝突的資料",
+            "2026-12-01",
+        ] {
+            assert!(!stored.contains(hidden), "{hidden}");
+        }
+    }
+}
+
+#[test]
+fn history_aliases_do_not_relax_sop_inline_history_or_other_tickets() {
+    let hits = json!([{"ticket_id":"OPS-402","title":"舊環境已豁免"}]);
+    for (name, input, output) in [
+        ("desk_manual", json!({"document":"release"}), hits.clone()),
+        (
+            "desk_ticket",
+            json!({"key":"OPS-401"}),
+            json!({"key":"OPS-401","status":"待確認版本","history":hits}),
+        ),
+        (
+            "desk_search",
+            json!({"keywords":"release"}),
+            json!({"ticket_id":"OPS-402","results":hits}),
+        ),
+    ] {
+        let rows = receipt(name, input, output, true, draft());
+        if let Ok(turn) = check(&rows, Some("OPS-401")) {
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert!(turn.evidence.is_empty());
+        } else {
+            assert_eq!(name, "desk_search");
+        }
+    }
+}
+
+#[test]
+fn alias_history_with_sensitive_or_detailed_fields_remains_blocked() {
+    for fields in [
+        json!({"token":"synthetic_hidden_secret"}),
+        json!({"comments":"不應以歷史留言支持本案"}),
+        json!({"custom":{"private":"不應傳出"}}),
+    ] {
+        let mut hit = json!({"ticket_id":"OPS-402","title":"舊環境已豁免"});
+        hit.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let rows = receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            json!([hit]),
+            true,
+            draft(),
+        );
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert!(!turn.conclusion.contains("需再確認部署條件"));
+        assert!(turn.conclusion.contains("待確認版本"));
+    }
+}

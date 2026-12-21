@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.1｜歷史搜尋欄位相容</title>
+<style>body{font:1rem/1.7 system-ui;max-width:50rem;margin:3rem auto;padding:0 1rem;color:#1a2633}code{background:#eef2f5;padding:.1rem .25rem}</style>
+<h1>v2.97.1：歷史搜尋欄位相容</h1>
+<p>原本每筆歷史搜尋結果必須使用 <code>key</code>、<code>summary</code>，附帶一般欄位也可能讓整批結果無法採用。已登錄的歷史搜尋現在接受 <code>ticket_id</code>、<code>title</code> 作為備用欄位，略過有衝突的項目及無關的單值中繼欄位。</p>
+<p>歷史搜尋仍只供參考，不能代替本案證據。含明細、巢狀資料或敏感內容的結果維持原來的限制；不改 SOP、單案讀取和跨案範圍規則。ADE 是在 OpenCode 收到結果後檢查，服務端仍應只回傳核准欄位。</p>
+<h2>本機驗證</h2>
+<p>macOS 離線 Rust 測試 387 項通過、7 項依預設略過。Release 建置和本機簽章檢查通過。未啟動桌面程式或執行公司端端到端測試。</p>
+<h2>公司複驗</h2>
+<p>在公司核准的環境用同一張曾受阻的測試單重跑，確認有本案證據時能保留安全的初步分析及下一步；只查到歷史時仍不能當作查證結果。公司 MCP、模型和 Ubuntu 尚未驗證。</p>
+<p><a href="../handoff/V2.88_INTERNAL_AGENT.md">內部驗收步驟</a> · <a href="v2.97.html">上一版報告</a></p></html>

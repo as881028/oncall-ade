@@ -216,17 +216,21 @@ pub(super) fn reference(
             } else {
                 Value::Null
             };
-            hits.as_array().is_some_and(|items| {
-                if items.len() > 64 || !items.iter().all(|hit| summary_only(hit, within, true)) {
-                    return false;
+            hits.as_array().is_some_and(|items| match role {
+                Reference::History => history_hits(items, within, summaries),
+                Reference::Sop => {
+                    if items.len() > 64 || !items.iter().all(|hit| summary_only(hit, within, true))
+                    {
+                        return false;
+                    }
+                    summaries.extend(
+                        items
+                            .iter()
+                            .filter_map(|hit| hit["summary"].as_str())
+                            .map(normalize),
+                    );
+                    true
                 }
-                summaries.extend(
-                    items
-                        .iter()
-                        .filter_map(|hit| hit["summary"].as_str())
-                        .map(normalize),
-                );
-                true
             }) && in_scope(&v.to_string(), within)
                 && crate::privacy::validate(&v).is_ok()
         }
@@ -288,6 +292,74 @@ pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (boo
     (usable, bound && usable)
 }
 
+// Only the explicitly configured history search gets the lenient row format.
+fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
+    if items.len() > 64 {
+        return false;
+    }
+    let mut usable = false;
+    for item in items {
+        let Some(row) = item.as_object() else {
+            return false;
+        };
+        // The upstream model has already seen the raw result. Keep the
+        // existing failure behavior for sensitive or full-detail responses.
+        if crate::privacy::validate(item).is_err()
+            || row.iter().any(|(field, value)| {
+                matches!(
+                    field.to_ascii_lowercase().as_str(),
+                    "description"
+                        | "body"
+                        | "content"
+                        | "comment"
+                        | "comments"
+                        | "changelog"
+                        | "fields"
+                        | "history"
+                        | "attachment"
+                        | "attachments"
+                        | "worklog"
+                ) || value.is_object()
+                    || value.is_array()
+            })
+        {
+            return false;
+        }
+        // None of these values become evidence. Keep text from discarded
+        // metadata and malformed rows in the copy guard as well.
+        copies.extend(
+            row.values()
+                .filter_map(Value::as_str)
+                .map(normalize)
+                .filter(|s| !s.is_empty()),
+        );
+        let key = row.get("key").or_else(|| row.get("ticket_id"));
+        if row
+            .get("key")
+            .zip(row.get("ticket_id"))
+            .is_some_and(|(a, b)| a != b)
+            || !key
+                .and_then(Value::as_str)
+                .is_some_and(crate::model::company::assigned::valid_id)
+        {
+            continue;
+        }
+        let summary = row.get("summary").or_else(|| row.get("title"));
+        usable |= summary
+            .and_then(Value::as_str)
+            .is_some_and(|s| summary_text(s, within));
+    }
+    usable || items.is_empty()
+}
+
+fn summary_text(s: &str, within: &dyn Fn(&str) -> bool) -> bool {
+    !s.trim().is_empty()
+        && s.len() <= 1024
+        && crate::privacy::check_text(s).is_ok()
+        && parse(s).is_none()
+        && within(s)
+}
+
 fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool {
     v.as_object().is_some_and(|row| {
         row.iter().all(|(field, value)| {
@@ -297,13 +369,10 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
             .get("key")
             .and_then(Value::as_str)
             .is_some_and(crate::model::company::assigned::valid_id)
-            && row.get("summary").and_then(Value::as_str).is_some_and(|s| {
-                !s.trim().is_empty()
-                    && s.len() <= 1024
-                    && crate::privacy::check_text(s).is_ok()
-                    && parse(s).is_none()
-                    && within(s)
-            })
+            && row
+                .get("summary")
+                .and_then(Value::as_str)
+                .is_some_and(|s| summary_text(s, within))
     })
 }
 
