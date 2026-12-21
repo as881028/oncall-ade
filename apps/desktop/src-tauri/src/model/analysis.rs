@@ -229,6 +229,18 @@ impl Output {
 
 pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Request) {
     use crate::diagnostics::{Reason, Run, Stage};
+    let manual = app
+        .board
+        .lock()
+        .is_ok_and(|b| b.model.sent.as_ref().is_some_and(|s| !s.automatic));
+    let _preview = crate::final_preview::begin(
+        app,
+        match &request {
+            Request::Ticket { id, .. } => Some(id.as_str()),
+            _ => None,
+        },
+        manual,
+    );
     let mut trace = Run::new();
     let _context = trace.context();
     trace.begin(Stage::Runtime);

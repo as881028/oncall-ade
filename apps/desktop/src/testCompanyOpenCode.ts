@@ -53,6 +53,59 @@ export async function testCompanyOpenCode(
     return;
   }
   const initial = await observe("company assignments", ready);
+  const invoke=window.__TAURI__.core.invoke;
+  const preview=await invoke<{available:boolean;enabled:boolean;parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
+  if(!preview.available && (preview.enabled || preview.parts!==null || document.querySelector("[data-final-preview-arm]")))throw Error("Flag-off preview was exposed");
+  if(preview.available) {
+    if(preview.enabled || preview.parts!==null || document.querySelector("[data-final-preview-text]"))throw Error("Preview was not off on startup");
+    const settled=await observe("preview initial", b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
+    if(settled.cases[first].sessions.standard.generation > settled.cases[second].sessions.standard.generation + 3) {await replay(settled);return;}
+    await showDetails(first);
+    const arm=document.querySelector<HTMLButtonElement>('[data-final-preview-arm="'+first+'"]');
+    if(!arm || arm.disabled)throw Error("Missing local preview enable action");
+    arm.click();
+    await wait(()=>!!document.querySelector("[data-local-final-preview]"));
+    const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
+    for(let n=0;n<expected.length;n++) {
+      const priorGeneration=(await read()).cases[first].sessions.standard.generation;
+      await wait(()=>!!recheck());recheck()!.click();
+      const done=await observe("preview manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
+      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_RESTRICTED"))throw Error("Reference isolation lost");
+      if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched citations were falsely verified");
+      if(n===1) {
+        const receipt=await invoke<{parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
+        if(receipt.parts?.length!==2 || receipt.parts.join("")!==expected[n])throw Error("Multipart receipt was changed");
+      }
+      if(expected[n]) await wait(()=>document.querySelector("[data-final-preview-text]")?.textContent===expected[n]);
+      else await wait(()=>!!document.querySelector("[data-final-preview-empty]"));
+      if(n===1) {
+        const panel=document.querySelector<HTMLElement>("[data-local-final-preview]")!;
+        if(panel.getBoundingClientRect().height>window.innerHeight*.5 || panel.scrollHeight<=panel.clientHeight)throw Error("Long preview obscures the investigation controls");
+        panel.scrollTop=panel.scrollHeight;
+        if(panel.scrollTop===0)throw Error("Long preview cannot scroll to the end");
+      }
+      if(document.querySelector("[data-local-final-preview] a, [data-local-final-preview] script"))throw Error("Preview interpreted active content");
+      if(JSON.stringify(done).includes("SYNTHETIC_LOCAL_PREVIEW") || JSON.stringify(done).includes("SYNTHETIC_FOREIGN_PREVIEW"))throw Error("Raw preview entered Board");
+      const other=await invoke<{parts:string[]|null}>("local_final_preview",{id:second,enabled:null});
+      if(other.parts!==null)throw Error("Cross-case preview disclosure");
+      if(n===1) {
+        await showDetails(second);
+        await wait(()=>!document.querySelector("[data-local-final-preview]"));
+        const lost=await invoke<{parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
+        if(lost.parts!==null)throw Error("Case switch did not clear preview");
+        await showDetails(first);
+        document.querySelector<HTMLButtonElement>('[data-final-preview-arm="'+first+'"]')!.click();
+        await wait(()=>!!document.querySelector("[data-local-final-preview]"));
+      }
+      await showDetails(first);
+    }
+    document.querySelector<HTMLButtonElement>("[data-final-preview-disable]")!.click();
+    await wait(()=>!document.querySelector("[data-local-final-preview]"));
+    const cleared=await invoke<{parts:string[]|null;enabled:boolean}>("local_final_preview",{id:first,enabled:null});
+    if(cleared.parts!==null || cleared.enabled)throw Error("Disable did not clear raw text");
+    await replay(await read());
+    return;
+  }
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
   const provisional = (b: Board) => [first, second].every(id =>

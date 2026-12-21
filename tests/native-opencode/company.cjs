@@ -119,7 +119,7 @@ exports.assignments = async (req, res, list = () => monitoring ? [] : issues) =>
   res.end(JSON.stringify({jsonrpc, id, result}));
 };
 
-exports.check = async (home, port, run, {started, completed, resumed, key, picker}) => {
+exports.check = async (home, port, run, {started, completed, resumed, key, picker, previewOnly}) => {
   const profile = home + "/profile.json", state = home + "/state";
   // Keep the old gateway settings on disk. A direct request to this port
   // fails the OpenCode login, default Agent and model assertions in model().
@@ -143,6 +143,28 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     db.exec("PRAGMA query_only = ON");
     return db;
   };
+  async function checkPreview() {
+  exports.preview = true;
+  exports.references = true;
+  exports.restricted = true;
+  const previewHome=home+"/local-preview";
+  const previewOffset=started.length;
+  exports.previewOffset=previewOffset;
+  for(const phase of ["local-preview","local-preview-restart"]) {
+    const output=await run({...env,ADE_TEST_HOME:previewHome,ADE_LOCAL_FINAL_PREVIEW:"1",ADE_OPENCODE_BIN:home+"/preview/opencode",ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
+    assert.match(output,/ADE smoke passed \(hidden\)/);
+    assert.equal(started.length-previewOffset,8,"Preview triggered an automatic or duplicate request");
+    const db=database(previewHome);
+    try {
+      const persisted=db.prepare("SELECT body FROM cases").all().map(r=>r.body).join(" ")+db.prepare("SELECT data FROM workspace").get().data+db.prepare("SELECT data FROM investigations").get().data;
+      assert.doesNotMatch(persisted,/SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|INERT_PREVIEW|long final text|SYNTHETIC_PREVIEW_ERROR/);
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
+    } finally {db.close();}
+    console.log("PASS",phase,"manual exact multipart inert final text, REF_RESTRICTED and output rejection retained, no persisted raw text or automatic dispatch");
+  }
+  exports.preview=false;exports.references=false;exports.restricted=false;
+  }
+  if(previewOnly) {await checkPreview();return;}
   if (picker) {
     // Seed only the workspace preference. Both fresh Tickets must arrive
     // through the company MCP; no seeded results, timers or mock UI calls.
@@ -372,6 +394,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     assert(started.length > before);
   }
   exports.outcome = undefined;
+  await checkPreview();
   const beforeMonitor = started.length;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.

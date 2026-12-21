@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.10 | [本機開發預覽](docs/audits/v2.97.10-local-final-preview.md) | Debug 明確啟用後原樣顯示本輪最終文字；僅記憶體、尚未驗證，正式預設不變。 |
 | v2.97.9 | [參考狀態敘述誤判修補](docs/audits/v2.97.9-reference-operational-prose.md) | 已登錄 SOP／歷史狀態敘述的 P002 合成重現、完整草稿與敏感反例驗證。 |
 | v2.97.8 | [保留未驗證回覆與終止狀態](docs/audits/v2.97.8-unverified-draft.md) | 安全零引文草稿、固定安全失敗提示、桌面重開與敏感／跨案保護。 |
 | v2.97.7 | [SOP 正文格式與有界額度](docs/audits/v2.97.7-sop-result-body.md) | 已登錄 SOP 的 result 純文字、全文保護及 4/14 KiB 桌面合成驗證；E001 不變。 |

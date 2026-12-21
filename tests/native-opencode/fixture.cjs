@@ -11,10 +11,10 @@ const [mode = "--rust", desktop] = process.argv.slice(2);
 const personal = mode === "--personal";
 const picker = mode === "--picker";
 const shift = mode === "--shift" && require("./shift.cjs");
-const company = shift || ((mode === "--company" || picker) && require("./company.cjs"));
+const company = shift || ((mode === "--company" || mode === "--preview" || picker) && require("./company.cjs"));
 const analysisFixture = company || (personal && require("./company.cjs"));
 const ui = mode === "--desktop" || !!analysisFixture;
-assert(["--cli", "--rust", "--desktop", "--company", "--personal", "--shift", "--picker"].includes(mode) && (!ui || desktop),
+assert(["--cli", "--rust", "--desktop", "--company", "--personal", "--shift", "--picker", "--preview"].includes(mode) && (!ui || desktop),
   "Usage: sh scripts/test-native-opencode.sh [--cli|--rust|--desktop BINARY|--personal BINARY|--company BINARY|--shift BINARY|--picker BINARY]");
 const runtime = process.env.ADE_RUNTIME_DIR || path.join(process.env.HOME, ".local/share/oncall-ade/runtime");
 const exe = process.env.ADE_OPENCODE_BIN || path.join(runtime, "opencode-1.19.6");
@@ -74,6 +74,8 @@ function setup(port) {
   seed(".local/share/opencode/auth.json", JSON.stringify({ fixture: { type: "api", key } }));
   for (const dir of ["bin", "manual", "desktop", "state"]) fs.mkdirSync(path.join(home, dir));
   fs.symlinkSync(exe, home + "/bin/opencode");
+  fs.mkdirSync(home + "/preview");
+  fs.writeFileSync(home + "/preview/opencode", "#!" + process.execPath + "\nrequire(" + JSON.stringify(path.join(__dirname,"preview-receipt.cjs")) + ").run(" + JSON.stringify(exe) + ", process.argv.slice(2));\n", {mode:0o700});
 }
 
 // Hold both initial ADE calls until both IDs arrive. Serial dispatch cannot pass.
@@ -172,6 +174,17 @@ async function model(req, res) {
   }
   assert.equal(evidence[0], id + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
+  if (company?.preview && started.slice(company.previewOffset).filter(v=>v===id).length > 2) {
+    const attempt=started.slice(company.previewOffset).filter(v=>v===id).length;
+    completed.push(id);
+    if(attempt===6) return stream(res,JSON.stringify({conclusion:id+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}));
+    if(attempt===7) {
+      res.writeHead(400,{"content-type":"application/json"});
+      res.end(JSON.stringify({error:{message:"SYNTHETIC_PREVIEW_ERROR",type:"invalid_request_error"}}));
+      return;
+    }
+    return stream(res, attempt===3 ? "{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n" + "long final text ".repeat(1200) : attempt===4 ? "" : "OPS-499 SYNTHETIC_FOREIGN_PREVIEW");
+  }
   let conclusion = id + " 服務延遲";
   let next = "確認影響範圍";
   if (company?.outcome === "sensitive" || company?.outcome === "foreign") {
@@ -265,6 +278,9 @@ async function execute(file, args, cwd, extra = {}) {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];
     assert(!output.includes(key) && !diagnostic.includes(key), "credential in output");
+    if(extra.ADE_LOCAL_FINAL_PREVIEW) assert.doesNotMatch(output+diagnostic,
+      /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
+      "Raw preview leaked to application output");
     assert.equal(code, 0, "command failed " + [signal || code, diagnostic, output].join("\n").slice(-3000));
     return output;
   } finally {
@@ -387,7 +403,7 @@ async function single(cli) {
           extra = {...extra, ADE_OPENCODE_DIR: projectProfile(), OPENCODE_DISABLE_PROJECT_CONFIG: undefined};
         }
         return execute(binary, [], home + "/desktop", extra);
-      }, { started, completed, resumed, key, picker });
+      }, { started, completed, resumed, key, picker, previewOnly:mode === "--preview" });
     } else if (personal) {
       await testPersonal();
     } else await testAde(answer.evidence);

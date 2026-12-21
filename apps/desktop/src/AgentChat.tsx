@@ -1,3 +1,4 @@
+import {LocalFinalPreview} from "./LocalFinalPreview";
 import React, { useState, useRef, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -585,6 +586,9 @@ export function AgentChat({
   const unread = brief.total;
   const hint = useReturnHint(visible, b, brief.newest);
   const [panel, setPanel] = useState<Panel>(null);
+  const [previewCase,setPreviewCase]=useState("");
+  const [previewAvailable,setPreviewAvailable]=useState(false);
+  React.useEffect(()=>{if(!visible)setPreviewCase("");},[visible]);
   const totals = React.useMemo(() => overviewCounts(b, now), [b, now]);
   const replies = React.useMemo(() => replyDays(b, now), [b, now]);
   const schedule = scheduleRows(b, now);
@@ -805,6 +809,7 @@ export function AgentChat({
     visitCase({id, mode, from: from?.id, update, dailyButton, previous: answerOrigin(from)}, stayInChat);
   }
   function visitCase(next: Jump, stayInChat = false) {
+    if(previewCase && previewCase!==next.id)setPreviewCase("");
     if (!visibleCase(b.cases[next.id])) return;
     if (locate(events, next) < 0) {
       if (!stayInChat) open(next.id);
@@ -832,6 +837,7 @@ export function AgentChat({
     }
   }
   function inspectShift(id: string) {
+    if(previewCase && previewCase!==id)setPreviewCase("");
     // A scoped reply must not be sent to the previous Ticket. Its draft
     // remains available via the existing resume controls.
     if (scope && scope !== id && visibleCase(b.cases[id])) {
@@ -909,6 +915,7 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    if(previewCase && previewCase!==id)setPreviewCase("");
     changeQuestions(otherCase(b,id));
     setEditing(undefined);
     changeMode(undefined);
@@ -1016,6 +1023,7 @@ export function AgentChat({
     <button type="button" className="localToggle" onClick={() => switchMode("command")}>本機指令</button>;
   return (
     <ReviewEditors b={b} now={now}><div className={simple ? "chat simpleChat" : "chat"}>
+      <LocalFinalPreview id={previewCase} generation={b.cases[previewCase]?.sessions.standard?.generation} close={()=>setPreviewCase("")} availability={setPreviewAvailable}/>
       <div className="chatTop">
         <div className="avatar">
           <Sparkles size={19} />
@@ -1390,6 +1398,7 @@ export function AgentChat({
                   )}
                   {c && row.current && (
                     <div className="contextActions">
+                      {previewAvailable && !c.alert && investigation && <button data-final-preview-arm={c.id} disabled={sending || !!investigation.reason} onClick={()=>setPreviewCase(c.id)}>啟用本案本機開發預覽</button>}
                       {investigation && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
                         <button type="button" className="recheckCase" data-investigate={c.id}
                           disabled={sending || !!investigation.reason}

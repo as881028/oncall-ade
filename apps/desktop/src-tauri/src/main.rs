@@ -5,6 +5,7 @@ mod commands;
 mod diagnostics;
 mod domain;
 mod feedback;
+mod final_preview;
 mod jira;
 mod kuma;
 mod model;
@@ -532,6 +533,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             action,
             diagnostics::safe_diagnostics,
+            final_preview::local_final_preview,
             native::native_route,
             native::native_status,
             native::native_action,

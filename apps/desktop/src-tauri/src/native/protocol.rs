@@ -684,6 +684,81 @@ impl Answer<'_> {
     }
 }
 
+// Metadata-only receipt validation for an opt-in local view. Never admit tools,
+// reasoning, old rows or content as evidence, and never parse final text as JSON.
+fn bound_final_parts(
+    messages: &Value,
+    binding: &Binding,
+    env: &Environment,
+) -> Result<Option<Vec<String>>> {
+    let rows = messages.as_array().ok_or(Unknown)?;
+    let Some(index) = rows
+        .iter()
+        .position(|r| r["info"]["id"] == binding.message && r["info"]["role"] == "user")
+    else {
+        return Ok(None);
+    };
+    if rows[index]["info"]["sessionID"] != binding.session {
+        return Err(Stop(UNBOUND.into()));
+    }
+    let mut selected = None;
+    for row in &rows[index + 1..] {
+        let m = &row["info"];
+        if m["role"] != "assistant"
+            || m["parentID"] != binding.message
+            || m["sessionID"] != binding.session
+        {
+            return Err(Stop(UNBOUND.into()));
+        }
+        let provider = m["providerID"]
+            .as_str()
+            .and_then(runtime::label)
+            .ok_or(Unknown)?;
+        let model = format!(
+            "{provider}/{}",
+            m["modelID"]
+                .as_str()
+                .and_then(runtime::label)
+                .ok_or(Unknown)?
+        );
+        if provider.contains('/')
+            || m["agent"] != env.agent
+            || (model != env.model && !env.dynamic_models.contains(&model))
+            || selected.as_ref().is_some_and(|p| p != &model)
+        {
+            return Err(Stop(UNBOUND.into()));
+        }
+        selected = Some(model);
+        let parts = row["parts"].as_array().ok_or(Unknown)?;
+        if parts
+            .iter()
+            .any(|p| p["sessionID"] != binding.session || p["messageID"] != m["id"])
+        {
+            return Err(Stop(UNBOUND.into()));
+        }
+        if m["time"]["completed"].is_number()
+            && matches!(
+                m["finish"].as_str(),
+                Some("stop" | "length" | "content-filter")
+            )
+        {
+            if row != rows.last().ok_or(Unknown)? {
+                return Err(Stop(UNBOUND.into()));
+            }
+            return Ok(Some(
+                parts
+                    .iter()
+                    .filter(|p| {
+                        p["type"] == "text" && p["ignored"] != true && p["synthetic"] != true
+                    })
+                    .filter_map(|p| p["text"].as_str().map(str::to_owned))
+                    .collect(),
+            ));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn inspect<'a>(
     messages: &'a Value,
     binding: &Binding,
@@ -960,6 +1035,17 @@ impl Request<'_> {
                 continue;
             };
             self.current()?;
+            if crate::final_preview::recording() {
+                rt.probe()
+                    .map_err(Unavailable)?
+                    .ready()
+                    .map_err(Unavailable)?;
+                binding.verify(rt)?;
+                if let Some(parts) = bound_final_parts(&messages, binding, &env)? {
+                    self.current()?;
+                    crate::final_preview::capture(self.ticket, parts);
+                }
+            }
             trace.begin(Stage::Receipt);
             let (reply, note) = {
                 let _field = Field::root(Stage::Receipt, "receipt");
@@ -1047,6 +1133,62 @@ impl Request<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_preview_preserves_final_parts_without_reading_tool_or_reasoning_text() {
+        let binding = Binding {
+            session: "ses_1234".into(),
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        let env = Environment {
+            agent: "ops".into(),
+            model: "local/test".into(),
+            ..Default::default()
+        };
+        let first = "{invalid JSON <script>inert</script> token=SYNTHETIC_PREVIEW_SECRET\n";
+        let second = "long synthetic text ".repeat(1200);
+        let mut rows = reference_tests::receipt(
+            "desk_manual",
+            json!({"query":"release"}),
+            json!({"token":"TOOL_ONLY_SENTINEL"}),
+            true,
+            json!(first),
+        );
+        let parts = rows[1]["parts"].as_array_mut().unwrap();
+        parts.push(json!({"type":"reasoning","sessionID":"ses_1234","messageID":"msg_2","text":"REASONING_ONLY_SENTINEL"}));
+        parts.push(json!({"type":"text","sessionID":"ses_1234","messageID":"msg_2","text":second}));
+        let got = bound_final_parts(&rows, &binding, &env).unwrap().unwrap();
+        assert_eq!(got, vec![first.to_string(), second]);
+        assert!(!got.concat().contains("TOOL_ONLY_SENTINEL"));
+        assert!(!got.concat().contains("REASONING_ONLY_SENTINEL"));
+        for path in [
+            "/1/info/parentID",
+            "/1/info/sessionID",
+            "/1/info/agent",
+            "/1/info/modelID",
+            "/1/parts/0/messageID",
+        ] {
+            let mut other = rows.clone();
+            *other.pointer_mut(path).unwrap() = json!("unrelated");
+            assert!(bound_final_parts(&other, &binding, &env).is_err());
+        }
+        for finish in ["length", "content-filter"] {
+            let mut partial = rows.clone();
+            partial[1]["info"]["finish"] = json!(finish);
+            assert_eq!(
+                bound_final_parts(&partial, &binding, &env)
+                    .unwrap()
+                    .unwrap(),
+                got
+            );
+        }
+        rows[1]["parts"] = json!([]);
+        assert!(bound_final_parts(&rows, &binding, &env)
+            .unwrap()
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn prompt_lets_opencode_select_agent_provider_model_and_tools() {
