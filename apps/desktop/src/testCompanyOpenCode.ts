@@ -24,7 +24,7 @@ export async function testCompanyOpenCode(
     for (let n = 0; n < 300; n++) {
       const b = await read();
       if (check(b)) return b;
-      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初判")))) {
+      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !c.sessions.standard.issue?.text.startsWith("調查未完成｜")))) {
         throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -55,9 +55,26 @@ export async function testCompanyOpenCode(
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
   const provisional = (b: Board) => [first, second].every(id =>
-    b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初判"));
-  const dispatch = await observe("first dispatch", b => !!b.model.initial_paused || provisional(b) ||
+    b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初版回覆｜尚未驗證"));
+  const failed = (b: Board) => [first, second].every(id => b.cases[id]?.sessions.standard?.issue?.text.startsWith("調查未完成｜"));
+  const dispatch = await observe("first dispatch", b => !!b.model.initial_paused || provisional(b) || failed(b) ||
     Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
+  if (failed(dispatch) || (dispatch.model.initial_paused && Object.values(dispatch.cases).some(c => c.sessions.standard?.issue?.text.startsWith("調查未完成｜")))) {
+    for (const id of [first, second]) {
+      const session = dispatch.cases[id]?.sessions.standard;
+      if (!session?.issue) continue;
+      await revealShiftHistory(wait);
+      const selector = '.msg[data-line="agent-' + session.issue.chat_message + '"]';
+      await wait(() => !!document.querySelector(selector)?.getClientRects().length);
+      document.querySelector<HTMLButtonElement>(selector + " .shiftEntry")?.click();
+      await wait(() => !!document.querySelector(selector)?.textContent?.includes("調查未完成｜"));
+      const text = document.querySelector(selector)?.textContent || "";
+      if (!text.includes("階段：") || !text.includes("下一步：") || /SYNTHETIC_|OPS-499/.test(text) || session.turns.length || session.state !== "blocked")
+        throw Error("Unsafe/failed outcome missing or leaked");
+    }
+    await replay(dispatch);
+    return;
+  }
   if (dispatch.model.initial_paused) {
     const again = await replay(dispatch);
     const reserved = Object.values(again.cases).map(c => c.sessions.standard).filter(Boolean);
@@ -80,7 +97,7 @@ export async function testCompanyOpenCode(
       if (isolated && (!msg.text.includes(code) || !msg.text.includes(id + " 監控 ") ||
           /回覆草稿（未送出）|可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類|合成來源暫停/.test(msg.text)))
         throw Error("Reference isolation lost current readings or exposed a draft/source");
-      const marker = isolated ? code : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
+      const marker = isolated ? code : msg.text.includes("本輪沒有成功") ? "本輪沒有成功" : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
       if (msg.text.includes("## ")) {
         const reply = document.querySelector(card(id) + " .answerText");

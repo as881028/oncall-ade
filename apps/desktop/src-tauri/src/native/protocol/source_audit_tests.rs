@@ -114,7 +114,9 @@ fn one_empty_source_or_runtime_error_does_not_erase_other_current_readings() {
             false,
             draft(),
         );
-        assert!(check(&only_empty, Some("OPS-401")).is_err());
+        let turn = check(&only_empty, Some("OPS-401")).unwrap();
+        assert!(turn.evidence.is_empty());
+        assert!(turn.conclusion.contains("需再確認部署條件"));
     }
     let mut rows = clean_receipt(
         "desk_monitor",
@@ -131,7 +133,7 @@ fn one_empty_source_or_runtime_error_does_not_erase_other_current_readings() {
 }
 
 #[test]
-fn failed_or_invalid_mcp_status_alone_never_supports_a_draft() {
+fn failed_sources_never_supply_evidence_or_reference_drafts() {
     for flag in [json!(true), Value::Null, json!("false"), json!(0)] {
         let result = json!({"isError":flag,"content":[{"type":"text","text":"合成來源不可用"}]});
         for output in [result.clone(), json!(result.to_string())] {
@@ -153,7 +155,15 @@ fn failed_or_invalid_mcp_status_alone_never_supports_a_draft() {
                             .any(|g| g.contains("TOOL_RESULT_UNAVAILABLE")));
                         assert!(!turn.next.contains("回覆草稿"));
                     }
-                    _ => panic!("{name}: failed result supported a turn"),
+                    Ok(turn) => {
+                        assert!(turn.evidence.is_empty());
+                        assert!(turn.conclusion.contains("需再確認部署條件"));
+                        assert!(turn
+                            .gaps
+                            .iter()
+                            .any(|g| g.contains("TOOL_RESULT_UNAVAILABLE")));
+                    }
+                    _ => panic!("unexpected failure"),
                 }
             }
         }

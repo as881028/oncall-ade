@@ -124,19 +124,53 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
 }
 
 fn failure(reason: &str) -> InvestigationIssue {
-    let reason = if !reason.trim().is_empty() && check_text(reason).is_ok() {
-        reason.trim_end_matches('。')
-    } else {
-        "OpenCode 失敗原因含受限資料或無法安全顯示"
+    // Only fixed public statuses cross this boundary; never echo a raw error.
+    let (stage, code, action) = match reason {
+        "查案逾時，已停止本輪。請核對來源後再查。" | "讀取 MCP 狀態逾時" => {
+            (
+                "模型／來源等待",
+                "TIMEOUT",
+                "確認模型與唯讀來源可用後，手動重新查案",
+            )
+        }
+        "OpenCode 查案失敗，請核對授權、模型及工具狀態" => (
+            "模型回覆接收",
+            "UNAVAILABLE",
+            "確認 OpenCode 登入與模型可用後，手動重新查案",
+        ),
+        "回覆含疑似憑證、個資或受限內容，已停止顯示"
+        | "回覆含受限欄位的內容，已停止顯示"
+        | "OpenCode 回覆含受限資料，已停止匯入"
+        | "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入" => (
+            "輸出驗證",
+            "PRIVACY_REJECTED",
+            "請在核准環境移除敏感內容後，手動重新查案",
+        ),
+        "查案結果超出已核對範圍，已捨棄結果" => (
+            "輸出範圍驗證",
+            "SCOPE_REJECTED",
+            "限縮至本案並核對來源設定後，手動重新查案",
+        ),
+        "OpenCode 未回傳分析結論" | "OpenCode 沒有回傳可核對的結論" => (
+            "回覆解析",
+            "FORMAT_UNSUPPORTED",
+            "確認模型有回傳完整文字後，手動重新查案",
+        ),
+        _ => (
+            "查案結果接收",
+            "REJECTED",
+            "開啟安全診斷後手動重新查案，依階段與規則碼核對設定",
+        ),
     };
+    let summary = format!("調查未完成｜{code}");
     InvestigationIssue {
-        summary: short(reason, 160),
-        text: format!("{reason}。未改用其他模型。"),
+        summary: summary.clone(),
+        text: format!("{summary}\n階段：{stage}\n本次沒有可顯示的安全 AI 回覆；未送出或寫回。\n下一步：{action}。"),
         chat_message: None,
     }
 }
 
-// Only an already scoped, privacy-checked result with a completed lookup
+// Only an already scoped, privacy-checked result
 // can be shown as provisional. It never enters the verified Reply path.
 fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
     if info.answer.trim().is_empty() {
@@ -144,9 +178,6 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
     }
     if j.input["sources"].as_object().is_none_or(|s| s.is_empty()) {
         return failure("本輪缺少可核對的查案來源，請更新資料");
-    }
-    if info.tools.iter().all(|name| name == "skill") {
-        return failure("本輪沒有成功的查詢工具紀錄，請確認 MCP 與授權後再查");
     }
     let rejected = "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入";
     if !info.evidence.is_empty()
@@ -156,7 +187,7 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
     {
         return failure(rejected);
     }
-    let summary = "AI 初判，引用待核對";
+    let summary = "AI 初版回覆｜尚未驗證";
     let mut text = format!("{summary}\n{}", info.answer);
     if !info.gap.is_empty() {
         text.push_str(&format!("\n待確認事項　{}", info.gap));
@@ -437,7 +468,7 @@ mod tests {
         finish_response(&mut b, &j, Ok(&analysis), t);
         let message = b.agent.messages.last().unwrap();
         assert!(message.text.contains(&analysis.answer), "{}", message.text);
-        assert!(message.text.contains("AI 初判，引用待核對"));
+        assert!(message.text.contains("AI 初版回覆｜尚未驗證"));
         assert!(message.text.contains(&analysis.gap));
         assert!(message.evidence.is_empty());
         let session = &b.cases[id].sessions["standard"];
@@ -448,7 +479,7 @@ mod tests {
         assert_eq!(issue.chat_message, Some(message.number));
         assert_eq!(message.sent.as_ref().unwrap().cases, [id]);
         assert!(message.retry.is_some());
-        assert!(b.notices[0].contains("AI 初判，引用待核對"));
+        assert!(b.notices[0].contains("AI 初版回覆｜尚未驗證"));
         assert!(!b.notices[0].contains(&analysis.answer));
         let confirmation = json!({"revision":b.cases[id].review.revision, "note":"已確認"});
         assert!(crate::review::confirm(&mut b, id, &confirmation.to_string(), t).is_err());
@@ -470,8 +501,8 @@ mod tests {
         Request::from_job(&mut b, &j, t);
         let reason = "OpenCode 回覆含受限資料，已停止匯入";
         finish_response(&mut b, &j, Err(reason), t);
-        assert!(b.agent.messages.last().unwrap().text.contains(reason));
-        assert!(b.notices[0].contains(reason));
+        assert_eq!(b.agent.messages.last().unwrap().text, failure(reason).text);
+        assert!(b.notices[0].contains(&failure(reason).summary));
         b.agent.messages.clear();
         b.kuma = Some(Default::default());
         crate::kuma::apply(
@@ -485,7 +516,7 @@ mod tests {
         assert!(active(&b, &alert, t));
         let timeout = "讀取 MCP 狀態逾時";
         finish_response(&mut b, &alert, Err(timeout), t);
-        assert!(b.notices[0].contains(timeout));
+        assert!(b.notices[0].contains(&failure(timeout).summary));
         assert!(next(&b, t).is_none());
 
         let dir = std::env::temp_dir().join(format!("ade-issue-{}-{t}", std::process::id()));
@@ -499,7 +530,10 @@ mod tests {
             let session = &reopened.cases[id].sessions["standard"];
             assert_eq!(session.state, "blocked");
             assert!(session.turns.is_empty());
-            assert_eq!(session.issue.as_ref().unwrap().summary, expected);
+            assert_eq!(
+                session.issue.as_ref().unwrap().summary,
+                failure(expected).summary
+            );
         }
         assert!(!failure("token=private_fixture")
             .text
@@ -530,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_successful_lookup_can_offer_an_unverified_conclusion() {
+    fn safe_draft_without_lookup_remains_unverified() {
         let t = now();
         let mut b = personal(t);
         ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
@@ -545,12 +579,12 @@ mod tests {
             agent: "watcher".into(),
         };
         let issue = unverified(&j, &info);
-        assert!(issue.text.contains("沒有成功的查詢工具"));
-        assert!(!issue.text.contains(&info.answer));
+        assert!(issue.text.contains("AI 初版回覆｜尚未驗證"));
+        assert!(issue.text.contains(&info.answer));
         info.tools.push("desk_monitor".into());
         info.next = "token=private_fixture".into();
         let issue = unverified(&j, &info);
-        assert!(issue.text.contains("含受限資料"));
+        assert!(issue.text.contains("PRIVACY_REJECTED"));
         assert!(!issue.text.contains("private_fixture"));
     }
 

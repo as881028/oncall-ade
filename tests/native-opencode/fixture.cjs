@@ -149,6 +149,15 @@ async function model(req, res) {
       cancelled.push(id);
       return;
     }
+    if (company?.outcome === "empty") {
+      completed.push(id);
+      return stream(res, JSON.stringify({conclusion: id + " 服務延遲，請人工確認", evidence: Array.from({length:6}, (_,n)=>"未取得的量測 " + n), next:"確認影響範圍"}));
+    }
+    if (company?.outcome === "model-failure") {
+      res.writeHead(400, {"content-type":"application/json"});
+      res.end(JSON.stringify({error:{message:"SYNTHETIC_ERROR_SENTINEL",type:"invalid_request_error"}}));
+      return;
+    }
     return stream(res, null, "skill", { name: skill });
   }
   assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "skill not loaded");
@@ -165,6 +174,10 @@ async function model(req, res) {
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
   let conclusion = id + " 服務延遲";
   let next = "確認影響範圍";
+  if (company?.outcome === "sensitive" || company?.outcome === "foreign") {
+    completed.push(id);
+    return stream(res, JSON.stringify({conclusion: company.outcome === "sensitive" ? "token=SYNTHETIC_OUTPUT_SENTINEL" : "OPS-499 SYNTHETIC_FOREIGN_SENTINEL", evidence, next}));
+  }
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
     if (returned.length === 3) return stream(res, null, reference, {keywords: company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});

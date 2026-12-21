@@ -418,9 +418,8 @@ impl Answer<'_> {
             reject(Rule::F003);
             return Err(Stop("OpenCode 沒有回傳可核對的結論".into()));
         }
-        // A single Ticket still requires an observation from the actual tool
-        // call. Other analyses can cite only the supplied scoped readings or
-        // a successful tool result. A Skill itself never proves an incident.
+        // Only actual observations can support citations. A safe single-Ticket
+        // draft without observations remains provisional; a Skill proves nothing.
         let direct = sources.is_some_and(<[String]>::is_empty);
         let claimed = answer.evidence.len();
         if claimed > 64 || answer.gaps.len() > 16 || self.tools.len() > 32 {
@@ -472,14 +471,6 @@ impl Answer<'_> {
         if ticket.is_some() && !has_current && self.history == History::None {
             let _field = Field::root(Stage::Evidence, "source");
             reject(Rule::E002);
-            return Err(Stop(if unavailable {
-                "[TOOL_RESULT_UNAVAILABLE] 工具回傳失敗或無效的 MCP 狀態，沒有可核對的本案來源"
-                    .into()
-            } else if self.tools.iter().all(|name| name == "skill") {
-                "本輪沒有成功的查詢工具紀錄，無法確認依據".into()
-            } else {
-                "工具已執行，但未回傳可核對的內容".into()
-            }));
         }
         let mut hidden = 0;
         answer.evidence.retain_mut(|quote| {
@@ -561,11 +552,14 @@ impl Answer<'_> {
         } else {
             "部分工具查詢失敗，請覆核來源"
         };
-        if matches!(self.history, History::Summaries | History::References)
+        if (matches!(self.history, History::Summaries | History::References)
             && !unsafe_reference
-            && (bound_reading || !answer.evidence.is_empty())
+            && (bound_reading || !answer.evidence.is_empty()))
+            || (ticket.is_some() && self.history == History::None && kept == 0)
         {
-            let reason = if has_reference {
+            let reason = if self.history == History::None {
+                "AI 初版回覆尚未驗證；引文不足或部分無法核對，請人工確認，勿直接採用"
+            } else if has_reference {
                 "歷史搜尋或 SOP 只供參考，須人工確認是否適用本案"
             } else {
                 "歷史摘要只供參考，須人工確認是否適用本案"
@@ -1122,6 +1116,51 @@ mod tests {
             history: History::None,
             reference_summaries: Vec::new(),
             reference_notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn safe_zero_citation_ticket_drafts_reach_the_provisional_boundary() {
+        for evidence in [
+            json!([]),
+            json!(["unmatched synthetic quotation"]),
+            Value::Null,
+        ] {
+            let mut answer = response("", &[], "請人工核對服務狀態");
+            answer.tools.clear();
+            answer.outputs.clear();
+            let mut payload = json!({"conclusion":"請人工核對服務狀態","next":"請提供影響時段"});
+            if !evidence.is_null() {
+                payload["evidence"] = evidence;
+            }
+            answer.text = payload.to_string();
+            let turn = answer
+                .scoped_turn("查案", 1, None, Some("OPS-401"), &|_| true)
+                .unwrap();
+            assert!(turn.conclusion.contains("請人工核對服務狀態"));
+            assert!(turn.next.contains("請提供影響時段"));
+            assert!(turn.evidence.is_empty());
+            assert!(turn.gaps.iter().any(|g| g.contains("尚未驗證")));
+            assert!(!serde_json::to_string(&turn)
+                .unwrap()
+                .contains("unmatched synthetic quotation"));
+        }
+    }
+
+    #[test]
+    fn zero_citation_path_does_not_expose_sensitive_drafts() {
+        for field in ["conclusion", "next", "gaps"] {
+            let mut answer = response("", &[], "請人工核對");
+            let mut payload = json!({"conclusion":"請人工核對","next":"等待確認","gaps":[]});
+            payload[field] = if field == "gaps" {
+                json!(["token=SYNTHETIC_DRAFT_SENTINEL"])
+            } else {
+                json!("token=SYNTHETIC_DRAFT_SENTINEL")
+            };
+            answer.text = payload.to_string();
+            assert!(answer
+                .scoped_turn("查案", 1, None, Some("OPS-401"), &|_| true)
+                .is_err());
         }
     }
 

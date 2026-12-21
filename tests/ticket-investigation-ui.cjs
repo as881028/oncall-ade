@@ -20,7 +20,7 @@ function board() {
 
 test("a blocked answer has one chat row, survives eviction and never joins a verified turn", () => {
   const {b,c} = board();
-  const issue = {chat_message:12, text:"AI 初判，引用待核對", summary:"AI 初判，引用待核對"};
+  const issue = {chat_message:12, text:"AI 初版回覆｜尚未驗證", summary:"AI 初版回覆｜尚未驗證"};
   c.sessions.standard = {state:"blocked", turns:[], issue};
   const m = {number:12, sent:{cases:[c.id]}, question:"查案", retry:{}, topics:[], text:issue.text};
   b.agent.messages.push(m);
@@ -30,7 +30,7 @@ test("a blocked answer has one chat row, survives eviction and never joins a ver
   assert.equal(ticketIssueMessage(b,c), undefined);
   b.agent.messages = [];
   assert.equal(ticketIssueMessage(b,c), undefined);
-  assert.match(c.sessions.standard.issue.text, /引用待核對/);
+  assert.match(c.sessions.standard.issue.text, /尚未驗證/);
 });
 
 test("manual AI dispatch only appears for open Tickets with a model and never selects a fallback", () => {

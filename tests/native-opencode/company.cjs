@@ -264,7 +264,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const session = JSON.parse(row.body).sessions.standard;
         assert.equal(session.state, "blocked");
         assert.equal(session.turns.length, 0);
-        assert.match(session.issue.text, /AI 初判.*服務延遲.*6 則引用.*0 則/s);
+        assert.match(session.issue.text, /AI 初版回覆｜尚未驗證.*服務延遲.*6 則引用.*0 則/s);
         assert(!row.body.includes("未取得的量測"));
       }
     } finally { db.close(); }
@@ -307,7 +307,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.at, 0);
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
-          assert(session.issue.text.startsWith("AI 初判"));
+          assert(session.issue.text.startsWith("AI 初版回覆｜尚未驗證"));
           assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError) ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
           assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError);
@@ -337,6 +337,36 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   exports.references = false;
   exports.quarantine = false;
   exports.mcpError = false;
+  for (const variant of ["empty", "sensitive", "foreign", "model-failure"]) {
+    exports.outcome = variant;
+    const target = home + "/outcome-" + variant;
+    const before = started.length;
+    let firstCount;
+    for (const phase of [variant, variant + "-restart"]) {
+      const output = await run({...env, ADE_TEST_HOME:target});
+      assert.match(output, /ADE smoke passed \(hidden\)/);
+      if (firstCount === undefined) firstCount = started.length;
+      assert.equal(started.length, firstCount, "Terminal result auto-dispatched");
+      const db = database(target);
+      try {
+        const rows = db.prepare("SELECT body FROM cases").all();
+        const stored = rows.map(r=>r.body).join(" ") + db.prepare("SELECT data FROM investigations").get().data + db.prepare("SELECT data FROM workspace").get().data;
+        assert.doesNotMatch(stored, /SYNTHETIC_OUTPUT_SENTINEL|SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_ERROR_SENTINEL|OPS-499|未取得的量測/);
+        const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
+        assert(issues.length > 0);
+        for (const issue of issues) {
+          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : "調查未完成｜"));
+          const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "model-failure":"UNAVAILABLE"}[variant];
+          if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
+        }
+        assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
+      } finally { db.close(); }
+      console.log("PASS", phase, "visible current outcome, safe persistence, no automatic dispatch/writeback");
+    }
+    assert(started.length > before);
+  }
+  exports.outcome = undefined;
+  const beforeMonitor = started.length;
   monitoring = true;
   // This separate desk has only an inventory endpoint, no model gateway.
   const monitorProfile = home + "/monitor.json";
@@ -347,6 +377,6 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   assert.match(alert, /ADE smoke passed \(hidden\)/);
   assert(readings >= 2, "Missing repeated Kuma readings");
   assert.deepEqual(analyses, ["correlation", "investigation", "manual", "monitor"]);
-  assert.equal(started.length, 15, "Alert also dispatched a Ticket");
+  assert.equal(started.length, beforeMonitor, "Alert also dispatched a Ticket");
   console.log("PASS", readings, "Kuma metrics polls, one project Agent investigation via watcher-model, no duplicate calls");
 };

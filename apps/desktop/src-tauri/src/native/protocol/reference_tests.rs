@@ -139,7 +139,7 @@ fn an_empty_or_unbound_current_result_cannot_authorize_a_history_answer() {
 }
 
 #[test]
-fn a_reference_or_an_empty_ticket_alone_cannot_support_a_narrative() {
+fn empty_current_draft_is_provisional_but_reference_only_stays_isolated() {
     let id = Some("OPS-401");
     let text = "請沿用過去的處理方式";
     let ticket = receipt(
@@ -149,7 +149,9 @@ fn a_reference_or_an_empty_ticket_alone_cannot_support_a_narrative() {
         false,
         json!(text),
     );
-    assert!(check(&ticket, id).is_err());
+    let provisional = check(&ticket, id).unwrap();
+    assert!(provisional.evidence.is_empty());
+    assert!(provisional.conclusion.contains(text));
     let only_kb = receipt(
         "desk_search",
         json!({"query":"release"}),
