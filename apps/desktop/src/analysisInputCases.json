@@ -1,0 +1,28 @@
+{
+  "positive": [
+    "token 更新失敗.",
+    "狀態：token 更新失敗",
+    "password reset failed",
+    "password 已過期",
+    "API keys 輪替",
+    "API  key 輪替",
+    "secrets 已過期",
+    "token rotation failed",
+    "please explain token rotation",
+    "Why did TOKEN renewal fail?",
+    "症狀:密碼重設失敗的原因",
+    "authorization configuration failed after restart"
+  ],
+  "negative": [
+    "password is fixture",
+    "token abc",
+    "status:token abc",
+    "password reset failed=fixture",
+    "authorization: Bearer a",
+    "token 更新失敗。glpat-syntheticValue",
+    "token 更新失敗。user@example.invalid",
+    "OTHER-999 token rotation failed",
+    "password reset failed abc",
+    "password reset failed。credential=正常"
+  ]
+}

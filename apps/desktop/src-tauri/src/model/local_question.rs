@@ -97,3 +97,53 @@ mod heading_tests {
   assert!(local_analysis::Text::headed("查 SOP：token 更新失敗",&["比較 OPS-401 和 OPS-402".into()]).is_err());
  }
 }
+
+#[cfg(test)]
+mod ingress_spacing_tests {
+    use super::*;
+    #[test]
+    fn explicit_sop_heading_spacing_preserves_original_and_guards() {
+        for heading in ["查 SOP", "查 sop"] {
+            for gap in ["", " ", "\t", "　"] {
+                for separator in [":", "："] {
+                    for body in ["Azure token 更新失敗", "API key 輪替", "AUTHORIZATION 設定錯誤", "Kubernetes Secret 已過期"] {
+                        let q = format!("{heading}{gap}{separator} {body}");
+                        let mut b = Board::default();
+                        b.config.onboarded = true;
+                        b.model.enabled = true;
+                        b.model.company = true;
+                        b.model.cloud_chat = true;
+                        b.model.analysis_engine = "opencode".into();
+                        let t = now();
+                        dispatch::submit_analysis(&mut b, &q, t).expect("explicit SOP heading");
+                        let job = next(&b, t).unwrap();
+                        assert_eq!(for_job(&b, &job).unwrap().unwrap().as_str(), q);
+                        assert!(!serde_json::to_string(&b).unwrap().contains(body));
+                        assert_eq!(progress::with_question_links(b, None).model.question, q);
+                    }
+                    for body in ["token=a", "token abc", "authorization: Bearer a", "token 更新失敗。user@example.invalid", "token 更新失敗=正常"] {
+                        assert!(local_analysis::Text::headed(&format!("{heading}{gap}{separator}{body}"), &["查 SOP".into()]).is_err());
+                    }
+                }
+            }
+        }
+        for q in ["查 SOP意外：token 更新失敗", "查 SOP\n：token 更新失敗", "authorization ：Bearer a"] {
+            assert!(local_analysis::Text::headed(q, &["查 SOP".into()]).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod ingress_terminology_audit {
+ use super::*;
+ // Explicit-input admission regression; end-to-end coverage is in the WebView fixture.
+ #[test]
+ fn broad_terminology_admission() {
+  for q in ["token 更新失敗", "TOKEN 更新失敗", "token\t更新失敗", "token　更新失敗", "token 更新失敗。", "token 更新失敗；請核對", "token 更新失敗,請核對", "token 更新失敗.", "狀態：token 更新失敗", "password reset failed", "password 已過期", "API keys 輪替", "API  key 輪替", "API-key 輪替", "api_key 輪替", "authorization is missing", "Authorization header missing", "secrets 已過期", "Secret 已過期", "access token expired", "token rotation failed", "please explain token rotation", "token 更新失敗，原因待查", "查 SOP ：Azure token 更新失敗"] {
+   let mut b=Board::default();b.config.onboarded=true;b.model.enabled=true;b.model.company=true;b.model.cloud_chat=true;b.model.analysis_engine="opencode".into();
+   dispatch::submit_analysis(&mut b,q,now()).unwrap_or_else(|e| panic!("{q}: {e}"));
+   assert!(!serde_json::to_string(&b).unwrap().contains(q));
+   assert_eq!(progress::with_question_links(b, None).model.question, q);
+  }
+ }
+}

@@ -77,7 +77,9 @@ pub(super) type Rows = BTreeMap<u64, (String, Option<bool>)>;
 
 fn safe_operational_name(value:&str)->bool {
     use unicode_normalization::UnicodeNormalization;
-    crate::model::local_analysis::Text::parse(value).is_ok()
+    !value.is_empty() && value.chars().count() <= 80
+        && !value.contains("://") && !value.chars().any(char::is_control)
+        && crate::native::check_source_prose(value).is_ok()
         && !value.nfkc().collect::<String>().split(|c:char|!c.is_ascii_alphanumeric() && c!='-' && c!='_')
             .any(|v|crate::model::company::assigned::valid_id(&v.to_ascii_uppercase()))
 }
@@ -108,7 +110,7 @@ fn parse(text: &str) -> Option<Rows> {
                 !v.is_empty()
                     && v.chars().count() <= 80
                     && !v.contains("://")
-                    && (crate::privacy::check_text(v).is_ok() || safe_operational_name(v))
+                    && safe_operational_name(v)
             })
             .unwrap_or_else(|| format!("監控 {id}"));
         let up = match value.trim() {
@@ -328,6 +330,22 @@ mod tests {
         parse(&format!(
             r#"monitor_status{{monitor_name="測試 服務",monitor_id="7",monitor_url="http://localhost/private"}} {v}"#
         ))
+    }
+    #[test]
+    fn operational_labels_preserve_source_text_but_not_values_or_foreign_cases() {
+        for name in ["OAuth access token 自動更新失敗", "database password 輪替作業需要核對",
+            "Authorization header 設定需要檢查", "Kubernetes Secret 掛載更新未生效", "API key 到期通知未觸發",
+            "service credentials 定期換發流程尚待驗證", "API keys 批次撤銷作業已完成",
+            "access tokens 手動重設後需要確認", "Secret 注入設定仍未套用"] {
+            let metric = format!(r#"monitor_status{{monitor_id="7",monitor_name="{name}"}} 0"#);
+            assert_eq!(parse(&metric).unwrap()[&7], (name.into(), Some(false)));
+        }
+        for name in ["credential=synthetic", "password abc", "token 機密短語", "OPS-499 自動更新失敗",
+            "password 輪替作業需要核對=synthetic", "token 更新作業，值=synthetic", "Secret 注入設定 synthetic",
+            "token 自動更新失敗; glpat-syntheticValue", "https://example.invalid/status"] {
+            let metric = format!(r#"monitor_status{{monitor_id="7",monitor_name="{name}"}} 0"#);
+            assert_eq!(parse(&metric).unwrap()[&7], ("監控 7".into(), Some(false)), "{name}");
+        }
     }
     #[test]
     fn parse_exact_status_labels_and_reject_ambiguity() {

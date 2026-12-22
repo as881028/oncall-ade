@@ -35,7 +35,7 @@ fn boundary_probe_exact_concept_quote_cannot_enter_existing_durable_reply() {
     let mut b=personal(t);
     ticket::investigate(&mut b,"CI-3142","",t).unwrap();
     let j=next(&b,t).unwrap();
-    let mut info=native::Analysis {proofs:Vec::new(),answer:"請核對部署版本".into(),next:"查看部署時間".into(),evidence:vec!["等待時間 20 分鐘".into()],gap:String::new(),tools:vec![],model:"fixture/analyst".into(),agent:"watcher".into()};
+    let mut info=native::Analysis {source_reply: None, transient_reply: None,proofs:Vec::new(),answer:"請核對部署版本".into(),next:"查看部署時間".into(),evidence:vec!["等待時間 20 分鐘".into()],gap:String::new(),tools:vec![],model:"fixture/analyst".into(),agent:"watcher".into()};
     assert!(reply(&j,&info).is_some());
     for text in ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"] {
         info.evidence=vec![text.into()];
@@ -48,7 +48,7 @@ fn boundary_probe_exact_concept_quote_cannot_enter_existing_durable_reply() {
 fn typed_exact_quote_is_required_for_local_durable_evidence() {
     let t=now();let mut b=personal(t);ticket::investigate(&mut b,"CI-3142","",t).unwrap();let j=next(&b,t).unwrap();
     for text in ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"] {
-        let mut info=native::Analysis{proofs:vec![native::VerifiedQuote::fixture_quote("CI-3142",text).unwrap()],answer:"請核對部署版本".into(),gap:String::new(),next:"查看部署時間".into(),evidence:vec![text.into()],model:"fixture/analyst".into(),agent:"watcher".into(),tools:vec![]};
+        let mut info=native::Analysis{source_reply: None, transient_reply: None,proofs:vec![native::VerifiedQuote::fixture_quote("CI-3142",text).unwrap()],answer:"請核對部署版本".into(),gap:String::new(),next:"查看部署時間".into(),evidence:vec![text.into()],model:"fixture/analyst".into(),agent:"watcher".into(),tools:vec![]};
         assert!(reply(&j,&info).unwrap().evidence.iter().any(|v|v==&format!("MCP OpenCode · {text}")));
         info.proofs=vec![native::VerifiedQuote::fixture_quote("OPS-402",text).unwrap()];assert!(reply(&j,&info).is_none());
         info.proofs=vec![native::VerifiedQuote::fixture_quote("CI-3142",text).unwrap()];info.evidence=vec![format!("{text} 已確認")];assert!(reply(&j,&info).is_none());

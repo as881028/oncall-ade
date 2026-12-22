@@ -1,0 +1,380 @@
+{
+  "base": "fbab81aeb940f46b02994fa2cea629def49f679b",
+  "matrix_sha256": "c05c3bbb64915c00ce51b10b4850553a7770aa8927f16639c33619b418cfa275",
+  "baseline": [
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "FAIL",
+      "stage": "reply",
+      "clicked": true,
+      "reason": "rejected-or-incomplete",
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 1,
+      "term": "OAuth access token 自動更新失敗",
+      "exit": 1
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "FAIL",
+      "stage": "reply",
+      "clicked": true,
+      "reason": "rejected-or-incomplete",
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": false,
+        "issueNext": false,
+        "codes": [
+          "REJECTED"
+        ]
+      },
+      "termIndex": 1,
+      "term": "OAuth access token 自動更新失敗",
+      "exit": 1
+    }
+  ],
+  "final_matrix": [
+    {
+      "route": "feedback",
+      "index": 0,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 0,
+      "term": "TLS 憑證輪替後握手失敗",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 1,
+      "term": "OAuth access token 自動更新失敗",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 2,
+      "term": "database password 輪替作業需要核對",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 3,
+      "term": "Authorization header 設定需要檢查",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 4,
+      "term": "Kubernetes Secret 掛載更新未生效",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "termIndex": 5,
+      "term": "API key 到期通知未觸發",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 0,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 0,
+      "term": "TLS 憑證輪替後握手失敗",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 1,
+      "term": "OAuth access token 自動更新失敗",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 2,
+      "term": "database password 輪替作業需要核對",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 3,
+      "term": "Authorization header 設定需要檢查",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 4,
+      "term": "Kubernetes Secret 掛載更新未生效",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "termIndex": 5,
+      "term": "API key 到期通知未觸發",
+      "exit": 0
+    }
+  ],
+  "novel_prose": [
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "term": "API keys 批次撤銷作業已完成",
+      "exit": 0
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": true,
+      "term": "database password rotation failed during deployment",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "term": "API keys 批次撤銷作業已完成",
+      "exit": 0
+    },
+    {
+      "route": "feedback",
+      "index": 1,
+      "status": "PASS",
+      "stage": "visible-answer",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "observed": {
+        "state": "blocked",
+        "turns": 0,
+        "issueAnalysis": true,
+        "issueNext": true,
+        "codes": []
+      },
+      "term": "database password rotation failed during deployment",
+      "exit": 0
+    }
+  ],
+  "desktop_boundaries": [
+    {
+      "route": "monitor",
+      "index": 0,
+      "status": "PASS",
+      "stage": "boundary-rejected",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": false
+    },
+    {
+      "route": "monitor",
+      "index": 1,
+      "status": "PASS",
+      "stage": "boundary-rejected",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": false
+    },
+    {
+      "route": "monitor",
+      "index": 2,
+      "status": "PASS",
+      "stage": "boundary-rejected",
+      "clicked": true,
+      "modelTurnsObserved": 1,
+      "testedTurnsObserved": 1,
+      "sourcePresentAtModel": false
+    },
+    {
+      "route": "comparison",
+      "index": 0,
+      "status": "PASS",
+      "stage": "boundary-rejected",
+      "clicked": true,
+      "modelTurnsObserved": 0,
+      "testedTurnsObserved": 0
+    },
+    {
+      "route": "comparison",
+      "index": 1,
+      "status": "PASS",
+      "stage": "boundary-rejected",
+      "clicked": true,
+      "modelTurnsObserved": 0,
+      "testedTurnsObserved": 0
+    }
+  ],
+  "reference_value_negative": {
+    "feedback": "PASS isolated; no value or draft persisted",
+    "sop": "PASS isolated; no value or draft persisted",
+    "profile_and_workers": "PASS"
+  },
+  "rust_suites": {
+    "protocol": {
+      "passed": 103,
+      "failed": 0,
+      "ignored": 1
+    },
+    "native_includes_protocol": {
+      "passed": 137,
+      "failed": 0,
+      "ignored": 3
+    },
+    "monitor_source": {
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0
+    },
+    "analysis": {
+      "passed": 16,
+      "failed": 0,
+      "ignored": 0
+    }
+  },
+  "limitations": [
+    "Only 12 of original 48 matrix rows rerun; other routes not claimed",
+    "No real company data, external sends, deployment, or restart requalification tested",
+    "Feedback intentionally remains unverified with zero adopted turns"
+  ]
+}

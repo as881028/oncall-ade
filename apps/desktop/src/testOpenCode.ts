@@ -8,6 +8,11 @@ export async function testOpenCode(
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const {model,config} = await read();
+  if(config.scenario === "run-isolation") {const {testRunIsolation}=await import("./testRunIsolation");return testRunIsolation(wait,read,enter);}
+  if (/^gap-entry:(sop|comparison):note-contract:/.test(config.scenario)) {
+    const {testSopComparisonNote}=await import("./testSopComparisonNote");
+    return testSopComparisonNote(wait,read,enter,config.scenario);
+  }
   if (config.scenario.startsWith("gap-entry:")) {
     const {testProductionGaps}=await import("./testProductionGaps");
     return testProductionGaps(wait,read,enter,config.scenario);

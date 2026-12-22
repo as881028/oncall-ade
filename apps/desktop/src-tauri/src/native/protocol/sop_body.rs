@@ -75,7 +75,7 @@ pub(super) fn classify(
         reject(Rule::F003);
         return Some(History::Quarantined);
     }
-    if crate::privacy::check_sop_body(&decoded.replace("://", "/")).is_err() {
+    if reference_privacy::check_prose(&decoded.replace("://", "/")).is_err() {
         return Some(History::Restricted);
     }
     if !observations::in_scope(raw, within) || !observations::in_scope(&decoded, within) {
@@ -114,4 +114,27 @@ pub(super) fn classify(
         protect(kb, copies);
     }
     Some(History::References)
+}
+
+// Recognize the same prose in an already-supported short plain-text SOP.
+// Returning false leaves classification to the existing strict fallback.
+pub(super) fn plain(
+    raw: &str,
+    within: &dyn Fn(&str) -> bool,
+    copies: &mut Vec<String>,
+) -> bool {
+    let Ok(decoded) = reference_privacy::decoded(raw) else { return false; };
+    if decoded.len() > 4096
+        || [raw, decoded.as_str()].iter().any(|s| s.trim().is_empty()
+            || s.trim_start().starts_with(['{', '[', '"'])
+            || serde_json::from_str::<Value>(s).is_ok())
+        || reference_privacy::check_prose(&decoded.replace("://", "/")).is_err()
+        || !observations::in_scope(raw, within)
+        || !observations::in_scope(&decoded, within)
+    {
+        return false;
+    }
+    copies.push(observations::normalize(raw));
+    copies.push(observations::normalize(&decoded));
+    true
 }

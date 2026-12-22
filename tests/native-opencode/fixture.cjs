@@ -33,6 +33,9 @@ function rustBinary() {
 const binary = mode === "--rust" ? rustBinary() : desktop && path.resolve(desktop);
 const home = fs.realpathSync(fs.mkdtempSync("/tmp/ade-native-"));
 const pids = home + "/workers";
+if (process.env.ADE_REFERENCE_FEEDBACK === "1") fs.writeFileSync(pids + ".feedback-reference", "synthetic feedback reference");
+if (process.env.ADE_SOP_PLAIN === "1") fs.writeFileSync(pids + ".sop-plain", "synthetic plain SOP");
+if (process.env.ADE_HISTORY_ALIAS === "1") fs.writeFileSync(pids + ".history-alias", "synthetic history aliases");
 if(process.env.ADE_STUBBORN_WORKER === "1") fs.writeFileSync(pids+".stubborn", "synthetic cleanup control");
 const env = {
   HOME: home, PATH: home + "/bin:/usr/bin:/bin", TMPDIR: home,
@@ -122,12 +125,12 @@ async function model(req, res) {
   if (analysis?.entryFail) {
     res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic retry control",type:"invalid_request_error"}}));return;
   }
-  if (analysis && process.env.ADE_ENTRY_ACCEPTANCE) {
+  if (analysis && process.env.ADE_ENTRY_ACCEPTANCE && !process.env.ADE_RUN_ISOLATION) {
     const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
     if(entry.gap && entry.gap.route==='sop') {
       if(!returned.length)return stream(res,null,'skill',{name:skill});
       if(returned.length===1)return stream(res,null,'desk_manual',{keywords:'服務延遲'});
-      assert.equal(returned.length,2);assert(JSON.stringify(returned[1]).includes(entry.gap.kind==='foreign'?'OTHER-999':entry.term));
+      assert.equal(returned.length,2);assert(JSON.stringify(returned[1]).includes(entry.gap.kind==='foreign'?'OTHER-999':entry.gap.kind.includes('trusted')?'維護作業狀態待核對':entry.term));
       analysisFixture.gapReferenceObserved=true;
       return stream(res,JSON.stringify(entry.gap.kind==='foreign'?{conclusion:'OTHER-999 合成他案內容',evidence:['OTHER-999 合成他案內容'],next:'核對部署時間'}:{...analysis,conclusion:analysis.conclusion+'；依手冊先核對變更時序',evidence:[],gaps:['手冊參考，非本案證據']}));
     }
@@ -144,6 +147,7 @@ async function model(req, res) {
     if (!returned.length) return stream(res, null, "skill", { name: skill });
     assert.equal(returned.length, 1);
     assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "Skill did not run");
+    if(process.env.ADE_RUN_ISOLATION)await sleep(1200);
     return stream(res, JSON.stringify(analysis));
   }
   // Dedicated negative fixture: the foreign ID is a returned data value,
@@ -166,6 +170,8 @@ async function model(req, res) {
     if (picker && started.length)
       assert(contains(messages[index], "幫我看一下 OPS-401，我接下來要做什麼？"), "Missing picker question in OpenCode");
     started.push(id);
+    if(process.env.ADE_RUN_ISOLATION && fs.existsSync(home+"/workers.entry")){company.isolationStarted ||= {};company.isolationStarted[id]=(company.isolationStarted[id]||0)+1;company.isolationEvents ||= [];company.isolationEvents.push({kind:"start",id,attempt:company.isolationStarted[id]});fs.writeFileSync(pids+".isolation",JSON.stringify(company.isolationStarted));}
+
     if(process.env.ADE_LOCAL_INPUT_ACCEPTANCE && contains(messages[index],"請建立重試對照")) {
       res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic scoped retry",type:"invalid_request_error"}}));return;
     }
@@ -204,6 +210,16 @@ async function model(req, res) {
     completed.push(id);
     return stream(res, JSON.stringify(answer));
   }
+  if(process.env.ADE_RUN_ISOLATION && fs.existsSync(home+"/workers.entry")) {
+    const attempt=company.isolationStarted[id];
+    const label=id+" 合成回合"+attempt;
+    const delay=attempt===2?6000:id==="OPS-401"&&attempt===1?2200:500;
+    await sleep(delay);
+    if(attempt===2)company.isolationLateAttempted=true;
+    company.isolationEvents.push({kind:"finish-attempt",id,attempt,disconnected:res.destroyed});
+    completed.push(id);
+    return stream(res,JSON.stringify({conclusion:label,evidence,gaps:[],next:"核對部署時間"}));
+  }
   if(process.env.ADE_ENTRY_ACCEPTANCE && fs.existsSync(home+"/workers.entry")) {
     const entry=JSON.parse(fs.readFileSync(home+"/workers.entry","utf8"));
     assert.equal(evidence[0],entry.gap?.kind==='foreign'?'OTHER-999 合成他案內容':id+" "+(entry.route==="manual"?entry.term:"工單延遲"));
@@ -216,7 +232,7 @@ async function model(req, res) {
       assert(JSON.parse(returned[3].content).result.results[0].summary.includes(entry.term),"feedback source lost terminology");
     }
     if(entry.route==="follow" && JSON.stringify(messages[index]).includes("；"+entry.term))assert(messages.slice(0,index).some(m=>m.role==="assistant" && JSON.stringify(m.content).includes("ENTRY分析")),"follow-up lost its original session");
-    const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][["manual","feedback"].includes(entry.route) || JSON.stringify(messages[index]).includes("；"+entry.term)?entry.index:0];
+    const action=entry.independent?(["manual","feedback"].includes(entry.route)||JSON.stringify(messages[index]).includes("；"+entry.term)?"核對「"+entry.term+"」的變更時序":"需要核對服務版本"):["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][["manual","feedback"].includes(entry.route) || JSON.stringify(messages[index]).includes("；"+entry.term)?entry.index:0];
     if(process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && entry.quoteCase==='rewritten')evidence[0]=id+' 改寫內容';
     if(process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && entry.quoteCase==='substring')evidence[0]='正常';
     completed.push(id);
@@ -244,7 +260,13 @@ async function model(req, res) {
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
     if (returned.length === 3) return stream(res, null, reference, {keywords: company.restricted ? "受限參考" : company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
-    const data = JSON.parse(returned[3].content);
+    let data = JSON.parse(returned[3].content);
+    const plainSop = reference === "desk_manual" && process.env.ADE_SOP_PLAIN === "1";
+    if (plainSop) {
+      assert.equal(typeof data, "string");
+      assert(Buffer.byteLength(data) <= 4096);
+      data = {result: data};
+    }
     const history = reference === "desk_search";
     if (company.restricted) {
       assert.equal(data.token,"SYNTHETIC_RESTRICTED_SENTINEL");
@@ -262,20 +284,25 @@ async function model(req, res) {
       completed.push(id);
       return stream(res, JSON.stringify({conclusion, evidence, gaps: [], next: "回覆草稿（未送出）請提供影響時段"}));
     }
-    if (history) assert.equal(data.kb.kind, "history");
-    else {
+    if (history) assert.equal(data.kb.kind, process.env.ADE_REFERENCE_FEEDBACK === "1" ? "feedback" : "history");
+    else if (!plainSop) {
       assert.deepEqual(Object.keys(data).sort(), ["kb","result"]);
       assert.equal(data.kb, "SYNTHETIC_SOP_SOURCE");
       assert.equal(typeof data.result, "string");
       assert.equal(Buffer.byteLength(data.result), company.freeText ? 4096 : 24*1024);
     }
-    const hit = history ? data.result.results[0] : null;
+    const sourceHit = history ? data.result.results[0] : null;
+    if (history && process.env.ADE_HISTORY_ALIAS === "1") {
+      assert.deepEqual(Object.keys(sourceHit).sort(), ["ticket_id", "title"]);
+    }
+    const hit = history ? {key: sourceHit.key ?? sourceHit.ticket_id,
+      summary: sourceHit.summary ?? sourceHit.title} : null;
     if (history) assert.equal(hit.key, "ARCH-901");
     if (process.env.ADE_TERMINOLOGY_ACCEPTANCE) {
       const term=process.env.ADE_TERMINOLOGY_ACCEPTANCE;
       const source=history?hit.summary:data.result;
       assert(source.includes(term), "acceptance model must receive the tested reference");
-      const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term];
+      const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term] ?? "核對維護作業的變更時間";
       conclusion += "；"+action;
     }
     if (company.freeText) {

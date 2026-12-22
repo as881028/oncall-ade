@@ -223,6 +223,16 @@ pub(super) fn reference(
             return super::sop_body::classify(value, raw, within, summaries);
         }
     }
+    if matches!(role, Reference::Sop) {
+        let plain = match &value {
+            None => Some(raw),
+            Some(Value::String(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        if plain.is_some_and(|text| super::sop_body::plain(text, within, summaries)) {
+            return Some(History::References);
+        }
+    }
     // A complete, narrowly shaped registered history result is checked before
     // the generic fallback. No arbitrary JSON leaf gains the summary policy.
     if matches!(role, Reference::History) {
@@ -238,7 +248,8 @@ pub(super) fn reference(
             && !s.trim().is_empty()
             && serde_json::from_str::<Value>(s).is_err()
             && !s.trim_start().starts_with(['{', '[', '"'])
-            && super::reference_privacy::check_text(s).is_ok();
+            && super::reference_privacy::decoded(s).is_ok_and(|decoded|
+                decoded.len() <= 4096 && super::reference_privacy::check_prose(&decoded.replace("://", "/")).is_ok());
         if allowed {
             reference_copy(summaries, s);
         }
@@ -462,7 +473,8 @@ fn reference_copy(copies: &mut Vec<String>, text: &str) {
     }
 }
 
-// This alternate contract admits only key + summary rows, with the original
+// This alternate contract admits only an identifier + summary (including the
+// existing ticket_id/title aliases), with the original
 // supported results envelope. Every other byte retains the existing policy.
 // The temporary metadata copy is for validation only, never a source/evidence.
 fn history_concept_result(value: &Value, within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
@@ -482,8 +494,12 @@ fn history_concept_result(value: &Value, within: &dyn Fn(&str) -> bool, copies: 
     let mut accepted = Vec::new();
     for item in items {
         let Some(row) = item.as_object() else { return false; };
-        if row.len() != 2 || !row.contains_key("key") || !row.contains_key("summary") { return false; }
-        let (Some(id), Some(text)) = (row["key"].as_str(), row["summary"].as_str()) else { return false; };
+        if row.len() != 2 { return false; }
+        // Select aliases exactly as history_hits/history_labels do. Requiring
+        // two fields excludes conflicting aliases and unvalidated metadata.
+        let id = row.get("key").or_else(|| row.get("ticket_id"));
+        let text = row.get("summary").or_else(|| row.get("title"));
+        let (Some(id), Some(text)) = (id.and_then(Value::as_str), text.and_then(Value::as_str)) else { return false; };
         if !crate::model::company::assigned::valid_id(id)
             || super::reference_privacy::check_text(id).is_err()
             || !history_summary(text, id, within) { return false; }
@@ -678,8 +694,11 @@ fn summary_text_checked(s: &str, within: &dyn Fn(&str) -> bool, reference: bool,
     }
     if reference {
         let safe = if history {
-            super::reference_privacy::decoded(s).is_ok_and(|text|
-                crate::privacy::check_history_summary(&text.replace("://", "/")).is_ok())
+            super::reference_privacy::decoded(s).is_ok_and(|text| {
+                let text = text.replace("://", "/");
+                if text.len() > 1024 { reject(Rule::P001); return false; }
+                super::reference_privacy::check_prose(&text).is_ok()
+            })
         } else {
             super::reference_privacy::check_text(s).is_ok()
         };

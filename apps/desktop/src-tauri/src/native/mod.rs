@@ -1,10 +1,13 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
+mod source_reply;
+pub(crate) use protocol::transient_reply::Narrative;
 pub(crate) use protocol::verified_quote::{VerifiedQuote,HistoricalEvidence,historical_records};
-pub(crate) use protocol::source_contains;
+pub(crate) use protocol::{source_contains, check_source_prose};
 mod references;
 mod runtime;
+mod reply_lifetime;
 #[cfg(test)]
 mod tests;
 mod ticket;
@@ -127,9 +130,13 @@ struct Record {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Turn {
     #[serde(skip)]
+    transient_reply: Option<Narrative>,
+    #[serde(skip)]
     ephemeral_evidence: Vec<String>,
     #[serde(skip)]
     proofs: Vec<VerifiedQuote>,
+    #[serde(skip)]
+    source_reply: Option<source_reply::QualifiedReply>,
     question: String,
     conclusion: String,
     evidence: Vec<String>,
@@ -653,6 +660,7 @@ impl Job {
     fn execute(&mut self, app: &App, rt: &Runtime) -> protocol::Result<Turn> {
         let mut binding = self.binding.clone();
         let request = protocol::Request {
+            allow_transient: false,
             question: &self.question,
             round: self.round,
             prompt: self.prompt.as_deref(),

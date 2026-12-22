@@ -413,6 +413,8 @@ fn case_distinct_ids_and_context_limits_are_enforced_by_the_host() {
     e.binding.message = "msg_1".into();
     e.record.turns = vec![
         Turn {
+            source_reply: None,
+            transient_reply: None,
             ephemeral_evidence: Vec::new(),
             proofs: Vec::new(),
             question: "查證".into(),

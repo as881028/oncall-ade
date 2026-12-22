@@ -63,7 +63,7 @@ lines.on("line", async line => {
     }
     if(params.name==='manual' && require('node:fs').existsSync(process.argv[2]+'.entry')) {
       const entry=JSON.parse(require('node:fs').readFileSync(process.argv[2]+'.entry','utf8'));
-      if(entry.gap)text=JSON.stringify({result:entry.gap.kind==='foreign'?'OTHER-999 合成他案內容':entry.term+'。合成手冊建議核對變更時序及服務健康。'});
+      if(entry.gap)text=JSON.stringify({result:entry.gap.kind==='foreign'?'OTHER-999 合成他案內容':(entry.gap.kind.includes('trusted')?'維護作業狀態待核對':entry.term)+'。合成手冊建議核對變更時序及服務健康。'});
     }
     const terminologyFile = process.argv[2] + ".terminology";
     if ((params.name === "search" || params.name === "manual") && require("node:fs").existsSync(terminologyFile)) {
@@ -72,6 +72,22 @@ lines.on("line", async line => {
       if (params.name === "search") data.result.results[0].summary = term + "。前例曾調整節點";
       else data.result = term + "。" + " ".repeat(24*1024 - Buffer.byteLength(term + "。"));
       text = JSON.stringify(data);
+    }
+    if(params.name==="ticket" && require("node:fs").existsSync(process.argv[2]+".isolation"))text=params.arguments.id+" 合成來源回合"+JSON.parse(require("node:fs").readFileSync(process.argv[2]+".isolation","utf8"))[params.arguments.id];
+    if (params.name === "search" && require("node:fs").existsSync(process.argv[2] + ".feedback-reference")) {
+      const data = JSON.parse(text);
+      if (data.kb?.kind === "history") { data.kb.kind = "feedback"; text = JSON.stringify(data); }
+    }
+    if (params.name === "search" && require("node:fs").existsSync(process.argv[2] + ".history-alias")) {
+      const data = JSON.parse(text);
+      if (data.result?.results) {
+        data.result.results = data.result.results.map(({key, summary}) => ({ticket_id: key, title: summary}));
+        text = JSON.stringify(data);
+      }
+    }
+    if (params.name === "manual" && require("node:fs").existsSync(process.argv[2] + ".sop-plain")) {
+      const data = JSON.parse(text);
+      if (typeof data.result === "string") text = JSON.stringify(data.result.trim());
     }
     result = { content: [{ type: "text", text }] };
   } else if (method === "ping") result = {};

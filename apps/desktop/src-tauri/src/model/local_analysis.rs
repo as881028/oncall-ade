@@ -1,6 +1,8 @@
 //! Explicit same-case read-only input, not a management command or queue item.
 //! Only the validated text crosses the already-approved native model route.
 use super::*;
+#[path = "analysis_input.rs"]
+mod analysis_input;
 #[derive(Clone, PartialEq)]
 pub(crate) struct Text(String);
 impl Text {
@@ -15,7 +17,9 @@ impl Text {
         for heading in headings {
             if heading.len()>200 || heading.contains([':', '：', '=', '＝']) || check_text(heading).is_err() {continue;}
             if q.get(..heading.len()).is_none_or(|prefix|!prefix.eq_ignore_ascii_case(heading)) {continue;}
-            let suffix=&q[heading.len()..];
+            // Horizontal spacing belongs to the fixed action delimiter, not the body.
+            // Do not consume line breaks or normalize any submitted content.
+            let suffix=q[heading.len()..].trim_start_matches([' ', '\t', '　']);
             let Some(body)=suffix.strip_prefix(':').or_else(||suffix.strip_prefix('：')) else {continue;};
             Self::parse(body)?; // Full bounded body, including every trailing byte.
             return Ok(Self(raw.into()));
@@ -23,14 +27,7 @@ impl Text {
         Err(invalid.into())
     }
     pub(crate) fn parse(raw:&str)->Result<Self,String> {
-        if raw.trim().is_empty() || raw.len()>1024 || raw.chars().count()>900
-            || raw.chars().any(|c| matches!(c, ':'|'='|'：'|'＝') || (c.is_control() && !c.is_whitespace())
-                || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) {
-            return Err("分析文字格式無法安全確認，未送出".into());
-        }
-        // No decoding, URL hiding, value stripping or credential-name exceptions.
-        // The complete bounded description must satisfy value and prose checks.
-        crate::privacy::check_history_summary(raw)?;
+        analysis_input::check(raw)?;
         Ok(Self(raw.into()))
     }
 }

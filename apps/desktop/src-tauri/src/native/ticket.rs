@@ -41,6 +41,8 @@ pub(super) struct Continuation {
 }
 
 pub(crate) struct Analysis {
+    pub(crate) source_reply: Option<super::source_reply::QualifiedReply>,
+    pub(crate) transient_reply: Option<Narrative>,
     pub(crate) proofs: Vec<super::VerifiedQuote>,
     pub(crate) answer: String,
     pub(crate) gap: String,
@@ -54,8 +56,13 @@ pub(crate) struct Analysis {
 impl Analysis {
     fn from_turn(turn: Turn) -> Result<Self, Failure> {
         let gap = turn.gaps.join("\n");
-        check_text(&gap)?;
+        if !turn.source_reply.as_ref().is_some_and(|q| q.exact(
+            [&turn.conclusion, &gap, &turn.next], &turn.evidence)) {
+            check_text(&gap)?;
+        }
         Ok(Self {
+            source_reply: turn.source_reply,
+            transient_reply: turn.transient_reply,
             proofs: turn.proofs,
             answer: turn.conclusion,
             gap,
@@ -260,6 +267,7 @@ fn analyze_bound(hub:&Hub,input:&Value,local:Option<&crate::model::local_analysi
     crate::final_receipt::phase(crate::final_receipt::progress::Phase::Preparing);
     let mut binding = protocol::Binding::new()?;
     let request = protocol::Request {
+        allow_transient: local.is_some() && input["worker"]=="investigation",
         question: input["question"].as_str().ok_or(CHANGED)?,
         round: 1,
         prompt: Some(&prompt),
@@ -321,7 +329,7 @@ pub(crate) fn investigate(
     crate::final_receipt::phase(crate::final_receipt::progress::Phase::Runtime);
     let rt = runtime(hub).map_err(Failure::unavailable)?;
     crate::final_receipt::phase(crate::final_receipt::progress::Phase::Preparing);
-    let (mut c, generation, prompt) = {
+    let (mut c, generation, prompt, allow_transient) = {
         let b = app.board.lock().map_err(|_| LOCK)?;
         if !owns(&b, id, question, chat_id) {
             return Err(CHANGED.into());
@@ -341,9 +349,10 @@ pub(crate) fn investigate(
             .filter(|s| s.agent_dispatch && s.state == "running")
             .ok_or(CHANGED)?
             .generation;
-        (continuation(&b, id, follow)?, generation, body)
+        (continuation(&b, id, follow)?, generation, body, model::local_analysis::for_prompt(&b,id,chat_id)?.is_some())
     };
     let request = protocol::Request {
+        allow_transient,
         question,
         round: 1,
         prompt: Some(&prompt),
@@ -506,6 +515,8 @@ mod tests {
             generation: 2,
             continuation: c,
             analysis: Analysis {
+                source_reply: None,
+                transient_reply: None,
                 proofs: Vec::new(),
                 answer: "延遲".into(),
                 gap: "原文待確認".into(),

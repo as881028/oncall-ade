@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 mod analysis;
+pub(crate) mod local_reply;
 pub(crate) mod local_analysis;
 pub(crate) mod local_comparison;
 pub(crate) mod monitor_source;
@@ -54,6 +55,8 @@ pub struct State {
     local_analysis: std::collections::BTreeMap<u64, local_analysis::Input>,
     #[serde(skip)]
     local_questions: std::collections::BTreeMap<u64, local_question::Input>,
+    #[serde(skip)]
+    local_replies: std::collections::BTreeMap<u64, local_reply::Entry>,
     #[serde(skip)]
     local_comparisons: std::collections::BTreeMap<u64, local_comparison::Input>,
     // One in-memory reservation for the active model question. Never replay on boot.

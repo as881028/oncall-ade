@@ -18,6 +18,12 @@ pub(crate) struct QuestionLinks {
     volatile: Vec<String>,
 }
 
+impl QuestionLinks {
+    pub(super) fn has_reply(&self, chat: u64, message: u64) -> bool {
+        self.replies.contains(&(chat, message))
+    }
+}
+
 // A successful completion and a failed attempt both have a message.
 // Expiring an inaccessible question never creates a link to its successor.
 pub(super) fn attach_reply(b: &mut Board, id: u64, sent: Option<Sent>) {
@@ -126,6 +132,7 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
     let mut volatile=super::local_analysis::project(&mut b);
     volatile.extend(super::local_comparison::project(&mut b));
     volatile.extend(super::local_question::project(&mut b));
+    volatile.extend(super::local_reply::project(&mut b));
     if let Some(links)=b.model.question_links.as_mut() { links.volatile=volatile; }
     b
 }

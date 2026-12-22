@@ -33,6 +33,31 @@ test("a blocked answer has one chat row, survives eviction and never joins a ver
   assert.match(c.sessions.standard.issue.text, /尚未驗證/);
 });
 
+test("a leased reply joins its exact host issue without enabling retry or evidence", () => {
+  const {b,c}=board();
+  const text="本機暫存分析｜尚未驗證\n## 合成維護說明";
+  c.sessions.standard={state:"blocked",turns:[],issue:{chat_message:12,text}};
+  const m={number:12,title:"OpenCode · 本機暫存分析",sent:{cases:[c.id]},question:"查案",topics:[],text,evidence:[],advice:null,retry:null};
+  b.agent.messages=[m];b.model.question_links={volatile:["agent-12"]};
+  assert.equal(ticketIssueMessage(b,c),12);
+  assert.equal(ticketReplies(b)(c,{chat_message:12}),undefined);
+  for(const change of [
+    x=>x.model.question_links.volatile=[],x=>x.agent.messages[0].sent.cases=["OTHER-42"],
+    x=>x.agent.messages[0].text+=" changed",x=>x.agent.messages[0].evidence=["unverified"],
+    x=>x.agent.messages[0].advice={next:"unverified"},x=>x.cases[c.id].sessions.standard.issue.chat_message=13,
+  ]) {const changed=structuredClone(b);change(changed);assert.equal(ticketIssueMessage(changed,changed.cases[c.id]),undefined);}
+});
+
+test("restart joins only the fixed receipt, never a prefix or saved narrative", () => {
+  const {b,c}=board();
+  const text="本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
+  c.sessions.standard={state:"blocked",turns:[],issue:{chat_message:12,text}};
+  const m={number:12,title:"OpenCode · 本機暫存分析",sent:{cases:[c.id]},question:"查案",topics:[],text,evidence:[],advice:null,retry:null};
+  b.agent.messages=[m];assert.equal(ticketIssueMessage(b,c),12);
+  m.text+=" extra";c.sessions.standard.issue.text=m.text;
+  assert.equal(ticketIssueMessage(b,c),undefined);
+});
+
 test("manual AI dispatch only appears for open Tickets with a model and never selects a fallback", () => {
   const {b,c} = board();
   const action = () => ticketInvestigation(b,c,false);

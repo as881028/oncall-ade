@@ -39,9 +39,9 @@ fn fixture() -> (TcpListener, Arc<Runtime>) {
         .process_group(0)
         .spawn()
         .unwrap();
-    let rt = Runtime {
+    let rt = Runtime {reply_context:Default::default(),reply_paths:Vec::new(),
         endpoint: format!("http://{}", listener.local_addr().unwrap()),
-        child: Mutex::new(Some(child)),
+        child: std::sync::Arc::new(Mutex::new(Some(child))),
         path: "/tmp/opencode".into(),
         authorization: "fixture".into(),
         directory: "/tmp".into(),
@@ -175,7 +175,7 @@ fn shutdown_reaps_group_after_leader_exits_before_stubborn_worker() {
     let mut line=String::new();BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let worker:i32=line.trim().parse().unwrap();
     let mut unrelated=Command::new("/bin/sleep").arg("20").process_group(0).spawn().unwrap();
-    let rt=Runtime {child:Mutex::new(Some(child)),path:"/tmp/opencode".into(),endpoint:"http://127.0.0.1:1".into(),authorization:"fixture".into(),directory:"/tmp".into(),http:ureq::Agent::config_builder().build().into()};
+    let rt=Runtime {reply_context:Default::default(),reply_paths:Vec::new(),child:std::sync::Arc::new(Mutex::new(Some(child))),path:"/tmp/opencode".into(),endpoint:"http://127.0.0.1:1".into(),authorization:"fixture".into(),directory:"/tmp".into(),http:ureq::Agent::config_builder().build().into()};
     rt.shutdown();
     let mut alive=true;
     for _ in 0..40 {alive=unsafe{libc::kill(worker,0)}==0;if !alive{break;}thread::sleep(Duration::from_millis(25));}

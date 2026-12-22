@@ -84,8 +84,16 @@ export function ticketReplies(b: Board) {
 export function ticketIssueMessage(b: Board, c: Item) {
   const s = c.sessions.standard;
   const number = s?.state === "blocked" && s.issue?.chat_message;
-  if (number && b.agent.messages.some(m => m.number === number && m.retry &&
-    m.sent?.cases?.length === 1 && m.sent.cases[0] === c.id)) return number;
+  if (number && b.agent.messages.some(m => {
+    if(m.number!==number || m.sent?.cases?.length!==1 || m.sent.cases[0]!==c.id)return false;
+    if(m.retry)return true;
+    // A successful local note deliberately has no retry action. Reuse only
+    // its exact host-issued row so the case also uses the inert renderer.
+    const leased=b.model.question_links?.volatile?.includes("agent-"+number);
+    const receipt=m.text==="本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
+    return (leased || receipt) && m.title==="OpenCode · 本機暫存分析" &&
+      m.text===s.issue?.text && m.evidence.length===0 && !m.advice;
+  })) return number;
 }
 
 export function currentTicketQuestion(b: Board, c: Item) {

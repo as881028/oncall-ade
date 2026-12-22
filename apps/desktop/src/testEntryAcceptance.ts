@@ -8,9 +8,10 @@ export async function testEntryAcceptance(
 ) {
   const [,route,index]=scenario.split(":");
   const terms=["服務版本需要核對","Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"];
-  const term=terms[Number(index)], initial=await read();
+  const override=scenario.split(":")[3];
+  const term=override?decodeURIComponent(override):terms[Number(index)], initial=await read();
   const id=route==="personal"?"CI-3142":route==="monitor"?"KUMA-1":"OPS-401";
-  const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
+  const action=override?"核對「"+term+"」的變更時序":["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
   if((route==="personal")===initial.model.company)throw Error("Wrong company/personal fixture mode");
   let stage="entry", clicked=false;
   const sleep=()=>new Promise(r=>setTimeout(r,100));

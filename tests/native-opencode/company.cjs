@@ -39,6 +39,12 @@ exports.analysis = (messages, index, tools) => {
   const line = text.split("\n").find(s => s.startsWith("{") && s.includes('"worker":'));
   if (!line) return;
   const {kind, worker, question, sources, context} = JSON.parse(line);
+  if(process.env.ADE_RUN_ISOLATION) {
+    assert.equal(worker,"correlation");assert.equal(question,"比較 OPS-401 和 OPS-402 的延遲原因及影響");
+    assert.deepEqual(Object.keys(sources).sort(),["Jira OPS-401","Jira OPS-402"]);
+    if(!tools)exports.isolationComparisons=(exports.isolationComparisons||0)+1;
+    return {conclusion:"合成比較完成",evidence:Object.values(sources).map(String),gaps:[],next:"核對部署時間"};
+  }
   if(process.env.ADE_ENTRY_ACCEPTANCE) {
     const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
     if(!tools)exports.entryGenerations=(exports.entryGenerations||0)+1;
@@ -55,7 +61,7 @@ exports.analysis = (messages, index, tools) => {
       const payload=JSON.stringify({question,sources,context});
       for(const marker of ['SYNTHETIC_MONITOR_VALUE','user@example.invalid','機密短語'])assert(!payload.includes(marker),'rejected monitor value reached model');
     }
-    const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][worker==="monitor" && !exports.entrySourcePresent?0:entry.index];
+    const action=entry.independent?(worker!=="monitor"||exports.entrySourcePresent?"核對「"+entry.term+"」的變更時序":"需要核對服務版本"):entry.gap?.kind.includes("trusted")?"核對維護作業與影響範圍":["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][worker==="monitor" && !exports.entrySourcePresent?0:entry.index];
     return {conclusion:"ENTRY分析："+action,evidence,gaps:[],next:"核對部署時間"};
   }
   assert.equal(messages.filter(m => m.role === "user").length, 1);
@@ -168,15 +174,22 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   }
   if (process.env.ADE_TERMINOLOGY_ACCEPTANCE) {
     const term = process.env.ADE_TERMINOLOGY_ACCEPTANCE;
-    assert(["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"].includes(term));
+    assert(process.env.ADE_REFERENCE_MAINTENANCE === "1"
+      ? term.length > 0 && Buffer.byteLength(term) <= 1024
+      : ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"].includes(term));
     exports.references = true;
     fs.writeFileSync(home+"/workers.terminology",JSON.stringify(term));
     const target=home+"/terminology";
-    let uiError;
+    const completionOffset=completed.length;
+    let uiError, uiOutput="";
     try {
-      const output=await run({...env,ADE_TEST_HOME:target,ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
-      assert.match(output,/ADE smoke passed \(hidden\)/);
-    } catch(error) { uiError=error; }
+      uiOutput=await run({...env,ADE_TEST_HOME:target,ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
+      assert.match(uiOutput,/ADE smoke passed \(hidden\)/);
+    } catch(error) {
+      uiError=error;
+      const stage=/ADE smoke failed: ([^\n]*)/.exec(String(error));
+      console.error("SOURCE_UI_FAILURE="+(stage?.[1] ?? "fixture command failed"));
+    }
     const db=database(target);
     let failed=0;
     try {
@@ -185,10 +198,23 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       assert.equal(rows.length,2);
       for(const {body} of rows) {
         const item=JSON.parse(body), text=item.sessions?.standard?.issue?.text || "";
-        const role=item.id==="OPS-401"?"history":"sop";
-        const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term];
-        const pass=text.includes(action) && !uiError && completed.includes(item.id) && text.includes(item.id+" 服務延遲") && text.includes("回覆草稿（未送出）請提供影響時段") && !/REF_RESTRICTED|REF_FORMAT|P002/.test(text);
-        console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] analysis + adopted reference + next step");
+        const role=item.id==="OPS-401"?(process.env.ADE_REFERENCE_FEEDBACK === "1" ? "feedback" : "history"):"sop";
+        const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term] ?? "核對維護作業的變更時間";
+        const restricted = process.env.ADE_REFERENCE_EXPECT_RESTRICTED === "1";
+        const memoryHistory = item.id==="OPS-401" && !restricted;
+        const actionIndex=["核對維護作業的變更時間","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"].indexOf(action);
+        const pass = memoryHistory
+          ? !uiError && completed.slice(completionOffset).filter(id=>id===item.id).length===2
+            && uiOutput.includes("ADE rendered 220") && uiOutput.includes("ADE rendered "+(230+actionIndex))
+            && text.startsWith("本輪分析回覆僅本機暫存") && !body.includes(action)
+            && !body.includes("回覆草稿（未送出）請提供影響時段") && item.sessions.standard.turns.length===0
+          : restricted
+          ? completed.includes(item.id) && /REF_RESTRICTED|REF_FORMAT/.test(text)
+            && !text.includes(action) && !body.includes(term)
+            && !text.includes("回覆草稿（未送出）請提供影響時段")
+          : text.includes(action) && !uiError && completed.includes(item.id) && text.includes(item.id+" 服務延遲") && text.includes("回覆草稿（未送出）請提供影響時段") && !/REF_RESTRICTED|REF_FORMAT|P002/.test(text);
+        console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] "
+          +(restricted ? "unsafe reference isolated; no value or draft persisted" : memoryHistory ? "automatic receipt + explicit current analysis/reference/next; receipt-only persistence" : "analysis + adopted reference + next step"));
         if(!pass) failed++;
       }
     } finally {db.close();}
@@ -367,7 +393,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         ADE_OPENCODE_REFERENCE_TOOLS: JSON.stringify({desk_search: "history", desk_manual: "sop"})});
       assert.match(output, /ADE smoke passed \(hidden\)/);
       for (const seen of [started, completed]) {
-        assert.deepEqual(seen.slice(offset).sort(), ["OPS-401", "OPS-402"], "Missing or duplicate reference investigation");
+        const expected = ["OPS-401", "OPS-402"];
+        if(variant==="references" || variant==="natural")expected.unshift("OPS-401");
+        assert.deepEqual(seen.slice(offset).sort(), expected, "Missing, duplicate or non-explicit reference investigation");
       }
       assert.deepEqual(resumed, ["OPS-401"], "Reference result allowed continuation");
       const db = database(references);
@@ -388,6 +416,20 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.at, 0);
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
+          if(item.id==="OPS-401" && (variant==="references" || variant==="natural")) {
+            // The original persisted-answer expectation is archived in the
+            // regression review. Current contract: real UI answer, no replay.
+            assert.match(output,new RegExp("ADE rendered "+(phase.endsWith("-restart")?221:220)));
+            assert(session.issue.text.startsWith("本輪分析回覆僅本機暫存"));
+            assert.doesNotMatch(body,/OPS-401 服務延遲|回覆草稿（未送出）請提供影響時段|Modify，尚未核對尖峰時間/);
+            const messages=JSON.parse(data).agent.messages.filter(m=>m.sent?.cases?.includes(item.id));
+            assert(messages.length>0);
+            for(const m of messages) {
+              assert(m.text.startsWith("本輪分析回覆僅本機暫存"));
+              assert.deepEqual(m.evidence,[]);assert.equal(m.advice??null,null);assert.equal(m.retry??null,null);
+            }
+            continue;
+          }
           assert(session.issue.text.startsWith("AI 初版回覆｜尚未驗證"));
           assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError || exports.restricted) ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));

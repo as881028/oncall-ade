@@ -15,6 +15,9 @@ pub(crate) struct VerifiedQuote {
     source_hash: String,
 }
 impl VerifiedQuote {
+    pub(crate) fn supports_narrative(proofs: &[Self], id: &str, text: &str) -> bool {
+        bound_narrative(proofs, id, text).is_some()
+    }
     pub(crate) fn belongs_to(&self, id: &str) -> bool {
         self.case_id == id
     }
@@ -43,6 +46,53 @@ impl VerifiedQuote {
         )
         .remove(0)
     }
+}
+
+// A current observation capability may support its complete literal body in a
+// narrative. Never construct proof from the narrative, or treat an arbitrary
+// substring/rewritten quote as source evidence. Callers still enforce reference
+// isolation, excluded values, field budget and the original case/session scope.
+pub(super) fn bound_narrative(proofs: &[VerifiedQuote], id: &str, text: &str) -> Option<String> {
+    if text.len() > 4096 || text.contains(['=', '＝'])
+        || !same_case_mentions(text, id) { return None; }
+    // A narrative heading is punctuation, not a key/value source field. Keep
+    // all other colons rejected, including unknown and credential assignments.
+    static HEADING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r"(?:分析|結論|摘要|說明|建議|下一步)[ \t　]*$").unwrap());
+    if text.char_indices().any(|(index, c)| matches!(c, ':' | '：')
+        && !HEADING.is_match(&text[..index])) { return None; }
+    let mut scan = text.to_owned();
+    let mut matched = false;
+    for proof in proofs {
+        if !proof.covers(id, &proof.text) { continue; }
+        let body = proof.text.strip_prefix(id)
+            .and_then(|rest| rest.strip_prefix(' ')).unwrap_or(&proof.text);
+        // Only the complete observed body is reusable. Short bodies must themselves
+        // be complete operation descriptions, never arbitrary word fragments.
+        if (body.chars().count() < 12 && !maintenance_prose(body)) || !scan.contains(body) { continue; }
+        let boundary = |c: char| c.is_whitespace() || "，。！？、；,;!?.()（）「」『』—–:：".contains(c);
+        if scan.match_indices(body).any(|(start, _)| {
+            scan[..start].chars().next_back().is_some_and(|c| !boundary(c))
+                || scan[start + body.len()..].chars().next().is_some_and(|c| !boundary(c))
+        }) { return None; }
+        scan = scan.replace(body, "〔本輪已核對引文〕");
+        matched = true;
+    }
+    if !matched { return None; }
+    let checked = crate::privacy::answer_text(&scan).ok()?;
+    (checked == scan).then(|| text.to_owned())
+}
+
+// Lexical display eligibility only. This never creates a live source proof.
+pub(super) fn transient_field(text: &str) -> bool {
+    if text.len()>4096 || text.contains(['=', '＝'])
+        || text.chars().any(|c| (c.is_control() && !c.is_whitespace())
+            || matches!(c, '\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')) { return false; }
+    static HEADING: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r"(?:分析|結論|摘要|說明|建議|下一步)[ \t　]*$").unwrap());
+    if text.char_indices().any(|(i,c)|matches!(c, ':'|'：') && !HEADING.is_match(&text[..i])) {return false;}
+    let _mute=crate::diagnostics::Mute::new();
+    crate::privacy::answer_text(text).is_ok_and(|s|s==text) || maintenance_prose(text)
 }
 
 // A historical local record is not a VerifiedQuote and cannot grant runtime
@@ -104,6 +154,15 @@ fn leaf(value: &Value, quote: &str, depth: usize) -> bool {
         _ => false,
     }
 }
+// An output-only fallback for literal, current-case maintenance quotations.
+// It creates no authority: collect still requires the unchanged exact source,
+// case binding, input scope, source schema and successful-observation checks.
+// Do not reuse it for ingress, references, tool arguments or egress.
+mod maintenance;
+fn maintenance_prose(text: &str) -> bool {
+    maintenance::recognized(text)
+}
+
 fn safe(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= 1024
         // Unknown key/value and header syntax is not operational prose.
@@ -112,7 +171,7 @@ fn safe(text: &str) -> bool {
             || matches!(c, '\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
         // Same bounded operation/value distinction, without reference URL or
         // decoding tolerance. A value is never sanitized into an accepted quote.
-        && crate::privacy::check_history_summary(text).is_ok()
+        && (crate::privacy::check_history_summary(text).is_ok() || maintenance_prose(text))
 }
 // A source with unknown metadata must not turn a benign-looking credential
 // value into proof. First slice supports bound plaintext and known flat case
@@ -306,6 +365,98 @@ mod tests {
             .is_empty());
         }
     }
+    #[test]
+    fn output_maintenance_quotes_require_exact_current_provenance() {
+        let input = serde_json::json!({"id":"OPS-401"});
+        for text in [
+            "Password reset completed; 請核對登入恢復時間。",
+            "OAuth authorization configuration needs review（請核對設定變更）。",
+            "API key rotation completed — 檢查部署、重試與服務狀態！",
+            "Service password reset was completed, verify sign-in recovery.",
+            "API key renewal is scheduled; check rollout readiness.",
+            "OAuth authorization configuration requires review; verify deployment order.",
+        ] {
+            let raw = serde_json::json!({"key":"OPS-401","status":text}).to_string();
+            assert_eq!(verify(&raw, text, false, false, &input).len(), 1);
+            assert!(verify(&raw, &format!("{text} 已確認"), false, false, &input).is_empty());
+            assert!(verify(&raw, text, true, false, &input).is_empty());
+            assert!(verify(&raw, text, false, true, &input).is_empty());
+            assert!(verify(&raw, text, false, false, &serde_json::json!({"id":"OPS-402"})).is_empty());
+            assert!(verify(text, text, false, false, &serde_json::json!({})).is_empty());
+            assert!(crate::privacy::check_text(text).is_err());
+        }
+        for text in [
+            "password=SYNTHETIC_VALUE", "password reset completed SYNTHETIC_VALUE",
+            "token 機密短語", "api_key rotation completed; value=SYNTHETIC_VALUE",
+            "authorization configuration needs review。token=fixture",
+            "password reset completed; user@example.invalid",
+            "password reset completed; glpat-syntheticValue",
+            "passwordreset completed", "auth_authorization configuration needs review",
+            "password reset completed; token 機密短語",
+        ] {
+            assert!(verify(text, text, false, false, &input).is_empty());
+        }
+    }
+
+    #[test]
+    fn bound_narrative_requires_complete_live_quote_and_safe_remainder() {
+        let id = "OPS-401";
+        for body in [
+            "Password reset completed; 請核對登入恢復時間。",
+            "OAuth authorization configuration needs review（請核對設定變更）。",
+            "API key rotation completed — 檢查部署、重試與服務狀態！",
+        ] {
+            let quote = format!("{id} {body}");
+            let proof = VerifiedQuote::fixture_quote(id, &quote).unwrap();
+            let text = format!("{id} ENTRY分析；{body}");
+            assert_eq!(bound_narrative(&[proof.clone()], id, &text), Some(text.clone()));
+            assert!(bound_narrative(&[], id, &text).is_none());
+            assert!(bound_narrative(&[proof.clone()], "OPS-402", &text).is_none());
+            assert!(bound_narrative(&[proof.clone()], id, &text.replace("completed", "finished").replace("review", "checking")).is_none());
+            for tail in [" token 機密短語", " token=a", " authorization: Bearer a", " user@example.invalid", " OTHER-999 狀態", " %74oken=a", r" \u0074oken=a", " glpat-syntheticValue", "SYNTHETIC_VALUE"] {
+                assert!(bound_narrative(&[proof.clone()], id, &(text.clone()+tail)).is_none(), "{tail}");
+            }
+            assert!(bound_narrative(&[proof], id, &format!("credential={body}")).is_none());
+        }
+    }
+
+    #[test]
+    fn composed_operations_keep_exact_proof_and_bound_narrative() {
+        let id="OPS-401";
+        let input=serde_json::json!({"id":id});
+        for body in [
+            "OAuth access token 自動更新失敗", "database password 輪替作業需要核對",
+            "Authorization header 設定需要檢查", "Kubernetes Secret 掛載更新未生效",
+            "API key 到期通知未觸發",
+            // Independent compositions, not alternate product-name samples.
+            "password 批次重設工作尚未完成", "access token 例行換發排程尚未完成",
+            "authorization 背景同步工作需要重新驗證", "Secret 自動載入流程仍需人工確認",
+            "API key periodic renewal task has been delayed", "token automatic refresh job failed",
+        ] {
+            let quote=format!("{id} {body}");
+            let proof=VerifiedQuote::fixture_quote(id,&quote).expect("composed maintenance proof");
+            let narrative=format!("{id} ENTRY分析：核對「{body}」的變更時序");
+            assert_eq!(bound_narrative(&[proof.clone()],id,&narrative),Some(narrative.clone()));
+            for heading in ["結論:","摘要 ：","說明　："] {
+                let headed=format!("{heading}{body}");
+                assert_eq!(bound_narrative(&[proof.clone()],id,&headed),Some(headed));
+            }
+            assert!(bound_narrative(&[],id,&narrative).is_none());
+            assert!(bound_narrative(&[proof.clone()],"OPS-402",&narrative).is_none());
+            for label in ["credential:","value：","unknown:","password="] {
+                assert!(bound_narrative(&[proof.clone()],id,&format!("{label} 「{body}」")).is_none());
+            }
+            assert!(verify(&quote,&quote,true,false,&input).is_empty());
+            assert!(verify(&quote,&quote,false,true,&input).is_empty());
+            assert!(verify(body,body,false,false,&serde_json::json!({})).is_empty());
+            assert!(verify(&quote,&(quote.clone()+" 私有尾碼"),false,false,&input).is_empty());
+            assert!(crate::privacy::check_text(&quote).is_err());
+            for tail in ["機密短語", " SYNTHETIC_VALUE", "，值=短值", "，value opaque", "，token 機密短語", "，glpat-syntheticValue", "，OPS-402 狀態", "\u{200b}"] {
+                assert!(VerifiedQuote::fixture_quote(id,&(quote.clone()+tail)).is_none(),"unsafe suffix accepted");
+            }
+        }
+    }
+
     #[test]
     fn values_private_fields_and_unbound_sources_never_form_local_proof() {
         let input = serde_json::json!({"id":"OPS-401"});

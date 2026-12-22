@@ -2,6 +2,7 @@ import type {Board} from "./main";
 import {revealShiftHistory} from "./testDisplayMode";
 import type {Progress} from "./OpenCodeProgress";
 import {checkDirectAnswer} from "./testPersonalOpenCode";
+import {memoryReference, testReferenceRetention} from "./testReferenceRetention";
 
 // Only entered by the isolated --company fixture. A fresh installation
 // must deliver both results before the first simulated operator interaction.
@@ -16,7 +17,7 @@ export async function testCompanyOpenCode(
   async function showDetails(id: string) {
     await revealShiftHistory(wait);
     await wait(() => !!document.querySelector(card(id))?.getClientRects().length);
-    await wait(() => !!document.querySelector(card(id) + " .shiftEntry") || !!document.querySelector(card(id) + " .answerText"));
+    await wait(() => !!document.querySelector(card(id) + " .shiftEntry") || !!document.querySelector(card(id) + " .answerText") || !!document.querySelector(card(id) + " [data-local-analysis-reply]"));
     document.querySelector<HTMLButtonElement>(card(id) + " .shiftEntry")?.click();
     await wait(() => !document.querySelector(card(id) + " .shiftEntry"));
   }
@@ -27,7 +28,7 @@ export async function testCompanyOpenCode(
     for (let n = 0; n < 300; n++) {
       const b = await read();
       if (check(b)) return b;
-      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !terminal(c.sessions.standard.issue?.text)))) {
+      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !memoryReference(c.sessions.standard.issue?.text) && !terminal(c.sessions.standard.issue?.text)))) {
         throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -132,7 +133,7 @@ export async function testCompanyOpenCode(
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
   const provisional = (b: Board) => [first, second].every(id =>
-    b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初版回覆｜尚未驗證"));
+    b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初版回覆｜尚未驗證") || memoryReference(b.cases[id]?.sessions.standard?.issue?.text));
   const failed = (b: Board) => [first, second].every(id => terminal(b.cases[id]?.sessions.standard?.issue?.text));
   const dispatch = await observe("first dispatch", b => !!b.model.initial_paused || provisional(b) || failed(b) ||
     Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
@@ -166,6 +167,11 @@ export async function testCompanyOpenCode(
   }
   if (provisional(dispatch)) {
     for (const id of [first, second]) {
+      if(memoryReference(dispatch.cases[id].sessions.standard.issue?.text)) {
+        if(id!==first)throw Error("unexpected source promoted to memory-reference path");
+        await testReferenceRetention(wait,read,showDetails,id);
+        continue;
+      }
       const session = dispatch.cases[id].sessions.standard;
       const msg = dispatch.agent.messages.find(m => m.number === session.issue?.chat_message);
       const unavailable = msg?.text.includes("TOOL_RESULT_UNAVAILABLE");

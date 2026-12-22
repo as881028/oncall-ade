@@ -21,7 +21,9 @@ const INVALID: &str = "OpenCode 回傳格式或版本不相容，請確認現有
 const UNKNOWN: &str = "待確認";
 
 pub(super) struct Runtime {
-    child: Mutex<Option<Child>>,
+    reply_context: std::sync::Arc<super::reply_lifetime::Context>,
+    reply_paths: Vec<PathBuf>,
+    child: std::sync::Arc<Mutex<Option<Child>>>,
     path: PathBuf,
     endpoint: String,
     authorization: String,
@@ -216,8 +218,13 @@ impl Runtime {
             .spawn()
             .map_err(|_| "無法啟動指定的 OpenCode")?;
         let stdout = child.stdout.take().expect("piped stdout");
+        let mut reply_paths=config_paths(&home,&directory);
+        reply_paths.insert(home.join(".local/share/opencode/auth.json"));
+        if let Some(data)=env::var_os("XDG_DATA_HOME") {reply_paths.insert(PathBuf::from(data).join("opencode/auth.json"));}
         let service = Self {
-            child: Mutex::new(Some(child)),
+            reply_context: Default::default(),
+            reply_paths: reply_paths.into_iter().collect(),
+            child: std::sync::Arc::new(Mutex::new(Some(child))),
             path,
             endpoint,
             directory,
@@ -230,6 +237,7 @@ impl Runtime {
                 .build()
                 .into(),
         };
+        service.reply_context.watch(&service.child);
         // Never attach to a different local server that won a port race.
         let banner = format!("opencode server listening on {}", service.endpoint);
         let (tx, rx) = mpsc::channel();
@@ -350,6 +358,7 @@ impl Runtime {
     }
 
     pub(super) fn shutdown(&self) {
+        self.reply_context.close();
         if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
             if matches!(child.try_wait(), Ok(None)) {
                 // This child is the leader of its own group. Reap only our
@@ -533,13 +542,23 @@ impl Runtime {
     }
 
     // Retain the live model, agent and sharing checks on every turn.
+    pub(super) fn reply_lease(&self) -> Option<super::reply_lifetime::Lease> {
+        self.reply_context.advance();
+        self.reply_context.lease(self.reply_paths.clone())
+    }
     pub(super) fn probe(&self) -> Result<Environment, String> {
+        let result=self.probe_observed();
+        if result.is_err() {self.reply_context.advance();}
+        result
+    }
+    fn probe_observed(&self) -> Result<Environment, String> {
         let version = self.health()?;
         let location = self.get("path")?;
         let config = self.get("config")?;
         let agents = self.get("agent")?;
         let providers = self.get("provider")?;
         let skills = self.get("skill").unwrap_or(Value::Null);
+        self.reply_context.observe(&serde_json::json!([location,config,agents,providers]));
         let mut info = inspect(&config, &agents, &providers, &skills)?;
         info.reference_tools = super::references::configured()?.clone();
         info.version = version;

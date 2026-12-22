@@ -2,6 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const {DatabaseSync}=require('node:sqlite');
 exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,completed,exports})=>{
  const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
+ const independentSuffix=entry.independent?':'+encodeURIComponent(entry.term):'';
  const before=started.length;
  assert(['manual','follow','retry','general','sop','comparison','monitor','personal','feedback'].includes(entry.route));
  const state=home+'/entry-state';
@@ -11,7 +12,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  const dbfile=dir+(entry.route==='monitor'?'/kuma-'+port+'.sqlite':'/investigations.sqlite');
  const db=new DatabaseSync(dbfile);
  db.exec('CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)');
- db.prepare('INSERT INTO workspace VALUES(1,?)').run(JSON.stringify({config:{ai:true,logs:true,auto:false,advanced_ui:!!entry.gap,scenario:(entry.gap?'gap-entry:'+entry.gap.route+':'+entry.gap.kind+':'+entry.index:process.env.ADE_JOURNEY_EVIDENCE?'journey-evidence:'+entry.route+':'+entry.index:process.env.ADE_JOURNEY_BOUNDARY?'journey-boundary:'+entry.route+':'+entry.index:process.env.ADE_PERSONAL_JOURNEY?'personal-journey:'+(process.env.ADE_LEGACY_NEGATIVE?'legacy-negative':process.env.ADE_PERSONAL_JOURNEY)+':'+entry.index:process.env.ADE_LOCAL_QUOTE_ACCEPTANCE?'local-quotes:'+entry.index+':'+entry.quoteCase:(process.env.ADE_LOCAL_NEGATIVE_ACCEPTANCE?'local-negative:':process.env.ADE_LOCAL_INPUT_ACCEPTANCE?'local-input:':'entry-acceptance:')+entry.route+':'+entry.index),jira:personal?'mock':'company',skill:'oncall',onboarded:true,team:'平台',feedback:false}}));db.close();
+ db.prepare('INSERT INTO workspace VALUES(1,?)').run(JSON.stringify({config:{ai:true,logs:true,auto:!!process.env.ADE_RUN_ISOLATION,advanced_ui:!!entry.gap,scenario:(process.env.ADE_RUN_ISOLATION?'run-isolation':entry.gap?'gap-entry:'+entry.gap.route+':'+entry.gap.kind+':'+entry.index:process.env.ADE_JOURNEY_EVIDENCE?'journey-evidence:'+entry.route+':'+entry.index:process.env.ADE_JOURNEY_BOUNDARY?'journey-boundary:'+entry.route+':'+entry.index:process.env.ADE_PERSONAL_JOURNEY?'personal-journey:'+(process.env.ADE_LEGACY_NEGATIVE?'legacy-negative':process.env.ADE_PERSONAL_JOURNEY)+':'+entry.index:process.env.ADE_LOCAL_QUOTE_ACCEPTANCE?'local-quotes:'+entry.index+':'+entry.quoteCase:(process.env.ADE_LOCAL_NEGATIVE_ACCEPTANCE?'local-negative:':process.env.ADE_LOCAL_INPUT_ACCEPTANCE?'local-input:':'entry-acceptance:')+entry.route+':'+entry.index)+independentSuffix,jira:personal?'mock':'company',skill:'oncall',onboarded:true,team:'平台',feedback:false}}));db.close();
  fs.writeFileSync(home+'/workers.entry',JSON.stringify(entry));
  let extra={...env,ADE_TEST_HOME:state};
  if(entry.route==='feedback'){exports.references=true;extra.ADE_OPENCODE_REFERENCE_TOOLS=JSON.stringify({desk_search:'history'});}
@@ -29,6 +30,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  const match=output.match(/ACCEPTANCE_RESULT=(\{[^\n]+\})/);
  assert(match,'missing desktop outcome');
  const result=JSON.parse(match[1]);
+ if(process.env.ADE_RUN_ISOLATION){assert.deepEqual(exports.isolationStarted,{"OPS-401":3,"OPS-402":1});assert(exports.isolationLateAttempted,"late completion was not attempted");assert.equal(exports.isolationComparisons,1);const ev=exports.isolationEvents;result.concurrentInitialModel=ev.slice(0,2).every(e=>e.kind==="start"&&e.attempt===1);assert(ev.findIndex(e=>e.kind==="finish-attempt"&&e.attempt===3)<ev.findIndex(e=>e.kind==="finish-attempt"&&e.attempt===2),"old response did not arrive after new completion");result.schedules=ev;}
  result.modelTurnsObserved=started.length-before+(exports.entryGenerations||0);
  result.testedTurnsObserved=result.modelTurnsObserved-(process.env.ADE_LOCAL_INPUT_ACCEPTANCE && entry.route==="retry"?2:(["follow","retry"].includes(entry.route)?1:0));
  if(process.env.ADE_PERSONAL_JOURNEY)result.testedTurnsObserved=Math.max(0,result.modelTurnsObserved-(process.env.ADE_PERSONAL_JOURNEY==='legacy'?0:process.env.ADE_PERSONAL_JOURNEY==='retry'?2:1));
@@ -36,7 +38,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  if(entry.gap){
    result.referenceObserved=!!exports.gapReferenceObserved;
    if(entry.gap.kind.startsWith('retry'))result.testedTurnsObserved=result.modelTurnsObserved-1;
-   if(result.status==='PASS' && entry.gap.route==='sop' && !['negative','foreign'].includes(entry.gap.kind))assert(result.referenceObserved,'SOP reference was not actually read');
+   if(result.status==='PASS' && entry.gap.route==='sop' && !entry.gap.kind.endsWith('negative') && entry.gap.kind!=='foreign')assert(result.referenceObserved,'SOP reference was not actually read');
    if(entry.gap.kind.endsWith('negative'))assert.equal(result.testedTurnsObserved,0,'rejected gap input reached model');
  }
  assert.equal(result.route,entry.route);assert.equal(result.index,entry.index);
@@ -50,6 +52,8 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  }
 
  assert.equal(stored.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+ if(process.env.ADE_RUN_ISOLATION){const saved=['workspace','investigations','cases','history','audit','outbox'].flatMap(t=>stored.prepare('SELECT * FROM '+t).all()).map(JSON.stringify).join('\n');assert(!saved.includes('合成回合2')&&!saved.includes('合成來源回合2'),'late cancelled answer/evidence persisted');result.analysisRequests={case:4,comparison:exports.isolationComparisons};}
+
  if(entry.route==='feedback') {
    const c=stored.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401');const session=JSON.parse(c.body).sessions.standard;
    const text=session.issue?.text||'';
@@ -69,7 +73,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    state.config.scenario=(process.env.ADE_PERSISTENT_EVIDENCE && entry.quoteCase==='positive'?'persistent-proof-restart:':'local-quotes-restart:')+entry.index+':'+entry.quoteCase;
    stored.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));
  }
- if((entry.gap || process.env.ADE_PERSONAL_JOURNEY || process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE) && (entry.index>0 || process.env.ADE_LEGACY_NEGATIVE || entry.gap?.kind.endsWith('negative'))) {
+ if((entry.gap || process.env.ADE_PERSONAL_JOURNEY || process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE) && (entry.index>0 || entry.gap?.kind.includes('trusted') || process.env.ADE_LEGACY_NEGATIVE || entry.gap?.kind.endsWith('negative'))) {
    const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
    if(serialized.includes(entry.term)) {
      for(const table of ['workspace','investigations','cases','history','audit','outbox']) {

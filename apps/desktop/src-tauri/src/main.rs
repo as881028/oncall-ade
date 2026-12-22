@@ -45,6 +45,7 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     native::reconcile(after, t, restart);
     model::dispatch::expire_scope(after, t);
     model::ticket::reconcile(after, t);
+    model::local_reply::reconcile(after);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
@@ -127,7 +128,7 @@ fn action(
         return state
             .board
             .lock()
-            .map(|b| model::progress::with_question_links(b.clone(), None))
+            .map(|mut b| {model::local_reply::reconcile(&mut b);model::progress::with_question_links(b.clone(), None)})
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {

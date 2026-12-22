@@ -1,6 +1,6 @@
 //! A typed snapshot of one current Kuma observation, never arbitrary source text.
 use super::*;
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Snapshot {
     input: Value,
     name: String,
@@ -29,6 +29,16 @@ impl Snapshot {
             .replace(&self.name, "已核對監控"));
         validate(&checked)
     }
+    pub(crate) fn matches_input(&self, input: &Value) -> bool {
+        &self.input == input
+    }
+    // Exact observed name only; all additional prose remains subject to the
+    // ordinary output policy. Source grammar still checks assignment/value syntax.
+    pub(crate) fn supports_narrative(&self, text: &str) -> bool {
+        text.len() <= 4096 && text.contains(&self.name)
+            && crate::native::check_source_prose(text).is_ok()
+            && crate::privacy::check_text(&text.replace(&self.name, "已核對監控")).is_ok()
+    }
     pub(crate) fn matches_quote(&self, quote: &str) -> bool {
         !quote.is_empty()
             && quote.len() <= 1024
@@ -43,6 +53,11 @@ pub(super) fn for_job(b: &Board, j: &Job, t: u64) -> Result<Option<Snapshot>, St
     let Some(c) = b.cases.get(id).filter(|c| c.alert) else {
         return Ok(None);
     };
+    // A persisted/live Kuma label still needs its typed-source validation even
+    // when the generic text scanner does not recognize a credential field word.
+    if b.kuma.as_ref().is_some_and(|k| k.down(c.kuma_id) && k.validated_name(c).is_none()) {
+        return Err("監控來源或世代無法確認，未送出".into());
+    }
     let strict = {
         let _mute = crate::diagnostics::Mute::new();
         validate(&json!({"sources":j.input["sources"],"context":j.input["context"]})).is_ok()
@@ -115,12 +130,29 @@ mod tests {
             "API key 輪替",
             "authorization 設定錯誤",
             "Kubernetes Secret 已過期",
+            "OAuth access token 自動更新失敗",
+            "database password 輪替作業需要核對",
+            "Authorization header 設定需要檢查",
+            "Kubernetes Secret 掛載更新未生效",
+            "API key 到期通知未觸發",
+            "API keys 批次撤銷作業已完成",
+            "access tokens 手動重設後需要確認",
+            "Secret 注入設定仍未套用",
         ] {
             let b = board(term);
             let t = now();
             let j = next(&b, t).unwrap();
             let v = for_job(&b, &j, t).unwrap().unwrap();
             assert!(v.matches_quote(term));
+            assert!(v.matches_input(&j.input));
+            let mut changed_input = j.input.clone();
+            changed_input["question"] = json!("another request");
+            assert!(!v.matches_input(&changed_input));
+            assert!(v.supports_narrative(&format!("KUMA-1 ENTRY分析：核對「{term}」的變更時序")));
+            for extra in ["token=a", "password abc", "Authorization: Bearer fixture", "值=fixture", "user@example.invalid", "%74oken=a"] {
+                assert!(!v.supports_narrative(&format!("核對「{term}」。{extra}")), "{extra}");
+            }
+            assert!(!v.supports_narrative("核對改寫的監控名稱"));
             assert!(!v.matches_quote("改寫的內容"));
             assert!(!v.matches_quote("token=a"));
             for kind in ["generation", "closed", "unknown", "old", "changed"] {
@@ -162,10 +194,15 @@ mod tests {
             "user@example.invalid",
             "%74oken=a",
             r"\u0074oken=a",
+            "credential=synthetic",
+            "OAuth access token 自動更新失敗=synthetic",
+            "password 輪替作業需要核對，值=synthetic",
+            "Secret 掛載更新未生效 synthetic",
+            "API key 到期通知未觸發：synthetic",
         ] {
             let b = board(name);
             let j = next(&b, now()).unwrap();
-            assert!(for_job(&b, &j, now()).is_err());
+            assert!(for_job(&b, &j, now()).is_err(), "{name}");
         }
     }
 }

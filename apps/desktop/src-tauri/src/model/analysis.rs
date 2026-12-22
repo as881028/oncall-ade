@@ -80,6 +80,8 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
     if !j.topics.is_empty() && (evidence.is_empty() || analysis.evidence.is_empty()) {
         return None;
     }
+    let monitor_reply = analysis.source_reply.as_ref().is_some_and(|q| q.monitor_for(
+        &j.input, [&analysis.answer, &analysis.gap, &analysis.next], &analysis.evidence));
     let readings = evidence.len();
     for quote in &analysis.evidence {
         if j.input["investigate"] != true
@@ -99,7 +101,12 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
     // or runbook. Check each one before adding display labels, just as for an
     // unverified investigation. Advice is reserved for a grounded result.
     for field in [&analysis.answer, &analysis.gap, &analysis.next] {
-        check_text(field).ok()?;
+        // Only the same private current-source capability already accepted by
+        // protocol may cross this local delivery check. Generic responses,
+        // references and durable historical records cannot create it.
+        let bound = j.input["investigate"] == true && j.topics.len() == 1
+            && native::VerifiedQuote::supports_narrative(&analysis.proofs, &j.topics[0], field);
+        if !bound && !monitor_reply { check_text(field).ok()?; }
     }
     let advice =
         (!evidence.is_empty() && !analysis.next.is_empty() && j.manual.is_none()).then(|| Advice {
@@ -149,7 +156,8 @@ fn failure_fields(reason: &str) -> (&'static str, &'static str, &'static str) {
             "PRIVACY_REJECTED",
             "請在核准環境移除敏感內容後，手動重新查案",
         ),
-        "查案結果超出已核對範圍，已捨棄結果" => (
+        "查案結果超出已核對範圍，已捨棄結果"
+        | "無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定" => (
             "輸出範圍驗證",
             "SCOPE_REJECTED",
             "限縮至本案並核對來源設定後，手動重新查案",
@@ -192,10 +200,12 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
         return failure("本輪缺少可核對的查案來源，請更新資料");
     }
     let rejected = "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入";
+    // Missing memory-only conversion must never fall back to durable text.
+    let reference_reply = info.source_reply.as_ref().is_some_and(|q| q.is_reference());
     if !info.evidence.is_empty()
-        || [&info.answer, &info.gap, &info.next]
+        || reference_reply || ([&info.answer, &info.gap, &info.next]
             .iter()
-            .any(|field| check_text(field).is_err())
+            .any(|field| check_text(field).is_err()))
     {
         return failure(rejected);
     }
@@ -215,6 +225,12 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
 }
 
 fn finish_response(b: &mut Board, j: &Job, response: Result<&native::Analysis, &str>, t: u64) {
+    if let Ok(info)=response {
+        if let Some(narrative)=&info.transient_reply {
+            if super::local_reply::deliver(b,j,narrative,t) {return;}
+            return finish_with_issue(b,j,None,Some(failure("暫存分析綁定已失效")),t);
+        }
+    }
     let issue = match response {
         Ok(info) => match reply(j, info) {
             Some(result) => return finish(b, j, Some(result), t),
@@ -399,7 +415,7 @@ mod tests {
             let j = next(&b, t).unwrap();
             assert!(claim(&mut b, &j).unwrap());
             Request::from_job(&mut b, &j, t);
-            let analysis = native::Analysis {
+            let analysis = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
                 answer: "先確認受影響的服務與時間區間".into(),
                 next: "1. 核對資料\n2. 確認 **影響範圍**".into(),
@@ -430,7 +446,7 @@ mod tests {
         let mut b = personal(t);
         dispatch::submit(&mut b, "查 SOP", t).unwrap();
         let j = next(&b, t).unwrap();
-        let mut analysis = native::Analysis {
+        let mut analysis = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
             answer: "處理建議".repeat(340),
             gap: "尚待查證".into(),
@@ -475,7 +491,7 @@ mod tests {
                 matches!(Request::from_job(&mut b, &j, t), Request::Ticket {id,..} if id == "CI-3142")
             );
             assert!(active(&b, &j, t));
-            let mut analysis = native::Analysis {
+            let mut analysis = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
                 answer: "等待排程".into(),
                 next: "查看可用節點".into(),
@@ -507,7 +523,7 @@ mod tests {
         assert!(claim(&mut b, &j).unwrap());
         Request::from_job(&mut b, &j, t);
         assert!(active(&b, &j, t));
-        let analysis = native::Analysis {
+        let analysis = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
             answer: "等待排程".into(),
             next: "查看可用節點".into(),
@@ -593,6 +609,32 @@ mod tests {
     }
 
     #[test]
+    fn delivery_requires_live_same_case_proof_for_a_literal_maintenance_body() {
+        let id = "OPS-401";
+        let body = "Password reset completed; 請核對登入恢復時間。";
+        let quote = format!("{id} {body}");
+        let proof = native::VerifiedQuote::fixture_quote(id, &quote).unwrap();
+        let mut j = Job { manual: None, target: Target::Case(id.into(), "standard".into(), 1),
+            topics: vec![id.into()], input: json!({"investigate":true,"sources":{"Jira OPS-401":"服務延遲"}}) };
+        let mut info = native::Analysis { source_reply: None, transient_reply: None, proofs: vec![proof.clone()], answer: format!("{id} 初步分析；{body}"),
+            next: "核對服務狀態".into(), evidence: vec![quote], gap: String::new(), tools: vec!["fixture".into()],
+            model: "fixture/analyst".into(), agent: "watcher".into() };
+        assert!(check_text(&info.answer).is_err()); // No general/egress policy change.
+        assert!(reply(&j, &info).is_some());
+        let original = info.answer.clone();
+        for tail in [" token 機密短語", " token=a", " user@example.invalid", " OTHER-999 狀態"] {
+            info.answer = original.clone()+tail;
+            assert!(reply(&j, &info).is_none());
+        }
+        info.answer = original;
+        info.proofs.clear();
+        assert!(reply(&j, &info).is_none());
+        info.proofs.push(proof);
+        j.input["investigate"] = json!(false);
+        assert!(reply(&j, &info).is_none());
+    }
+
+    #[test]
     fn a_normalized_monitor_reading_is_not_an_extra_mcp_lookup() {
         let j = Job {
             manual: None,
@@ -600,7 +642,7 @@ mod tests {
             topics: vec!["KUMA-1".into()],
             input: json!({"sources":{"Uptime Kuma":"延遲　２３１ms"}}),
         };
-        let info = native::Analysis {
+        let info = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
             answer: "觀察延遲".into(),
             next: String::new(),
@@ -622,7 +664,7 @@ mod tests {
         let mut b = personal(t);
         ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
         let j = next(&b, t).unwrap();
-        let mut info = native::Analysis {
+        let mut info = native::Analysis { source_reply: None, transient_reply: None,
                 proofs: Vec::new(),
             answer: "等待排程".into(),
             next: String::new(),
@@ -660,6 +702,14 @@ mod tests {
 #[cfg(test)]
 mod delivery_classification_tests {
     use super::*;
+    #[test]
+    fn foreign_source_keeps_its_scope_reason_for_received_and_missing_text() {
+        let reason = "無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定";
+        assert_eq!(failure(reason).summary, "調查未完成｜SCOPE_REJECTED");
+        assert_eq!(received_unadopted(reason).summary, "回覆已收到｜SCOPE_REJECTED");
+        assert!(!received_unadopted(reason).text.contains(reason));
+    }
+
     #[test]
     fn received_text_is_not_a_whole_run_failure_or_a_request_to_repeat() {
         for reason in [

@@ -1277,6 +1277,9 @@ export function AgentChat({
                     ? <FollowSummary result={row.followResult} time={time}/>
                     : row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>
+                    : !row.mine && b.model.question_links?.volatile?.includes(row.id)
+                      ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
+                          style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                       : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>

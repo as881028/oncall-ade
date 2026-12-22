@@ -207,3 +207,44 @@ fn sop_concept_phrases_keep_reference_analysis_but_never_become_evidence() {
         isolated(run(json!({"result":"Azure token 更新失敗","kb":value}), draft()));
     }
 }
+
+#[test]
+fn registered_plain_sop_uses_same_prose_policy_with_existing_small_budget() {
+    for text in ["Azure token 更新失敗", "API key 輪替", "authorization 設定錯誤", "Kubernetes Secret 已過期"] {
+        let turn = run(json!(text), draft()).unwrap();
+        assert!(turn.conclusion.contains("需再確認部署條件"), "{text}");
+        assert!(turn.next.contains("請提供版本"));
+        assert!(turn.evidence.is_empty());
+    }
+}
+
+#[test]
+fn plain_sop_keeps_size_scope_shape_privacy_and_reference_boundaries() {
+    for raw in ["Azure token 更新失敗", "Azure %74oken 更新失敗", r"Azure \u0074oken 更新失敗",
+        "API key 輪替。https://example.invalid/manual%20v2"] {
+        assert!(matches!(observations::reference(observations::Reference::Sop, raw,
+            Some(&json!({"document":"release"})), &|s| !s.contains("OPS-402"), &mut Vec::new()), Some(History::References)));
+        let mut answer = draft();
+        answer["conclusion"] = json!(raw);
+        isolated(run(json!(raw), answer));
+    }
+    for raw in ["token=a", "token abc", "token 機密短語", "%74oken=a", r"\u0074oken=a",
+        "Authorization: Bearer a", "secret 私人片語", "OPS-402 token 更新失敗",
+        "https://user:fixture@example.invalid", "user@example.invalid", "token 更新失敗\u{0001}",
+        "{malformed", "[malformed", "{\"document\":\"Azure token 更新失敗\"}"] {
+        let result = run(json!(raw), draft());
+        if let Ok(turn) = &result { assert!(!turn.conclusion.contains("需再確認部署條件"), "unexpected admission: {raw}"); }
+        isolated(result);
+    }
+    let prefix = "Azure token 更新失敗。";
+    let exact = format!("{prefix}{}", " ".repeat(4096-prefix.len()));
+    assert!(run(json!(exact), draft()).unwrap().conclusion.contains("需再確認部署條件"));
+    isolated(run(json!(format!("{exact} ")), draft()));
+    for name in ["desk_spoof", "desk_search"] {
+        let result = check(&receipt(name, json!({"document":"release"}), json!(prefix), true, draft()), Some("OPS-401"));
+        if let Ok(turn) = result {
+            assert!(!turn.evidence.iter().any(|text| text.contains(prefix)));
+            assert!(!turn.conclusion.contains(prefix));
+        }
+    }
+}

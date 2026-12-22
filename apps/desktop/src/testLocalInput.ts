@@ -24,6 +24,11 @@ export async function testLocalInput(
     throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"input-rejected",clicked:true}));
   }
   if(scenario.startsWith("local-input-restart:") || scenario.startsWith("local-question-restart:")) {
+    if(route==="feedback") {
+      const saved=initial.cases[id]?.sessions.standard;
+      if(initial.agent.messages.some(m=>m.text.includes("ENTRY分析")) || saved?.issue?.text.includes("ENTRY分析") || saved?.turns.length)throw Error("reference-narrative-restored");
+      if(!saved?.issue?.text.includes("本輪分析回覆僅本機暫存"))throw Error("reference-receipt-missing");
+    }
     if(initial.model.question || initial.model.question_links?.volatile?.length)throw Error("transient input survived restart");
     if(Number(index)>0 && initial.agent.messages.some(m=>m.question.includes(term)))throw Error("original transient question persisted");
     if(!scenario.startsWith("local-question-restart:")) {

@@ -1,11 +1,14 @@
 import type {Board} from "./main";
+import inputCases from "./analysisInputCases.json";
 export async function testProductionGaps(wait:(f:()=>boolean)=>Promise<void>,read:()=>Promise<Board>,enter:(el:HTMLInputElement,value:string)=>void,scenario:string) {
  const [,route,kind,n]=scenario.split(":"),index=Number(n),id="CI-3142";
  const terms=["服務版本需要核對","Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"];
  const bad=["API key=sk-proj-syntheticNotARealKey1234567890123456","authorization: Bearer eyJhbGciOiJub25lIn0.synthetic.signature","token 機密短語","token=abc123","user@example.invalid","OTHER-999 token 更新失敗"];
- const term=kind.endsWith("negative")?bad[index]:terms[index],sep=kind==="ascii"?":":"：";
+ const trusted=kind.includes("trusted");
+ const override=scenario.split(":")[4];
+ const term=override?decodeURIComponent(override):trusted?(kind.endsWith("negative")?inputCases.negative:inputCases.positive)[index]:kind.endsWith("negative")?bad[index]:terms[index],sep=kind.startsWith("spaced")?" \t：":kind==="ascii"?":":"：";
  const q=route==="sop"?"查 SOP"+sep+term:route==="comparison"?"比較 OPS-401 和 OPS-402"+sep+term:"請分析 "+id+"；"+term;
- const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][index];
+ const action=override?"核對「"+term+"」的變更時序":trusted?"核對維護作業與影響範圍":["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][index];
  let stage="entry",clicked=false;
  const result=(status:string)=>{throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route:route==="forward"?"manual":route,index,status,stage,clicked,gapRoute:route,kind}));};
  async function until(f:(b:Board)=>boolean){for(let i=0;i<450;i++){const b=await read();if(f(b))return b;await new Promise(r=>setTimeout(r,100));}throw Error("not-observed");}
@@ -51,6 +54,7 @@ export async function testProductionGaps(wait:(f:()=>boolean)=>Promise<void>,rea
    if(kind.endsWith("negative")){stage="input-boundary";return result(rejected?"PASS":"FAIL");}
    if(rejected)return result("FAIL");
    const m=b.agent.messages.at(-1)!;
+   if(trusted && m.question!==q)return result("FAIL");
    if(kind==="foreign") {stage="foreign-source-not-adopted";return result(!m.evidence.some(v=>v.includes("OTHER-999")) && !m.text.includes("ENTRY分析")?"PASS":"FAIL");}
    if(m.retry || !m.text.includes("ENTRY分析："+action) || !(m.text+(m.advice?.next||"")).includes("核對部署時間"))return result("FAIL");
    await wait(()=>!!document.querySelector('.msg[data-line="agent-'+m.number+'"]')?.textContent?.includes("ENTRY分析"));

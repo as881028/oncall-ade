@@ -1,8 +1,10 @@
 //! The on-call coordinator dispatches a single scoped question and admits
 //! only tool observations and a final reply owned by that exact request.
+pub(super) mod transient_reply;
 mod observations;
 pub(super) mod verified_quote;
 mod reference_privacy;
+pub(crate) use reference_privacy::check_prose as check_source_prose;
 #[cfg(test)]
 mod reference_tests;
 #[cfg(test)]
@@ -466,9 +468,9 @@ impl Answer<'_> {
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
     ) -> Result<Turn> {
-        self.scoped_turn_with_snapshot(question,round,sources,ticket,within,None)
+        self.scoped_turn_with_snapshot(question,round,sources,ticket,within,None,false)
     }
-    fn scoped_turn_with_snapshot(self,question:&str,round:u64,sources:Option<&[String]>,ticket:Option<&str>,within:&dyn Fn(&str)->bool,snapshot:Option<&crate::model::monitor_source::Snapshot>)->Result<Turn> {
+    fn scoped_turn_with_snapshot(self,question:&str,round:u64,sources:Option<&[String]>,ticket:Option<&str>,within:&dyn Fn(&str)->bool,snapshot:Option<&crate::model::monitor_source::Snapshot>,allow_transient:bool)->Result<Turn> {
         let mut answer = {
             let _field = Field::root(Stage::Evidence, "output");
             Summary::parse(&self.text)?
@@ -697,6 +699,14 @@ impl Answer<'_> {
         if !self.reference_notes.is_empty() {
             answer.gaps.push(self.reference_notes.join("；"));
         }
+        // Registered history/feedback only supports a provisional narrative. A live
+        // current read is still required; unknown/restricted/failed sources do not qualify.
+        let reference_reply = self.history == History::References && bound_reading
+            && self.outputs.iter().any(|o| matches!(o.reference, Some(Reference::History)))
+            && self.outputs.iter().all(|o| o.reference.is_none() || matches!(o.reference, Some(Reference::History)))
+            && !unsafe_reference && !failed_reference && ticket.is_some();
+        let originals=(answer.conclusion.clone(),answer.gaps.clone(),answer.next.clone());
+        let transient=std::cell::Cell::new(false);
         let safe = |field: &str, s: &str| {
             let _root = Field::root(Stage::Output, "output");
             let _field = Field::child(field);
@@ -713,6 +723,29 @@ impl Answer<'_> {
                 reject(Rule::P007);
                 return Err(Stop("回覆含受限欄位的內容，已停止顯示".into()));
             }
+            let ordinary = {
+                let _mute = crate::diagnostics::Mute::new();
+                answer_text(s)
+            };
+            if let Ok(display) = ordinary { return Ok(display); }
+            if self.history == History::None && observations::in_scope(s, within) {
+                if let Some(display) = ticket.and_then(|id| verified_quote::bound_narrative(&proofs, id, s)) {
+                    return Ok(display);
+                }
+            }
+            if observations::in_scope(s, within)
+                && (snapshot.is_some_and(|v| v.supports_narrative(s))
+                    || (reference_reply && reference_privacy::check_prose(s).is_ok())) {
+                return Ok(s.to_owned());
+            }
+            if allow_transient && self.history==History::None && !has_reference && snapshot.is_none()
+                && within(s) && ticket.is_none_or(|id|verified_quote::same_case_mentions(s,id))
+                && verified_quote::transient_field(s) {
+                transient.set(true);
+                return Ok("本機暫存分析回覆，未採用為證據".into());
+            }
+            // Preserve the original rejection diagnostic when neither the
+            // normal policy nor a live exact-current proof supports the text.
             answer_text(s).map_err(|_| Stop("回覆含疑似憑證、個資或受限內容，已停止顯示".into()))
         };
         answer.conclusion = safe("conclusion", &answer.conclusion)?;
@@ -744,7 +777,29 @@ impl Answer<'_> {
             return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
         }
         proofs.retain(|p|ticket.is_some_and(|id|answer.evidence.iter().any(|q|p.covers(id,q))));
+        let transient_reply=if transient.get() {
+            let narrative=transient_reply::Narrative::new(&originals.0,&originals.1,&originals.2)
+                .ok_or_else(||Stop("回覆含受限資料，未顯示暫存分析".into()))?;
+            // Every original field must remain in the current request scope;
+            // replacing a field with a receipt must not conceal a foreign ID.
+            if !std::iter::once(originals.0.as_str()).chain(originals.1.iter().map(String::as_str)).chain([originals.2.as_str()])
+                .all(|s|within(s) && ticket.is_none_or(|id|verified_quote::same_case_mentions(s,id))) {
+                return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
+            }
+            answer.conclusion="本機暫存分析回覆，未採用為證據".into();
+            answer.gaps.clear();answer.next.clear();answer.evidence.clear();proofs.clear();
+            Some(narrative)
+        } else {None};
+        let joined_gaps = answer.gaps.join("\n");
+        let fields = [answer.conclusion.as_str(), joined_gaps.as_str(), answer.next.as_str()];
+        let source_reply = if reference_reply && answer.evidence.is_empty() {
+            Some(super::source_reply::QualifiedReply::reference(ticket.unwrap(), fields))
+        } else {
+            snapshot.and_then(|v| super::source_reply::QualifiedReply::monitor(v, fields, &answer.evidence))
+        };
         Ok(Turn {
+            source_reply,
+            transient_reply,
             ephemeral_evidence: Vec::new(),
             proofs,
             question: question.into(),
@@ -1125,6 +1180,7 @@ fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &B
 // Every entry point uses the same authenticated transport, per-session
 // restrictions, ownership checks, evidence gate and timeout.
 pub(super) struct Request<'a> {
+    pub allow_transient: bool,
     pub question: &'a str,
     pub round: u64,
     pub prompt: Option<&'a str>,
@@ -1182,6 +1238,7 @@ impl Request<'_> {
         self.current()?;
         let env = rt.probe().map_err(Unavailable)?;
         env.ready().map_err(Unavailable)?;
+        let reply_lease=rt.reply_lease();
         self.current()?;
         trace.success(Stage::Runtime);
         trace.begin(Stage::Dispatch);
@@ -1285,14 +1342,19 @@ impl Request<'_> {
                 trace.success(Stage::Validation);
                 receipt::phase(ReceiptPhase::Evidence);
                 trace.begin(Stage::Evidence);
-                let turn = answer.scoped_turn_with_snapshot(
+                let mut turn = answer.scoped_turn_with_snapshot(
                     self.question,
                     self.round,
                     self.sources,
                     self.ticket,
                     self.scoped,
                     self.snapshot,
+                    self.allow_transient,
                 )?;
+                if let Some(narrative)=turn.transient_reply.as_mut() {
+                    let lease=reply_lease.clone().filter(|v|v.current()).ok_or_else(||Stop(CHANGED.into()))?;
+                    narrative.bind(lease);
+                }
                 if turn.evidence.is_empty() {
                     trace.event(Stage::Evidence, Status::Skipped, Reason::EvidenceMissing);
                 } else {
@@ -1318,6 +1380,8 @@ impl Request<'_> {
                 }
                 self.current()?;
                 trace.success(Stage::Output);
+                transient_reply::Narrative::retain_reference(
+                    &mut turn, self.ticket, reply_lease.clone())?;
                 return Ok(turn);
             }
             if note != last && !note.is_empty() {

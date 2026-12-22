@@ -40,6 +40,19 @@ static ASSIGNMENT: LazyLock<Regex> =
 static GITLAB_CREDENTIAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"gl(?:pat|dt|rt|ft|cbt|soat|ptt)-[a-z0-9_-]+").unwrap());
 
+// Output adoption must not translate an arbitrary Han value after a credential
+// label into harmless-looking prose. Keep this separate from the shared source
+// recognizer: only answer_text applies this additional adoption check.
+static OUTPUT_STATUS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"^(?:$|[，。！？、；,;!?]|(?i:(?:(?:is|has) )?(?:expired|invalid|missing|revoked|required))[ \t]*(?:$|[，。！？、；.,;!?」』”"'])|(?:(?:是否(?:已(?:經)?)?|已|未|正在|無法|需要|重新)?"#,
+        r"(?:更新|輪替|設定|配置|換發|驗證|撤銷|啟用|停用|同步|載入|讀取|寫入|部署|重啟|建立|刪除|檢查|到期|過期|失效|遺失|缺少)",
+        r"(?:失敗|成功|錯誤|異常|完成|逾時|中|時間|必要資訊)?|不可用|不存在|",
+        r"是否就是(?:目錄|系統|來源|設定)所記錄的(?:到期|有效)授權)",
+        r#"(?:$|[，。！？、；,;!?」』”"']))"#
+    )).unwrap()
+});
+
 pub(crate) fn answer_text(text: &str) -> Result<String, String> {
     if text.len() > 4096 {
         reject(Rule::P001);
@@ -67,6 +80,13 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
     }
 
     let out = operational_prose(&display, true)?;
+    for term in TERM.find_iter(&display) {
+        let after = display[term.end()..].trim_start_matches([' ', '\t', '　']);
+        if !OUTPUT_STATUS.is_match(after) {
+            reject(Rule::P002);
+            return Err(DENIED.into());
+        }
+    }
     check_text(&out)?;
     Ok(out)
 }
@@ -130,6 +150,17 @@ mod tests {
             "token 是：測試值",
         ] {
             assert!(answer_text(restricted).is_err());
+        }
+    }
+
+    #[test]
+    fn ambiguous_han_values_cannot_be_adopted_by_translating_the_label() {
+        for text in [
+            "token 機密短語", "OPS-401 token 機密短語。", "secret 測試短值",
+            "API key 私有內容", "authorization 未知短語", "token 更新失敗機密短語",
+            "token 已過期。token 機密短語", "token expired SYNTHETIC_VALUE", "token 𠀀𠀁",
+        ] {
+            assert!(answer_text(text).is_err(), "ambiguous output must remain unadopted");
         }
     }
 

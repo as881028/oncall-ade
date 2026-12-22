@@ -10,7 +10,7 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     if b.model.executing.is_some() && ticket::native_mode(b) {
         return Err("請先完成或取消目前的分析".into());
     }
-    b.model.cloud_chat = match value {
+    let cloud_chat = match value {
         "platform" => false,
         "opencode" => true,
         // V2.83 clients may still send the original mode names. Both only
@@ -19,6 +19,8 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
         "subscription" if !b.model.company => true,
         _ => return Err("未知的對話模式".into()),
     };
+    if b.model.cloud_chat != cloud_chat {super::local_reply::clear(b);}
+    b.model.cloud_chat=cloud_chat;
     Ok(())
 }
 
