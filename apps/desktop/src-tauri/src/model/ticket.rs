@@ -331,6 +331,7 @@ pub(super) fn settle(
     }
     s.state = "done".into();
     s.turns.push(Turn {
+                    provenance: Vec::new(),
         automatic: m.sent.as_ref().is_some_and(|s| s.automatic),
         chat_message: Some(m.number),
         after_message: Some(m.number),

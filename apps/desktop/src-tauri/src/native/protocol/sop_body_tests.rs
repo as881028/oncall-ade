@@ -177,3 +177,33 @@ fn sop_envelope_budget_remains_below_global_tool_receipt_limit() {
     assert!(envelope.len() > 48 * 1024 && envelope.len() < 65536);
     assert!(matches!(sop_body::classify(&value, &envelope, &|_| true, &mut Vec::new()), Some(History::Restricted)));
 }
+
+#[test]
+fn sop_concept_phrases_keep_reference_analysis_but_never_become_evidence() {
+    for text in [
+        "Azure token 更新失敗",
+        "API key 輪替",
+        "authorization 設定錯誤",
+        "Kubernetes Secret 已過期",
+    ] {
+        let turn = run(json!({"result":text,"kb":"synthetic"}), draft()).unwrap();
+        assert!(turn.conclusion.contains("需再確認部署條件"));
+        assert!(turn.next.contains("請提供版本"));
+        assert!(turn.evidence.is_empty());
+        assert!(!turn.gaps.iter().any(|g| g.contains("REF_RESTRICTED")));
+    }
+    for value in [
+        "token=a",
+        "%74oken=a",
+        r"\u0074oken=a",
+        "token 更新失敗，值=測試短值",
+        "Authorization: Bearer synthetic",
+        "glpat-syntheticValue",
+        "token 機密短語",
+        "secret 私人片語",
+        "api_key 範例代碼",
+    ] {
+        isolated(run(json!({"result":body(24 * 1024)+value}), draft()));
+        isolated(run(json!({"result":"Azure token 更新失敗","kb":value}), draft()));
+    }
+}

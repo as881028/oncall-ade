@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from "react";
 import {OpenCodeProgress, type Progress} from "./OpenCodeProgress";
 const invoke=window.__TAURI__.core.invoke;
-type View={history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
+type View={verified_quotes?:{source_order:number;text:string}[];history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
 export function OpenCodeFinalReply({id,generation,running}:{id:string;generation:number;running:boolean}) {
   const [view,setView]=useState<View>({parts:null,generation:null,state:"waiting",caseId:id});
   useEffect(()=>{
@@ -23,6 +23,11 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
       <strong>本輪歷史搜尋參考｜非本案證據</strong>
       <p>由已登錄搜尋回條提供；只確認來源標記，不代表內容正確或授權讀取他案。</p>
       <ul>{view.history_labels.map(id=><li key={id}>{id}</li>)}</ul>
+    </aside>}
+    {current && !!view.verified_quotes?.length && <aside data-verified-current-quotes>
+      <strong>已核對的本案引文｜本機暫存原文</strong>
+      <p>與本輪本案來源逐字相符；與持久摘要分開，不會保存、匯出或寫回。這不代表來源內容本身正確。</p>
+      {view.verified_quotes.map((q,i)=><div key={i}><small>本輪來源 {q.source_order}</small><blockquote style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{q.text}</blockquote></div>)}
     </aside>}
     <strong>OpenCode 本輪原文｜未經查證</strong>
     <p>僅本機暫存；證據採用判定另列。不代表可直接送出或寫回。</p>

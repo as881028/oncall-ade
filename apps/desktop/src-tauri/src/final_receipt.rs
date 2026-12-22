@@ -25,6 +25,7 @@ struct Record {
     reset: u64,
     parts: Option<Vec<String>>,
     history_labels: Vec<String>,
+    verified_quotes: Vec<crate::native::VerifiedQuote>,
     sent: bool,
     finished: bool,
     received: bool,
@@ -42,6 +43,7 @@ thread_local! {static CONTEXT:Cell<Option<u64>> = const {Cell::new(None)};}
 pub struct View {
     parts: Option<Vec<String>>,
     history_labels: Vec<String>,
+    verified_quotes: Vec<crate::native::VerifiedQuote>,
     generation: Option<u64>,
     state: &'static str,
     completion: Option<Completion>,
@@ -192,6 +194,7 @@ pub fn opencode_final_text(
         return Ok(View {
             parts: None,
             history_labels: Vec::new(),
+            verified_quotes: Vec::new(),
             generation: None,
             state: "unavailable",
             completion: None,
@@ -212,6 +215,7 @@ pub fn opencode_final_text(
         progress: r.map(|r| r.progress.view()),
         parts: r.and_then(|r| r.parts.clone()),
         history_labels: r.map(|r| r.history_labels.clone()).unwrap_or_default(),
+        verified_quotes: r.map(|r| r.verified_quotes.clone()).unwrap_or_default(),
         state: if cancelled {
             "interrupted"
         } else {
@@ -258,6 +262,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             reset: b.model.reset_at,
                             parts: None,
                             history_labels: Vec::new(),
+                            verified_quotes: Vec::new(),
                             sent: false,
                             finished: false,
                             received: false,
@@ -315,6 +320,7 @@ mod tests {
             reset: 0,
             parts: None,
             history_labels: Vec::new(),
+            verified_quotes: Vec::new(),
             sent: false,
             finished: false,
             received: false,
@@ -341,6 +347,51 @@ mod tests {
         );
         s.records.clear();
         capture_record(&mut s, Some(7), Some("CASE-1"), vec!["late".into()]);
+        assert!(s.records.is_empty());
+    }
+    #[test]
+    fn verified_quotes_are_case_and_serial_bound_and_disappear_on_replacement() {
+        let mut s = Store {
+            records: [("CASE-1".into(), record())].into(),
+            ..Default::default()
+        };
+        quote_record(
+            &mut s,
+            Some(6),
+            vec![crate::native::VerifiedQuote::fixture("CASE-1")],
+        );
+        assert!(s.records["CASE-1"].verified_quotes.is_empty());
+        quote_record(
+            &mut s,
+            Some(7),
+            vec![crate::native::VerifiedQuote::fixture("CASE-2")],
+        );
+        assert!(s.records["CASE-1"].verified_quotes.is_empty());
+        quote_record(
+            &mut s,
+            Some(7),
+            vec![crate::native::VerifiedQuote::fixture("CASE-1")],
+        );
+        assert_eq!(s.records["CASE-1"].verified_quotes.len(), 1);
+        s.records.insert(
+            "CASE-1".into(),
+            Record {
+                serial: 8,
+                ..record()
+            },
+        );
+        quote_record(
+            &mut s,
+            Some(7),
+            vec![crate::native::VerifiedQuote::fixture("CASE-1")],
+        );
+        assert!(s.records["CASE-1"].verified_quotes.is_empty());
+        s.records.clear();
+        quote_record(
+            &mut s,
+            Some(8),
+            vec![crate::native::VerifiedQuote::fixture("CASE-1")],
+        );
         assert!(s.records.is_empty());
     }
     #[test]
@@ -461,6 +512,7 @@ mod phase_tests {
             reset: 0,
             parts: None,
             history_labels: Vec::new(),
+            verified_quotes: Vec::new(),
             sent: false,
             finished: false,
             received: false,
@@ -493,4 +545,22 @@ pub(crate) fn received(id: &str, generation: u64) -> bool {
                 && r.parts.as_ref().is_some_and(|p| !p.is_empty())
         })
     })
+}
+
+// Typed protocol proof only, tied to the same local request serial and case.
+// No Board/SQLite/export/notification path receives this vector.
+fn quote_record(s: &mut Store, serial: Option<u64>, quotes: Vec<crate::native::VerifiedQuote>) {
+    if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+        r.verified_quotes = quotes
+            .into_iter()
+            .filter(|q| q.belongs_to(&r.id))
+            .take(8)
+            .collect();
+    }
+}
+pub(crate) fn verified_quotes(quotes: Vec<crate::native::VerifiedQuote>) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        quote_record(&mut s, serial, quotes);
+    }
 }

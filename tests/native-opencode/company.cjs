@@ -27,7 +27,8 @@ exports.metrics = async (req, res) => {
   assert.equal(req.headers.authorization, "Bearer fixture-kuma");
   readings++;
   res.writeHead(200, {"Content-Type": "text/plain"});
-  res.end('monitor_status{monitor_id="71",monitor_name="checkout"} 0\n');
+  const name=process.env.ADE_ENTRY_ACCEPTANCE?JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE).term:"checkout";
+  res.end('monitor_status{monitor_id="71",monitor_name="'+name+'"} 0\n');
 };
 
 // Single-Ticket prompts use the dedicated evidence path in fixture.cjs.
@@ -38,6 +39,25 @@ exports.analysis = (messages, index, tools) => {
   const line = text.split("\n").find(s => s.startsWith("{") && s.includes('"worker":'));
   if (!line) return;
   const {kind, worker, question, sources, context} = JSON.parse(line);
+  if(process.env.ADE_ENTRY_ACCEPTANCE) {
+    const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
+    if(!tools)exports.entryGenerations=(exports.entryGenerations||0)+1;
+    if(question==="請建立重試對照")return {entryFail:true};
+    const expected={general:"investigation",personal:"investigation",retry:"investigation",sop:"manual",comparison:"correlation",monitor:"monitor"}[entry.route];
+    assert.equal(worker,expected,"wrong analysis worker");
+    const suffix=entry.term;
+    if(entry.gap?.kind.startsWith('retry') && question==='比較 OPS-401 和 OPS-402 的延遲原因')return {entryFail:true};
+    if(entry.gap)assert.equal(question,entry.question,'literal gap question changed');
+    else if(worker!=="monitor")assert(question.endsWith("；"+suffix),"entry question lost terminology");
+    const evidence=Object.values(sources).map(v=>String(v));
+    if(worker==="monitor")exports.entrySourcePresent=JSON.stringify(sources).includes(suffix);
+    if(process.env.ADE_JOURNEY_BOUNDARY && worker==='monitor') {
+      const payload=JSON.stringify({question,sources,context});
+      for(const marker of ['SYNTHETIC_MONITOR_VALUE','user@example.invalid','機密短語'])assert(!payload.includes(marker),'rejected monitor value reached model');
+    }
+    const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][worker==="monitor" && !exports.entrySourcePresent?0:entry.index];
+    return {conclusion:"ENTRY分析："+action,evidence,gaps:[],next:"核對部署時間"};
+  }
   assert.equal(messages.filter(m => m.role === "user").length, 1);
   const evidence = [];
   let conclusion;
@@ -143,6 +163,38 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     db.exec("PRAGMA query_only = ON");
     return db;
   };
+  if (process.env.ADE_ENTRY_ACCEPTANCE) {
+    return require("../operational-acceptance/entry-host.cjs").run({home,port,run,env,state,workspace,tool,exports,issues,setMonitoring:v=>{monitoring=v;},started,completed});
+  }
+  if (process.env.ADE_TERMINOLOGY_ACCEPTANCE) {
+    const term = process.env.ADE_TERMINOLOGY_ACCEPTANCE;
+    assert(["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"].includes(term));
+    exports.references = true;
+    fs.writeFileSync(home+"/workers.terminology",JSON.stringify(term));
+    const target=home+"/terminology";
+    let uiError;
+    try {
+      const output=await run({...env,ADE_TEST_HOME:target,ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
+      assert.match(output,/ADE smoke passed \(hidden\)/);
+    } catch(error) { uiError=error; }
+    const db=database(target);
+    let failed=0;
+    try {
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
+      const rows=db.prepare("SELECT body FROM cases ORDER BY id").all();
+      assert.equal(rows.length,2);
+      for(const {body} of rows) {
+        const item=JSON.parse(body), text=item.sessions?.standard?.issue?.text || "";
+        const role=item.id==="OPS-401"?"history":"sop";
+        const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term];
+        const pass=text.includes(action) && !uiError && completed.includes(item.id) && text.includes(item.id+" 服務延遲") && text.includes("回覆草稿（未送出）請提供影響時段") && !/REF_RESTRICTED|REF_FORMAT|P002/.test(text);
+        console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] analysis + adopted reference + next step");
+        if(!pass) failed++;
+      }
+    } finally {db.close();}
+    assert.equal(failed,0,"ordinary terminology desktop acceptance failed");
+    return;
+  }
   async function checkPreview() {
   const originalTitles=issues.map(i=>i.title);
   issues[0].title="Azure token 更新失敗";
@@ -376,9 +428,15 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   exports.references = false;
   exports.quarantine = false;
   exports.mcpError = false;
-  for (const variant of ["empty", "sensitive", "foreign", "foreign-tool", "model-failure"]) {
+  const variants=["empty", "sensitive", "foreign", "foreign-tool", "model-failure"];
+  const repeats=Number(process.env.ADE_FOREIGN_REPEATS||1);
+  assert(Number.isInteger(repeats) && repeats>=1 && repeats<=5);
+  variants.push(...Array(repeats-1).fill("foreign"));
+  const occurrences=new Map();
+  for (const variant of variants) {
     exports.outcome = variant;
-    const target = home + "/outcome-" + variant;
+    const occurrence=(occurrences.get(variant)||0)+1;occurrences.set(variant,occurrence);
+    const target = home + "/outcome-" + variant+(occurrence>1?"-"+occurrence:"");
     const before = started.length;
     let firstCount;
     for (const phase of [variant, variant + "-restart"]) {
@@ -394,7 +452,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
         assert(issues.length > 0);
         for (const issue of issues) {
-          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"));
+          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
           const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }

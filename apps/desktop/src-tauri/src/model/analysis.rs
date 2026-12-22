@@ -31,7 +31,7 @@ impl Request {
 // Both the permission to run and the selected evidence must still be current
 // at the point of dispatch, during polling, and when accepting the result.
 fn active(b: &Board, j: &Job, t: u64) -> bool {
-    if !b.model.enabled || !ticket::native_mode(b) || dispatch::source_gap(b, &j.topics, t) {
+    if !b.model.enabled || !ticket::native_mode(b) || dispatch::source_gap(b, &j.topics, t) || super::local_question::for_job(b,j).is_err() || super::local_comparison::for_job(b,j).is_err() || super::monitor_source::for_job(b,j,t).is_err() {
         return false;
     }
     match &j.target {
@@ -64,7 +64,8 @@ fn active(b: &Board, j: &Job, t: u64) -> bool {
 }
 
 fn within(b: &Board, j: &Job, text: &str, t: u64) -> bool {
-    dispatch::check_scope(b, text, t).is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
+    super::local_comparison::for_job(b,j).is_ok_and(|v|v.is_none_or(|v|v.within(text)))
+        && dispatch::check_scope(b, text, t).is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
 }
 
 // A Jira summary by itself never proves an investigation. The adapter
@@ -89,7 +90,9 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
             continue;
         }
         let line = format!("MCP OpenCode · {quote}");
-        check_text(&line).ok()?;
+        let typed=j.input["investigate"]==true && j.topics.len()==1
+            && analysis.proofs.iter().any(|p|p.covers(&j.topics[0],quote));
+        if !typed {check_text(&line).ok()?;}
         evidence.push(line);
     }
     // OpenCode can return three complete fields even for a general question
@@ -270,13 +273,28 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             *follow,
         )
         .map(Output::Ticket),
-        Request::Separate => native::analyze(
-            hub,
-            &j.input,
-            &|| app.board.lock().is_ok_and(|b| active(&b, j, now())),
-            &|s| app.board.lock().is_ok_and(|b| within(&b, j, s, now())),
-        )
-        .map(Output::Separate),
+        Request::Separate => {
+            let input=app.board.lock().map_err(|_| "無法確認分析狀態".to_owned())
+                .and_then(|b|super::local_question::for_job(&b,j));
+            let comparison=app.board.lock().map_err(|_| "無法確認比較狀態".to_owned()).and_then(|b|super::local_comparison::for_job(&b,j));
+            let snapshot=app.board.lock().map_err(|_| "無法確認監控狀態".to_owned()).and_then(|b|super::monitor_source::for_job(&b,j,now()));
+            match (input,comparison,snapshot) {
+                (Ok(None),Ok(None),Ok(Some(v)))=>native::analyze_monitor(hub,&j.input,&v,
+                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
+                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
+                (Ok(None),Ok(Some(v)),Ok(None))=>native::analyze_comparison(hub,&j.input,&v,
+                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
+                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
+                (Ok(None),Ok(None),Ok(None))=>native::analyze(hub,&j.input,
+                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
+                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
+                (Ok(Some(text)),Ok(None),Ok(None))=>native::analyze_local(hub,&j.input,Some(&text),
+                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
+                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
+                (Err(error),_,_)|(_,Err(error),_)|(_,_,Err(error))=>Err(error.into()),
+                _=>Err("分析綁定衝突，未送出".into()),
+            }
+        },
     };
     if result.is_err() && !trace.has_failure() {
         trace.fail(Reason::Rejected);
@@ -316,6 +334,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
                     s.events.clone_from(&info.tools);
                     b.model.initial_paused = false;
                     if let Output::Ticket(outcome) = out {
+                        outcome.attach_provenance(b);
                         outcome.adopt(b);
                     }
                 }
@@ -381,6 +400,7 @@ mod tests {
             assert!(claim(&mut b, &j).unwrap());
             Request::from_job(&mut b, &j, t);
             let analysis = native::Analysis {
+                proofs: Vec::new(),
                 answer: "先確認受影響的服務與時間區間".into(),
                 next: "1. 核對資料\n2. 確認 **影響範圍**".into(),
                 evidence: vec![],
@@ -411,6 +431,7 @@ mod tests {
         dispatch::submit(&mut b, "查 SOP", t).unwrap();
         let j = next(&b, t).unwrap();
         let mut analysis = native::Analysis {
+                proofs: Vec::new(),
             answer: "處理建議".repeat(340),
             gap: "尚待查證".into(),
             next: "請核對最新紀錄".into(),
@@ -455,6 +476,7 @@ mod tests {
             );
             assert!(active(&b, &j, t));
             let mut analysis = native::Analysis {
+                proofs: Vec::new(),
                 answer: "等待排程".into(),
                 next: "查看可用節點".into(),
                 evidence: vec![],
@@ -486,6 +508,7 @@ mod tests {
         Request::from_job(&mut b, &j, t);
         assert!(active(&b, &j, t));
         let analysis = native::Analysis {
+                proofs: Vec::new(),
             answer: "等待排程".into(),
             next: "查看可用節點".into(),
             evidence: vec![],
@@ -578,6 +601,7 @@ mod tests {
             input: json!({"sources":{"Uptime Kuma":"延遲　２３１ms"}}),
         };
         let info = native::Analysis {
+                proofs: Vec::new(),
             answer: "觀察延遲".into(),
             next: String::new(),
             evidence: vec!["延遲 231ms".into()],
@@ -599,6 +623,7 @@ mod tests {
         ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
         let j = next(&b, t).unwrap();
         let mut info = native::Analysis {
+                proofs: Vec::new(),
             answer: "等待排程".into(),
             next: String::new(),
             evidence: vec![],
@@ -629,6 +654,7 @@ mod tests {
         assert!(!claim(&mut b, &j).unwrap());
         assert!(!active(&b, &j, t));
     }
+    include!("analysis_boundary_probes.rs");
 }
 
 #[cfg(test)]
@@ -651,4 +677,5 @@ mod delivery_classification_tests {
             assert!(failure(reason).summary.starts_with("調查未完成｜"));
         }
     }
+
 }

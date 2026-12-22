@@ -1,0 +1,290 @@
+[
+  {
+    "probe": "dispatcher/manual-ticket",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable legacy personal entry",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "normal desktop/manual (does not cover personal legacy pane)"
+  },
+  {
+    "probe": "dispatcher/manual-ticket",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable legacy personal entry",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "normal desktop/manual (does not cover personal legacy pane)"
+  },
+  {
+    "probe": "dispatcher/manual-ticket",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable legacy personal entry",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "normal desktop/manual (does not cover personal legacy pane)"
+  },
+  {
+    "probe": "dispatcher/manual-ticket",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable legacy personal entry",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "normal desktop/manual (does not cover personal legacy pane)"
+  },
+  {
+    "probe": "dispatcher/case-followup",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable API with unconfigured model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/follow and explicit local-input/follow"
+  },
+  {
+    "probe": "dispatcher/case-followup",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable API with unconfigured model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/follow and explicit local-input/follow"
+  },
+  {
+    "probe": "dispatcher/case-followup",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable API with unconfigured model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/follow and explicit local-input/follow"
+  },
+  {
+    "probe": "dispatcher/case-followup",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable API with unconfigured model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/follow and explicit local-input/follow"
+  },
+  {
+    "probe": "dispatcher/general-chat",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/general"
+  },
+  {
+    "probe": "dispatcher/general-chat",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/general"
+  },
+  {
+    "probe": "dispatcher/general-chat",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/general"
+  },
+  {
+    "probe": "dispatcher/general-chat",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/general"
+  },
+  {
+    "probe": "dispatcher/sop-question",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/sop"
+  },
+  {
+    "probe": "dispatcher/sop-question",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/sop"
+  },
+  {
+    "probe": "dispatcher/sop-question",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/sop"
+  },
+  {
+    "probe": "dispatcher/sop-question",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/sop"
+  },
+  {
+    "probe": "dispatcher/comparison",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/comparison (still FAIL for terms)"
+  },
+  {
+    "probe": "dispatcher/comparison",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/comparison (still FAIL for terms)"
+  },
+  {
+    "probe": "dispatcher/comparison",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/comparison (still FAIL for terms)"
+  },
+  {
+    "probe": "dispatcher/comparison",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "legacy general/administrative compatibility API",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/comparison (still FAIL for terms)"
+  },
+  {
+    "probe": "dispatcher/retry/personal/general",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/general",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/general",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/general",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/case",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/case",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/case",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/personal/case",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "personal retry E2E still missing; personal question is not equivalent"
+  },
+  {
+    "probe": "dispatcher/retry/company/general",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/general",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/general",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/general",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/case",
+    "term": "Azure token 更新失敗",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/case",
+    "term": "API key 輪替",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/case",
+    "term": "authorization 設定錯誤",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  },
+  {
+    "probe": "dispatcher/retry/company/case",
+    "term": "Kubernetes Secret 已過期",
+    "raw_status": "FAIL",
+    "classification": "reachable retry API with unconfigured native model fixture",
+    "limitation": "admission-only: no model result or evidence assertion; cannot produce an analysis PASS",
+    "equivalent": "desktop/retry and explicit local-input/retry"
+  }
+]

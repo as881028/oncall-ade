@@ -49,6 +49,27 @@ lines.on("line", async line => {
         text = row[params.name];
       }
     }
+    if(params.name==="ticket" && require("node:fs").existsSync(process.argv[2]+".entry")) {
+      const entry=JSON.parse(require("node:fs").readFileSync(process.argv[2]+".entry","utf8"));
+      if(entry.route==="manual")text=params.arguments.id+" "+entry.term;
+      if(entry.gap?.kind==='foreign')text='OTHER-999 合成他案內容';
+    }
+    if(params.name==="search" && require("node:fs").existsSync(process.argv[2]+".entry")) {
+      const entry=JSON.parse(require("node:fs").readFileSync(process.argv[2]+".entry","utf8"));
+      if(entry.route==="feedback") {const data=JSON.parse(text);data.result.results[0].summary=entry.term+"。前例回饋記錄";text=JSON.stringify(data);}
+    }
+    if(params.name==='manual' && require('node:fs').existsSync(process.argv[2]+'.entry')) {
+      const entry=JSON.parse(require('node:fs').readFileSync(process.argv[2]+'.entry','utf8'));
+      if(entry.gap)text=JSON.stringify({result:entry.gap.kind==='foreign'?'OTHER-999 合成他案內容':entry.term+'。合成手冊建議核對變更時序及服務健康。'});
+    }
+    const terminologyFile = process.argv[2] + ".terminology";
+    if ((params.name === "search" || params.name === "manual") && require("node:fs").existsSync(terminologyFile)) {
+      const term = JSON.parse(require("node:fs").readFileSync(terminologyFile,"utf8"));
+      const data = JSON.parse(text);
+      if (params.name === "search") data.result.results[0].summary = term + "。前例曾調整節點";
+      else data.result = term + "。" + " ".repeat(24*1024 - Buffer.byteLength(term + "。"));
+      text = JSON.stringify(data);
+    }
     result = { content: [{ type: "text", text }] };
   } else if (method === "ping") result = {};
   else {

@@ -155,7 +155,7 @@ fn action(
             return model::control::ask_shift(b, &id, &value, now());
         }
         if b.model.enabled {
-            if matches!(op.as_str(), "agent" | "local_command") {
+            if matches!(op.as_str(), "agent" | "ask_analysis" | "local_command") {
                 model::workspace::check_draft(b, &id)?;
             }
             match op.as_str() {
@@ -185,6 +185,7 @@ fn action(
                 "cancel_standard" => return model::control::cancel_standard(b, &id, &value, now()),
                 "ask_retry" => return model::dispatch::submit_retry(b, &id, &value, now()),
                 "agent" => return model::dispatch::submit(b, &value, now()),
+                "ask_analysis" => return model::dispatch::submit_analysis(b, &value, now()),
                 "agent_reset" => {
                     if !b.model.question.is_empty() {
                         return Err("請等待提問完成再清除接續".into());

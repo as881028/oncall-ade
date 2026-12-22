@@ -118,6 +118,25 @@ async function model(req, res) {
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
   const analysis = analysisFixture && analysisFixture.analysis(messages, index, returned.length);
+  if (analysis?.entryFail) {
+    res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic retry control",type:"invalid_request_error"}}));return;
+  }
+  if (analysis && process.env.ADE_ENTRY_ACCEPTANCE) {
+    const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
+    if(entry.gap && entry.gap.route==='sop') {
+      if(!returned.length)return stream(res,null,'skill',{name:skill});
+      if(returned.length===1)return stream(res,null,'desk_manual',{keywords:'服務延遲'});
+      assert.equal(returned.length,2);assert(JSON.stringify(returned[1]).includes(entry.gap.kind==='foreign'?'OTHER-999':entry.term));
+      analysisFixture.gapReferenceObserved=true;
+      return stream(res,JSON.stringify(entry.gap.kind==='foreign'?{conclusion:'OTHER-999 合成他案內容',evidence:['OTHER-999 合成他案內容'],next:'核對部署時間'}:{...analysis,conclusion:analysis.conclusion+'；依手冊先核對變更時序',evidence:[],gaps:['手冊參考，非本案證據']}));
+    }
+    if(entry.gap?.route==='comparison' && entry.gap.kind==='foreign') {
+      if(!returned.length)return stream(res,null,'skill',{name:skill});
+      if(returned.length===1)return stream(res,null,'desk_ticket',{id:'OPS-401'});
+      assert.equal(returned.length,2);assert(JSON.stringify(returned[1]).includes('OTHER-999'));
+      return stream(res,JSON.stringify({conclusion:'OTHER-999 合成他案內容',evidence:['OTHER-999 合成他案內容'],next:'核對部署時間'}));
+    }
+  }
   if (analysis) {
     if (personal && !returned.length) questions.push(analysis.conclusion);
     assert(names.includes("skill"), "missing Skill on OpenCode analysis");
@@ -126,7 +145,12 @@ async function model(req, res) {
     assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "Skill did not run");
     return stream(res, JSON.stringify(analysis));
   }
-  const ids = [...new Set(JSON.stringify(messages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
+  // Dedicated negative fixture: the foreign ID is a returned data value,
+  // never a user request or tool-call target. Keep the original guard otherwise.
+  const foreignQuoteFixture=process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE).quoteCase==='foreign';
+  const identityMessages=foreignQuoteFixture?messages.filter(m=>m.role!=='tool'):messages;
+  const ids = [...new Set(JSON.stringify(identityMessages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
+  if(foreignQuoteFixture)assert.deepEqual(ids,['OPS-401']);
   assert.equal(ids.length, 1, "mixed or missing issue IDs " + ids);
   const [id] = ids;
   if(company?.preview) {
@@ -141,6 +165,9 @@ async function model(req, res) {
     if (picker && started.length)
       assert(contains(messages[index], "幫我看一下 OPS-401，我接下來要做什麼？"), "Missing picker question in OpenCode");
     started.push(id);
+    if(process.env.ADE_LOCAL_INPUT_ACCEPTANCE && contains(messages[index],"請建立重試對照")) {
+      res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic scoped retry",type:"invalid_request_error"}}));return;
+    }
     if (mode === "--rust" || mode === "--desktop") await requireConcurrent(id);
     const prior = messages.slice(0, index).some(m => shift
       ? m.role === "assistant" || m.role === "user"
@@ -175,6 +202,24 @@ async function model(req, res) {
     const answer = shift.ticket(id, evidence);
     completed.push(id);
     return stream(res, JSON.stringify(answer));
+  }
+  if(process.env.ADE_ENTRY_ACCEPTANCE && fs.existsSync(home+"/workers.entry")) {
+    const entry=JSON.parse(fs.readFileSync(home+"/workers.entry","utf8"));
+    assert.equal(evidence[0],entry.gap?.kind==='foreign'?'OTHER-999 合成他案內容':id+" "+(entry.route==="manual"?entry.term:"工單延遲"));
+    if(entry.gap?.route==='forward') {
+      const line=messages[index].content;assert(JSON.stringify(line).includes(entry.question),'forward question changed');
+      if(entry.gap.kind==='foreign')return stream(res,JSON.stringify({conclusion:'OTHER-999 合成他案內容',evidence:[evidence[0]],next:'核對部署時間'}));
+    }
+    if(entry.route==="feedback") {
+      if(returned.length===3)return stream(res,null,"desk_search",{keywords:"服務延遲"});
+      assert(JSON.parse(returned[3].content).result.results[0].summary.includes(entry.term),"feedback source lost terminology");
+    }
+    if(entry.route==="follow" && JSON.stringify(messages[index]).includes("；"+entry.term))assert(messages.slice(0,index).some(m=>m.role==="assistant" && JSON.stringify(m.content).includes("ENTRY分析")),"follow-up lost its original session");
+    const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][["manual","feedback"].includes(entry.route) || JSON.stringify(messages[index]).includes("；"+entry.term)?entry.index:0];
+    if(process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && entry.quoteCase==='rewritten')evidence[0]=id+' 改寫內容';
+    if(process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && entry.quoteCase==='substring')evidence[0]='正常';
+    completed.push(id);
+    return stream(res,JSON.stringify({conclusion:id+" ENTRY分析："+action,evidence,next:"核對部署時間"}));
   }
   assert.equal(evidence[0], (company?.outcome === "foreign-tool" ? "OPS-499" : id) + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
@@ -225,6 +270,13 @@ async function model(req, res) {
     }
     const hit = history ? data.result.results[0] : null;
     if (history) assert.equal(hit.key, "ARCH-901");
+    if (process.env.ADE_TERMINOLOGY_ACCEPTANCE) {
+      const term=process.env.ADE_TERMINOLOGY_ACCEPTANCE;
+      const source=history?hit.summary:data.result;
+      assert(source.includes(term), "acceptance model must receive the tested reference");
+      const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term];
+      conclusion += "；"+action;
+    }
     if (company.freeText) {
       completed.push(id);
       const context = id + " \u670d\u52d9\u5ef6\u9072";
@@ -290,6 +342,7 @@ async function execute(file, args, cwd, extra = {}) {
     if(company?.preview) assert.doesNotMatch(output+diagnostic,
       /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");
+    if(process.env.ADE_ENTRY_ACCEPTANCE && diagnostic.includes("ACCEPTANCE_RESULT=")) return diagnostic;
     assert.equal(code, 0, "command failed " + [signal || code, diagnostic, output].join("\n").slice(-3000));
     return output;
   } finally {

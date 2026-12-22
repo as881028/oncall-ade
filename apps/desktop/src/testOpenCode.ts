@@ -8,6 +8,34 @@ export async function testOpenCode(
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const {model,config} = await read();
+  if (config.scenario.startsWith("gap-entry:")) {
+    const {testProductionGaps}=await import("./testProductionGaps");
+    return testProductionGaps(wait,read,enter,config.scenario);
+  }
+  if (config.scenario.startsWith("journey-evidence:")) {
+    const {testJourneyEvidence}=await import("./testJourneyBoundaries");
+    return testJourneyEvidence(wait,read,enter,config.scenario);
+  }
+  if (config.scenario.startsWith("journey-boundary:")) {
+    const {testJourneyBoundaries}=await import("./testJourneyBoundaries");
+    return testJourneyBoundaries(wait,read,enter,config.scenario);
+  }
+  if (config.scenario.startsWith("personal-journey:")) {
+    const {testLegacyJourneys}=await import("./testLegacyJourneys");
+    return testLegacyJourneys(wait,read,enter,config.scenario);
+  }
+  if (config.scenario.startsWith("local-input:") || config.scenario.startsWith("local-input-restart:") || config.scenario.startsWith("local-question-restart:") || config.scenario.startsWith("local-negative:")) {
+    const {testLocalInput}=await import("./testLocalInput");
+    return testLocalInput(wait,read,enter,config.scenario);
+  }
+  if (config.scenario.startsWith("local-quotes") || config.scenario.startsWith("persistent-proof")) {
+    const {testLocalQuotes} = await import("./testLocalQuotes");
+    return testLocalQuotes(wait, read, config.scenario);
+  }
+  if (config.scenario.startsWith("entry-acceptance:")) {
+    const {testEntryAcceptance} = await import("./testEntryAcceptance");
+    return testEntryAcceptance(wait, read, enter, config.scenario);
+  }
   if (config.scenario === "shift-picker") {
     const {testPickerOpenCode} = await import("./testPickerOpenCode");
     return testPickerOpenCode(wait,read);

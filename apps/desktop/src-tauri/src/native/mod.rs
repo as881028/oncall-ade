@@ -1,13 +1,14 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
+pub(crate) use protocol::verified_quote::{VerifiedQuote,HistoricalEvidence,historical_records};
 pub(crate) use protocol::source_contains;
 mod references;
 mod runtime;
 #[cfg(test)]
 mod tests;
 mod ticket;
-pub(crate) use ticket::{analyze, investigate, Analysis, Outcome};
+pub(crate) use ticket::{analyze, analyze_local, analyze_comparison, analyze_monitor, investigate, Analysis, Outcome};
 
 use crate::{
     domain::{Board, Case},
@@ -30,6 +31,7 @@ const CHANGED: &str = "任務狀態已改變，請重新確認";
 const EXPIRED: &str = "工單或來源狀態已變更，請核對後另開一輪";
 const DIFFERENT: &str = "OpenCode 環境已變更，請重新檢查後另開一輪";
 const INTERRUPTED: &str = "尚未確認原任務結果。可以核對原任務，不會自動重送。";
+const LOCAL_RECEIPT: &str = "本機暫存分析問題（原文不保存）";
 const MAX_TURNS: usize = 6;
 const MAX_JOBS: usize = 5;
 
@@ -104,6 +106,9 @@ impl Book {
 }
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Entry {
+    // UI-only input; storage serializes Book independently of Board.
+    #[serde(skip)]
+    local_question: Option<model::local_analysis::Text>,
     record: Record,
     source: String,
     binding: protocol::Binding,
@@ -121,6 +126,10 @@ struct Record {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Turn {
+    #[serde(skip)]
+    ephemeral_evidence: Vec<String>,
+    #[serde(skip)]
+    proofs: Vec<VerifiedQuote>,
     question: String,
     conclusion: String,
     evidence: Vec<String>,
@@ -131,6 +140,23 @@ struct Turn {
     round: u64,
     model: String,
     agent: String,
+}
+
+impl Turn {
+    // A transient input must not acquire a durable copy through a matching
+    // source quote. Only already verified exact evidence gets the local view.
+    fn keep_transient_evidence(&mut self,id:&str) {
+        self.evidence.retain(|quote| {
+            if check_text(quote).is_ok() { return true; }
+            if self.proofs.iter().any(|p|p.covers(id,quote)) {
+                self.ephemeral_evidence.push(quote.clone());
+            }
+            false
+        });
+        if !self.ephemeral_evidence.is_empty() {
+            self.gaps.push("部分已核對引文僅留本機記憶體，重開或另開一輪後不保留原文".into());
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -215,6 +241,7 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
     });
     book.records.retain(|id, e| {
         let r = &mut e.record;
+        if restart { e.local_question=None; for turn in &mut r.turns { turn.ephemeral_evidence.clear(); } }
         if restart && r.state == "running" {
             if e.binding.message.is_empty() {
                 r.state = "failed".into();
@@ -231,6 +258,8 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
             return false;
         }
         if r.state != "stale" && source(b, id, t).as_deref() != Some(&e.source) {
+            e.local_question=None;
+            for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
             r.state = "stale".into();
             r.reviewed = false;
             r.note = EXPIRED.into();
@@ -284,7 +313,16 @@ impl Hub {
             .records
             .iter()
             .filter(|(id, _)| b.cases.get(*id).is_some_and(visible))
-            .map(|(id, e)| (id.clone(), e.record.clone()))
+            .map(|(id, e)| {
+                let mut r = e.record.clone();
+                if source(&b,id,now()).as_deref()==Some(&e.source) {
+                    if let Some(q)=&e.local_question { r.question=format!("{}（本機暫存，原文不保存）",q.as_str()); }
+                    for turn in &mut r.turns {
+                        turn.evidence.extend(turn.ephemeral_evidence.clone());
+                    }
+                }
+                (id.clone(),r)
+            })
             .collect();
         Ok(Status {
             environment,
@@ -363,6 +401,8 @@ impl Hub {
                         return Err(CHANGED.into());
                     }
                     if op == "cancel" && r.state == "running" {
+                        e.local_question=None;
+                        for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
                         r.state = "cancelled".into();
                         r.note = "已取消本案，後續結果不會採用".into();
                         r.at = now();
@@ -469,6 +509,7 @@ fn reserve(
             return Err("本輪已查證六次，請另開一輪".into());
         }
     } else {
+        for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
         r.round += 1;
         e.source = current;
         e.binding = protocol::Binding::new()?;
@@ -476,11 +517,33 @@ fn reserve(
     let prompt = if recovering {
         None
     } else {
-        let (_, q) = model::dispatch::native_target(b, id, question, None, t)?;
-        r.question = q;
-        let body = protocol::prompt(c, &r.question, &|text| {
-            model::dispatch::within_ticket(b, id, text, t)
-        })?;
+        // This action already selected one authorized case. General routing and
+        // administration retain native_target's strict durable input contract.
+        let scoped = |text: &str| model::dispatch::within_ticket(b,id,text,t)
+            && protocol::verified_quote::same_case_mentions(text,id);
+        let strict = {
+            let _mute = crate::diagnostics::Mute::new();
+            check_text(question).is_ok()
+        };
+        let body = if strict {
+            let (_,q)=model::dispatch::native_target(b,id,question,None,t)?;
+            r.question=q;
+            e.local_question=None;
+            protocol::prompt(c,&r.question,&scoped)?
+        } else {
+            // Re-run existing authorization with a fixed receipt, never with
+            // stripped user text. The original only lives in a typed capability.
+            let receipt=LOCAL_RECEIPT;
+            model::dispatch::native_target(b,id,receipt,None,t)?;
+            if b.model.company || model::workspace::has_row_reference(question) || !scoped(question) {
+                return Err("請保留本案分析範圍，未送出".into());
+            }
+            let text=model::local_analysis::Text::parse(question)?;
+            let body=protocol::local_analysis_prompt(c,&text,&scoped)?;
+            r.question=receipt.into();
+            e.local_question=Some(text);
+            body
+        };
         if !model::dispatch::within_ticket(b, id, &body, t) {
             return Err("工單內容涉及其他案件，未送出查證".into());
         }
@@ -549,12 +612,16 @@ impl Job {
             let r = &mut e.record;
             r.at = now();
             match result {
-                Ok(turn) => {
+                Ok(mut turn) => {
+                    if self.question == LOCAL_RECEIPT {
+                        turn.keep_transient_evidence(&self.id);
+                    }
+                    let accepted = !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty();
                     r.turns.push(turn);
                     if r.turns.len() > 24 {
                         r.turns.remove(0);
                     }
-                    if r.turns.last().is_some_and(|t| t.evidence.is_empty()) {
+                    if !accepted {
                         r.note = "僅有 AI 初判，缺少可核對的證據，請查看本輪說明".into();
                         r.state = "failed".into();
                     } else {
@@ -590,12 +657,15 @@ impl Job {
             round: self.round,
             prompt: self.prompt.as_deref(),
             sources: None,
+            snapshot: None,
             ticket: Some(&self.id),
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
             scoped: &|text| {
                 app.board
                     .lock()
-                    .is_ok_and(|b| model::dispatch::within_ticket(&b, &self.id, text, now()))
+                    .is_ok_and(|b| model::dispatch::within_ticket(&b, &self.id, text, now())
+                        && (self.question != LOCAL_RECEIPT
+                            || protocol::verified_quote::same_case_mentions(text,&self.id)))
             },
             checkpoint: &|binding| {
                 self.publish(app, |e| {
@@ -620,7 +690,7 @@ pub(super) fn native_route(
 ) -> Result<Value, String> {
     let b = state.board.lock().map_err(|_| LOCK)?;
     let t = now();
-    let (id, question) = model::dispatch::native_target(&b, &id, &question, page, t)?;
+    let (id, question) = model::dispatch::native_draft_target(&b, &id, &question, page, t)?;
     source(&b, &id, t).ok_or(EXPIRED)?;
     Ok(json!({"id":id,"question":question}))
 }
@@ -662,3 +732,6 @@ pub(super) fn native_action(
 ) -> Result<Status, String> {
     native.act(state.inner().clone(), &op, &id, &question, revision)
 }
+
+#[cfg(test)]
+mod personal_input_tests;

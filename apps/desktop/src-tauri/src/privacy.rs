@@ -28,7 +28,26 @@ pub fn check_text(value: &str) -> Result<(), String> {
 // Called only after the registered SOP result-envelope contract is checked.
 // Recognize narrow reference status prose, then scan the entire bounded body.
 pub(crate) fn check_sop_body(value: &str) -> Result<(), String> {
-    check_reference_limit(value, 32 * 1024)
+    let established = {
+        let _mute = crate::diagnostics::Mute::new();
+        check_reference_limit(value, 32 * 1024)
+    };
+    if established.is_ok() {
+        return Ok(());
+    }
+    sop_concepts::check(value)
+}
+// Only a registered history row's bounded summary; never model input or evidence.
+pub(crate) fn check_history_summary(value: &str) -> Result<(), String> {
+    if value.len() > 1024 {
+        reject(Rule::P001);
+        return Err(DENIED.into());
+    }
+    let established = {
+        let _mute = crate::diagnostics::Mute::new();
+        check_reference_limit(value, 1024)
+    };
+    established.or_else(|_| sop_concepts::check(value))
 }
 pub(crate) fn check_reference_text(value: &str) -> Result<(), String> {
     check_reference_limit(value, 4096)
@@ -102,4 +121,5 @@ pub fn validate(v: &Value) -> Result<(), String> {
 }
 
 mod answer;
+mod sop_concepts;
 pub(crate) use answer::answer_text;

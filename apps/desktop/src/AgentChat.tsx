@@ -979,7 +979,7 @@ export function AgentChat({
             ? await act("daily", "", String(new Date().setHours(0, 0, 0, 0) / 1000))
             : submittedCommand || busy || options.localOnly
               ? await act("local_command", pageId, text.trim())
-              : await act("agent", options.choice ?? pageId, text.trim());
+              : await act(options.submitted && b.model.enabled ? "ask_analysis" : "agent", options.choice ?? pageId, text.trim());
       if (ok) {
         if (submittedCommand) setCommand(old => old === command ? undefined : old);
         else if (options.submitted) {
@@ -1279,7 +1279,7 @@ export function AgentChat({
                     ? <PendingCheck model={b.model}/>
                     : row.advice
                       ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
-                      : row.mine ? <p>{row.text}</p>
+                      : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
                       : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
                       : <AnswerText text={row.text}/>}
                   {row.current && row.turn && c?.sessions.standard?.state === "done" &&

@@ -1,0 +1,94 @@
+import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
+
+// Test-only WebView actions. Configuration is seeded in an isolated fixture DB.
+export async function testEntryAcceptance(
+  wait:(check:()=>boolean)=>Promise<void>, read:()=>Promise<Board>,
+  enter:(el:HTMLInputElement|HTMLTextAreaElement,value:string)=>void, scenario:string,
+) {
+  const [,route,index]=scenario.split(":");
+  const terms=["服務版本需要核對","Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"];
+  const term=terms[Number(index)], initial=await read();
+  const id=route==="personal"?"CI-3142":route==="monitor"?"KUMA-1":"OPS-401";
+  const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
+  if((route==="personal")===initial.model.company)throw Error("Wrong company/personal fixture mode");
+  let stage="entry", clicked=false;
+  const sleep=()=>new Promise(r=>setTimeout(r,100));
+  async function until(check:(b:Board)=>boolean, max=450) {
+    for(let i=0;i<max;i++){const b=await read();if(check(b))return b;await sleep();}
+    throw Error("timeout");
+  }
+  async function details() {
+    await revealShiftHistory(wait);
+    const card='.msg[data-current][data-case="'+id+'"]';
+    await wait(()=>!!document.querySelector(card)?.getClientRects().length);
+    document.querySelector<HTMLButtonElement>(card+" .shiftEntry")?.click();
+    await wait(()=>!document.querySelector(card+" .shiftEntry"));
+  }
+  async function send(question:string) {
+    const input=document.querySelector<HTMLInputElement>(".composer input")!;
+    enter(input,question);
+    await wait(()=>input.value===question && !!document.querySelector('.composer button[aria-label="送出追問"]:enabled, .composer button[aria-label="重新送出問題"]:enabled'));
+    document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled, .composer button[aria-label="重新送出問題"]:enabled')!.click();clicked=true;
+  }
+  async function answer(question:string) {
+    stage="dispatch";
+    const before=await read(), number=before.agent.messages.at(-1)?.number;
+    await send(question);
+    const b=await until(b=>!!document.querySelector("p.warning[role=alert]")?.textContent ||
+      (!b.model.question && b.agent.messages.at(-1)?.number!==number && b.agent.messages.at(-1)?.question===question));
+    const m=b.agent.messages.at(-1);
+    if(document.querySelector("p.warning[role=alert]")?.textContent)throw Error("input-rejected");
+    stage="reply";
+    if(!m || m.retry || !m.text.includes("ENTRY分析："+action) || !(m.text+(m.advice?.next||"")).includes("核對部署時間"))throw Error("no-complete-answer");
+    await wait(()=>!!document.querySelector('.msg[data-line="agent-'+m.number+'"]')?.textContent?.includes("ENTRY分析"));
+    return b;
+  }
+  try {
+    if(route!=="personal")await until(b=>b.assignments?.state==="ready");
+    if(route==="manual" || route==="monitor" || route==="feedback") {
+      stage="source";
+      await until(b=>!!b.cases[id] || !!b.monitor_error);
+      if(!(await read()).cases[id])throw Error("source-unavailable");
+      await details();
+      const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
+      await wait(()=>!!button());stage="dispatch";button()!.click();clicked=true;
+      const b=await until(b=>["done","blocked"].includes(b.cases[id]?.sessions.standard?.state));
+      stage="reply";
+      const session=b.cases[id].sessions.standard;
+      const turn=session.turns.at(-1);
+      const text=(turn?.answer || session.issue?.text || "")+(turn?.advice?.next||"");
+      const evidenceReady=route==="feedback" ? text.includes(id+" 工單延遲") && text.includes(id+" 監控 231ms") && !/REF_RESTRICTED|REF_FORMAT/.test(text) : !!turn?.evidence.length;
+      if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !evidenceReady)throw Error("source-or-answer-rejected");
+      if(route==="feedback") {
+        stage="reference";
+        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"]')?.textContent?.includes("ARCH-901"));
+        if(turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
+      }
+      stage="evidence";
+      if(route!=="feedback" && !turn?.evidence.some(e=>e.includes(route==="manual"?id+" "+term:term)))throw Error("tested-source-not-adopted");
+      await wait(()=>!!document.querySelector('.msg[data-current][data-case="'+id+'"]')?.textContent?.includes("ENTRY分析"));
+    } else {
+      if(route==="follow") {
+        await details();
+        const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
+        await wait(()=>!!button());button()!.click();
+        const seed=await until(b=>["done","blocked"].includes(b.cases[id]?.sessions.standard?.state));
+        if(seed.cases[id].sessions.standard.state!=="done")throw Error("prelude-not-complete");
+      }
+      if(route==="retry") {
+        await send("請建立重試對照");
+        await until(b=>!!b.agent.messages.at(-1)?.retry && !b.model.question);
+        await wait(()=>!!document.querySelector<HTMLButtonElement>(".editFailure:not(:disabled)"));
+        document.querySelector<HTMLButtonElement>(".editFailure:not(:disabled)")!.click();
+        await wait(()=>!!document.querySelector(".editingQuestion"));
+      }
+      const base=route==="follow"?"請分析 OPS-401 延遲原因及影響":route==="comparison"?"比較 OPS-401 和 OPS-402 的延遲原因及影響":route==="sop"?"查 SOP":"如何判斷服務延遲的影響範圍？";
+      await answer(base+"；"+term);
+    }
+    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"visible-answer",clicked}));
+  } catch(error) {
+    if(String(error).includes("ACCEPTANCE_RESULT="))throw error;
+    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"FAIL",stage,clicked,reason:String(error).includes("timeout")?"not-observed":"rejected-or-incomplete"}));
+  }
+}

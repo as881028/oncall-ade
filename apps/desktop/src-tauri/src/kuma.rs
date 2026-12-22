@@ -75,6 +75,13 @@ struct Monitor {
 }
 pub(super) type Rows = BTreeMap<u64, (String, Option<bool>)>;
 
+fn safe_operational_name(value:&str)->bool {
+    use unicode_normalization::UnicodeNormalization;
+    crate::model::local_analysis::Text::parse(value).is_ok()
+        && !value.nfkc().collect::<String>().split(|c:char|!c.is_ascii_alphanumeric() && c!='-' && c!='_')
+            .any(|v|crate::model::company::assigned::valid_id(&v.to_ascii_uppercase()))
+}
+
 fn parse(text: &str) -> Option<Rows> {
     // Consume whole labels so a URL or an escaped quote cannot forge a monitor ID.
     static LABEL: LazyLock<Regex> = LazyLock::new(|| {
@@ -101,7 +108,7 @@ fn parse(text: &str) -> Option<Rows> {
                 !v.is_empty()
                     && v.chars().count() <= 80
                     && !v.contains("://")
-                    && crate::privacy::check_text(v).is_ok()
+                    && (crate::privacy::check_text(v).is_ok() || safe_operational_name(v))
             })
             .unwrap_or_else(|| format!("監控 {id}"));
         let up = match value.trim() {
@@ -117,6 +124,12 @@ fn parse(text: &str) -> Option<Rows> {
 }
 
 impl State {
+    pub(crate) fn validated_name(&self,c:&Case)->Option<String> {
+        let m=self.monitors.get(&c.kuma_id)?;
+        if m.active.as_deref()!=Some(c.id.as_str()) || m.up!=Some(false) {return None;}
+        if !safe_operational_name(&m.name) {return None;}
+        Some(m.name.clone())
+    }
     pub(crate) fn fresh(&self, sample: u64, t: u64) -> bool {
         sample > 0 && t.saturating_sub(sample) <= self.interval * 2 + 5
     }

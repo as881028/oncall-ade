@@ -139,7 +139,7 @@ export type Board = {
     executing?: [string, number];
     requested?: [string, number];
     answer_comments?: Record<number, string>;
-    question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number};
+    question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number; volatile?:string[]};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
     analysis_engine?: "opencode" | "";

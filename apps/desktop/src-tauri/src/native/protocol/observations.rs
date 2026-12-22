@@ -223,6 +223,15 @@ pub(super) fn reference(
             return super::sop_body::classify(value, raw, within, summaries);
         }
     }
+    // A complete, narrowly shaped registered history result is checked before
+    // the generic fallback. No arbitrary JSON leaf gains the summary policy.
+    if matches!(role, Reference::History) {
+        if let Some(v) = &value {
+            if history_concept_result(v, within, summaries) {
+                return Some(History::References);
+            }
+        }
+    }
     let fallback = unsupported_reference(value.as_ref(), raw, within);
     let mut text = |s: &str| {
         let allowed = matches!(role, Reference::Sop)
@@ -453,6 +462,38 @@ fn reference_copy(copies: &mut Vec<String>, text: &str) {
     }
 }
 
+// This alternate contract admits only key + summary rows, with the original
+// supported results envelope. Every other byte retains the existing policy.
+// The temporary metadata copy is for validation only, never a source/evidence.
+fn history_concept_result(value: &Value, within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
+    let mut metadata = value.clone();
+    let hits = if value.is_array() {
+        metadata.take()
+    } else if value.as_object().is_some_and(|o| o.keys().all(|k| k == "results" || k == "kb")) {
+        metadata["results"].take()
+    } else if value.as_object().is_some_and(|o| o.keys().all(|k| k == "result" || k == "kb"))
+        && value["result"].as_object().is_some_and(|o| o.len() == 1 && o.contains_key("results")) {
+        metadata["result"]["results"].take()
+    } else { return false; };
+    let Some(items) = hits.as_array() else { return false; };
+    if items.is_empty() || items.len() > 64
+        || super::reference_privacy::validate(&metadata).is_err()
+        || !super::reference_privacy::in_scope(&metadata, within) { return false; }
+    let mut accepted = Vec::new();
+    for item in items {
+        let Some(row) = item.as_object() else { return false; };
+        if row.len() != 2 || !row.contains_key("key") || !row.contains_key("summary") { return false; }
+        let (Some(id), Some(text)) = (row["key"].as_str(), row["summary"].as_str()) else { return false; };
+        if !crate::model::company::assigned::valid_id(id)
+            || super::reference_privacy::check_text(id).is_err()
+            || !history_summary(text, id, within) { return false; }
+        reference_copy(&mut accepted, id);
+        reference_copy(&mut accepted, text);
+    }
+    copies.extend(accepted);
+    true
+}
+
 fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
     if items.len() > 64 {
         reject(Rule::F004);
@@ -536,7 +577,7 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
 // Only the exact ID owned by this structured search row may occur in its
 // summary. This local projection never changes a tool query or model scope.
 fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool {
-    summary_text(
+    summary_text_checked(
         text,
         &|value| {
             let mut projected = String::with_capacity(value.len());
@@ -554,6 +595,7 @@ fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool 
             }
             within(&projected)
         },
+        true,
         true,
     )
 }
@@ -623,6 +665,9 @@ pub(super) fn history_labels(
 }
 
 fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool {
+    summary_text_checked(s, within, reference, false)
+}
+fn summary_text_checked(s: &str, within: &dyn Fn(&str) -> bool, reference: bool, history: bool) -> bool {
     if s.trim().is_empty() {
         reject(Rule::F003);
         return false;
@@ -632,9 +677,13 @@ fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool
         return false;
     }
     if reference {
-        if super::reference_privacy::check_text(s).is_err() {
-            return false;
-        }
+        let safe = if history {
+            super::reference_privacy::decoded(s).is_ok_and(|text|
+                crate::privacy::check_history_summary(&text.replace("://", "/")).is_ok())
+        } else {
+            super::reference_privacy::check_text(s).is_ok()
+        };
+        if !safe { return false; }
         if !super::reference_privacy::decoded(s).is_ok_and(|s| within(&s)) {
             reject(Rule::S001);
             return false;

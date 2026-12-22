@@ -1,9 +1,14 @@
 //! The on-call coordinator dispatches a single scoped question and admits
 //! only tool observations and a final reply owned by that exact request.
 mod observations;
+pub(super) mod verified_quote;
 mod reference_privacy;
 #[cfg(test)]
 mod reference_tests;
+#[cfg(test)]
+mod history_concept_tests;
+#[cfg(test)]
+mod evidence_boundary_probes;
 mod sop_body;
 #[cfg(test)]
 mod sop_body_tests;
@@ -51,10 +56,19 @@ pub(super) fn prompt(
     question: &str,
     scoped: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<String, String> {
-    // The authorized ID is sufficient for the existing read-only tools. Optional
-    // source prose must never veto that request or forward a rejected field.
-    crate::privacy::check_text(&c.id)?;
     crate::privacy::check_text(question)?;
+    prompt_body(c,question,scoped)
+}
+pub(super) fn local_analysis_prompt(
+    c:&Case, text:&crate::model::local_analysis::Text, scoped:&dyn Fn(&str)->bool,
+)->std::result::Result<String,String> {
+    if !scoped(text.as_str()) { return Err("分析範圍已失效".into()); }
+    prompt_body(c,text.as_str(),scoped)
+}
+fn prompt_body(c:&Case,question:&str,scoped:&dyn Fn(&str)->bool)->std::result::Result<String,String> {
+    // Both callers retain the same case fields, read-only instruction and route.
+    // Only the typed explicit-analysis caller has its own input contract.
+    crate::privacy::check_text(&c.id)?;
     let mut item = json!({"id":c.id,"updated":c.updated});
     for (key, value) in [
         ("title", c.title.as_str()),
@@ -443,6 +457,7 @@ impl Answer<'_> {
         self.scoped_turn(question, round, sources, None, &|_| true)
     }
 
+    #[cfg(test)]
     fn scoped_turn(
         self,
         question: &str,
@@ -451,6 +466,9 @@ impl Answer<'_> {
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
     ) -> Result<Turn> {
+        self.scoped_turn_with_snapshot(question,round,sources,ticket,within,None)
+    }
+    fn scoped_turn_with_snapshot(self,question:&str,round:u64,sources:Option<&[String]>,ticket:Option<&str>,within:&dyn Fn(&str)->bool,snapshot:Option<&crate::model::monitor_source::Snapshot>)->Result<Turn> {
         let mut answer = {
             let _field = Field::root(Stage::Evidence, "output");
             Summary::parse(&self.text)?
@@ -496,7 +514,7 @@ impl Answer<'_> {
                 if let Some(id) = ticket {
                     let (usable, bound) =
                         observations::ticket_reading(&output.raw, output.input, id);
-                    if !usable {
+                    if !usable || !observations::in_scope(&output.raw, &|text|verified_quote::same_case_mentions(text,id)) {
                         let _field = Field::root(Stage::CurrentRead, "source");
                         reject(Rule::E002);
                         observations.exclude(&output.raw);
@@ -515,6 +533,10 @@ impl Answer<'_> {
             let _field = Field::root(Stage::Evidence, "source");
             reject(Rule::E002);
         }
+        // Private exact-source capability: the normal evidence path may retain
+        // vetted operational quotes; export/writeback checks stay independent.
+        let mut proofs=verified_quote::collect(&self.outputs,&answer.evidence,ticket,within);
+        receipt::verified_quotes(proofs.clone());
         let mut hidden = 0;
         answer.evidence.retain_mut(|quote| {
             let _field = Field::root(Stage::Evidence, "output");
@@ -524,10 +546,16 @@ impl Answer<'_> {
                 reject(Rule::P001);
                 return false;
             }
+            if ticket.is_some_and(|id|!verified_quote::same_case_mentions(quote,id)) {
+                reject(Rule::S001);
+                return false;
+            }
             if !observations.matches(quote) {
                 reject(Rule::E001);
                 return false;
             }
+            if ticket.is_some_and(|id|proofs.iter().any(|p|p.covers(id,quote))) {return true;}
+            if snapshot.is_some_and(|s|s.matches_quote(quote)) {return true;}
             match answer_text(quote) {
                 Ok(display) => {
                     *quote = observations::normalize(&display);
@@ -715,7 +743,10 @@ impl Answer<'_> {
             reject(Rule::F004);
             return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
         }
+        proofs.retain(|p|ticket.is_some_and(|id|answer.evidence.iter().any(|q|p.covers(id,q))));
         Ok(Turn {
+            ephemeral_evidence: Vec::new(),
+            proofs,
             question: question.into(),
             conclusion: answer.conclusion,
             evidence: answer.evidence,
@@ -1098,6 +1129,7 @@ pub(super) struct Request<'a> {
     pub round: u64,
     pub prompt: Option<&'a str>,
     pub sources: Option<&'a [String]>,
+    pub snapshot: Option<&'a crate::model::monitor_source::Snapshot>,
     pub ticket: Option<&'a str>,
     pub active: &'a dyn Fn() -> bool,
     pub scoped: &'a dyn Fn(&str) -> bool,
@@ -1253,12 +1285,13 @@ impl Request<'_> {
                 trace.success(Stage::Validation);
                 receipt::phase(ReceiptPhase::Evidence);
                 trace.begin(Stage::Evidence);
-                let turn = answer.scoped_turn(
+                let turn = answer.scoped_turn_with_snapshot(
                     self.question,
                     self.round,
                     self.sources,
                     self.ticket,
                     self.scoped,
+                    self.snapshot,
                 )?;
                 if turn.evidence.is_empty() {
                     trace.event(Stage::Evidence, Status::Skipped, Reason::EvidenceMissing);

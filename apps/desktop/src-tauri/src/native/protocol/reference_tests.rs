@@ -1256,3 +1256,83 @@ fn known_history_id_does_not_authorize_a_later_tool_read() {
     rows[1]["parts"].as_array_mut().unwrap().insert(1,json!({"type":"tool","sessionID":"ses_1234","messageID":"msg_2","tool":"desk_ticket","state":{"status":"completed","input":{"id":"OPS-402"},"output":{"key":"OPS-402","status":"synthetic other case"}}}));
     assert!(check(&rows, Some("OPS-401")).is_err());
 }
+
+// Explicit red acceptance; run via tests/operational-acceptance/run.cjs.
+// Not part of the release gate until the product satisfies these requirements.
+#[test]
+#[ignore = "explicit operational terminology acceptance (known red)"]
+fn operational_acceptance_reference_and_evidence() {
+    let terms = [
+        "Azure token 更新失敗",
+        "API key 輪替",
+        "authorization 設定錯誤",
+        "Kubernetes Secret 已過期",
+    ];
+    let mut failures = Vec::new();
+    for role in [
+        "sop",
+        "history",
+        "feedback",
+        "current-evidence",
+        "monitor-evidence",
+    ] {
+        for term in terms {
+            let (tool, input, output) = match role {
+                "sop" => (
+                    "desk_manual",
+                    json!({"keywords":"服務延遲"}),
+                    json!({"result":format!("{term}。請核對服務版本。"),"kb":"synthetic"}),
+                ),
+                "history" | "feedback" => (
+                    "desk_search",
+                    json!({"keywords":"服務延遲"}),
+                    json!({"results":[{"key":"ARCH-901","summary":format!("{term}。請核對服務版本。") }]}),
+                ),
+                "monitor-evidence" => (
+                    "desk_monitor",
+                    json!({"id":"OPS-401"}),
+                    json!({"status":term}),
+                ),
+                _ => (
+                    "desk_ticket",
+                    json!({"id":"OPS-401"}),
+                    json!({"key":"OPS-401","status":term}),
+                ),
+            };
+            let quote = if role.ends_with("evidence") {
+                term
+            } else {
+                "待確認版本"
+            };
+            let rows = receipt(
+                tool,
+                input,
+                output,
+                true,
+                json!({"conclusion":"本輪初判需要核對服務版本","evidence":[quote],"next":"請提供部署時間以核對版本"}),
+            );
+            let result = check(&rows, Some("OPS-401"));
+            let accepted = result.as_ref().is_ok_and(|turn| {
+                let text = serde_json::to_string(turn).unwrap();
+                turn.conclusion.contains("本輪初判需要核對服務版本")
+                    && turn.next.contains("請提供部署時間")
+                    && !text.contains("REF_")
+                    && !text.contains("P002")
+                    && (!role.ends_with("evidence") || turn.evidence.iter().any(|e| e == term))
+                    && !turn.evidence.iter().any(|e| e.contains("ARCH-901"))
+            });
+            println!(
+                "{} protocol/{role} [{term}]",
+                if accepted { "PASS" } else { "FAIL" }
+            );
+            if !accepted {
+                failures.push(format!("{role}/{term}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "ordinary terminology blocked: {}",
+        failures.join(", ")
+    );
+}

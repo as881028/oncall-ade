@@ -296,3 +296,42 @@ fn reassignment_after_revision_stops_an_unclaimed_or_late_answer() {
         }
     }
 }
+
+#[test]
+#[ignore = "explicit operational terminology acceptance (known red)"]
+fn operational_acceptance_retry_entries() {
+    let mut failed = 0;
+    for company in [false, true] {
+        for scoped in [false, true] {
+            for term in [
+                "Azure token 更新失敗",
+                "API key 輪替",
+                "authorization 設定錯誤",
+                "Kubernetes Secret 已過期",
+            ] {
+                let t = now();
+                let mut b = board(t, company);
+                if scoped {
+                    submit_case(&mut b, "CI-3142", "請核對影響範圍", t).unwrap();
+                } else {
+                    submit(&mut b, "請核對服務影響範圍", t).unwrap();
+                }
+                let number = fail(&mut b, t);
+                let result = submit_retry(&mut b, &number, &format!("請分析 {term}"), t + 2);
+                let route = format!(
+                    "retry/{}/{}/{}",
+                    if company { "company" } else { "personal" },
+                    if scoped { "case" } else { "general" },
+                    term
+                );
+                if result.is_err() {
+                    println!("FAIL dispatcher/{route} before model dispatch");
+                    failed += 1;
+                } else {
+                    println!("UNVERIFIED dispatcher/{route} admitted; live answer not exercised");
+                }
+            }
+        }
+    }
+    assert_eq!(failed, 0, "ordinary terminology retry acceptance failed");
+}

@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 mod analysis;
+pub(crate) mod local_analysis;
+pub(crate) mod local_comparison;
+pub(crate) mod monitor_source;
+pub(crate) mod local_question;
 #[cfg(test)]
 mod assignment_tests;
 pub(crate) mod changes;
@@ -44,6 +48,14 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    // Explicit case analysis text only. No Serialize/Deserialize implementation
+    // exists for its values; queue and durable question fields remain strict.
+    #[serde(skip)]
+    local_analysis: std::collections::BTreeMap<u64, local_analysis::Input>,
+    #[serde(skip)]
+    local_questions: std::collections::BTreeMap<u64, local_question::Input>,
+    #[serde(skip)]
+    local_comparisons: std::collections::BTreeMap<u64, local_comparison::Input>,
     // One in-memory reservation for the active model question. Never replay on boot.
     #[serde(skip)]
     ticket: Option<ticket::Binding>,
@@ -728,7 +740,10 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         let context = topics
             .iter()
             .filter(|id| b.kuma.is_some() && (!b.model.company || b.cases[*id].alert))
-            .map(|id| short(&card(&b.cases[id], t), 398))
+            .map(|id| {
+                let at=match &target {Target::Case(case,round,_) if case==id=>b.cases[id].sessions[round].started,_=>t};
+                short(&card(&b.cases[id], at),398)
+            })
             .collect::<Vec<_>>();
         if topics.is_empty() && !ticket::native_mode(b) {
             if let Some(state) = &b.kuma {
@@ -1125,6 +1140,7 @@ fn finish_with_issue(
                     s.draft = r.draft;
                 }
                 s.turns.push(Turn {
+                    provenance: Vec::new(),
                     automatic: false,
                     chat_message: None,
                     after_message: Some(b.agent.serial),

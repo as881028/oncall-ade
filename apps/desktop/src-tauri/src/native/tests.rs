@@ -413,6 +413,8 @@ fn case_distinct_ids_and_context_limits_are_enforced_by_the_host() {
     e.binding.message = "msg_1".into();
     e.record.turns = vec![
         Turn {
+            ephemeral_evidence: Vec::new(),
+            proofs: Vec::new(),
             question: "查證".into(),
             conclusion: "結果".into(),
             evidence: vec![],
@@ -432,5 +434,61 @@ fn case_distinct_ids_and_context_limits_are_enforced_by_the_host() {
             .unwrap()
             .round,
         2
+    );
+}
+
+#[test]
+#[ignore = "explicit operational terminology acceptance (known red)"]
+fn operational_acceptance_dispatch_entries() {
+    let mut failures = Vec::new();
+    for entry in [
+        "manual-ticket",
+        "case-followup",
+        "general-chat",
+        "sop-question",
+        "comparison",
+    ] {
+        for term in [
+            "Azure token 更新失敗",
+            "API key 輪替",
+            "authorization 設定錯誤",
+            "Kubernetes Secret 已過期",
+        ] {
+            let mut b = board();
+            b.model.cloud_chat = true;
+            let question = match entry {
+                "comparison" => format!("比較 OPS-401 和 OPS-402：{term}"),
+                "sop-question" => format!("查 SOP：{term}"),
+                _ => format!("請分析 {term}"),
+            };
+            let result = match entry {
+                "manual-ticket" => reserve(
+                    &mut b,
+                    "start",
+                    "OPS-401",
+                    &question,
+                    0,
+                    &environment(),
+                    now(),
+                )
+                .map(|_| ()),
+                "case-followup" => {
+                    model::dispatch::submit_case(&mut b, "OPS-401", &question, now())
+                }
+                _ => model::dispatch::submit(&mut b, &question, now()),
+            };
+            // Admission alone is never a full-analysis PASS.
+            if result.is_err() {
+                println!("FAIL dispatcher/{entry} [{term}] before model dispatch");
+                failures.push(format!("{entry}/{term}"));
+            } else {
+                println!("UNVERIFIED dispatcher/{entry} [{term}] admitted; live answer not exercised by this unit");
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "ordinary terminology rejected at {} entrances",
+        failures.len()
     );
 }

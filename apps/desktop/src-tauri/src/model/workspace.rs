@@ -524,7 +524,7 @@ pub(super) const ORDINAL: &str = r"第\s*(?:[0-9]+|[一二兩三四五六七八�
 static INDEX: std::sync::LazyLock<regex::Regex> =
     std::sync::LazyLock::new(|| regex::Regex::new(ORDINAL).unwrap());
 
-pub(super) fn has_row_reference(q: &str) -> bool {
+pub(crate) fn has_row_reference(q: &str) -> bool {
     INDEX.is_match(q)
 }
 
@@ -913,6 +913,7 @@ mod tests {
             .or_default()
             .turns
             .push(Turn {
+                    provenance: Vec::new(),
                 automatic: false,
                 chat_message: None,
                 after_message: Some(b.agent.serial),
@@ -1295,6 +1296,7 @@ mod tests {
             let s = c.sessions.entry("standard".into()).or_default();
             s.state = "done".into();
             s.turns.push(Turn {
+                    provenance: Vec::new(),
                 automatic: false,
                 chat_message: None,
                 after_message: None,
@@ -1465,6 +1467,7 @@ mod tests {
             Session {
                 state: "done".into(),
                 turns: vec![Turn {
+                    provenance: Vec::new(),
                     automatic: false,
                     chat_message: None,
                     after_message: None,

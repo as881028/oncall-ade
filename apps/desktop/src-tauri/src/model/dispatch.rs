@@ -30,6 +30,24 @@ pub fn submit(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     }
 }
 
+// Explicit analysis intent from the normal non-command composer. Text cannot
+// select this entry through the legacy command parser. Its only new capability
+// is the existing typed, readonly, single-current-case input channel.
+pub fn submit_analysis(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
+    let strict = { let _mute = crate::diagnostics::Mute::new(); check_text(q) };
+    if strict.is_ok() { return submit(b, q, t); }
+    if !b.config.onboarded || !b.model.enabled || !b.model.cloud_chat
+        || b.model.analysis_engine != "opencode" || !b.model.question.is_empty()
+        || !b.model.queued.is_empty() {
+        return Err("目前無法確認分析範圍，未送出".into());
+    }
+    let ids = check_scope(b, q, t)?;
+    if ids.is_empty() { return super::local_question::submit(b,q,t); }
+    if ids.len() > 1 { return super::local_comparison::submit(b,q,t); }
+    let id = ids.into_iter().next().unwrap();
+    super::local_analysis::submit(b, &id, q, t)
+}
+
 pub(super) fn available(b: &Board, id: &str) -> bool {
     b.cases
         .get(id)
@@ -76,6 +94,10 @@ fn case_input(
 ) -> Result<(), String> {
     if !b.config.onboarded || !available(b, id) {
         return Err("案件狀態已變更，請重新確認追問對象".into());
+    }
+    let strict = { let _mute=crate::diagnostics::Mute::new(); check_text(text) };
+    if strict.is_err() {
+        return super::local_analysis::submit(b,id,text,t);
     }
     check_text(text)?;
     let text = text.trim();
@@ -153,6 +175,15 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
             return Err("無法確認原本的追問案件".into());
         }
         case_input(b, &id, text, t, false)?;
+    } else if {let _mute=crate::diagnostics::Mute::new();check_text(text).is_err()} && sent.cases.is_empty() {
+        super::local_question::submit(b,text,t)?;
+    } else if {let _mute=crate::diagnostics::Mute::new();check_text(text).is_err()} && sent.cases.len()==2 {
+        // A retry may reuse only the exact original authorized comparison set.
+        // The typed comparison path rechecks live sources and the model route;
+        // neither generic management input nor saved questions are relaxed.
+        let cases=check_scope(b,text,t)?.into_iter().collect::<Vec<_>>();
+        if cases!=sent.cases {return Err("請保留原比較的兩張工單，未重新送出".into());}
+        super::local_comparison::submit(b,text,t)?;
     } else {
         check_text(text)?;
         let text = text.trim();
@@ -262,6 +293,25 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
 // Explicit OpenCode hand-off uses the same page and scope parser as chat.
 // Resolve the destination before displaying the draft. Never send this input
 // to the ordinary subscription/company worker as a side effect of routing.
+// The explicit advanced UI action only moves a draft into the same local
+// authorized case pane. It never queues, persists, dispatches or changes route.
+pub(crate) fn native_draft_target(b:&Board,scope:&str,text:&str,page:Option<u64>,t:u64)->Result<(String,String),String> {
+    let strict={let _mute=crate::diagnostics::Mute::new();check_text(text).is_ok()};
+    if strict {return native_target(b,scope,text,page,t);}
+    if !b.config.advanced_ui || !b.config.onboarded || !b.model.enabled || b.model.company || b.model.cloud_chat
+        || workspace::has_row_reference(text) {return Err("請由已授權的本案草稿入口操作，未轉送".into());}
+    let typed=super::local_analysis::Text::parse(text)?;
+    let mut ids=ticket_scope(b,text,t)?;
+    if !scope.is_empty(){ids.insert(scope.into());}
+    if ids.len()!=1 {return Err("請明確指定一張已授權工單，未轉送".into());}
+    let id=ids.pop_first().unwrap();
+    if text.nfkc().collect::<String>().split(|c:char|!c.is_ascii_alphanumeric() && c!='-' && c!='_')
+        .any(|v|company::assigned::valid_id(&v.to_ascii_uppercase()) && !v.eq_ignore_ascii_case(&id))
+        || !within_ticket(b,&id,text,t) {return Err("草稿包含其他案件範圍，未轉送".into());}
+    native_target(b,&id,"本機暫存分析草稿",page,t)?;
+    Ok((id,typed.as_str().into()))
+}
+
 pub(crate) fn native_target(
     b: &Board,
     scope: &str,

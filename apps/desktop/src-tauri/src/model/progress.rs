@@ -14,6 +14,8 @@ pub(crate) struct QuestionLinks {
     interrupted: Option<u64>,
     queued: Vec<u64>,
     replies: Vec<(u64, u64)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    volatile: Vec<String>,
 }
 
 // A successful completion and a failed attempt both have a message.
@@ -48,7 +50,7 @@ pub(crate) fn active_question(b: &Board) -> Option<u64> {
 // Only a command produces its own immediate receipt.
 pub(crate) fn interrupts(b: &Board, op: &str, id: &str, serial: u64) -> bool {
     match op {
-        "agent" | "ask_case" | "ask_shift" | "local_command" | "daily" | "list_page" => b
+        "agent" | "ask_analysis" | "ask_case" | "ask_shift" | "local_command" | "daily" | "list_page" => b
             .agent
             .messages
             .last()
@@ -119,7 +121,12 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
                 .map(|q| q.chat_id)
                 .collect(),
             replies,
+            volatile: Vec::new(),
         });
+    let mut volatile=super::local_analysis::project(&mut b);
+    volatile.extend(super::local_comparison::project(&mut b));
+    volatile.extend(super::local_question::project(&mut b));
+    if let Some(links)=b.model.question_links.as_mut() { links.volatile=volatile; }
     b
 }
 
@@ -265,8 +272,8 @@ pub(crate) fn requested(
     }
     let id = match op {
         "standard" | "investigate" | "ask_shift" => id,
-        "agent" if ticket::explicit(b) => &b.model.ticket.as_ref()?.id,
-        "agent" | "local_command" => {
+        "agent" | "ask_analysis" if ticket::explicit(b) => &b.model.ticket.as_ref()?.id,
+        "agent" | "ask_analysis" | "local_command" => {
             let receipt = b.agent.messages.last()?;
             if receipt.number <= serial || receipt.topics.len() != 1 {
                 return None;
