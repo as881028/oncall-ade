@@ -359,9 +359,16 @@ fn manual_is_never_proof_even_without_ticket_ids() {
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
         assert!(turn.evidence.is_empty());
-        assert!(turn.conclusion.contains("需再確認部署條件"));
+        // A failed scope check must not re-enter the plain-text fallback.
+        assert_eq!(
+            turn.conclusion.contains("需再確認部署條件"),
+            !text.contains("OPS-402")
+        );
         assert!(!turn.conclusion.contains("舊環境已豁免"));
-        assert!(turn.gaps.iter().any(|s| s.contains("SOP")));
+        assert!(turn
+            .gaps
+            .iter()
+            .any(|s| s.contains("SOP") || s.contains("/sop")));
     }
 }
 
@@ -820,8 +827,11 @@ fn reference_representation_tolerance_keeps_sensitive_and_scope_gates() {
             };
             let rows = receipt(name, json!({"keywords":"release"}), output, true, draft());
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            assert!(!turn.conclusion.contains("需再確認部署條件"));
-            assert!(!turn.next.contains("請提供版本"));
+            let sop_text = name == "desk_manual" && text != "%FF";
+            assert_eq!(turn.conclusion.contains("需再確認部署條件"), sop_text);
+            assert_eq!(turn.next.contains("請提供版本"), sop_text);
+            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            assert!(!serde_json::to_string(&turn).unwrap().contains(text));
         }
     }
     let rows = receipt(
@@ -1111,11 +1121,11 @@ fn operational_prose_keeps_sensitive_keys_values_scope_and_copy_guards() {
                 Some("OPS-401"),
             )
             .unwrap();
-            assert!(
-                !turn.conclusion.contains("需再確認部署條件"),
-                "restricted reference kept draft"
-            );
-            assert!(!turn.next.contains("請提供版本"));
+            let sop_text = name == "desk_manual";
+            assert_eq!(turn.conclusion.contains("需再確認部署條件"), sop_text);
+            assert_eq!(turn.next.contains("請提供版本"), sop_text);
+            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            assert!(!serde_json::to_string(&turn).unwrap().contains(text));
             assert!(!serde_json::to_string(&turn)
                 .unwrap()
                 .contains("SYNTHETIC_SECRET"));

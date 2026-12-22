@@ -63,7 +63,8 @@ lines.on("line", async line => {
     }
     if(params.name==='manual' && require('node:fs').existsSync(process.argv[2]+'.entry')) {
       const entry=JSON.parse(require('node:fs').readFileSync(process.argv[2]+'.entry','utf8'));
-      if(entry.gap)text=JSON.stringify({result:entry.gap.kind==='foreign'?'OTHER-999 合成他案內容':(entry.gap.kind.includes('trusted')?'維護作業狀態待核對':entry.term)+'。合成手冊建議核對變更時序及服務健康。'});
+      if(entry.sopBody)text=JSON.stringify({result:entry.sopBody});
+      else if(entry.gap)text=JSON.stringify({result:entry.gap.kind==='foreign'?'OTHER-999 合成他案內容':(entry.gap.kind.includes('trusted')?'維護作業狀態待核對':entry.term)+'。合成手冊建議核對變更時序及服務健康。'});
     }
     const terminologyFile = process.argv[2] + ".terminology";
     if ((params.name === "search" || params.name === "manual") && require("node:fs").existsSync(terminologyFile)) {

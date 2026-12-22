@@ -45,16 +45,29 @@ fn registered_sop_body_budget_keeps_analysis_current_quote_and_next() {
             .any(|s| s.contains("REF_FORMAT") || s.contains("REF_RESTRICTED")));
     }
 }
+// The document can contain an example assignment. The adopted analysis
+// must be identical to the control, with no SOP text in any saved field.
+fn context_only(document: Value) {
+    let control = run(json!({"result":"請核對版本"}), draft()).unwrap();
+    let mut turn = run(document, draft()).unwrap();
+    assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+    assert!(turn.conclusion.contains("需再確認部署條件"));
+    assert!(turn.next.contains("請提供版本"));
+    assert!(turn.gaps.iter().any(|s| s.contains("SOP 只供參考")));
+    turn.at = control.at;
+    assert_eq!(serde_json::to_value(turn).unwrap(), serde_json::to_value(control).unwrap());
+}
+
 #[test]
-fn sop_body_scans_sensitive_and_encoded_tail_and_scope() {
+fn sop_body_keeps_encoded_examples_but_rejects_foreign_scope_and_invalid_encoding() {
     for tail in [
         "token=SYNTHETIC_VALUE",
         "%74%6f%6b%65%6e=SYNTHETIC_VALUE",
         r"\u0074oken=SYNTHETIC_VALUE",
-        "OPS-402",
-        "%4f%50%53%2d%34%30%32",
-        "%FF",
     ] {
+        context_only(json!({"result":body(24*1024)+tail}));
+    }
+    for tail in ["OPS-402", "%4f%50%53%2d%34%30%32", "%FF"] {
         isolated(run(json!({"result":body(24*1024)+tail}), draft()));
     }
     for tail in [" version %76%32", r" version \u0076\u0032"] {
@@ -203,13 +216,13 @@ fn sop_concept_phrases_keep_reference_analysis_but_never_become_evidence() {
         "secret 私人片語",
         "api_key 範例代碼",
     ] {
-        isolated(run(json!({"result":body(24 * 1024)+value}), draft()));
+        context_only(json!({"result":body(24 * 1024)+value}));
         isolated(run(json!({"result":"Azure token 更新失敗","kb":value}), draft()));
     }
 }
 
 #[test]
-fn registered_plain_sop_uses_same_prose_policy_with_existing_small_budget() {
+fn registered_plain_sop_is_reference_only_with_existing_small_budget() {
     for text in ["Azure token 更新失敗", "API key 輪替", "authorization 設定錯誤", "Kubernetes Secret 已過期"] {
         let turn = run(json!(text), draft()).unwrap();
         assert!(turn.conclusion.contains("需再確認部署條件"), "{text}");
@@ -219,7 +232,7 @@ fn registered_plain_sop_uses_same_prose_policy_with_existing_small_budget() {
 }
 
 #[test]
-fn plain_sop_keeps_size_scope_shape_privacy_and_reference_boundaries() {
+fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
     for raw in ["Azure token 更新失敗", "Azure %74oken 更新失敗", r"Azure \u0074oken 更新失敗",
         "API key 輪替。https://example.invalid/manual%20v2"] {
         assert!(matches!(observations::reference(observations::Reference::Sop, raw,
@@ -229,8 +242,11 @@ fn plain_sop_keeps_size_scope_shape_privacy_and_reference_boundaries() {
         isolated(run(json!(raw), answer));
     }
     for raw in ["token=a", "token abc", "token 機密短語", "%74oken=a", r"\u0074oken=a",
-        "Authorization: Bearer a", "secret 私人片語", "OPS-402 token 更新失敗",
-        "https://user:fixture@example.invalid", "user@example.invalid", "token 更新失敗\u{0001}",
+        "Authorization: Bearer a", "secret 私人片語",
+        "https://user:fixture@example.invalid", "user@example.invalid"] {
+        context_only(json!(raw));
+    }
+    for raw in ["OPS-402 token 更新失敗", "token 更新失敗\u{0001}",
         "{malformed", "[malformed", "{\"document\":\"Azure token 更新失敗\"}"] {
         let result = run(json!(raw), draft());
         if let Ok(turn) = &result { assert!(!turn.conclusion.contains("需再確認部署條件"), "unexpected admission: {raw}"); }
@@ -246,5 +262,89 @@ fn plain_sop_keeps_size_scope_shape_privacy_and_reference_boundaries() {
             assert!(!turn.evidence.iter().any(|text| text.contains(prefix)));
             assert!(!turn.conclusion.contains(prefix));
         }
+    }
+}
+
+#[test]
+fn registered_sop_wording_keeps_current_analysis() {
+    let examples = [
+        ("control", "請核對服務版本"),
+        ("template", "private-token: xxxxxx"),
+        ("example", "curl -H 'Authorization: Bearer <example token>'"),
+        ("encoded", "參閱 %74oken 與 %40latest"),
+        ("chat", "https://chat.example.invalid/l/message/19:abc@thread.tacv2/1730000000000"),
+        ("token", "申請 API token"),
+        ("secret", "啟用 detect secret 功能"),
+        ("header", "Authorization: Bearer <example token>"),
+        ("password", "從 vault 取得密碼"),
+        ("git", "git clone https://*****:*****@host.example.invalid/demo"),
+        ("component", "component@-latest"),
+        ("template-ref", "templates/build@demo"),
+        ("mention", "@@developer 和 @helper.bot"),
+        ("password-expiry", "執行 password expiry 檢查"),
+        ("secret-stage", "CI secret detect stage"),
+        ("placeholder", "依文件取得 <your example token>"),
+        ("timestamp", "Teams 訊息 1730000000000"),
+        ("url", "https://kb.example.invalid/guides/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
+    ];
+    let mut failures = Vec::new();
+    for (name, text) in examples {
+        let list = json!([{"key":"ARCH-901", "summary":text}]);
+        for (shape, output) in [
+            ("body", json!({"result":text,"kb":"guide"})),
+            ("plain", json!(text)),
+            ("list", list.clone()),
+            ("results", json!({"results":list})),
+            ("nested", json!({"result":{"results":list}})),
+        ] {
+            let kept = run(output, draft()).is_ok_and(|turn| {
+                turn.conclusion.contains("需再確認部署條件")
+                    && turn.next.contains("請提供版本")
+                    && turn.evidence.is_empty()
+                    && !turn.gaps.iter().any(|s| s.contains("REF_RESTRICTED"))
+                    && !serde_json::to_string(&turn).unwrap().contains(text)
+            });
+            if !kept {
+                failures.push((shape, name));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "SOP lost the current answer: {failures:?}");
+}
+
+#[test]
+fn registered_sop_lists_check_each_row_and_the_remaining_metadata() {
+    let exact = format!("token{}", " ".repeat(1019));
+    let rows = json!([{"key":"ARCH-901", "summary":exact, "rank":1}]);
+    context_only(json!({"results":rows, "kb":"guide"}));
+    for bad in [
+        json!({"results":rows, "kb":{"token":"SYNTHETIC"}}),
+        json!({"results":rows, "kb":"OPS-402"}),
+        json!({"results":[{"key":"ARCH-901", "summary":"token", "content":"extra"}]}),
+        json!({"results":[{"key":"ARCH-901", "summary":format!("{exact}x")}]}),
+        json!({"results":[{"key":"ARCH-901", "summary":"token %4fPS-402"}]}),
+        json!({"results":[{"key":"ARCH-901", "summary":"token %FF"}]}),
+        json!({"results":[{"key":"ARCH-901", "summary":"token"},
+                           {"key":"ARCH-902", "summary":"token OPS-402"}]}),
+    ] {
+        isolated(run(bad, draft()));
+    }
+}
+
+#[test]
+fn registered_sop_examples_never_supply_current_evidence_or_a_copied_conclusion() {
+    let wording = "請參閱部署流程第七節";
+    for output in [
+        json!({"result":wording}),
+        json!(wording),
+        json!({"results":[{"key":"ARCH-901", "summary":wording}]}),
+    ] {
+        let mut reply = draft();
+        reply["evidence"] = json!([wording]);
+        let turn = run(output.clone(), reply.clone()).unwrap();
+        assert!(turn.proofs.is_empty() && turn.evidence.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(wording));
+        reply["conclusion"] = json!(wording);
+        isolated(run(output, reply));
     }
 }

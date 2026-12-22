@@ -1,4 +1,4 @@
-//! Additional SOP-only prose recognition. Never returns a cleaned source.
+//! Additional strict reference prose recognition. Never returns a cleaned source.
 //! The caller has already enforced registered role, schema and decoding.
 use super::{check_text_limit, normalized, LazyLock, Regex, DENIED};
 use crate::diagnostics::{reject, Rule};
@@ -84,7 +84,7 @@ mod tests {
             "Example API key 同步完成",
             "authorization 更新中",
         ] {
-            super::super::check_sop_body(text).unwrap();
+            super::super::check_reference_prose(text).unwrap();
             assert!(super::super::check_text(text).is_err());
         }
         assert!(super::super::check_reference_text("Azure token 更新失敗").is_err());
@@ -128,14 +128,14 @@ mod tests {
         .enumerate()
         {
             assert!(
-                super::super::check_sop_body(text).is_err(),
+                super::super::check_reference_prose(text).is_err(),
                 "synthetic negative {index} accepted"
             );
         }
-        assert!(super::super::check_sop_body(
+        assert!(super::super::check_reference_prose(
             &("Review current status. ".repeat(1000) + "token=a")
         )
         .is_err());
-        assert!(super::super::check_sop_body(&"字".repeat(12000)).is_err());
+        assert!(super::super::check_reference_prose(&"字".repeat(12000)).is_err());
     }
 }

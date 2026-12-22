@@ -216,6 +216,31 @@ fn maintenance_prose_is_equivalent_across_registered_references() {
     assert!(rejected.is_empty(), "rejected maintenance prose: {rejected:?}");
 }
 
+// The same bytes have different roles. A registered manual is read-only
+// context. History still has its strict grammar and neither source is proof.
+fn check_reference_boundary(name: &str, output: Value, text: &str) {
+    let result = check(
+        &receipt(name, json!({"keywords":"maintenance"}), output, true, answer()),
+        Some("OPS-401"),
+    );
+    let malformed_or_foreign = text.contains("OPS-402")
+        || text.contains(['\u{0001}', '\u{200b}'])
+        || text.starts_with('"');
+    if name == "desk_manual" && !malformed_or_foreign {
+        let turn = result.unwrap();
+        assert!(turn.conclusion.contains("本輪需要核對部署版本"));
+        assert!(turn.next.contains("核對部署時間"));
+        assert!(turn.gaps.iter().any(|s| s.contains("SOP 只供參考")));
+        assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+        let stored = serde_json::to_string(&turn).unwrap();
+        assert!(!stored.contains("REF_") && !stored.contains(text));
+    } else if let Ok(turn) = result {
+        assert!(!turn.conclusion.contains("本輪需要核對部署版本"), "{name}: {text}");
+        assert!(!turn.next.contains("核對部署時間"));
+        assert!(turn.evidence.is_empty());
+    }
+}
+
 #[test]
 fn maintenance_reference_grammar_rejects_values_and_preserves_source_boundaries() {
     for text in ["password=synthetic", "password: reset", "password synthetic", "passwords synthetic",
@@ -233,8 +258,7 @@ fn maintenance_reference_grammar_rejects_values_and_preserves_source_boundaries(
             ("desk_search", json!({"results":[{"key":"ARCH-901","summary":text}]})),
             ("desk_search", json!({"result":{"results":[{"ticket_id":"ARCH-901","title":text}]},"kb":{"kind":"feedback"}})),
         ] {
-            assert!(!check(&receipt(name, json!({"keywords":"maintenance"}), output, true, answer()), Some("OPS-401"))
-                .is_ok_and(|t| t.conclusion.contains("本輪需要核對部署版本") && !serde_json::to_string(&t).unwrap().contains("REF_")), "{name}: {text}");
+            check_reference_boundary(name, output, text);
         }
     }
     for text in ["password reset", "Rotate API keys.", "bearer token expiration", "OAuth authorization configuration"] {
@@ -289,8 +313,7 @@ fn composed_reference_predicates_keep_value_schema_and_scope_rejections() {
         "token 自動更新失敗，實際值為synthetic", "token 自動更新失敗; actual value=synthetic"] {
         for (name, output) in [("desk_manual", json!({"result":text})), ("desk_manual", json!(text)),
             ("desk_search", json!({"results":[{"key":"ARCH-901","summary":text}]}))] {
-            assert!(!check(&receipt(name,json!({"keywords":"maintenance"}),output,true,answer()),Some("OPS-401"))
-                .is_ok_and(|t|t.conclusion.contains("本輪需要核對部署版本")&&!serde_json::to_string(&t).unwrap().contains("REF_")), "{name}: {text}");
+            check_reference_boundary(name, output, text);
         }
     }
     let summary="token 自動更新失敗";

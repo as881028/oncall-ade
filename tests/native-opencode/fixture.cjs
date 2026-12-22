@@ -165,7 +165,8 @@ async function model(req, res) {
     const current=JSON.stringify(messages[index]);
     assert(!current.includes("Azure token") && !current.includes("ARCH-901"),"Unsafe or foreign source prose forwarded instead of ID lookup");
   }
-  const reference = company && company.references && (id === issue ? "desk_search" : "desk_manual");
+  const reference = company?.ticketSop ? "desk_manual" :
+    company && company.references && (id === issue ? "desk_search" : "desk_manual");
   assert(returned.length <= (reference ? 4 : 3), "unexpected tool loop");
   for (const name of ["skill", "desk_ticket", "desk_monitor"])
     assert(names.includes(name), "missing " + name + " in " + names);
@@ -231,6 +232,15 @@ async function model(req, res) {
       if(entry.gap.kind==='foreign')return stream(res,JSON.stringify({conclusion:'OTHER-999 合成他案內容',evidence:[evidence[0]],next:'核對部署時間'}));
     }
     if (verbatim) {
+      if (entry.sopBody) {
+        if (returned.length === 3) return stream(res, null, "desk_manual", {keywords:"服務延遲"});
+        assert.equal(returned.length, 4);
+        assert.deepEqual(JSON.parse(returned[3].content), {result: entry.sopBody});
+        assert.deepEqual(evidence, verbatim.sopReply.evidence);
+        company.gapReferenceObserved = true;
+        completed.push(id);
+        return stream(res, JSON.stringify(verbatim.sopReply, null, 2));
+      }
       completed.push(id);
       return stream(res, verbatim.markdown);
     }
@@ -374,7 +384,7 @@ async function execute(file, args, cwd, extra = {}) {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];
     assert(!output.includes(key) && !diagnostic.includes(key), "credential in output");
-    if(process.env.ADE_ENTRY_ACCEPTANCE)assert(!(output+diagnostic).includes("SYNTHETIC_FINAL_ONLY"),"Raw final entered process output");
+    if(process.env.ADE_ENTRY_ACCEPTANCE)assert.doesNotMatch(output+diagnostic,/SYNTHETIC_FINAL_ONLY|SYNTHETIC_SOP_ONLY/,"Raw final or SOP entered process output");
     if(company?.preview) assert.doesNotMatch(output+diagnostic,
       /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");

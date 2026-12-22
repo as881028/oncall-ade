@@ -48,7 +48,7 @@ fn diagnostics_policy_parity() {
                 check_text(s).is_ok(),
                 answer_text(s).is_ok(),
                 check_reference_text(s).is_ok(),
-                check_sop_body(s).is_ok(),
+                check_reference_prose(s).is_ok(),
             ]
         })
         .collect();
@@ -65,7 +65,7 @@ fn diagnostics_policy_parity() {
                 check_text(s).is_ok(),
                 answer_text(s).is_ok(),
                 check_reference_text(s).is_ok(),
-                check_sop_body(s).is_ok(),
+                check_reference_prose(s).is_ok(),
             ]
         })
         .collect();

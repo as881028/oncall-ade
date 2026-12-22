@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.22 | [工單引用 SOP 時保留分析](docs/reports/v2.97.22.html) | 已登錄 SOP 的本文、純文字和列表摘要不再套用敏感詞掃描。90 個合成組合通過，多案展開仍有間歇逾時。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.22.md) |
 | v2.97.21 | [顯示完整 OpenCode 原文](docs/reports/v2.97.21.html) | 逐字顯示與證據核對分開，驗證八個入口的 48 題及含敏感字串的原文。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [測試結果](docs/validation/v2.97.21.md) |
 | v2.97.18 | [自有程序群組清理](docs/validation/v2.97.18.md) | 主程序先退出、MCP 子程序存活的合成重現與實際桌面回歸 |
 | v2.97.17 | [維運分析與本案證據](docs/validation/v2.97.17.md) | 明確分析通道、SOP／比較／追問重試、來源繫結引文；合成桌面與負控 |

@@ -163,7 +163,7 @@ mod tests {
             check(q).unwrap();
             assert!(crate::privacy::check_text(q).is_err());
             assert!(crate::privacy::check_history_summary(q).is_err());
-            assert!(crate::privacy::check_sop_body(q).is_err());
+            assert!(crate::privacy::check_reference_prose(q).is_err());
         }
     }
     #[test]

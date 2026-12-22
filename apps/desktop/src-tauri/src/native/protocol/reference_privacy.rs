@@ -7,15 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 pub(super) fn decoded(raw: &str) -> Result<String, ()> {
     decoded_limit(raw, 4096)
 }
-pub(super) fn decoded_sop_body(raw: &str) -> Result<String, ()> {
-    let text = decoded_limit(raw, 32 * 1024)?;
-    if text.len() > 32 * 1024 {
-        reject(Rule::P001);
-        return Err(());
-    }
-    Ok(text)
-}
-fn decoded_limit(raw: &str, limit: usize) -> Result<String, ()> {
+pub(super) fn decoded_limit(raw: &str, limit: usize) -> Result<String, ()> {
     let _decoded = Field::child("$decoded");
     if raw.len() > limit {
         reject(Rule::P001);
@@ -190,7 +182,7 @@ pub(crate) fn check_prose(raw: &str) -> Result<(), String> {
         return Err(denied());
     }
     let text: String = raw.nfkc().collect();
-    if !TERMS.is_match(&text) { return crate::privacy::check_sop_body(raw); }
+    if !TERMS.is_match(&text) { return crate::privacy::check_reference_prose(raw); }
     if VALUE.is_match(&text) { return Err(denied()); }
     // Retain the established source policy for previously accepted prose.
     // The generic word "credential" was not covered by that policy, so it
@@ -198,7 +190,7 @@ pub(crate) fn check_prose(raw: &str) -> Result<(), String> {
     if !TERMS.find_iter(&text).any(|term| term.as_str().to_ascii_lowercase().starts_with("credential")) {
         let established = {
             let _mute = crate::diagnostics::Mute::new();
-            crate::privacy::check_sop_body(raw).is_ok()
+            crate::privacy::check_reference_prose(raw).is_ok()
         };
         if established { return Ok(()); }
     }
@@ -228,7 +220,7 @@ pub(crate) fn check_prose(raw: &str) -> Result<(), String> {
     scan.push_str(&text[cursor..]);
     // Scan all unmodified surrounding text, including credential families,
     // personal data and any later secret. The temporary copy is discarded.
-    crate::privacy::check_sop_body(&scan)
+    crate::privacy::check_reference_prose(&scan)
 }
 
 // A bounded composition of operation, workflow, modality and result lexemes.

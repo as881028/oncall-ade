@@ -229,7 +229,8 @@ pub(super) fn reference(
             Some(Value::String(text)) => Some(text.as_str()),
             _ => None,
         };
-        if plain.is_some_and(|text| super::sop_body::plain(text, within, summaries)) {
+        if let Some(text) = plain.filter(|s| super::sop_body::short_text(s, 4096, within)) {
+            reference_copy(summaries, text);
             return Some(History::References);
         }
     }
@@ -242,19 +243,6 @@ pub(super) fn reference(
             }
         }
     }
-    let fallback = unsupported_reference(value.as_ref(), raw, within);
-    let mut text = |s: &str| {
-        let allowed = matches!(role, Reference::Sop)
-            && !s.trim().is_empty()
-            && serde_json::from_str::<Value>(s).is_err()
-            && !s.trim_start().starts_with(['{', '[', '"'])
-            && super::reference_privacy::decoded(s).is_ok_and(|decoded|
-                decoded.len() <= 4096 && super::reference_privacy::check_prose(&decoded.replace("://", "/")).is_ok());
-        if allowed {
-            reference_copy(summaries, s);
-        }
-        allowed
-    };
     // Direct foreign reads remain a hard stop even if the response is also private.
     if let Some(v) = &value {
         for (i, obj) in [v, &v["result"]].into_iter().enumerate() {
@@ -274,14 +262,18 @@ pub(super) fn reference(
             }
         }
     }
-    // Privacy failure is never just a format mismatch, including envelope metadata.
-    if fallback == History::Restricted {
-        return Some(fallback);
+    // History retains its existing gate. For registered SOPs, first
+    // separate known summary fields so the fallback cannot scan them as
+    // generic metadata. The remaining envelope is still checked below.
+    let fallback = matches!(role, Reference::History)
+        .then(|| unsupported_reference(value.as_ref(), raw, within));
+    if fallback == Some(History::Restricted) {
+        return fallback;
     }
-    let allowed = match value {
-        None => text(raw),
-        Some(Value::String(s)) => text(&s),
-        Some(mut v) => {
+    let allowed = match value.as_ref() {
+        None | Some(Value::String(_)) => false,
+        Some(original) => {
+            let mut v = original.clone();
             let array = v.is_array();
             let nested = v["result"].is_object();
             let hits = if v.is_array() {
@@ -335,6 +327,10 @@ pub(super) fn reference(
     Some(if allowed {
         History::References
     } else {
+        let fallback = fallback.unwrap_or_else(|| unsupported_reference(value.as_ref(), raw, within));
+        if fallback == History::Restricted {
+            return Some(fallback);
+        }
         reject(if fallback == History::Quarantined {
             Rule::F001
         } else {
@@ -462,7 +458,7 @@ pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (boo
     (usable, bound && usable)
 }
 
-// Only the explicitly configured history search gets the lenient row format.
+// Keep both representations for the copy guard, never as source evidence.
 fn reference_copy(copies: &mut Vec<String>, text: &str) {
     copies.push(normalize(text));
     if let Ok(decoded) = super::reference_privacy::decoded(text) {
@@ -593,7 +589,7 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
 // Only the exact ID owned by this structured search row may occur in its
 // summary. This local projection never changes a tool query or model scope.
 fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool {
-    summary_text_checked(
+    summary_text(
         text,
         &|value| {
             let mut projected = String::with_capacity(value.len());
@@ -611,7 +607,6 @@ fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool 
             }
             within(&projected)
         },
-        true,
         true,
     )
 }
@@ -680,10 +675,7 @@ pub(super) fn history_labels(
     labels
 }
 
-fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool {
-    summary_text_checked(s, within, reference, false)
-}
-fn summary_text_checked(s: &str, within: &dyn Fn(&str) -> bool, reference: bool, history: bool) -> bool {
+fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, history: bool) -> bool {
     if s.trim().is_empty() {
         reject(Rule::F003);
         return false;
@@ -692,18 +684,19 @@ fn summary_text_checked(s: &str, within: &dyn Fn(&str) -> bool, reference: bool,
         reject(Rule::P001);
         return false;
     }
-    if reference {
-        let safe = if history {
-            super::reference_privacy::decoded(s).is_ok_and(|text| {
-                let text = text.replace("://", "/");
-                if text.len() > 1024 { reject(Rule::P001); return false; }
-                super::reference_privacy::check_prose(&text).is_ok()
-            })
-        } else {
-            super::reference_privacy::check_text(s).is_ok()
+    if history {
+        let Ok(decoded) = super::reference_privacy::decoded(s) else {
+            return false;
         };
-        if !safe { return false; }
-        if !super::reference_privacy::decoded(s).is_ok_and(|s| within(&s)) {
+        let text = decoded.replace("://", "/");
+        if text.len() > 1024 {
+            reject(Rule::P001);
+            return false;
+        }
+        if super::reference_privacy::check_prose(&text).is_err() {
+            return false;
+        }
+        if !within(&decoded) {
             reject(Rule::S001);
             return false;
         }
@@ -737,11 +730,10 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
     }
     {
         let _key = Field::child("key");
-        if !row
-            .get("key")
-            .and_then(Value::as_str)
-            .is_some_and(crate::model::company::assigned::valid_id)
-        {
+        if !row.get("key").and_then(Value::as_str).is_some_and(|id| {
+            crate::model::company::assigned::valid_id(id)
+                && (!ranked || super::reference_privacy::check_text(id).is_ok())
+        }) {
             reject(Rule::F003);
             return false;
         }
@@ -751,7 +743,11 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
         reject(Rule::F003);
         return false;
     };
-    summary_text(text, within, ranked)
+    if ranked {
+        super::sop_body::short_text(text, 1024, within)
+    } else {
+        summary_text(text, within, false)
+    }
 }
 
 pub(super) fn current_only(

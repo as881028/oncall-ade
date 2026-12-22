@@ -22,6 +22,36 @@ pub(super) fn matches(value: &Value) -> bool {
     })
 }
 
+// A registered SOP only supplies context. Its text is never admitted as
+// evidence or sent to the UI. Validate encoding and scope, not vocabulary.
+fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
+    let text = reference_privacy::decoded_limit(raw, limit).map_err(|_| History::Restricted)?;
+    if text.len() > limit {
+        reject(Rule::P001);
+        return Err(History::Restricted);
+    }
+    let invalid = text.chars().any(|c| {
+        (c.is_control() && !c.is_whitespace())
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
+                '\u{2060}'..='\u{206f}' | '\u{feff}')
+    });
+    if invalid {
+        reject(Rule::P003);
+        return Err(History::Restricted);
+    }
+    // Check the original form and its decoded counterpart. Neither may
+    // smuggle a second serialized payload in place of a document.
+    if [raw, text.as_str()].iter().any(|s| {
+        s.trim().is_empty()
+            || s.trim_start().starts_with(['{', '[', '"'])
+            || serde_json::from_str::<Value>(s).is_ok()
+    }) {
+        reject(Rule::F003);
+        return Err(History::Quarantined);
+    }
+    Ok(text)
+}
+
 pub(super) fn classify(
     value: &Value,
     envelope: &str,
@@ -61,23 +91,10 @@ pub(super) fn classify(
     }
     let _field = Field::child("result");
     let raw = value["result"].as_str()?;
-    let decoded = match reference_privacy::decoded_sop_body(raw) {
-        Ok(s) => s,
-        Err(()) => return Some(History::Restricted),
+    let decoded = match decoded_text(raw, 32 * 1024) {
+        Ok(text) => text,
+        Err(reason) => return Some(reason),
     };
-    // Both the original and decoded body must really be text, not another
-    // serialized payload. No fallback to files or truncated-output pointers.
-    if [raw, decoded.as_str()].iter().any(|s| {
-        s.trim().is_empty()
-            || s.trim_start().starts_with(['{', '[', '"'])
-            || serde_json::from_str::<Value>(s).is_ok()
-    }) {
-        reject(Rule::F003);
-        return Some(History::Quarantined);
-    }
-    if reference_privacy::check_prose(&decoded.replace("://", "/")).is_err() {
-        return Some(History::Restricted);
-    }
     if !observations::in_scope(raw, within) || !observations::in_scope(&decoded, within) {
         reject(Rule::S001);
         return None;
@@ -116,25 +133,15 @@ pub(super) fn classify(
     Some(History::References)
 }
 
-// Recognize the same prose in an already-supported short plain-text SOP.
-// Returning false leaves classification to the existing strict fallback.
-pub(super) fn plain(
-    raw: &str,
-    within: &dyn Fn(&str) -> bool,
-    copies: &mut Vec<String>,
-) -> bool {
-    let Ok(decoded) = reference_privacy::decoded(raw) else { return false; };
-    if decoded.len() > 4096
-        || [raw, decoded.as_str()].iter().any(|s| s.trim().is_empty()
-            || s.trim_start().starts_with(['{', '[', '"'])
-            || serde_json::from_str::<Value>(s).is_ok())
-        || reference_privacy::check_prose(&decoded.replace("://", "/")).is_err()
-        || !observations::in_scope(raw, within)
-        || !observations::in_scope(&decoded, within)
-    {
+// Only registered plain text and the summary field of a validated SOP
+// result row can use these smaller budgets. Metadata stays independent.
+pub(super) fn short_text(raw: &str, limit: usize, within: &dyn Fn(&str) -> bool) -> bool {
+    let Ok(decoded) = decoded_text(raw, limit) else {
+        return false;
+    };
+    if !observations::in_scope(raw, within) || !observations::in_scope(&decoded, within) {
+        reject(Rule::S001);
         return false;
     }
-    copies.push(observations::normalize(raw));
-    copies.push(observations::normalize(&decoded));
     true
 }

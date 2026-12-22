@@ -10,7 +10,9 @@ export async function testVerbatimFinal(
   const route = scenario.split(":")[1] as keyof typeof sample.questions;
   const id = route === "manual" ? "OPS-401" : route === "monitor" ? "KUMA-1" : undefined;
   const question = sample.questions[route];
-  const expected = route === "sop" || route === "comparison" ? sample.structured : sample.markdown;
+  const ticketSop = scenario.endsWith(":sop-source");
+  const expected = ticketSop ? JSON.stringify(sample.sopReply, null, 2)
+    : route === "sop" || route === "comparison" ? sample.structured : sample.markdown;
   const marker = "SYNTHETIC_FINAL_ONLY";
   const invoke = window.__TAURI__.core.invoke;
   let stage = "ready";
@@ -50,15 +52,30 @@ export async function testVerbatimFinal(
     const raw = () => card()?.querySelector<HTMLElement>("[data-opencode-final-text]");
     await wait(() => !!raw()?.getClientRects().length);
     const shown = card()!.textContent || "";
-    const facts = {
+    type Diagnostics = {runs: {events: {stage: string; status: string}[]}[]};
+    const diagnostics = await invoke<Diagnostics>("safe_diagnostics");
+    const facts: Record<string, boolean> = {
       exact: raw()!.textContent === expected,
       inert: raw()!.childElementCount === 0,
       unverified: /尚未驗證|未經查證|尚未查證|未驗證|非本案證據/.test(shown),
       received: !/調查未完成|這次調查沒有完成|無法取得回覆/.test(shown) && !m?.retry,
       noPromotion: !b.agent.messages.some(msg => msg.evidence.some(e => e.includes(marker))) &&
         Object.values(b.cases).every(c => !c.sessions.standard?.turns.length && !c.sessions.standard?.draft),
-      diagnosticsClean: !JSON.stringify(await invoke("safe_diagnostics")).includes(marker),
+      diagnosticsClean: !JSON.stringify(diagnostics).includes(marker),
     };
+    if (ticketSop) {
+      const events = diagnostics.runs.flatMap(r => r.events).filter(e => e.stage === "sop");
+      const issue = b.cases["OPS-401"].sessions.standard.issue;
+      const issueText = issue?.text ?? "";
+      // Transport success by itself does not prove that ADE accepted a manual.
+      facts.sopAccepted = events.some(e => e.status === "success") && !events.some(e => e.status === "failed")
+        && issueText.includes(sample.sopReply.conclusion) && issueText.includes("SOP 只供參考")
+        && !/REF_RESTRICTED|REF_FORMAT|REF_MODEL_REFERENCE/.test(shown);
+      facts.referenceOnly = !!m && m.number === issue?.chat_message && !m.evidence.length
+        && sample.sopReply.evidence.every(quote => issueText.includes(quote))
+        && !/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//.test(
+          shown + JSON.stringify(diagnostics) + JSON.stringify(b));
+    }
     stage = "verbatim";
     result(Object.values(facts).every(Boolean) ? "PASS" : "FAIL", facts);
   } catch (err) {

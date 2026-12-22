@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const {DatabaseSync}=require('node:sqlite');
 exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,completed,exports})=>{
  const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
- const independentSuffix=entry.independent?':'+encodeURIComponent(entry.term):'';
+ const independentSuffix=entry.sopBody?':sop-source':entry.independent?':'+encodeURIComponent(entry.term):'';
  const before=started.length;
  assert(['manual','follow','retry','general','sop','comparison','monitor','personal','feedback'].includes(entry.route));
  const state=home+'/entry-state';
@@ -25,7 +25,8 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
   const profile=home+'/entry-monitor.json';fs.writeFileSync(profile,JSON.stringify({company:{mcp_port:port,assigned:{tool,workspace}}}));
   extra={...extra,ADE_PROFILE:profile,ADE_COMPANY_MODEL_TOKEN:undefined,ADE_KUMA_PORT:String(port),ADE_KUMA_INTERVAL:'1',ADE_KUMA_AUTH:'Bearer fixture-kuma'};
  }
- if(entry.gap?.route==='sop')extra.ADE_OPENCODE_REFERENCE_TOOLS=JSON.stringify({desk_manual:'sop'});
+ if(entry.gap?.route==='sop' || entry.sopBody)extra.ADE_OPENCODE_REFERENCE_TOOLS=JSON.stringify({desk_manual:'sop'});
+ if(entry.sopBody)exports.ticketSop=true;
  const output=await run(extra);
  const match=output.match(/ACCEPTANCE_RESULT=(\{[^\n]+\})/);
  assert(match,'missing desktop outcome');
@@ -48,6 +49,13 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    for(const table of ["workspace","investigations","cases","history","audit","outbox"]) {
      const rows=stored.prepare("SELECT * FROM "+table).all();
      assert(!JSON.stringify(rows).includes("SYNTHETIC_FINAL_ONLY"),"raw final persisted in "+table);
+     if(entry.sopBody)assert.doesNotMatch(JSON.stringify(rows),/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//,"SOP body persisted in "+table);
+   }
+   if(entry.sopBody) {
+     const item=JSON.parse(stored.prepare("SELECT body FROM cases WHERE id=?").get("OPS-401").body);
+     const session=item.sessions.standard;
+     result.sourceRestricted=/REF_RESTRICTED/.test(session.issue?.text || "");
+     assert.equal(session.turns.length,0,"reference turned into verified Ticket evidence");
    }
    result.noPersistence=true;
  }

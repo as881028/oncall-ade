@@ -6,6 +6,12 @@
     "monitor": "重新查證",
     "manual": ""
   },
+  "sopReply": {
+    "conclusion": "請核對服務端的變更時序",
+    "evidence": ["OPS-401 工單延遲", "OPS-401 監控 231ms"],
+    "gaps": [],
+    "next": "比對部署時段"
+  },
   "markdown": "## **更新失败**  🔍\n\n\tOAuth access token 自動更新失敗  \npassword=SYNTHETIC_FINAL_ONLY\n<a href=\"https://example.invalid/\">API key</a>\n\n終行   保留間距",
   "structured": "{\n  \"conclusion\": \"database password 輪替作業需要核對\",\n  \"evidence\": [],\n  \"gaps\": [\"<b>Authorization header</b>\"],\n  \"next\": \"token=SYNTHETIC_FINAL_ONLY\"\n}"
 }

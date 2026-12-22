@@ -25,9 +25,9 @@ fn normalized(value: &str) -> String {
 pub fn check_text(value: &str) -> Result<(), String> {
     check_text_limit(value, 4096)
 }
-// Called only after the registered SOP result-envelope contract is checked.
-// Recognize narrow reference status prose, then scan the entire bounded body.
-pub(crate) fn check_sop_body(value: &str) -> Result<(), String> {
+// Strict prose checks for history, monitoring and model field adoption.
+// Registered SOP documents have a separate text and scope contract.
+pub(crate) fn check_reference_prose(value: &str) -> Result<(), String> {
     let established = {
         let _mute = crate::diagnostics::Mute::new();
         check_reference_limit(value, 32 * 1024)
