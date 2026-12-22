@@ -221,7 +221,7 @@ async function model(req, res) {
       assert.deepEqual(Object.keys(data).sort(), ["kb","result"]);
       assert.equal(data.kb, "SYNTHETIC_SOP_SOURCE");
       assert.equal(typeof data.result, "string");
-      assert.equal(Buffer.byteLength(data.result), company.freeText ? 4096 : 14*1024);
+      assert.equal(Buffer.byteLength(data.result), company.freeText ? 4096 : 24*1024);
     }
     const hit = history ? data.result.results[0] : null;
     if (history) assert.equal(hit.key, "ARCH-901");
@@ -234,6 +234,11 @@ async function model(req, res) {
            "- \u672a\u78ba\u8a8d\u5f71\u97ff\u4eba\u6578", "1. \u8acb\u4f7f\u7528\u8005\u63d0\u4f9b\u6642\u6bb5", draft].join("\n")
         : ["[\u521d\u5224] " + context, evidence[1], "\u672a\u78ba\u8a8d\u5f71\u97ff\u4eba\u6578", draft].join("\n"));
     }
+    // Representation-equivalent current quotes remain independently verified.
+    // Rewrites and cross-field joins must not become evidence.
+    evidence[0] = evidence[0].replace(" ", "\r\n\t");
+    evidence[1] = evidence[1].replace(" 監控 ", "  監控\t");
+    evidence.push(id + " REWRITTEN_MEASUREMENT 999ms", returned[1].content + " " + returned[2].content);
     // Deliberately mix a reference quote with two valid current readings.
     if (history) evidence.push(hit.summary);
     next = "回覆草稿（未送出）請提供影響時段";

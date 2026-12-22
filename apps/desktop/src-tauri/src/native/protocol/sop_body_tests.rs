@@ -26,7 +26,7 @@ fn isolated(result: Result<Turn>) {
 }
 #[test]
 fn registered_sop_body_budget_keeps_analysis_current_quote_and_next() {
-    for n in [4096, 14 * 1024, 16 * 1024] {
+    for n in [4096, 14 * 1024, 16 * 1024, 24 * 1024, 32 * 1024] {
         let turn = run(
             json!({"result":body(n),"kb":"synthetic-manual-label"}),
             draft(),
@@ -55,10 +55,10 @@ fn sop_body_scans_sensitive_and_encoded_tail_and_scope() {
         "%4f%50%53%2d%34%30%32",
         "%FF",
     ] {
-        isolated(run(json!({"result":body(14*1024)+tail}), draft()));
+        isolated(run(json!({"result":body(24*1024)+tail}), draft()));
     }
     for tail in [" version %76%32", r" version \u0076\u0032"] {
-        assert!(run(json!({"result":body(14*1024)+tail}), draft())
+        assert!(run(json!({"result":body(24*1024)+tail}), draft())
             .unwrap()
             .conclusion
             .contains("需再確認部署條件"));
@@ -78,7 +78,7 @@ fn sop_body_scans_sensitive_and_encoded_tail_and_scope() {
 #[test]
 fn sop_body_limits_and_exact_envelope_only() {
     for output in [
-        json!({"result":body(16*1024+1)}),
+        json!({"result":body(32*1024+1)}),
         json!({"result":body(4096),"kb":"x".repeat(1025)}),
         json!({"result":{"text":body(4096)}}),
         json!({"result":[body(4096)]}),
@@ -168,4 +168,12 @@ fn sop_body_and_metadata_cannot_be_copied_or_be_evidence() {
     let mut answer = draft();
     answer["next"] = json!("token=SYNTHETIC_VALUE");
     assert!(run(json!({"result":body(14*1024)}), answer).is_err());
+}
+
+#[test]
+fn sop_envelope_budget_remains_below_global_tool_receipt_limit() {
+    let value = json!({"result":"\n".repeat(25 * 1024)});
+    let envelope = value.to_string();
+    assert!(envelope.len() > 48 * 1024 && envelope.len() < 65536);
+    assert!(matches!(sop_body::classify(&value, &envelope, &|_| true, &mut Vec::new()), Some(History::Restricted)));
 }

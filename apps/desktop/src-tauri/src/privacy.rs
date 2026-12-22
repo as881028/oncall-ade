@@ -28,7 +28,7 @@ pub fn check_text(value: &str) -> Result<(), String> {
 // Called only after the registered SOP result-envelope contract is checked.
 // Recognize narrow reference status prose, then scan the entire bounded body.
 pub(crate) fn check_sop_body(value: &str) -> Result<(), String> {
-    check_reference_limit(value, 16 * 1024)
+    check_reference_limit(value, 32 * 1024)
 }
 pub(crate) fn check_reference_text(value: &str) -> Result<(), String> {
     check_reference_limit(value, 4096)

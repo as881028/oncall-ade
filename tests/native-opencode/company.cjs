@@ -340,6 +340,11 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError || exports.restricted) ? " 工單延遲" : " 服務延遲")));
           assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
           assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError && !exports.restricted);
+          if (variant === "references") {
+            assert(session.issue.text.includes("引文未核對，不列為證據"));
+            assert(session.issue.text.includes("可核對並顯示 2 則"));
+            assert(!session.issue.text.includes("REWRITTEN_MEASUREMENT"));
+          }
           if (exports.restricted) {
             assert(session.issue.text.includes("REF_RESTRICTED"));
             assert.doesNotMatch(body,/SYNTHETIC_RESTRICTED_SENTINEL/);

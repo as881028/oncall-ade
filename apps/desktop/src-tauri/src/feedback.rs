@@ -65,3 +65,19 @@ impl Board {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod boundary_audit {
+    #[test]
+    fn credential_record_fails_before_key_lookup_or_http() {
+        // exchange validates all records before constructing an authenticated
+        // HTTP client. No environment/config/credential changes for this test.
+        let record = serde_json::json!({"id":"OPS-401","note":"token=SYNTHETIC_EGRESS_SENTINEL"});
+        assert!(super::validate(&record).is_err());
+        let result = super::exchange(&[record], 0);
+        assert_eq!(
+            result.unwrap_err(),
+            "欄位可能含憑證、個資或無法安全判讀的內容，已停止處理"
+        );
+    }
+}

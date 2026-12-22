@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.15 | [SOP 容量與引文提示](docs/validation/v2.97.15.md) | 已登錄正文 32 KiB；未核對引文與原文分開呈現；保留來源及資料保護 |
 | v2.97.14 | [原創小烏鴉圖示](docs/audits/v2.97.14-crow-icon.md) | 向量來源、各平台圖示、實際 macOS bundle 與 favicon；不改值班流程 |
 | v2.97.13 | [同輪執行進度](docs/audits/v2.97.13-visible-opencode-progress.md) | 正常工單階段、工具分類狀態與 ADE 量測時間；依實際分支區分收單與查案錯誤，不新增模型呼叫 |
 | v2.97.12 | [依回條區分結果](docs/audits/v2.97.12-observed-receipt-status.md) | 來源應用層失敗、截斷／上游限制、ADE 等待逾時各自呈現，不新增 prompt |

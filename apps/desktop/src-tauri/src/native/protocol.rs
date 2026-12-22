@@ -540,9 +540,12 @@ impl Answer<'_> {
             Some("工具已執行，但未回傳可核對的內容".to_owned())
         } else if claimed != kept {
             let mut detail = format!(
-                "本輪有 {} 筆工具輸出，{claimed} 則引用中可核對並顯示 {kept} 則，其餘已排除",
+                "本輪有 {} 筆工具輸出，{claimed} 則引用中可核對並顯示 {kept} 則；其餘引文未核對，不列為證據",
                 self.outputs.len()
             );
+            if ticket.is_some() {
+                detail.push_str("。已收到的 OpenCode 原文另列");
+            }
             if hidden > 0 {
                 detail.push_str(&format!("（含 {hidden} 則受限資料）"));
             }
@@ -1829,7 +1832,8 @@ mod tests {
         let sources = ["Uptime Kuma KUMA-1 · 231ms".to_string()];
         let turn = answer.turn("比較", 1, Some(&sources)).unwrap();
         assert_eq!(turn.evidence, ["231ms", "608ms"]);
-        assert!(turn.gaps[0].contains("排除"));
+        assert!(turn.gaps[0].contains("引文未核對，不列為證據"));
+        assert!(!turn.gaps[0].contains("原文另列"));
         let direct = Answer {
             text: json!({"conclusion":"請依值班手冊核對","evidence":[],"gaps":[],"next":""})
                 .to_string(),
@@ -1871,7 +1875,8 @@ mod tests {
         };
         let turn = answer.turn("查證", 1, None).unwrap();
         assert_eq!(turn.evidence, [observed]);
-        assert!(turn.gaps[0].contains("排除"));
+        assert!(turn.gaps[0].contains("引文未核對，不列為證據"));
+        assert!(!turn.gaps[0].contains("原文另列"));
         let skill = Answer {
             text: summary.to_string(),
             model: "local/test".into(),

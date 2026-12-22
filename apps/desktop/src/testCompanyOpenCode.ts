@@ -183,6 +183,15 @@ export async function testCompanyOpenCode(
         throw Error("Reference isolation lost current readings or exposed a draft/source");
       const marker = isolated ? code : msg.text.includes("本輪沒有成功") ? "本輪沒有成功" : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
+      if (msg.text.includes("引文未核對")) {
+        await wait(() => !!document.querySelector(card(id))?.textContent?.includes("引文未核對，不列為證據"));
+        const received = await invoke<{parts:string[]|null;state:string}>("opencode_final_text", {id,generation:session.generation});
+        if (received.parts) {
+          await wait(() => Array.from(document.querySelectorAll('[data-opencode-final="'+id+'"] [data-opencode-final-text]'))
+            .some(el => el.textContent === received.parts!.join("")));
+          if (!received.parts.join("").includes("evidence")) throw Error("Missing original unmatched citations");
+        } else if (received.state !== "not_retained") throw Error("Citation mismatch erased current original reply");
+      }
       if (msg.text.includes("## ")) {
         const reply = document.querySelector(card(id) + " .answerText");
         if (!reply?.querySelector("h2")?.textContent?.includes(id) ||

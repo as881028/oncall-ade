@@ -408,6 +408,24 @@ mod tests {
     }
 
     #[test]
+    fn credential_metadata_is_omitted_before_prompt_without_changing_assignment() {
+        let mut b = assigned_board();
+        b.cases.get_mut(ID).unwrap().title = "token=SYNTHETIC_PROMPT_SENTINEL".into();
+        b.cases.get_mut(ID).unwrap().description = "password=SYNTHETIC_DESCRIPTION_SENTINEL".into();
+        let before = serde_json::to_value(&b.cases).unwrap();
+        let prompt = protocol::prompt(&b.cases[ID], "核對本案", &|s| {
+            model::dispatch::within_ticket(&b, ID, s, now())
+        })
+        .unwrap();
+        assert!(prompt.contains(ID));
+        assert!(!prompt.contains("SYNTHETIC_"));
+        assert_eq!(serde_json::to_value(&b.cases).unwrap(), before);
+        assert!(
+            protocol::prompt(&b.cases[ID], "token=SYNTHETIC_QUESTION_SENTINEL", &|_| true).is_err()
+        );
+    }
+
+    #[test]
     fn operational_title_reaches_scoped_prompt_without_any_other_case() {
         let mut b = assigned_board();
         b.cases.get_mut(ID).unwrap().title = "Azure token 更新失敗".into();

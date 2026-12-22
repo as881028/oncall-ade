@@ -8,8 +8,8 @@ pub(super) fn decoded(raw: &str) -> Result<String, ()> {
     decoded_limit(raw, 4096)
 }
 pub(super) fn decoded_sop_body(raw: &str) -> Result<String, ()> {
-    let text = decoded_limit(raw, 16 * 1024)?;
-    if text.len() > 16 * 1024 {
+    let text = decoded_limit(raw, 32 * 1024)?;
+    if text.len() > 32 * 1024 {
         reject(Rule::P001);
         return Err(());
     }

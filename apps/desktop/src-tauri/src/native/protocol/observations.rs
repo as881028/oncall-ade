@@ -683,3 +683,51 @@ pub(super) fn in_scope(raw: &str, within: &dyn Fn(&str) -> bool) -> bool {
     }
     within(raw)
 }
+
+#[cfg(test)]
+mod citation_format_audit {
+    use super::*;
+
+    #[test]
+    fn parsed_json_crlf_tabs_and_equivalent_whitespace_match() {
+        let source = r#"{"description":"Queue\r\n  delay\t231 ms; \u7248\u672c v2"}"#;
+        for quote in [
+            "Queue delay 231 ms; 版本 v2",
+            "Queue\n delay\t231 ms; 版本 v2",
+        ] {
+            assert!(source_contains(source, quote));
+        }
+    }
+
+    #[test]
+    fn rewrites_and_cross_field_joins_do_not_become_quotes() {
+        let source = r#"{"first":"Queue delay 231 ms","second":"Version v2"}"#;
+        assert!(source_contains(source, "Queue delay 231 ms"));
+        for quote in [
+            "Queue delay 232 ms",
+            "Queue latency 231 ms",
+            "Queue delay 231 ms Version v2",
+        ] {
+            assert!(!source_contains(source, quote));
+        }
+    }
+
+    #[test]
+    fn one_unmatched_quote_does_not_change_independent_matches() {
+        let source = r#"{"description":"Queue\r\n delay 231 ms"}"#;
+        let quotes = ["Queue delay 999 ms", "Queue delay 231 ms"];
+        let matches: Vec<_> = quotes.iter().map(|q| source_contains(source, q)).collect();
+        assert_eq!(matches, [false, true]);
+    }
+
+    #[test]
+    fn excluded_reference_and_credential_values_are_not_evidence() {
+        let mut observations = Observations::default();
+        observations
+            .add(r#"{"description":"Current delay 231 ms","token":"SYNTHETIC_CREDENTIAL"}"#);
+        observations.exclude(r#"{"summary":"Historical delay 999 ms"}"#);
+        assert!(observations.matches("Current delay 231 ms"));
+        assert!(!observations.matches("Historical delay 999 ms"));
+        assert!(!observations.matches("SYNTHETIC_CREDENTIAL"));
+    }
+}

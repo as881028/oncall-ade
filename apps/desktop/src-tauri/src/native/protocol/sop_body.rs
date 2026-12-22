@@ -28,7 +28,7 @@ pub(super) fn classify(
     within: &dyn Fn(&str) -> bool,
     copies: &mut Vec<String>,
 ) -> Option<History> {
-    if envelope.len() > 24 * 1024 {
+    if envelope.len() > 48 * 1024 {
         reject(Rule::P001);
         return Some(History::Restricted);
     }
