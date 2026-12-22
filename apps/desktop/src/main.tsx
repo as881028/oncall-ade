@@ -1,3 +1,4 @@
+import {OpenCodeFinalReply} from "./OpenCodeFinalReply";
 import {SafeDiagnostics} from "./SafeDiagnostics";
 import {
   Activity,
@@ -424,6 +425,8 @@ function Details({
                   </small>
                 </p>
                 {round === "standard" && (advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
+                {round==="standard" && s?.agent_dispatch && !c.alert && b.model.analysis_engine==="opencode" &&
+                  <OpenCodeFinalReply id={c.id} generation={s.generation} running={active}/>}
                 {s?.state === "blocked" && s.issue && (
                   <article aria-live="polite">
                     <small>本次調查未完成　{s.question}</small>

@@ -129,6 +129,10 @@ async function model(req, res) {
   const ids = [...new Set(JSON.stringify(messages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
   assert.equal(ids.length, 1, "mixed or missing issue IDs " + ids);
   const [id] = ids;
+  if(company?.preview) {
+    const current=JSON.stringify(messages[index]);
+    assert(!current.includes("Azure token") && !current.includes("ARCH-901"),"Unsafe or foreign source prose forwarded instead of ID lookup");
+  }
   const reference = company && company.references && (id === issue ? "desk_search" : "desk_manual");
   assert(returned.length <= (reference ? 4 : 3), "unexpected tool loop");
   for (const name of ["skill", "desk_ticket", "desk_monitor"])
@@ -278,7 +282,7 @@ async function execute(file, args, cwd, extra = {}) {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];
     assert(!output.includes(key) && !diagnostic.includes(key), "credential in output");
-    if(extra.ADE_LOCAL_FINAL_PREVIEW) assert.doesNotMatch(output+diagnostic,
+    if(company?.preview) assert.doesNotMatch(output+diagnostic,
       /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");
     assert.equal(code, 0, "command failed " + [signal || code, diagnostic, output].join("\n").slice(-3000));

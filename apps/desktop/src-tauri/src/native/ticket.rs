@@ -292,7 +292,9 @@ pub(crate) fn investigate(
             return Err(CHANGED.into());
         }
         let (_, q) = model::dispatch::native_target(&b, id, question, None, now())?;
-        let body = protocol::prompt(&b.cases[id], &q)?;
+        let body = protocol::prompt(&b.cases[id], &q, &|text| {
+            model::dispatch::within_ticket(&b, id, text, now())
+        })?;
         if !model::dispatch::within_ticket(&b, id, &body, now()) {
             return Err("內容涉及其他 Ticket，未送出調查".into());
         }
@@ -399,6 +401,23 @@ mod tests {
             t,
         );
         b
+    }
+
+    #[test]
+    fn operational_title_reaches_scoped_prompt_without_any_other_case() {
+        let mut b = assigned_board();
+        b.cases.get_mut(ID).unwrap().title = "Azure token 更新失敗".into();
+        model::ticket::investigate(&mut b, ID, "", now()).unwrap();
+        let q = &b.cases[ID].sessions["standard"].question;
+        let (_, q) = model::dispatch::native_target(&b, ID, q, None, now()).unwrap();
+        let body = protocol::prompt(&b.cases[ID], &q, &|s| {
+            model::dispatch::within_ticket(&b, ID, s, now())
+        })
+        .unwrap();
+        assert!(
+            model::dispatch::within_ticket(&b, ID, &body, now()),
+            "{body}"
+        );
     }
 
     #[test]

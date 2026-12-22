@@ -123,9 +123,9 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
     })
 }
 
-fn failure(reason: &str) -> InvestigationIssue {
-    // Only fixed public statuses cross this boundary; never echo a raw error.
-    let (stage, code, action) = match reason {
+fn failure_fields(reason: &str) -> (&'static str, &'static str, &'static str) {
+    // Legacy reason codes remain compatible; delivery is classified by receipt facts.
+    match reason {
         "查案逾時，已停止本輪。請核對來源後再查。" | "讀取 MCP 狀態逾時" => {
             (
                 "模型／來源等待",
@@ -159,15 +159,24 @@ fn failure(reason: &str) -> InvestigationIssue {
         _ => (
             "查案結果接收",
             "REJECTED",
-            "開啟安全診斷後手動重新查案，依階段與規則碼核對設定",
+            "查看本輪接收階段與 OpenCode、來源可用狀態",
         ),
-    };
+    }
+}
+fn failure(reason: &str) -> InvestigationIssue {
+    let (stage, code, action) = failure_fields(reason);
     let summary = format!("調查未完成｜{code}");
     InvestigationIssue {
         summary: summary.clone(),
-        text: format!("{summary}\n階段：{stage}\n本次沒有可顯示的安全 AI 回覆；未送出或寫回。\n下一步：{action}。"),
+        text: format!("{summary}\n階段：{stage}\n本次沒有通過既有核對的結果；未送出或寫回。\n下一步：{action}。"),
         chat_message: None,
     }
+}
+
+fn received_unadopted(reason: &str) -> InvestigationIssue {
+    let (_, code, _) = failure_fields(reason);
+    let summary = format!("回覆已收到｜{code}");
+    InvestigationIssue {summary:summary.clone(),text:format!("{summary}\n階段：證據與輸出採用\n本輪 OpenCode 最終文字已收到，原文另列、未經查證；這項採用判定不會隱藏原文。\n下一步：可直接查看原文，本次不需為了顯示回答而重查。未送出或寫回。"),chat_message:None}
 }
 
 // Only an already scoped, privacy-checked result
@@ -208,7 +217,15 @@ fn finish_response(b: &mut Board, j: &Job, response: Result<&native::Analysis, &
             Some(result) => return finish(b, j, Some(result), t),
             None => unverified(j, info),
         },
-        Err(reason) => failure(reason),
+        Err(reason) => {
+            if ticket::executing(b)
+                .is_some_and(|(id, generation)| crate::final_receipt::received(&id, generation))
+            {
+                received_unadopted(reason)
+            } else {
+                failure(reason)
+            }
+        }
     };
     finish_with_issue(b, j, None, Some(issue), t);
 }
@@ -229,17 +246,12 @@ impl Output {
 
 pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Request) {
     use crate::diagnostics::{Reason, Run, Stage};
-    let manual = app
-        .board
-        .lock()
-        .is_ok_and(|b| b.model.sent.as_ref().is_some_and(|s| !s.automatic));
-    let _preview = crate::final_preview::begin(
+    let _receipt = crate::final_receipt::begin(
         app,
         match &request {
             Request::Ticket { id, .. } => Some(id.as_str()),
             _ => None,
         },
-        manual,
     );
     let mut trace = Run::new();
     let _context = trace.context();
@@ -611,5 +623,27 @@ mod tests {
         let j = next(&b, t).unwrap();
         assert!(!claim(&mut b, &j).unwrap());
         assert!(!active(&b, &j, t));
+    }
+}
+
+#[cfg(test)]
+mod delivery_classification_tests {
+    use super::*;
+    #[test]
+    fn received_text_is_not_a_whole_run_failure_or_a_request_to_repeat() {
+        for reason in [
+            "回覆含疑似憑證、個資或受限內容，已停止顯示",
+            "查案結果超出已核對範圍，已捨棄結果",
+            "SYNTHETIC_UNKNOWN_REASON",
+        ] {
+            let received = received_unadopted(reason);
+            assert!(received.summary.starts_with("回覆已收到｜"));
+            assert!(
+                !received.text.contains("調查未完成")
+                    && !received.text.contains("開啟安全診斷")
+                    && !received.text.contains("SYNTHETIC_UNKNOWN_REASON")
+            );
+            assert!(failure(reason).summary.starts_with("調查未完成｜"));
+        }
     }
 }

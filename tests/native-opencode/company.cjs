@@ -144,6 +144,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     return db;
   };
   async function checkPreview() {
+  const originalTitles=issues.map(i=>i.title);
+  issues[0].title="Azure token 更新失敗";
+  issues[1].title="OAuth authorization %2F 與 ARCH-901 相關";
   exports.preview = true;
   exports.references = true;
   exports.restricted = true;
@@ -151,7 +154,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   const previewOffset=started.length;
   exports.previewOffset=previewOffset;
   for(const phase of ["local-preview","local-preview-restart"]) {
-    const output=await run({...env,ADE_TEST_HOME:previewHome,ADE_LOCAL_FINAL_PREVIEW:"1",ADE_OPENCODE_BIN:home+"/preview/opencode",ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
+    const output=await run({...env,ADE_TEST_HOME:previewHome,ADE_OPENCODE_BIN:home+"/preview/opencode",ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
     assert.match(output,/ADE smoke passed \(hidden\)/);
     assert.equal(started.length-previewOffset,8,"Preview triggered an automatic or duplicate request");
     const db=database(previewHome);
@@ -160,8 +163,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       assert.doesNotMatch(persisted,/SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|INERT_PREVIEW|long final text|SYNTHETIC_PREVIEW_ERROR/);
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
     } finally {db.close();}
-    console.log("PASS",phase,"manual exact multipart inert final text, REF_RESTRICTED and output rejection retained, no persisted raw text or automatic dispatch");
+    console.log("PASS",phase,"normal Azure assignment → real OpenCode → exact multipart final text, evidence isolation retained, no persisted raw text or automatic dispatch");
   }
+  issues.forEach((item,i)=>{item.title=originalTitles[i];});
   exports.preview=false;exports.references=false;exports.restricted=false;
   }
   if(previewOnly) {await checkPreview();return;}
@@ -383,7 +387,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
         assert(issues.length > 0);
         for (const issue of issues) {
-          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : "調查未完成｜"));
+          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"));
           const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }

@@ -165,6 +165,14 @@ pub(super) fn delegated(b: &mut Board, j: &Job, tool: Option<(&str, &str)>, t: u
         return;
     }
     let company = b.model.company;
+    // A native Ticket reservation authorizes an ID lookup, not forwarding
+    // these local progress labels as model inputs or verified evidence.
+    let bound_ticket = ticket::native_mode(b)
+        && ticket::current(b, t)
+        && b.model
+            .ticket
+            .as_ref()
+            .is_some_and(|link| j.topics == [link.id.clone()]);
     let Some(p) = b.model.progress.as_mut().filter(|p| !p.delegated) else {
         return;
     };
@@ -180,7 +188,8 @@ pub(super) fn delegated(b: &mut Board, j: &Job, tool: Option<(&str, &str)>, t: u
             p.readings.insert(format!("MCP {name}"), short(text, 320));
         }
     }
-    if !p.stale
+    if !bound_ticket
+        && !p.stale
         && (p.readings.is_empty()
             || p.readings
                 .iter()

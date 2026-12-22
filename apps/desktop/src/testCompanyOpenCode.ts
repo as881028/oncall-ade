@@ -10,6 +10,7 @@ export async function testCompanyOpenCode(
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const first = "OPS-401", second = "OPS-402";
+  const terminal=(text?:string)=>!!text && /^(調查未完成|回覆已收到)｜/.test(text);
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
   async function showDetails(id: string) {
     await revealShiftHistory(wait);
@@ -25,7 +26,7 @@ export async function testCompanyOpenCode(
     for (let n = 0; n < 300; n++) {
       const b = await read();
       if (check(b)) return b;
-      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !c.sessions.standard.issue?.text.startsWith("調查未完成｜")))) {
+      if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !terminal(c.sessions.standard.issue?.text)))) {
         throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -54,66 +55,62 @@ export async function testCompanyOpenCode(
   }
   const initial = await observe("company assignments", ready);
   const invoke=window.__TAURI__.core.invoke;
-  const preview=await invoke<{available:boolean;enabled:boolean;parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
-  if(!preview.available && (preview.enabled || preview.parts!==null || document.querySelector("[data-final-preview-arm]")))throw Error("Flag-off preview was exposed");
-  if(preview.available) {
-    if(preview.enabled || preview.parts!==null || document.querySelector("[data-final-preview-text]"))throw Error("Preview was not off on startup");
-    const settled=await observe("preview initial", b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
-    if(settled.cases[first].sessions.standard.generation > settled.cases[second].sessions.standard.generation + 3) {await replay(settled);return;}
+  if(initial.cases[first]?.title==="Azure token 更新失敗") {
+    const settled=await observe("normal final initial",b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
+    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string}>("opencode_final_text",{id,generation});
+    if(settled.cases[first].sessions.standard.generation>settled.cases[second].sessions.standard.generation+3) {
+      for(const id of [first,second]) {
+        const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
+        if(v.parts!==null || v.state!=="not_retained")throw Error("Raw final persisted across restart");
+      }
+      await replay(settled);return;
+    }
+    if((await fetchText(first,settled.cases[first].sessions.standard.generation)).state==="no_text")throw Error("Synthetic initial attempt returned no text");
+    for(const id of [first,second]) {
+      await showDetails(id);
+      await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-opencode-final-text]'));
+    }
     await showDetails(first);
-    const arm=document.querySelector<HTMLButtonElement>('[data-final-preview-arm="'+first+'"]');
-    if(!arm || arm.disabled)throw Error("Missing local preview enable action");
-    arm.click();
-    await wait(()=>!!document.querySelector("[data-local-final-preview]"));
+    const selector='[data-opencode-final="'+first+'"]';
     const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
     for(let n=0;n<expected.length;n++) {
       const priorGeneration=(await read()).cases[first].sessions.standard.generation;
       await wait(()=>!!recheck());recheck()!.click();
-      const done=await observe("preview manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
-      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_RESTRICTED"))throw Error("Reference isolation lost");
-      if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched citations were falsely verified");
-      if(n===1) {
-        const receipt=await invoke<{parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
-        if(receipt.parts?.length!==2 || receipt.parts.join("")!==expected[n])throw Error("Multipart receipt was changed");
-      }
-      if(expected[n]) await wait(()=>document.querySelector("[data-final-preview-text]")?.textContent===expected[n]);
-      else await wait(()=>!!document.querySelector("[data-final-preview-empty]"));
-      if(n===1) {
-        const panel=document.querySelector<HTMLElement>("[data-local-final-preview]")!;
-        if(panel.getBoundingClientRect().height>window.innerHeight*.5 || panel.scrollHeight<=panel.clientHeight)throw Error("Long preview obscures the investigation controls");
-        panel.scrollTop=panel.scrollHeight;
-        if(panel.scrollTop===0)throw Error("Long preview cannot scroll to the end");
-      }
-      if(document.querySelector("[data-local-final-preview] a, [data-local-final-preview] script"))throw Error("Preview interpreted active content");
-      if(JSON.stringify(done).includes("SYNTHETIC_LOCAL_PREVIEW") || JSON.stringify(done).includes("SYNTHETIC_FOREIGN_PREVIEW"))throw Error("Raw preview entered Board");
-      const other=await invoke<{parts:string[]|null}>("local_final_preview",{id:second,enabled:null});
-      if(other.parts!==null)throw Error("Cross-case preview disclosure");
-      if(n===1) {
-        await showDetails(second);
-        await wait(()=>!document.querySelector("[data-local-final-preview]"));
-        const lost=await invoke<{parts:string[]|null}>("local_final_preview",{id:first,enabled:null});
-        if(lost.parts!==null)throw Error("Case switch did not clear preview");
-        await showDetails(first);
-        document.querySelector<HTMLButtonElement>('[data-final-preview-arm="'+first+'"]')!.click();
-        await wait(()=>!!document.querySelector("[data-local-final-preview]"));
-      }
+      const done=await observe("normal final manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
+      const generation=done.cases[first].sessions.standard.generation;
+      if((await fetchText(first,priorGeneration)).parts!==null)throw Error("Old round exposed the new answer");
+      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_RESTRICTED"))throw Error("Reference evidence isolation lost");
+      if(n===3 && !done.cases[first].sessions.standard.issue?.text.startsWith("回覆已收到｜"))throw Error("Received text mislabeled as whole-run failure");
+      if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched evidence was falsely verified");
       await showDetails(first);
+      if(expected[n])await wait(()=>document.querySelector(selector+" [data-opencode-final-text]")?.textContent===expected[n]);
+      else await wait(()=>!!document.querySelector(selector+" [data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/));
+      const phase=await fetchText(first,generation);
+      if(n===2 && phase.state!=="no_text")throw Error("Empty final misreported as dispatch failure");
+      if(n===5 && phase.state!=="after_send")throw Error("Sent model failure misreported as pre-send");
+      if(document.querySelector(card(first))?.textContent?.match(/本次沒有可顯示的安全 AI 回覆|開啟安全診斷後/))throw Error("Obsolete blanket rejection advice remains");
+      if(n===1) {
+        const v=await fetchText(first,generation);
+        if(v.parts?.length!==2 || v.parts.join("")!==expected[n])throw Error("Multipart final changed");
+        const panel=document.querySelector<HTMLElement>(selector)!;
+        if(panel.getBoundingClientRect().height>window.innerHeight*.5 || panel.scrollHeight<=panel.clientHeight)throw Error("Long final cannot scroll");
+        panel.scrollTop=panel.scrollHeight;
+        if(!panel.scrollTop)throw Error("Long final end unavailable");
+      }
+      if(document.querySelector(selector+" a,"+selector+" script"))throw Error("Final text executed markup");
+      if(JSON.stringify(done).includes("SYNTHETIC_LOCAL_PREVIEW") || JSON.stringify(done).includes("SYNTHETIC_FOREIGN_PREVIEW"))throw Error("Raw text entered Board");
+      if((await fetchText(second,generation)).parts!==null)throw Error("Wrong case/generation exposed text");
     }
-    document.querySelector<HTMLButtonElement>("[data-final-preview-disable]")!.click();
-    await wait(()=>!document.querySelector("[data-local-final-preview]"));
-    const cleared=await invoke<{parts:string[]|null;enabled:boolean}>("local_final_preview",{id:first,enabled:null});
-    if(cleared.parts!==null || cleared.enabled)throw Error("Disable did not clear raw text");
-    await replay(await read());
-    return;
+    await replay(await read());return;
   }
   if (initial.model.analysis_engine !== "opencode" || !initial.config.auto || !initial.model.cloud_chat)
     throw Error("OpenCode and automatic Ticket investigation must be the company defaults");
   const provisional = (b: Board) => [first, second].every(id =>
     b.cases[id]?.sessions.standard?.issue?.text.startsWith("AI 初版回覆｜尚未驗證"));
-  const failed = (b: Board) => [first, second].every(id => b.cases[id]?.sessions.standard?.issue?.text.startsWith("調查未完成｜"));
+  const failed = (b: Board) => [first, second].every(id => terminal(b.cases[id]?.sessions.standard?.issue?.text));
   const dispatch = await observe("first dispatch", b => !!b.model.initial_paused || provisional(b) || failed(b) ||
     Object.values(b.cases).some(c => c.sessions.standard?.state === "done"));
-  if (failed(dispatch) || (dispatch.model.initial_paused && Object.values(dispatch.cases).some(c => c.sessions.standard?.issue?.text.startsWith("調查未完成｜")))) {
+  if (failed(dispatch) || (dispatch.model.initial_paused && Object.values(dispatch.cases).some(c => terminal(c.sessions.standard?.issue?.text)))) {
     for (const id of [first, second]) {
       const session = dispatch.cases[id]?.sessions.standard;
       if (!session?.issue) continue;
@@ -121,8 +118,10 @@ export async function testCompanyOpenCode(
       const selector = '.msg[data-line="agent-' + session.issue.chat_message + '"]';
       await wait(() => !!document.querySelector(selector)?.getClientRects().length);
       document.querySelector<HTMLButtonElement>(selector + " .shiftEntry")?.click();
-      await wait(() => !!document.querySelector(selector)?.textContent?.includes("調查未完成｜"));
-      const text = document.querySelector(selector)?.textContent || "";
+      await wait(() => !!document.querySelector(selector)?.textContent?.match(/(調查未完成|回覆已收到)｜/));
+      const adopted=document.querySelector(selector)?.cloneNode(true) as HTMLElement|undefined;
+      adopted?.querySelectorAll("[data-opencode-final]").forEach(node=>node.remove());
+      const text=adopted?.textContent ?? "";
       if (!text.includes("階段：") || !text.includes("下一步：") || /SYNTHETIC_|OPS-499/.test(text) || session.turns.length || session.state !== "blocked")
         throw Error("Unsafe/failed outcome missing or leaked");
     }

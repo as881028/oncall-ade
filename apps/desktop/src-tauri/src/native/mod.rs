@@ -478,7 +478,9 @@ fn reserve(
     } else {
         let (_, q) = model::dispatch::native_target(b, id, question, None, t)?;
         r.question = q;
-        let body = protocol::prompt(c, &r.question)?;
+        let body = protocol::prompt(c, &r.question, &|text| {
+            model::dispatch::within_ticket(b, id, text, t)
+        })?;
         if !model::dispatch::within_ticket(b, id, &body, t) {
             return Err("工單內容涉及其他案件，未送出查證".into());
         }

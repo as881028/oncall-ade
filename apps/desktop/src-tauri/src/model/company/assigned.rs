@@ -432,7 +432,7 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
                     || text.trim() != text.as_str()
                     || text.chars().count() > 160
                     || text.chars().any(char::is_control)
-                    || crate::privacy::check_text(text).is_err()
+                    || (*name == "id" && crate::privacy::check_text(text).is_err())
             })
             || rows.insert(row.id.clone(), row).is_some()
         {

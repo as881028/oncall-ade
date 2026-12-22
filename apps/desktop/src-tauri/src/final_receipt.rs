@@ -1,0 +1,365 @@
+//! Bound final assistant text for the normal local Ticket UI. Never serialized
+//! into Board, SQLite, diagnostics, notifications, exports or writeback.
+use crate::{domain::Board, model, now, App};
+use serde::Serialize;
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
+#[derive(Default)]
+struct Store {
+    serial: u64,
+    records: BTreeMap<String, Record>,
+}
+struct Record {
+    serial: u64,
+    id: String,
+    generation: u64,
+    updated: u64,
+    assignee: String,
+    source: String,
+    fingerprint: String,
+    epoch: Option<u64>,
+    reset: u64,
+    parts: Option<Vec<String>>,
+    sent: bool,
+    finished: bool,
+    received: bool,
+    interruption: Option<&'static str>,
+}
+static STORE: Mutex<Store> = Mutex::new(Store {
+    serial: 0,
+    records: BTreeMap::new(),
+});
+thread_local! {static CONTEXT:Cell<Option<u64>> = const {Cell::new(None)};}
+#[derive(Serialize)]
+pub struct View {
+    parts: Option<Vec<String>>,
+    generation: Option<u64>,
+    state: &'static str,
+}
+fn authorized(b: &Board, id: &str) -> bool {
+    b.model.enabled
+        && b.model.cloud_chat
+        && b.model.analysis_engine == "opencode"
+        && model::dispatch::native_target(b, id, "查案", None, now()).is_ok()
+}
+fn current_record(b: &Board, r: &Record) -> bool {
+    authorized(b, &r.id)
+        && crate::native::source(b, &r.id, now()).as_deref() == Some(r.fingerprint.as_str())
+        && b.model.reset_at == r.reset
+        && b.cases.get(&r.id).is_some_and(|c| {
+            c.comment_epoch == r.epoch
+                && c.updated == r.updated
+                && c.assignee == r.assignee
+                && c.source_version == r.source
+                && c.sessions
+                    .get("standard")
+                    .is_some_and(|v| v.generation == r.generation && v.state != "cancelled")
+        })
+}
+fn capture_record(s: &mut Store, serial: Option<u64>, id: Option<&str>, parts: Vec<String>) {
+    if let Some(r) = id
+        .and_then(|id| s.records.get_mut(id))
+        .filter(|r| Some(r.serial) == serial)
+    {
+        r.parts = Some(parts);
+        r.received = true;
+    }
+}
+fn finish_record(s: &mut Store, serial: Option<u64>) {
+    if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+        r.finished = true;
+        if r.parts.is_none() {
+            r.parts = Some(Vec::new());
+        }
+    }
+}
+fn receipt_state(r: &Record) -> &'static str {
+    if r.received {
+        if r.parts.as_ref().is_some_and(|p| !p.is_empty()) {
+            "received"
+        } else {
+            "no_text"
+        }
+    } else if !r.finished {
+        if r.sent {
+            "waiting_after_send"
+        } else {
+            "waiting_before_send"
+        }
+    } else if let Some(reason) = r.interruption {
+        reason
+    } else if r.sent {
+        "after_send"
+    } else {
+        "before_send"
+    }
+}
+pub fn sent() {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+            r.sent = true;
+        }
+    }
+}
+pub fn interrupted(reason: &'static str) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+            r.interruption = Some(reason);
+        }
+    }
+}
+#[tauri::command]
+pub fn opencode_final_text(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<App>>,
+    id: String,
+    generation: u64,
+) -> Result<View, String> {
+    let url = window.url().map_err(|_| "本案回覆不可用")?;
+    if window.label() != "main"
+        || !((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+            || (matches!(url.scheme(), "http" | "https")
+                && url.host_str() == Some("tauri.localhost")))
+    {
+        return Err("本案回覆不可用".into());
+    }
+    let b = state.board.lock().map_err(|_| "本案回覆不可用")?;
+    let mut s = STORE.lock().map_err(|_| "本案回覆不可用")?;
+    s.records.retain(|_, r| current_record(&b, r));
+    if !authorized(&b, &id) {
+        return Ok(View {
+            parts: None,
+            generation: None,
+            state: "unavailable",
+        });
+    }
+    let cancelled = b
+        .cases
+        .get(&id)
+        .and_then(|c| c.sessions.get("standard"))
+        .is_some_and(|v| v.generation == generation && v.state == "cancelled");
+    let r = s.records.get(&id).filter(|r| r.generation == generation);
+    Ok(View {
+        generation: r.map(|r| r.generation),
+        parts: r.and_then(|r| r.parts.clone()),
+        state: if cancelled {
+            "interrupted"
+        } else {
+            r.map(receipt_state).unwrap_or("not_retained")
+        },
+    })
+}
+pub struct Context;
+impl Drop for Context {
+    fn drop(&mut self) {
+        let serial = CONTEXT.with(|c| c.replace(None));
+        if let Ok(mut s) = STORE.lock() {
+            finish_record(&mut s, serial);
+        }
+    }
+}
+pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
+    CONTEXT.with(|c| c.set(None));
+    let Ok(b) = app.board.lock() else {
+        return Context;
+    };
+    let Ok(mut s) = STORE.lock() else {
+        return Context;
+    };
+    s.records.retain(|_, r| current_record(&b, r));
+    if let Some(id) = id {
+        s.records.remove(id);
+        if authorized(&b, id) {
+            if let Some(c) = b.cases.get(id) {
+                if let Some(session) = c.sessions.get("standard") {
+                    s.serial += 1;
+                    let serial = s.serial;
+                    s.records.insert(
+                        id.into(),
+                        Record {
+                            serial,
+                            id: id.into(),
+                            generation: session.generation,
+                            updated: c.updated,
+                            assignee: c.assignee.clone(),
+                            source: c.source_version.clone(),
+                            fingerprint: crate::native::source(&b, id, now()).unwrap_or_default(),
+                            epoch: c.comment_epoch,
+                            reset: b.model.reset_at,
+                            parts: None,
+                            sent: false,
+                            finished: false,
+                            received: false,
+                            interruption: None,
+                        },
+                    );
+                    CONTEXT.with(|c| c.set(Some(serial)));
+                }
+            }
+        }
+    }
+    Context
+}
+pub fn recording() -> bool {
+    CONTEXT.with(|c| c.get().is_some())
+}
+pub fn capture(id: Option<&str>, parts: Vec<String>) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        capture_record(&mut s, serial, id, parts);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn record() -> Record {
+        Record {
+            serial: 7,
+            id: "CASE-1".into(),
+            generation: 3,
+            updated: 1,
+            assignee: "demo".into(),
+            source: "synthetic".into(),
+            fingerprint: String::new(),
+            epoch: Some(2),
+            reset: 0,
+            parts: None,
+            sent: false,
+            finished: false,
+            received: false,
+            interruption: None,
+        }
+    }
+    #[test]
+    fn old_or_other_case_receipt_cannot_replace_current_preview() {
+        let mut s = Store {
+            records: [("CASE-1".into(), record())].into(),
+            ..Default::default()
+        };
+        capture_record(&mut s, Some(6), Some("CASE-1"), vec!["old".into()]);
+        capture_record(&mut s, Some(7), Some("CASE-2"), vec!["other".into()]);
+        assert!(s.records.get("CASE-1").unwrap().parts.is_none());
+        capture_record(&mut s, Some(7), Some("CASE-1"), vec![" current\n".into()]);
+        finish_record(&mut s, Some(7));
+        assert_eq!(
+            s.records.get("CASE-1").unwrap().parts,
+            Some(vec![" current\n".into()])
+        );
+        s.records.clear();
+        capture_record(&mut s, Some(7), Some("CASE-1"), vec!["late".into()]);
+        assert!(s.records.is_empty());
+    }
+    #[test]
+    fn no_text_is_terminal_but_an_old_completion_cannot_finish_new_request() {
+        let mut s = Store {
+            records: [("CASE-1".into(), record())].into(),
+            ..Default::default()
+        };
+        finish_record(&mut s, Some(6));
+        assert!(s.records.get("CASE-1").unwrap().parts.is_none());
+        finish_record(&mut s, Some(7));
+        assert_eq!(s.records.get("CASE-1").unwrap().parts, Some(Vec::new()));
+    }
+    #[test]
+    fn preview_is_revoked_on_authorization_revision_or_session_change() {
+        let mut r = record();
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.model.cloud_chat = true;
+        b.model.analysis_engine = "opencode".into();
+        b.cases.insert(
+            r.id.clone(),
+            crate::domain::Case {
+                id: r.id.clone(),
+                updated: r.updated,
+                assignee: r.assignee.clone(),
+                source_version: r.source.clone(),
+                comment_epoch: r.epoch,
+                sessions: [(
+                    "standard".into(),
+                    crate::domain::Session {
+                        generation: r.generation,
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+                ..Default::default()
+            },
+        );
+        r.fingerprint = crate::native::source(&b, &r.id, now()).unwrap();
+        assert!(current_record(&b, &r));
+        for change in 0..14 {
+            let mut other = b.clone();
+            let c = other.cases.get_mut(&r.id).unwrap();
+            match change {
+                0 => other.model.enabled = false,
+                1 => other.model.cloud_chat = false,
+                2 => c.closed = true,
+                3 => c.unlisted = true,
+                4 => c.assignee = "other".into(),
+                5 => c.updated += 1,
+                6 => c.source_version = "changed".into(),
+                7 => c.sessions.get_mut("standard").unwrap().generation += 1,
+                8 => other.model.reset_at += 1,
+                9 => c.comment_epoch = Some(3),
+                10 => c.title = "different source".into(),
+                11 => c.description = "changed description".into(),
+                12 => c.service = "changed service".into(),
+                _ => c.sessions.get_mut("standard").unwrap().state = "cancelled".into(),
+            }
+            assert!(!current_record(&other, &r), "change {change}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+    #[test]
+    fn no_text_reports_only_observed_send_or_interruption() {
+        let mut r = Record {
+            serial: 1,
+            id: "CASE-1".into(),
+            generation: 1,
+            updated: 1,
+            assignee: "demo".into(),
+            source: String::new(),
+            fingerprint: String::new(),
+            epoch: None,
+            reset: 0,
+            parts: None,
+            sent: false,
+            finished: false,
+            received: false,
+            interruption: None,
+        };
+        assert_eq!(receipt_state(&r), "waiting_before_send");
+        r.finished = true;
+        assert_eq!(receipt_state(&r), "before_send");
+        r.sent = true;
+        assert_eq!(receipt_state(&r), "after_send");
+        r.interruption = Some("interrupted");
+        assert_eq!(receipt_state(&r), "interrupted");
+        r.received = true;
+        r.parts = Some(vec![]);
+        assert_eq!(receipt_state(&r), "no_text");
+        r.parts = Some(vec![" text ".into()]);
+        assert_eq!(receipt_state(&r), "received");
+    }
+}
+
+// Fixed delivery classification only; never expose receipt contents to Board.
+pub(crate) fn received(id: &str, generation: u64) -> bool {
+    STORE.lock().is_ok_and(|s| {
+        s.records.get(id).is_some_and(|r| {
+            r.generation == generation
+                && r.received
+                && r.parts.as_ref().is_some_and(|p| !p.is_empty())
+        })
+    })
+}

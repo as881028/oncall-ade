@@ -774,3 +774,28 @@ fn source_audit_inventory_mcp_error_preserves_list_but_denial_still_withdraws() 
     assert_eq!(b.assignments.as_ref().unwrap().state, Phase::Denied);
     assert!(!b.cases.contains_key("OPS-1"));
 }
+
+#[test]
+fn authorized_operational_titles_are_data_not_a_batch_privacy_gate() {
+    for title in [
+        "Azure token 更新失敗",
+        "OAuth authorization 設定異常",
+        "JSON {result: 失敗} %2F 重試",
+        "憑證更新 SOP 與 ARCH-901 相關",
+    ] {
+        let mut row = ticket("OPS-1");
+        row["title"] = json!(title);
+        let mut b = opencode_board();
+        sync(&mut b, complete(vec![row]), TIME);
+        assert_eq!(b.cases["OPS-1"].title, title);
+        crate::model::ticket::initial(&mut b, TIME).unwrap();
+        assert_eq!(b.cases["OPS-1"].sessions["standard"].state, "running");
+    }
+    let mut row = ticket("OPS-1");
+    row["title"] = json!("Azure token 更新失敗");
+    row["assigned_to_me"] = json!(false);
+    assert_eq!(
+        decode(complete(vec![row]), SCOPE, TIME).unwrap_err(),
+        Failure::Denied
+    );
+}
