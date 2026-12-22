@@ -25,6 +25,7 @@ pub(super) enum Failure {
 pub(super) type Result<T> = std::result::Result<T, Failure>;
 use self::Failure::{Stop, Unavailable, Unknown};
 const UNBOUND: &str = "無法確認原本的 OpenCode 對話或訊息，請另開一輪";
+pub(crate) const WAIT_TIMEOUT: &str = "ADE 等待回覆逾時，已停止等待；尚未確認 OpenCode 是否停止。";
 const FILTERED: &str = "查案回覆含受限資料或超出可顯示範圍，已停止匯入";
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -796,6 +797,7 @@ pub(super) fn inspect<'a>(
     let mut outputs = Vec::new();
     let mut tools = Vec::new();
     let mut failed = false;
+    let mut source_failed = false;
     let mut note = String::new();
     let mut selected = None;
     if list[index]["info"]["sessionID"] != binding.session {
@@ -855,6 +857,7 @@ pub(super) fn inspect<'a>(
                     "查詢工具（名稱隱藏）"
                 };
                 let state = &part["state"];
+                source_failed |= tool_failed(state);
                 // Even a failed call may have targeted another Ticket. Never
                 // let its error or a Skill's instructions serve as evidence.
                 if let Some(input) = state.get("input") {
@@ -883,7 +886,11 @@ pub(super) fn inspect<'a>(
                         if !tools.iter().any(|n| n == name) {
                             tools.push(name.to_owned());
                         }
-                        note = format!("已取得 {name} 的結果，正在彙整");
+                        note = if tool_failed(state) {
+                            "工具傳輸完成，但來源回報查詢失敗；未當作已取得資料".into()
+                        } else {
+                            "工具傳輸完成，來源內容仍待核對".into()
+                        };
                     }
                     Some("error") => {
                         if let Some(error) = state.get("error") {
@@ -897,6 +904,9 @@ pub(super) fn inspect<'a>(
             {
                 text.push_str(part["text"].as_str().unwrap_or_default());
             }
+        }
+        if source_failed {
+            note = "至少一個工具或來源回報查詢失敗，未當作已取得資料".into();
         }
         if m["time"]["completed"].is_number() && m["finish"] == "stop" {
             if text.trim().is_empty() {
@@ -942,6 +952,24 @@ fn diagnostic_reason(error: &Failure) -> Reason {
         _ => Reason::Rejected,
     }
 }
+fn wait_expired(elapsed: Duration) -> bool {
+    elapsed >= Duration::from_secs(180)
+}
+fn tool_failed(state: &Value) -> bool {
+    if state["status"] == "error" {
+        return true;
+    }
+    if state["status"] != "completed" {
+        return false;
+    }
+    let raw = match &state["output"] {
+        Value::String(s) => Cow::Borrowed(s.as_str()),
+        v @ (Value::Object(_) | Value::Array(_)) => Cow::Owned(v.to_string()),
+        _ => return false,
+    };
+    let _mute = crate::diagnostics::Mute::new();
+    observations::failed_result(&raw).is_some()
+}
 fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &Binding) {
     if !trace.recording() {
         return;
@@ -949,7 +977,14 @@ fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &B
     let Some(rows) = messages.as_array() else {
         return;
     };
-    let Some(start) = rows.iter().position(|r| r["info"]["id"] == binding.message) else {
+    if bound_final_parts(messages, binding, env).is_err() {
+        return;
+    }
+    let Some(start) = rows.iter().position(|r| {
+        r["info"]["id"] == binding.message
+            && r["info"]["role"] == "user"
+            && r["info"]["sessionID"] == binding.session
+    }) else {
         return;
     };
     for row in rows.iter().skip(start + 1) {
@@ -968,6 +1003,9 @@ fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &B
             };
             trace.event(stage, Status::Started, Reason::Begin);
             match part["state"]["status"].as_str() {
+                Some("completed") if tool_failed(&part["state"]) => {
+                    trace.event(stage, Status::Failed, Reason::ToolFailed)
+                }
                 Some("completed") => trace.success(stage),
                 Some("error") => trace.event(stage, Status::Failed, Reason::ToolFailed),
                 _ => (),
@@ -1005,9 +1043,6 @@ impl Request<'_> {
         if let Err(error) = &result {
             match error {
                 Stop(s) if s == CHANGED => crate::final_receipt::interrupted("interrupted"),
-                Stop(s) if s == "查案逾時，已停止本輪。請核對來源後再查。" => {
-                    crate::final_receipt::interrupted("timeout")
-                }
                 _ => {}
             }
             trace.fail(diagnostic_reason(error));
@@ -1054,9 +1089,10 @@ impl Request<'_> {
         let mut last = String::new();
         loop {
             self.current()?;
-            if start.elapsed() >= Duration::from_secs(180) {
+            if wait_expired(start.elapsed()) {
                 trace.fail(Reason::Timeout);
-                return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
+                crate::final_receipt::interrupted("timeout");
+                return Err(Stop(WAIT_TIMEOUT.into()));
             }
             // A timed-out GET can be repeated on this binding only. Never
             // resend the prompt or create a second session.
@@ -1074,6 +1110,20 @@ impl Request<'_> {
                     binding.verify(rt)?;
                     self.current()?;
                     crate::final_receipt::capture(self.ticket, parts);
+                    let completion = messages
+                        .as_array()
+                        .and_then(|v| v.last())
+                        .and_then(|r| r["info"]["finish"].as_str())
+                        .and_then(crate::final_receipt::Completion::from_finish);
+                    let source_failed = messages
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .skip_while(|r| r["info"]["id"] != binding.message)
+                        .skip(1)
+                        .flat_map(|r| r["parts"].as_array().into_iter().flatten())
+                        .any(|p| p["type"] == "tool" && tool_failed(&p["state"]));
+                    crate::final_receipt::receipt_details(completion, source_failed);
                 } else {
                     // Content/evidence checks must not stop reception halfway
                     // through an authorized request. Runtime errors and the
@@ -1084,6 +1134,7 @@ impl Request<'_> {
                         .is_none_or(|r| r["info"]["error"].is_null());
                 }
             }
+            trace_tools(trace, &messages, &env, binding);
             trace.begin(Stage::Receipt);
             let (reply, note) = {
                 let _field = Field::root(Stage::Receipt, "receipt");
@@ -1094,7 +1145,6 @@ impl Request<'_> {
                 }
             };
             trace.success(Stage::Receipt);
-            trace_tools(trace, &messages, &env, binding);
             trace.begin(Stage::ModelWait);
 
             if let Some(mut answer) = reply {
@@ -1149,9 +1199,10 @@ impl Request<'_> {
                 (self.progress)(&note).map_err(Stop)?;
                 last = note;
             }
-            if start.elapsed() > Duration::from_secs(180) {
+            if wait_expired(start.elapsed()) {
                 trace.fail(Reason::Timeout);
-                return Err(Stop("查案逾時，已停止本輪。請核對來源後再查。".into()));
+                crate::final_receipt::interrupted("timeout");
+                return Err(Stop(WAIT_TIMEOUT.into()));
             }
             if self.prompt.is_none()
                 && start.elapsed() > Duration::from_secs(2)
@@ -1176,6 +1227,52 @@ impl Request<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn transport_completion_does_not_claim_application_success() {
+        for output in [
+            json!({"isError":true,"content":"synthetic source unavailable"}),
+            json!(json!({"isError":true}).to_string()),
+            json!(json!(json!({"isError":true}).to_string()).to_string()),
+        ] {
+            assert!(tool_failed(&json!({"status":"completed","output":output})));
+        }
+        assert!(tool_failed(&json!({"status":"error"})));
+        for output in [
+            json!({"isError":false,"content":"synthetic result"}),
+            json!({"data":{"isError":true}}),
+        ] {
+            assert!(!tool_failed(&json!({"status":"completed","output":output})));
+        }
+        let mut rows = reference_tests::receipt(
+            "desk_manual",
+            json!({"query":"release"}),
+            json!({"isError":true,"content":"synthetic unavailable"}),
+            true,
+            json!("received text"),
+        );
+        rows[1]["info"]["finish"] = json!("tool-calls");
+        let binding = Binding {
+            session: "ses_1234".into(),
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        let env = Environment {
+            agent: "ops".into(),
+            model: "local/test".into(),
+            ..Default::default()
+        };
+        let (_, note) = inspect(&rows, &binding, &env).unwrap();
+        assert!(note.contains("查詢失敗"));
+        assert!(!note.contains("已取得") || note.contains("未當作已取得"));
+    }
+    #[test]
+    fn deadline_only_means_local_wait_expired_without_cancel_acknowledgement() {
+        assert!(!wait_expired(Duration::from_secs(179)));
+        assert!(wait_expired(Duration::from_secs(180)));
+        assert!(WAIT_TIMEOUT.contains("已停止等待"));
+        assert!(WAIT_TIMEOUT.contains("尚未確認 OpenCode 是否停止"));
+        assert!(!WAIT_TIMEOUT.contains("已停止本輪"));
+    }
     #[test]
     fn optional_source_prose_cannot_block_bound_id_lookup_or_forward_secrets() {
         let mut c = Case {
@@ -1492,7 +1589,9 @@ mod tests {
                 .constrain(&|text| !text.contains("OPS-402"), Some("OPS-401"))
                 .unwrap();
             let turn = answer.turn("調查", 1, None).unwrap();
-            assert!(!serde_json::to_string(&turn).unwrap().contains("608"));
+            let mut public_fields = serde_json::to_value(&turn).unwrap();
+            public_fields.as_object_mut().unwrap().remove("at"); // wall-clock digits are not source prose
+            assert!(!public_fields.to_string().contains("608"));
             assert!(turn.evidence.is_empty());
         }
     }

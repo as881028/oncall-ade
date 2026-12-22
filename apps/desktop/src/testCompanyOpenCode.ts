@@ -57,7 +57,7 @@ export async function testCompanyOpenCode(
   const invoke=window.__TAURI__.core.invoke;
   if(initial.cases[first]?.title==="Azure token 更新失敗") {
     const settled=await observe("normal final initial",b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
-    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string}>("opencode_final_text",{id,generation});
+    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;completion?:string;source_failed?:boolean}>("opencode_final_text",{id,generation});
     if(settled.cases[first].sessions.standard.generation>settled.cases[second].sessions.standard.generation+3) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
@@ -86,6 +86,15 @@ export async function testCompanyOpenCode(
       if(expected[n])await wait(()=>document.querySelector(selector+" [data-opencode-final-text]")?.textContent===expected[n]);
       else await wait(()=>!!document.querySelector(selector+" [data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/));
       const phase=await fetchText(first,generation);
+      if(n===1 || n===3) {
+        const kind=n===1 ? "length" : "content_filter";
+        if(phase.completion!==kind)throw Error("Upstream incomplete finish lost");
+        await wait(()=>!!document.querySelector(selector+' [data-opencode-completion="'+kind+'"]'));
+        if(n===1) {
+          if(!phase.source_failed)throw Error("Transport completion hid application failure");
+          await wait(()=>!!document.querySelector(selector+" [data-opencode-source-failed]"));
+        }
+      }
       if(n===2 && phase.state!=="no_text")throw Error("Empty final misreported as dispatch failure");
       if(n===5 && phase.state!=="after_send")throw Error("Sent model failure misreported as pre-send");
       if(document.querySelector(card(first))?.textContent?.match(/本次沒有可顯示的安全 AI 回覆|開啟安全診斷後/))throw Error("Obsolete blanket rejection advice remains");

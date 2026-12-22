@@ -27,6 +27,8 @@ struct Record {
     finished: bool,
     received: bool,
     interruption: Option<&'static str>,
+    completion: Option<Completion>,
+    source_failed: bool,
 }
 static STORE: Mutex<Store> = Mutex::new(Store {
     serial: 0,
@@ -38,6 +40,35 @@ pub struct View {
     parts: Option<Vec<String>>,
     generation: Option<u64>,
     state: &'static str,
+    completion: Option<Completion>,
+    source_failed: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Completion {
+    Complete,
+    Length,
+    ContentFilter,
+}
+impl Completion {
+    pub(crate) fn from_finish(finish: &str) -> Option<Self> {
+        match finish {
+            "stop" => Some(Self::Complete),
+            "length" => Some(Self::Length),
+            "content-filter" => Some(Self::ContentFilter),
+            _ => None,
+        }
+    }
+}
+// Facts from the same metadata-validated receipt only. No payload enters Board.
+pub(crate) fn receipt_details(completion: Option<Completion>, source_failed: bool) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+            r.completion = completion;
+            r.source_failed = source_failed;
+        }
+    }
 }
 fn authorized(b: &Board, id: &str) -> bool {
     b.model.enabled
@@ -136,6 +167,8 @@ pub fn opencode_final_text(
             parts: None,
             generation: None,
             state: "unavailable",
+            completion: None,
+            source_failed: false,
         });
     }
     let cancelled = b
@@ -146,6 +179,8 @@ pub fn opencode_final_text(
     let r = s.records.get(&id).filter(|r| r.generation == generation);
     Ok(View {
         generation: r.map(|r| r.generation),
+        completion: r.and_then(|r| r.completion),
+        source_failed: r.is_some_and(|r| r.source_failed),
         parts: r.and_then(|r| r.parts.clone()),
         state: if cancelled {
             "interrupted"
@@ -196,6 +231,8 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             finished: false,
                             received: false,
                             interruption: None,
+                            completion: None,
+                            source_failed: false,
                         },
                     );
                     CONTEXT.with(|c| c.set(Some(serial)));
@@ -233,6 +270,8 @@ mod tests {
             finished: false,
             received: false,
             interruption: None,
+            completion: None,
+            source_failed: false,
         }
     }
     #[test]
@@ -321,6 +360,20 @@ mod tests {
 mod phase_tests {
     use super::*;
     #[test]
+    fn completion_uses_only_known_upstream_finish_values() {
+        assert_eq!(Completion::from_finish("stop"), Some(Completion::Complete));
+        assert_eq!(Completion::from_finish("length"), Some(Completion::Length));
+        assert_eq!(
+            Completion::from_finish("content-filter"),
+            Some(Completion::ContentFilter)
+        );
+        assert_eq!(Completion::from_finish("unknown_sensitive_value"), None);
+        assert_eq!(
+            serde_json::to_string(&Completion::ContentFilter).unwrap(),
+            "\"content_filter\""
+        );
+    }
+    #[test]
     fn no_text_reports_only_observed_send_or_interruption() {
         let mut r = Record {
             serial: 1,
@@ -337,6 +390,8 @@ mod phase_tests {
             finished: false,
             received: false,
             interruption: None,
+            completion: None,
+            source_failed: false,
         };
         assert_eq!(receipt_state(&r), "waiting_before_send");
         r.finished = true;

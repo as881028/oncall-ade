@@ -35,6 +35,15 @@ exports.run = async function(exe, args) {
               return [{...p,text:p.text.slice(0,mid)},{...p,id:p.id+"_second",text:p.text.slice(mid)}];
             });
           }
+          // Synthetic receipt metadata controls, with the actual final text and
+          // session bindings unchanged. No extra model call or follow-up prompt.
+          const finalText=(row?.parts ?? []).filter(p=>p.type==="text").map(p=>p.text).join("");
+          if(row?.info?.finish==="stop" && finalText.includes("INERT_PREVIEW")) {
+            row.info.finish="length";
+            const failed=rows.flatMap(r=>r.parts ?? []).find(p=>p.type==="tool" && p.tool!=="skill" && p.state?.status==="completed");
+            if(failed)failed.state.output=JSON.stringify({isError:true,content:"synthetic application failure"});
+          }
+          if(row?.info?.finish==="stop" && finalText.includes("SYNTHETIC_FOREIGN_PREVIEW"))row.info.finish="content-filter";
           const body=JSON.stringify(rows);
           res.writeHead(200,{"content-type":"application/json"});res.end(body);
         } catch {res.writeHead(500);res.end();}

@@ -126,13 +126,13 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
 fn failure_fields(reason: &str) -> (&'static str, &'static str, &'static str) {
     // Legacy reason codes remain compatible; delivery is classified by receipt facts.
     match reason {
-        "查案逾時，已停止本輪。請核對來源後再查。" | "讀取 MCP 狀態逾時" => {
-            (
-                "模型／來源等待",
-                "TIMEOUT",
-                "確認模型與唯讀來源可用後，手動重新查案",
-            )
-        }
+        "查案逾時，已停止本輪。請核對來源後再查。"
+        | "ADE 等待回覆逾時，已停止等待；尚未確認 OpenCode 是否停止。"
+        | "讀取 MCP 狀態逾時" => (
+            "模型／來源等待",
+            "TIMEOUT",
+            "確認模型與唯讀來源可用後，手動重新查案",
+        ),
         "OpenCode 查案失敗，請核對授權、模型及工具狀態" => (
             "模型回覆接收",
             "UNAVAILABLE",
