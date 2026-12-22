@@ -167,7 +167,7 @@ async function model(req, res) {
     return stream(res, null, "skill", { name: skill });
   }
   assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "skill not loaded");
-  if (returned.length === 1) return stream(res, null, "desk_ticket", { id });
+  if (returned.length === 1) return stream(res, null, "desk_ticket", { id: company?.outcome === "foreign-tool" ? "OPS-499" : id });
   if (returned.length === 2) return stream(res, null, "desk_monitor", { id });
   const evidence = returned.slice(1, 3).map(m => m.content);
   if (shift) {
@@ -176,7 +176,7 @@ async function model(req, res) {
     completed.push(id);
     return stream(res, JSON.stringify(answer));
   }
-  assert.equal(evidence[0], id + " 工單延遲", "missing ticket evidence");
+  assert.equal(evidence[0], (company?.outcome === "foreign-tool" ? "OPS-499" : id) + " 工單延遲", "missing ticket evidence");
   assert.match(evidence[1], new RegExp(id + " 監控 [0-9]+ms"), "missing monitor evidence");
   if (company?.preview && started.slice(company.previewOffset).filter(v=>v===id).length > 2) {
     const attempt=started.slice(company.previewOffset).filter(v=>v===id).length;
@@ -191,9 +191,9 @@ async function model(req, res) {
   }
   let conclusion = id + " 服務延遲";
   let next = "確認影響範圍";
-  if (company?.outcome === "sensitive" || company?.outcome === "foreign") {
+  if (company?.outcome === "sensitive" || company?.outcome === "foreign" || company?.outcome === "foreign-tool") {
     completed.push(id);
-    return stream(res, JSON.stringify({conclusion: company.outcome === "sensitive" ? "token=SYNTHETIC_OUTPUT_SENTINEL" : "OPS-499 SYNTHETIC_FOREIGN_SENTINEL", evidence, next}));
+    return stream(res, JSON.stringify({conclusion: company.outcome === "sensitive" ? "token=SYNTHETIC_OUTPUT_SENTINEL" : "OPS-499 SYNTHETIC_FOREIGN_SENTINEL", history_labels:["ARCH-901"], evidence, next}));
   }
   if (reference) {
     assert(names.includes(reference), "missing " + reference);

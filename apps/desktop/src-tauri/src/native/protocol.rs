@@ -326,6 +326,7 @@ impl Answer<'_> {
         ticket: Option<&str>,
         mut trace: Option<&mut Run>,
     ) -> Result<()> {
+        let mut history_labels = Vec::new();
         for input in &self.inputs {
             let _field = Field::root(Stage::Validation, "input");
             let raw = input.to_string();
@@ -396,6 +397,13 @@ impl Answer<'_> {
                 .ok_or_else(|| {
                     Stop("參考工具未提供有效查詢條件或指向其他 Ticket，已停止本輪".into())
                 })?;
+                if matches!(role, Reference::History) && disposition == History::References {
+                    for label in observations::history_labels(output, *input, within) {
+                        if !history_labels.contains(&label) && history_labels.len() < 8 {
+                            history_labels.push(label);
+                        }
+                    }
+                }
                 if let Some(trace) = trace.as_deref_mut() {
                     let reason = match disposition {
                         History::Restricted => Some(Reason::PrivacyRejected),
@@ -427,6 +435,7 @@ impl Answer<'_> {
                 *output = Cow::Owned(current);
             }
         }
+        receipt::history_labels(history_labels);
         Ok(())
     }
     #[cfg(test)]

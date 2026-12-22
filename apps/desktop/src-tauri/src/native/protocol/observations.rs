@@ -525,11 +525,101 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
             "title"
         });
         let summary = row.get("summary").or_else(|| row.get("title"));
+        let id = key.and_then(Value::as_str).unwrap();
         usable |= summary
             .and_then(Value::as_str)
-            .is_some_and(|s| summary_text(s, within, true));
+            .is_some_and(|s| history_summary(s, id, within));
     }
     usable || items.is_empty()
+}
+
+// Only the exact ID owned by this structured search row may occur in its
+// summary. This local projection never changes a tool query or model scope.
+fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool {
+    summary_text(
+        text,
+        &|value| {
+            let mut projected = String::with_capacity(value.len());
+            let mut token = String::new();
+            for c in value.chars().chain(std::iter::once(' ')) {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    token.push(c);
+                } else {
+                    if token != id {
+                        projected.push_str(&token);
+                    }
+                    token.clear();
+                    projected.push(c);
+                }
+            }
+            within(&projected)
+        },
+        true,
+    )
+}
+
+// Called only for this round's registered history tool after the complete
+// reference contract has passed. Return IDs only, never summary text/URLs.
+pub(super) fn history_labels(
+    raw: &str,
+    input: Option<&Value>,
+    within: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    if !input.is_some_and(|v| in_scope(&v.to_string(), within))
+        || reference(Reference::History, raw, input, within, &mut Vec::new())
+            != Some(History::References)
+    {
+        return Vec::new();
+    }
+    let mut value = match parse(raw) {
+        Some(v) => v,
+        None => return Vec::new(),
+    };
+    for _ in 0..2 {
+        if let Value::String(s) = &value {
+            if let Some(v) = parse(s) {
+                value = v;
+                continue;
+            }
+        }
+        break;
+    }
+    // Match the classifier's envelope precedence exactly; never choose an
+    // alternate metadata array after the classifier validated another one.
+    let items = if value.is_array() {
+        value.as_array()
+    } else if value["result"].is_object() {
+        value["result"]["results"].as_array()
+    } else {
+        value["results"].as_array()
+    };
+    let mut labels = Vec::new();
+    for item in items.into_iter().flatten() {
+        let key = item
+            .get("key")
+            .or_else(|| item.get("ticket_id"))
+            .and_then(Value::as_str);
+        let summary = item
+            .get("summary")
+            .or_else(|| item.get("title"))
+            .and_then(Value::as_str);
+        if let (Some(id), Some(summary)) = (key, summary) {
+            if crate::model::company::assigned::valid_id(id)
+                && !item
+                    .get("key")
+                    .zip(item.get("ticket_id"))
+                    .is_some_and(|(a, b)| a != b)
+                && history_summary(summary, id, within)
+                && !labels.iter().any(|s| s == id)
+            {
+                labels.push(id.to_owned());
+                if labels.len() == 8 {
+                    break;
+                }
+            }
+        }
+    }
+    labels
 }
 
 fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, reference: bool) -> bool {

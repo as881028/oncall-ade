@@ -58,11 +58,11 @@ export async function testCompanyOpenCode(
   const invoke=window.__TAURI__.core.invoke;
   if(initial.cases[first]?.title==="Azure token 更新失敗") {
     const settled=await observe("normal final initial",b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
-    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
+    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;history_labels:string[];completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
     if(settled.cases[first].sessions.standard.generation>settled.cases[second].sessions.standard.generation+3) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
-        if(v.parts!==null || v.state!=="not_retained" || v.progress!==null)throw Error("Raw final persisted across restart");
+        if(v.parts!==null || v.state!=="not_retained" || v.progress!==null || v.history_labels.length)throw Error("Raw final persisted across restart");
       }
       await replay(settled);return;
     }
@@ -124,7 +124,8 @@ export async function testCompanyOpenCode(
       }
       if(document.querySelector(selector+" a,"+selector+" script"))throw Error("Final text executed markup");
       if(JSON.stringify(done).includes("SYNTHETIC_LOCAL_PREVIEW") || JSON.stringify(done).includes("SYNTHETIC_FOREIGN_PREVIEW"))throw Error("Raw text entered Board");
-      if((await fetchText(second,generation)).parts!==null)throw Error("Wrong case/generation exposed text");
+      const foreignView=await fetchText(second,generation);
+      if(foreignView.parts!==null || foreignView.history_labels.length)throw Error("Wrong case/generation exposed text or references");
     }
     await replay(await read());return;
   }
@@ -144,6 +145,8 @@ export async function testCompanyOpenCode(
       await wait(() => !!document.querySelector(selector)?.getClientRects().length);
       document.querySelector<HTMLButtonElement>(selector + " .shiftEntry")?.click();
       await wait(() => !!document.querySelector(selector)?.textContent?.match(/(調查未完成|回覆已收到)｜/));
+      const receipt = await invoke<{history_labels:string[]}>("opencode_final_text",{id,generation:session.generation});
+      if(receipt.history_labels.length || document.querySelector(selector+" [data-history-references]"))throw Error("Model-spoofed history labels were trusted");
       const adopted=document.querySelector(selector)?.cloneNode(true) as HTMLElement|undefined;
       adopted?.querySelectorAll("[data-opencode-final]").forEach(node=>node.remove());
       const text=adopted?.textContent ?? "";
@@ -181,6 +184,14 @@ export async function testCompanyOpenCode(
       if (isolated && (!msg.text.includes(code) || !msg.text.includes(id + " 監控 ") ||
           /回覆草稿（未送出）|可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類|合成來源暫停/.test(msg.text)))
         throw Error("Reference isolation lost current readings or exposed a draft/source");
+      const referenceView = await invoke<{history_labels:string[];state:string}>("opencode_final_text",{id,generation:session.generation});
+      const expectedLabels = referenceView.state !== "not_retained" && id === first && !isolated && msg.text.includes("歷史搜尋或 SOP") ? ["ARCH-901"] : [];
+      if(JSON.stringify(referenceView.history_labels)!==JSON.stringify(expectedLabels))throw Error("Wrong history source binding or persisted label");
+      if(expectedLabels.length) {
+        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-history-references]')?.textContent?.includes("ARCH-901"));
+        const label=document.querySelector('[data-opencode-final="'+id+'"] [data-history-references]')!;
+        if(!label.textContent?.includes("非本案證據") || label.querySelector("a") || label.textContent.includes("前例曾調整"))throw Error("History reference became content/link/evidence");
+      }
       const marker = isolated ? code : msg.text.includes("本輪沒有成功") ? "本輪沒有成功" : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
       if (msg.text.includes("引文未核對")) {

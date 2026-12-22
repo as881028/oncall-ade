@@ -1168,3 +1168,91 @@ fn operational_prose_keeps_sensitive_keys_values_scope_and_copy_guards() {
     .unwrap();
     assert!(turn.next.contains("請提供版本"));
 }
+
+#[test]
+fn history_row_owns_only_its_exact_summary_identifier() {
+    let within = |s: &str| !s.contains("OPS-402") && !s.contains("OPS-403");
+    let input = json!({"keywords":"release"});
+    let valid =
+        json!({"results":[{"key":"OPS-402","summary":"OPS-402 earlier rollout was delayed"}]})
+            .to_string();
+    assert_eq!(
+        observations::history_labels(&valid, Some(&input), &within),
+        ["OPS-402"]
+    );
+    for raw in [
+        json!({"results":[{"key":"OPS-402","summary":"OPS-403 another case"}]}),
+        json!({"results":[{"key":"OPS-402","ticket_id":"OPS-403","summary":"Earlier rollout"}]}),
+        json!({"results":[{"key":"OPS-402","description":"OPS-402 full detail"}]}),
+        json!({"results":[{"key":"OPS-402","summary":"token=SYNTHETIC_VALUE"}]}),
+        json!({"key":"OPS-402","summary":"Direct read"}),
+        json!({"history_labels":["OPS-402"]}),
+    ] {
+        assert!(observations::history_labels(&raw.to_string(), Some(&input), &within).is_empty());
+    }
+    assert!(
+        observations::history_labels(&valid, Some(&json!({"id":"OPS-402"})), &within).is_empty()
+    );
+    // Classifier chooses nested results. A competing metadata array must
+    // neither provide a marker nor redirect the selected row.
+    let ambiguous = json!({"result":{"results":[{"key":"OPS-402","summary":"OPS-402 earlier"}]},"results":[{"key":"OPS-401","summary":"current metadata"}]}).to_string();
+    assert_eq!(
+        observations::history_labels(&ambiguous, Some(&input), &within),
+        ["OPS-402"]
+    );
+}
+
+#[test]
+fn history_marker_does_not_authorize_model_scope_or_evidence() {
+    let output = json!({"results":[{"key":"OPS-402","summary":"OPS-402 earlier rollout"}]});
+    let rows = receipt(
+        "desk_search",
+        json!({"keywords":"release"}),
+        output.clone(),
+        true,
+        draft(),
+    );
+    let turn = check(&rows, Some("OPS-401")).unwrap();
+    assert!(turn.conclusion.contains("需再確認部署條件"));
+    assert!(turn.conclusion.contains("待確認版本"));
+    assert!(!serde_json::to_string(&turn).unwrap().contains("OPS-402"));
+    assert!(turn.evidence.is_empty());
+    let mut claim = draft();
+    claim["conclusion"] = json!("OPS-402 should establish this case");
+    let turn = check(
+        &receipt(
+            "desk_search",
+            json!({"keywords":"release"}),
+            output.clone(),
+            true,
+            claim,
+        ),
+        Some("OPS-401"),
+    )
+    .unwrap();
+    assert!(!turn.conclusion.contains("should establish"));
+    assert!(check(
+        &receipt(
+            "unregistered",
+            json!({"keywords":"release"}),
+            output,
+            true,
+            draft()
+        ),
+        Some("OPS-401")
+    )
+    .is_err());
+}
+
+#[test]
+fn known_history_id_does_not_authorize_a_later_tool_read() {
+    let mut rows = receipt(
+        "desk_search",
+        json!({"keywords":"release"}),
+        json!({"results":[{"key":"OPS-402","summary":"OPS-402 earlier rollout"}]}),
+        true,
+        draft(),
+    );
+    rows[1]["parts"].as_array_mut().unwrap().insert(1,json!({"type":"tool","sessionID":"ses_1234","messageID":"msg_2","tool":"desk_ticket","state":{"status":"completed","input":{"id":"OPS-402"},"output":{"key":"OPS-402","status":"synthetic other case"}}}));
+    assert!(check(&rows, Some("OPS-401")).is_err());
+}

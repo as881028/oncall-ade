@@ -376,7 +376,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   exports.references = false;
   exports.quarantine = false;
   exports.mcpError = false;
-  for (const variant of ["empty", "sensitive", "foreign", "model-failure"]) {
+  for (const variant of ["empty", "sensitive", "foreign", "foreign-tool", "model-failure"]) {
     exports.outcome = variant;
     const target = home + "/outcome-" + variant;
     const before = started.length;
@@ -395,7 +395,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         assert(issues.length > 0);
         for (const issue of issues) {
           assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"));
-          const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "model-failure":"UNAVAILABLE"}[variant];
+          const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);

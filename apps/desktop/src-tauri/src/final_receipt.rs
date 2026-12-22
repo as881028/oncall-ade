@@ -24,6 +24,7 @@ struct Record {
     epoch: Option<u64>,
     reset: u64,
     parts: Option<Vec<String>>,
+    history_labels: Vec<String>,
     sent: bool,
     finished: bool,
     received: bool,
@@ -40,6 +41,7 @@ thread_local! {static CONTEXT:Cell<Option<u64>> = const {Cell::new(None)};}
 #[derive(Serialize)]
 pub struct View {
     parts: Option<Vec<String>>,
+    history_labels: Vec<String>,
     generation: Option<u64>,
     state: &'static str,
     completion: Option<Completion>,
@@ -189,6 +191,7 @@ pub fn opencode_final_text(
     if !authorized(&b, &id) {
         return Ok(View {
             parts: None,
+            history_labels: Vec::new(),
             generation: None,
             state: "unavailable",
             completion: None,
@@ -208,6 +211,7 @@ pub fn opencode_final_text(
         source_failed: r.is_some_and(|r| r.source_failed),
         progress: r.map(|r| r.progress.view()),
         parts: r.and_then(|r| r.parts.clone()),
+        history_labels: r.map(|r| r.history_labels.clone()).unwrap_or_default(),
         state: if cancelled {
             "interrupted"
         } else {
@@ -253,6 +257,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             epoch: c.comment_epoch,
                             reset: b.model.reset_at,
                             parts: None,
+                            history_labels: Vec::new(),
                             sent: false,
                             finished: false,
                             received: false,
@@ -278,6 +283,22 @@ pub fn capture(id: Option<&str>, parts: Vec<String>) {
         capture_record(&mut s, serial, id, parts);
     }
 }
+fn label_record(s: &mut Store, serial: Option<u64>, mut labels: Vec<String>) {
+    if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+        labels.truncate(8);
+        r.history_labels = labels;
+    }
+}
+
+// No content supplied by the model reaches this method. Same serial-bound
+// memory record as final text; revoked/replaced/reloaded records lose labels.
+pub(crate) fn history_labels(labels: Vec<String>) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        label_record(&mut s, serial, labels);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,6 +314,7 @@ mod tests {
             epoch: Some(2),
             reset: 0,
             parts: None,
+            history_labels: Vec::new(),
             sent: false,
             finished: false,
             received: false,
@@ -321,6 +343,30 @@ mod tests {
         capture_record(&mut s, Some(7), Some("CASE-1"), vec!["late".into()]);
         assert!(s.records.is_empty());
     }
+    #[test]
+    fn reference_labels_obey_the_same_serial_and_reset_boundary() {
+        let mut s = Store {
+            records: [("CASE-1".into(), record())].into(),
+            ..Default::default()
+        };
+        label_record(&mut s, Some(6), vec!["OLD-1".into()]);
+        assert!(s.records["CASE-1"].history_labels.is_empty());
+        label_record(&mut s, Some(7), vec!["ARCH-901".into()]);
+        assert_eq!(s.records["CASE-1"].history_labels, ["ARCH-901"]);
+        s.records.insert(
+            "CASE-1".into(),
+            Record {
+                serial: 8,
+                ..record()
+            },
+        );
+        label_record(&mut s, Some(7), vec!["ARCH-901".into()]);
+        assert!(s.records["CASE-1"].history_labels.is_empty());
+        s.records.clear();
+        label_record(&mut s, Some(8), vec!["ARCH-901".into()]);
+        assert!(s.records.is_empty());
+    }
+
     #[test]
     fn no_text_is_terminal_but_an_old_completion_cannot_finish_new_request() {
         let mut s = Store {
@@ -414,6 +460,7 @@ mod phase_tests {
             epoch: None,
             reset: 0,
             parts: None,
+            history_labels: Vec::new(),
             sent: false,
             finished: false,
             received: false,

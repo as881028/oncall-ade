@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from "react";
 import {OpenCodeProgress, type Progress} from "./OpenCodeProgress";
 const invoke=window.__TAURI__.core.invoke;
-type View={caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
+type View={history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
 export function OpenCodeFinalReply({id,generation,running}:{id:string;generation:number;running:boolean}) {
   const [view,setView]=useState<View>({parts:null,generation:null,state:"waiting",caseId:id});
   useEffect(()=>{
@@ -19,6 +19,11 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
   const parts=current ? view.parts : null;
   return <section data-opencode-final={id} style={{border:"1px solid #ad7200",padding:12,maxHeight:"45vh",overflow:"auto"}}>
     <OpenCodeProgress progress={current ? view.progress : null} received={!!parts?.some(p=>p.length>0)}/>
+    {current && !!view.history_labels?.length && <aside data-history-references>
+      <strong>本輪歷史搜尋參考｜非本案證據</strong>
+      <p>由已登錄搜尋回條提供；只確認來源標記，不代表內容正確或授權讀取他案。</p>
+      <ul>{view.history_labels.map(id=><li key={id}>{id}</li>)}</ul>
+    </aside>}
     <strong>OpenCode 本輪原文｜未經查證</strong>
     <p>僅本機暫存；證據採用判定另列。不代表可直接送出或寫回。</p>
     {current && view.completion==="length" && <p data-opencode-completion="length">回覆被截斷（OpenCode：length）。以下保留已收到的原文；證據是否核對另列，不自動續問。</p>}

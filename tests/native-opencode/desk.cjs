@@ -35,7 +35,7 @@ lines.on("line", async line => {
         : !history ? {kb:"SYNTHETIC_SOP_SOURCE", result:("GitLab token expired. Authorization header missing. " + "Review current service status. ".repeat(1200)).slice(0,params.arguments.keywords === "正文短版" ? 4096 : 24*1024)}
         : {
         kb: {kind: history ? "history" : "sop", url: "https://example.com/docs%20index"},
-        result: {results: [history ? {key: "ARCH-901", summary: "前例曾調整節點 https://example.com/runbook%20v2；GitLab token expired. Authorization header missing."}
+        result: {results: [history ? {key: "ARCH-901", summary: "ARCH-901 前例曾調整節點 https://example.com/runbook%20v2；GitLab token expired. Authorization header missing."}
           : {key: "ARCH-902", summary: "手冊範例曾重啟節點 https://example.com/sop 版本 %76%32"}]},
       });
     } else {
