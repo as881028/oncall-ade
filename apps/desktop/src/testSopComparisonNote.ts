@@ -31,7 +31,7 @@ export async function testSopComparisonNote(wait:(f:()=>boolean)=>Promise<void>,
   const codes=["PRIVACY_REJECTED","SCOPE_REJECTED","REJECTED","FORMAT_UNSUPPORTED"].filter(c=>m.text.includes(c));
   const diagnostics=await window.__TAURI__.core.invoke<any>("safe_diagnostics");
   const failures=diagnostics.runs.flatMap((r:any)=>r.events.filter((e:any)=>e.status==="failed")
-    .map((e:any)=>({stage:e.stage,rule:e.rule_id,field:e.field_path,reason:e.reason})));
+    .map((e:any)=>({stage:e.stage,rule:e.rule_id,field:e.field_path,reason:e.reason,privacy_detail:e.privacy_detail})));
   result(narrativeVisible&&unverified&&referenceLabeled&&noPromotion&&originalQuestion?"PASS":"FAIL",
     {narrativeVisible,unverified,referenceLabeled,noPromotion,originalQuestion,retry:!!m.retry,codes,failures});
  } catch(error) {

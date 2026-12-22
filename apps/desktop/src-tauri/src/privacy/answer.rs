@@ -59,7 +59,7 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
         return Err(DENIED.into());
     }
     if GITLAB_CREDENTIAL.is_match(&normalized(text)) {
-        reject(Rule::P002);
+        super::diagnostic::reject(text, crate::diagnostics::PrivacyOrigin::CredentialFamily);
         return Err(DENIED.into());
     }
     let clean = {
@@ -83,7 +83,7 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
     for term in TERM.find_iter(&display) {
         let after = display[term.end()..].trim_start_matches([' ', '\t', '　']);
         if !OUTPUT_STATUS.is_match(after) {
-            reject(Rule::P002);
+            super::diagnostic::reject(text, crate::diagnostics::PrivacyOrigin::OutputStatus);
             return Err(DENIED.into());
         }
     }
@@ -96,7 +96,7 @@ pub(crate) fn answer_text(text: &str) -> Result<String, String> {
 // This helper neither hides URLs nor removes any text except recognized terms.
 pub(super) fn operational_prose(display: &str, allow_bare: bool) -> Result<String, String> {
     if GITLAB_CREDENTIAL.is_match(&normalized(display)) {
-        reject(Rule::P002);
+        super::diagnostic::reject(display, crate::diagnostics::PrivacyOrigin::CredentialFamily);
         return Err(DENIED.into());
     }
     let mut out = String::with_capacity(display.len());

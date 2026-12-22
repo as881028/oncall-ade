@@ -62,7 +62,7 @@ fn check_reference_limit(value: &str, limit: usize) -> Result<(), String> {
         answer::operational_prose(value, false)
     }
     .map_err(|_| {
-        reject(Rule::P002);
+        diagnostic::reject(value, crate::diagnostics::PrivacyOrigin::ReferenceProse);
         DENIED.to_owned()
     })?;
     // Input/decoded bytes were bounded above. Recognition may expand a term
@@ -77,7 +77,7 @@ fn check_text_limit(value: &str, limit: usize) -> Result<(), String> {
     }
     let text = normalized(value);
     if SENSITIVE.is_match(&text) {
-        reject(Rule::P002);
+        diagnostic::reject(value, crate::diagnostics::PrivacyOrigin::SensitiveScan);
         return Err(DENIED.into());
     }
     if text.chars().any(|c| c.is_control() && !c.is_whitespace()) {
@@ -120,6 +120,10 @@ pub fn validate(v: &Value) -> Result<(), String> {
     walk(v, 0)
 }
 
+mod diagnostic;
 mod answer;
 mod sop_concepts;
 pub(crate) use answer::answer_text;
+
+#[cfg(test)]
+mod diagnostic_parity;
