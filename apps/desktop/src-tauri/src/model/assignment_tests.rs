@@ -379,7 +379,11 @@ fn shift_picker_submits_one_scoped_question_and_rechecks_after_a_supplement() {
     b.config.auto = false;
     let before = b.clone();
     control::ask_shift(&mut b, ID, "0", T).unwrap();
-    assert_eq!(b.model.question, "幫我看一下 APP-42，我接下來要做什麼？");
+    assert_eq!(
+        local_analysis::current_text(&b),
+        Some("幫我看一下 APP-42，我接下來要做什麼？")
+    );
+    assert_eq!(b.model.question, local_analysis::receipt(&[ID.into()]));
     assert_eq!(b.model.scope.as_deref(), Some(ID));
     assert_eq!(b.model.sent.as_ref().unwrap().cases, [ID]);
     assert_eq!(

@@ -58,3 +58,14 @@ test("reassignment hides the question and an inactive case or model blocks the a
   b.model.cloud_chat = false;
   assert.ok(revisionFor(b, company).reason);
 });
+
+test("native retries edit the exact live question and never send a receipt on restart", () => {
+  const b = board();
+  const q = {...message, question:"  token=fixture  ",retry:{...message.retry,volatile:true}};
+  b.model.question_links = {volatile:["agent-7-q"]};
+  assert.equal(revisionFor(b, q).text,q.question);
+  assert.equal(revisionFor(b, {...q,question:message.question}).text,message.question);
+  b.model.question_links = {volatile:["agent-8-q"]};
+  assert.equal(revisionFor(b, {...q,question:"receipt"}).text,"");
+  assert.equal(revisionFor(board(), {...q,question:"receipt"}).text,"");
+});

@@ -125,8 +125,10 @@ export function service(file, users) {
           return send(422);
         if (
           e.kind === "reply" &&
-          e.data.text !== undefined &&
-          typeof e.data.text !== "string"
+          (typeof e.data.public !== "boolean" || typeof e.data.substantive !== "boolean" ||
+            Object.keys(e.data).some(k => !["public", "substantive", "samePlan", "partial", "different", "difference"].includes(k)) ||
+            ["samePlan", "partial", "different"].some(k => k in e.data && typeof e.data[k] !== "boolean") ||
+            ("difference" in e.data && typeof e.data.difference !== "string"))
         )
           return send(422);
         const body = JSON.stringify(e);

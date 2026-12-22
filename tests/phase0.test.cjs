@@ -46,13 +46,13 @@ test('各用途只選指定欄位，歷史原文保留測試 IP，拒絕已移�
   assert.throws(() => project('unknown', record), /unknown/);
 });
 
-test('模型與回傳拒絕夾帶模擬憑證的文字，錯誤訊息不回顯原文', () => {
+test('合成欄位只按用途及型別選取，測試字串與換行保持原樣', () => {
   for (const [dest, key] of [['model','question'],
     ['feedback','log'], ['feedback','error'], ['feedback','toolResult']]) {
     for (const secret of ['Bearer FAKE', 'password=FAKE', 'access_token=FAKE',
       '-----BEGIN PRIVATE KEY-----\nFAKE', 'https://user:FAKE@example.invalid']) {
-      assert.throws(() => project(dest, {...record, [key]:'line one\n'+secret}),
-        e => e.message === 'credential review required');
+      const text = 'line one\n' + secret;
+      assert.equal(project(dest, {...record, [key]:text})[key], text);
     }
     assert.throws(() => project(dest, {[key]:{nested:['FAKE']}}), /field type/);
   }

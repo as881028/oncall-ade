@@ -27,12 +27,12 @@ lines.on("line", async line => {
     let text;
     if (params.name === "search" || params.name === "manual") {
       assert(!("ADE_OPENCODE_REFERENCE_TOOLS" in process.env), "ADE receipt classification leaked to MCP");
-      assert(["服務延遲", "格式隔離", "來源暫停", "正文短版", "受限參考"].includes(params.arguments.keywords));
+      assert(["服務延遲", "格式隔離", "來源暫停", "正文短版", "未知欄位"].includes(params.arguments.keywords));
       assert.deepEqual(Object.keys(params.arguments), ["keywords"]);
       const history = params.name === "search";
       text = JSON.stringify(params.arguments.keywords === "來源暫停"
         ? {isError: true, content: [{type: "text", text: "合成來源暫停"}]}
-        : params.arguments.keywords === "受限參考" ? {token:"SYNTHETIC_RESTRICTED_SENTINEL"}
+        : params.arguments.keywords === "未知欄位" ? {token:"SYNTHETIC_RESTRICTED_SENTINEL"}
         : params.arguments.keywords === "格式隔離"
         ? (history ? {message: "合成來源格式尚未支援"} : {document: {text: "合成 SOP 尚未分類"}})
         : !history ? {kb:"SYNTHETIC_SOP_SOURCE", result:("GitLab token expired. Authorization header missing. " + "Review current service status. ".repeat(1200)).slice(0,params.arguments.keywords === "正文短版" ? 4096 : 24*1024)}

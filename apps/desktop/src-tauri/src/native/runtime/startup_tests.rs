@@ -39,7 +39,9 @@ fn fixture() -> (TcpListener, Arc<Runtime>) {
         .process_group(0)
         .spawn()
         .unwrap();
-    let rt = Runtime {reply_context:Default::default(),reply_paths:Vec::new(),
+    let rt = Runtime {
+        reply_context: Default::default(),
+        reply_paths: Vec::new(),
         endpoint: format!("http://{}", listener.local_addr().unwrap()),
         child: std::sync::Arc::new(Mutex::new(Some(child))),
         path: "/tmp/opencode".into(),
@@ -168,22 +170,54 @@ fn slow_message_poll_keeps_the_same_investigation_without_resending() {
 
 #[test]
 fn shutdown_reaps_group_after_leader_exits_before_stubborn_worker() {
-    let mut child=Command::new("/bin/sh")
-        .args(["-c", "trap 'exit 0' TERM; sh -c 'trap \"\" TERM; echo $$; while :; do sleep 1; done' & wait"])
-        .stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
-    let group=-(child.id() as i32);
-    let mut line=String::new();BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
-    let worker:i32=line.trim().parse().unwrap();
-    let mut unrelated=Command::new("/bin/sleep").arg("20").process_group(0).spawn().unwrap();
-    let rt=Runtime {reply_context:Default::default(),reply_paths:Vec::new(),child:std::sync::Arc::new(Mutex::new(Some(child))),path:"/tmp/opencode".into(),endpoint:"http://127.0.0.1:1".into(),authorization:"fixture".into(),directory:"/tmp".into(),http:ureq::Agent::config_builder().build().into()};
+    let mut child = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "trap 'exit 0' TERM; sh -c 'trap \"\" TERM; echo $$; while :; do sleep 1; done' & wait",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = -(child.id() as i32);
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let worker: i32 = line.trim().parse().unwrap();
+    let mut unrelated = Command::new("/bin/sleep")
+        .arg("20")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let rt = Runtime {
+        reply_context: Default::default(),
+        reply_paths: Vec::new(),
+        child: std::sync::Arc::new(Mutex::new(Some(child))),
+        path: "/tmp/opencode".into(),
+        endpoint: "http://127.0.0.1:1".into(),
+        authorization: "fixture".into(),
+        directory: "/tmp".into(),
+        http: ureq::Agent::config_builder().build().into(),
+    };
     rt.shutdown();
-    let mut alive=true;
-    for _ in 0..40 {alive=unsafe{libc::kill(worker,0)}==0;if !alive{break;}thread::sleep(Duration::from_millis(25));}
-    let unrelated_alive=matches!(unrelated.try_wait(),Ok(None));
+    let mut alive = true;
+    for _ in 0..40 {
+        alive = unsafe { libc::kill(worker, 0) } == 0;
+        if !alive {
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    let unrelated_alive = matches!(unrelated.try_wait(), Ok(None));
     // Always clean only this fixture's reserved group, including on assertion failure.
-    unsafe{libc::kill(group,libc::SIGKILL);}
-    let _=unrelated.kill();let _=unrelated.wait();
-    assert!(unrelated_alive,"shutdown touched unrelated process");
-    assert!(!alive,"leader exited but owned worker survived shutdown");
+    unsafe {
+        libc::kill(group, libc::SIGKILL);
+    }
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+    assert!(unrelated_alive, "shutdown touched unrelated process");
+    assert!(!alive, "leader exited but owned worker survived shutdown");
     rt.shutdown(); // idempotent; must not signal the group a second time.
 }

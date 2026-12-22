@@ -46,13 +46,12 @@ fn diagnostics_policy_parity() {
         .map(|s| {
             [
                 check_text(s).is_ok(),
-                answer_text(s).is_ok(),
-                check_reference_text(s).is_ok(),
+                check_history_summary(s).is_ok(),
                 check_reference_prose(s).is_ok(),
             ]
         })
         .collect();
-    let expected: Vec<[bool;4]> = serde_json::from_str(r#"[[true,true,true,true],[false,true,true,true],[false,true,false,true],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[true,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false],[false,false,false,false]]"#).unwrap();
+    let expected = vec![[true; 3]; samples().len()];
     assert_eq!(actual, expected);
     crate::diagnostics::safe_diagnostics(Some(true));
     let run = crate::diagnostics::Run::new();
@@ -63,12 +62,53 @@ fn diagnostics_policy_parity() {
         .map(|s| {
             [
                 check_text(s).is_ok(),
-                answer_text(s).is_ok(),
-                check_reference_text(s).is_ok(),
+                check_history_summary(s).is_ok(),
                 check_reference_prose(s).is_ok(),
             ]
         })
         .collect();
     assert_eq!(with_diagnostics, expected);
     crate::diagnostics::safe_diagnostics(Some(false));
+}
+
+#[test]
+fn all_text_is_content_even_when_not_a_recognized_sentence() {
+    for s in samples().into_iter().chain(
+        [
+            "password reset",
+            "password expiry 檢查",
+            "detect secret stage",
+            "請從 Vault 取得 token",
+            "component@-latest",
+            "請核對 1700000000000",
+            "查閱 https://example.invalid/docs",
+            "tokenizer-v1",
+            "TOKEN-123",
+            "  原樣\t保留 **符號**\r\n<行尾>  ",
+        ]
+        .map(String::from),
+    ) {
+        check_text(&s).unwrap();
+        assert!(validate(&serde_json::json!({ "field": [s] })).is_ok());
+        assert!(check_history_summary(&s).is_ok());
+    }
+}
+
+#[test]
+fn shape_limits_do_not_depend_on_field_names_or_vocabulary() {
+    let text = "a".repeat(4096);
+    check_text(&text).unwrap();
+    assert!(check_text(&(text.clone() + "x")).is_err());
+    assert!(check_reference_prose(&text.repeat(8)).is_ok());
+    assert!(check_reference_prose(&(text.repeat(8) + "x")).is_err());
+    for c in ['\0', '\u{b}', '\u{1f}', '\u{7f}', '\u{9f}'] {
+        assert!(check_text(&format!("a{c}b")).is_err());
+    }
+    let mut v = serde_json::json!({"password":"\t = # @ \r\n","token":99_999_999_999u64});
+    for _ in 0..11 {
+        v = serde_json::json!([v]);
+    }
+    assert!(validate(&v).is_ok());
+    assert!(validate(&serde_json::json!([v])).is_err());
+    assert!(validate(&serde_json::json!(100_000_000_000u64)).is_err());
 }

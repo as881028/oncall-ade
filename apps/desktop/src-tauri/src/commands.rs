@@ -161,9 +161,7 @@ impl Board {
                     "proof" if matches!(value, "effective" | "missingStep" | "unknown") => {
                         json!({"result":value,"reference":"DEMO-TRACE"})
                     }
-                    "reply" if !value.is_empty() => {
-                        json!({"text":value,"public":true,"substantive":true})
-                    }
+                    "reply" if !value.is_empty() => self.demo_reply(id, value),
                     _ => return Err("資料不符".into()),
                 };
                 self.queue(id, op, now, data)

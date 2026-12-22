@@ -257,7 +257,7 @@ mod tests {
             .unwrap();
         s.state = "done".into();
         s.turns.push(Turn {
-                    provenance: Vec::new(),
+            provenance: Vec::new(),
             automatic: false,
             chat_message: None,
             after_message: None,

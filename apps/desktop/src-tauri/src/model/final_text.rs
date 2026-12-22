@@ -21,15 +21,15 @@ enum Owner {
 }
 
 #[derive(Clone, PartialEq)]
-struct Source {
-    id: String,
+pub(super) struct Source {
+    pub(super) id: String,
     stamp: String,
     epoch: Option<u64>,
-    generation: Option<u64>,
+    pub(super) generation: Option<u64>,
 }
 
 impl Source {
-    fn snapshot(b: &Board, id: &str, t: u64) -> Option<Self> {
+    pub(super) fn snapshot(b: &Board, id: &str, t: u64) -> Option<Self> {
         let c = b.cases.get(id)?;
         if !dispatch::available(b, id) || b.unconfirmed.cases.contains_key(id) {
             return None;
@@ -147,7 +147,14 @@ impl Entry {
     }
 }
 
-pub(super) fn reconcile(b: &mut Board) {
+pub(super) const RECEIPT: &str =
+    "本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
+pub(super) fn clear(b: &mut Board) {
+    b.model.finals.clear();
+    b.model.local_analysis.clear();
+}
+
+pub(crate) fn reconcile(b: &mut Board) {
     let t = now();
     let mut entries = std::mem::take(&mut b.model.finals);
     entries.retain(|_, e| e.current(b, t));
@@ -204,7 +211,7 @@ pub(super) fn project(b: &mut Board) {
             .and_then(|c| c.sessions.get_mut("standard"))
             .filter(|s| s.generation == generation && s.state == "blocked")
             .and_then(|s| s.issue.as_mut())
-            .filter(|i| i.received && i.text == local_reply::RECEIPT)
+            .filter(|i| i.received && i.text == RECEIPT)
         else {
             continue;
         };
@@ -217,10 +224,7 @@ pub(super) fn project(b: &mut Board) {
     }
     for (number, detail) in replies {
         if let Some(m) = b.agent.messages.iter_mut().find(|m| {
-            m.number == number
-                && m.text == local_reply::RECEIPT
-                && m.advice.is_none()
-                && m.evidence.is_empty()
+            m.number == number && m.text == RECEIPT && m.advice.is_none() && m.evidence.is_empty()
         }) {
             m.text = detail.to_string();
         }

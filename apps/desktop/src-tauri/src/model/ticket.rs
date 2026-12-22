@@ -188,7 +188,14 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
         return Err("請縮短問題，含 Ticket 編號最多 900 字".into());
     }
     check_text(&q)?;
-    accept_chat(b, q, Some(target.clone()), vec![target], t)?;
+    accept_chat(
+        b,
+        q,
+        Some(target.clone()),
+        vec![target],
+        (!question.trim().is_empty()).then_some(text),
+        t,
+    )?;
     b.model.scope_prefixed = prefixed;
     b.model.subscription = true;
     let link = b.model.ticket.as_mut().ok_or("請先核對 Ticket 狀態")?;
@@ -340,7 +347,7 @@ pub(super) fn settle(
     }
     s.state = "done".into();
     s.turns.push(Turn {
-                    provenance: Vec::new(),
+        provenance: Vec::new(),
         automatic: m.sent.as_ref().is_some_and(|s| s.automatic),
         chat_message: Some(m.number),
         after_message: Some(m.number),

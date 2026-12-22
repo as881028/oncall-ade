@@ -49,6 +49,8 @@ pub(crate) struct Sent {
 // no authorization, model output, or duplicate copy of the question.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Retry {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volatile: bool,
     pub scope: Option<String>,
     pub prefixed: bool,
     pub company: bool,

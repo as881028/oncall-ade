@@ -33,13 +33,13 @@ impl From<&FinalText> for FinalView {
 }
 impl FinalText {
     pub(crate) fn new(
-        parts: &[String],
+        text: &str,
         lifetime: crate::native::reply_lifetime::Lease,
         completion: Option<Completion>,
         source_failed: bool,
     ) -> Self {
         Self {
-            text: parts.concat().into(),
+            text: text.into(),
             lifetime,
             completion,
             source_failed,
@@ -54,7 +54,7 @@ impl FinalText {
     #[cfg(test)]
     pub(crate) fn fixture(text: &str) -> Self {
         Self::new(
-            &[text.into()],
+            text,
             crate::native::reply_lifetime::Lease::fixture(),
             Some(Completion::Complete),
             false,
@@ -77,6 +77,7 @@ struct Record {
     fingerprint: String,
     epoch: Option<u64>,
     reset: u64,
+    revision: Option<u64>,
     parts: Option<Vec<String>>,
     detail: Option<Arc<str>>,
     history_labels: Vec<String>,
@@ -96,6 +97,7 @@ static STORE: Mutex<Store> = Mutex::new(Store {
 thread_local! {static CONTEXT:Cell<Option<u64>> = const {Cell::new(None)};}
 #[derive(Serialize)]
 pub struct View {
+    revision: Option<u64>,
     parts: Option<Vec<String>>,
     history_labels: Vec<String>,
     verified_quotes: Vec<crate::native::VerifiedQuote>,
@@ -178,6 +180,9 @@ fn capture_record(s: &mut Store, serial: Option<u64>, id: Option<&str>, parts: V
         .filter(|r| Some(r.serial) == serial)
     {
         r.detail = None;
+        // One revision per capture, even when the same investigation updates.
+        s.serial += 1;
+        r.revision = Some(s.serial);
         r.parts = Some(parts);
         r.received = true;
     }
@@ -240,12 +245,22 @@ pub(crate) fn main_window(window: &tauri::WebviewWindow) -> bool {
         })
 }
 
+// The revision is only a cache validator. Authorization, generation, source
+// and cancellation are rechecked before calling this on every refresh.
+fn read_parts(record: Option<&Record>, known: Option<u64>) -> (Option<u64>, Option<Vec<String>>) {
+    let Some(r) = record else {
+        return (None, None);
+    };
+    let unchanged = known.is_some() && known == r.revision;
+    (r.revision, if unchanged { None } else { r.parts.clone() })
+}
 #[tauri::command]
 pub fn opencode_final_text(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<App>>,
     id: String,
     generation: u64,
+    known_revision: Option<u64>,
 ) -> Result<View, String> {
     if !main_window(&window) {
         return Err("本案回覆不可用".into());
@@ -255,6 +270,7 @@ pub fn opencode_final_text(
     s.records.retain(|_, r| current_record(&b, r));
     if !authorized(&b, &id) {
         return Ok(View {
+            revision: None,
             parts: None,
             history_labels: Vec::new(),
             verified_quotes: Vec::new(),
@@ -271,12 +287,14 @@ pub fn opencode_final_text(
         .and_then(|c| c.sessions.get("standard"))
         .is_some_and(|v| v.generation == generation && v.state == "cancelled");
     let r = s.records.get(&id).filter(|r| r.generation == generation);
+    let (revision, parts) = read_parts(r, known_revision);
     Ok(View {
         generation: r.map(|r| r.generation),
         completion: r.and_then(|r| r.completion),
         source_failed: r.is_some_and(|r| r.source_failed),
         progress: r.map(|r| r.progress.view()),
-        parts: r.and_then(|r| r.parts.clone()),
+        revision,
+        parts,
         history_labels: r.map(|r| r.history_labels.clone()).unwrap_or_default(),
         verified_quotes: r.map(|r| r.verified_quotes.clone()).unwrap_or_default(),
         state: if cancelled {
@@ -323,6 +341,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             fingerprint: crate::native::source(&b, id, now()).unwrap_or_default(),
                             epoch: c.comment_epoch,
                             reset: b.model.reset_at,
+                            revision: None,
                             parts: None,
                             detail: None,
                             history_labels: Vec::new(),
@@ -382,6 +401,7 @@ mod tests {
             fingerprint: String::new(),
             epoch: Some(2),
             reset: 0,
+            revision: None,
             parts: None,
             detail: None,
             history_labels: Vec::new(),
@@ -394,6 +414,25 @@ mod tests {
             source_failed: false,
             progress: progress::Progress::new(),
         }
+    }
+    #[test]
+    fn cached_text_is_never_resent_or_reused_on_a_new_capture() {
+        let mut s = Store::default();
+        s.records.insert("CASE-1".into(), record());
+        let raw = vec!["  原文\r\n".repeat(10000), "token=fixture  ".into()];
+        capture_record(&mut s, Some(7), Some("CASE-1"), raw.clone());
+        let (revision, first) = read_parts(s.records.get("CASE-1"), None);
+        assert_eq!(first, Some(raw));
+        assert!(revision.is_some());
+        assert_eq!(
+            read_parts(s.records.get("CASE-1"), revision),
+            (revision, None)
+        );
+        assert_eq!(read_parts(None, revision), (None, None));
+        capture_record(&mut s, Some(7), Some("CASE-1"), vec!["changed".into()]);
+        let (next, second) = read_parts(s.records.get("CASE-1"), revision);
+        assert_ne!(next, revision);
+        assert_eq!(second, Some(vec!["changed".into()]));
     }
     #[test]
     fn old_or_other_case_receipt_cannot_replace_current_preview() {
@@ -575,6 +614,7 @@ mod phase_tests {
             fingerprint: String::new(),
             epoch: None,
             reset: 0,
+            revision: None,
             parts: None,
             detail: None,
             history_labels: Vec::new(),

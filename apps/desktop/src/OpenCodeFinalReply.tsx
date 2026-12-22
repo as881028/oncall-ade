@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from "react";
 import {OpenCodeProgress, type Progress} from "./OpenCodeProgress";
 const invoke=window.__TAURI__.core.invoke;
-type View={verified_quotes?:{source_order:number;text:string}[];history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
+type View={revision?:number|null;verified_quotes?:{source_order:number;text:string}[];history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
 type FinalView = {text:string; completion?:View["completion"]; source_failed?:boolean};
 
 export function AdoptionDetails({separate, children}: {separate:boolean; children:React.ReactNode}) {
@@ -51,9 +51,23 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
   useEffect(()=>{
     let live=true;
     setView({parts:null,generation:null,state:"waiting",caseId:id});
-    const read=async()=>{
-      try{const value=await invoke<View>("opencode_final_text",{id,generation});if(live)setView({...value,caseId:id});}
-      catch{if(live)setView({parts:null,generation:null,state:"read_unconfirmed",caseId:id});}
+    let cached: View | undefined;
+    let pending = false;
+    const read = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = await invoke<View>("opencode_final_text", {id,generation,knownRevision:cached?.revision});
+        if (!live) return;
+        const reuse = value.generation === generation && value.revision != null && value.revision === cached?.revision;
+        cached = {...value, caseId:id, parts:reuse ? cached!.parts : value.parts};
+        setView(cached);
+      } catch {
+        cached = undefined;
+        if (live) setView({parts:null,generation:null,state:"read_unconfirmed",caseId:id});
+      } finally {
+        pending = false;
+      }
     };
     void read();const timer=setInterval(()=>void read(),400);
     return ()=>{live=false;clearInterval(timer);};
@@ -61,10 +75,11 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
   const current=view.caseId===id && view.generation===generation;
   const status=view.caseId===id ? view.state : "waiting";
   const parts=current ? view.parts : null;
+  const text = React.useMemo(() => parts?.join("") ?? "", [parts]);
   return <section data-opencode-final={id} style={{border:"1px solid #ad7200",padding:12,maxHeight:"45vh",overflow:"auto"}}>
     <strong>OpenCode 本輪原文｜未經查證</strong>
     <p>僅本機暫存；證據採用判定另列。不代表可直接送出或寫回。</p>
-    {current && <FinalText text={parts?.join("") ?? ""} completion={view.completion} source_failed={view.source_failed}/>}
+    {current && <FinalText text={text} completion={view.completion} source_failed={view.source_failed}/>}
     {!parts?.some(s=>s.length>0) && <p data-opencode-final-empty>{status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
         : running && (status==="waiting_before_send" || status==="not_retained" || status==="waiting") ? "發送前：正在確認本案與 OpenCode 狀態。"
         : status==="no_text" ? "OpenCode 已結束本輪，但未回傳最終文字。"
@@ -82,8 +97,8 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
       <ul>{view.history_labels.map(id=><li key={id}>{id}</li>)}</ul>
     </aside>}
     {current && !!view.verified_quotes?.length && <aside data-verified-current-quotes>
-      <strong>已核對的本案引文｜本機暫存原文</strong>
-      <p>與本輪本案來源逐字相符；與持久摘要分開，不會保存、匯出或寫回。這不代表來源內容本身正確。</p>
+      <strong>已核對的本案引文</strong>
+      <p>引文與本輪來源逐字相符。正式採用的引文會隨案件保存，來源內容仍需人工核對。</p>
       {view.verified_quotes.map((q,i)=><div key={i}><small>本輪來源 {q.source_order}</small><blockquote style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{q.text}</blockquote></div>)}
     </aside>}
   </section>;

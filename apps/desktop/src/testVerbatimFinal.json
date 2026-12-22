@@ -7,8 +7,13 @@
     "natural": 203,
     "quarantine": 204,
     "mcp-error": 205,
-    "restricted": 206,
+    "unsupported": 206,
     "restart": 207
+  },
+  "questionReceipts": {
+    "direct": "本機暫存一般分析問題（原文不保存）",
+    "comparison": "比較 OPS-401 和 OPS-402 的本機暫存分析問題（原文不保存）",
+    "follow": "OPS-401 本機暫存分析問題（原文不保存）"
   },
   "actions": ["核對維護作業的變更時間", "先核對更新作業的失敗時間", "先核對輪替作業的生效時間", "先核對授權設定的最近變更", "先核對叢集設定的到期時間"],
   "questions": {

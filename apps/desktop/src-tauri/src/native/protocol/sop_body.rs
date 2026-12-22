@@ -48,9 +48,9 @@ fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
         reject(Rule::P001);
         return Err(History::Restricted);
     }
+    crate::privacy::check_reference_prose(&text).map_err(|_| History::Restricted)?;
     let invalid = text.chars().any(|c| {
-        (c.is_control() && !c.is_whitespace())
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
+        matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
                 '\u{2060}'..='\u{206f}' | '\u{feff}')
     });
     if invalid {

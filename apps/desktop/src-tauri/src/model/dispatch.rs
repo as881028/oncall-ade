@@ -19,8 +19,10 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
         "subscription" if !b.model.company => true,
         _ => return Err("未知的對話模式".into()),
     };
-    if b.model.cloud_chat != cloud_chat {super::local_reply::clear(b);}
-    b.model.cloud_chat=cloud_chat;
+    if b.model.cloud_chat != cloud_chat {
+        super::final_text::clear(b);
+    }
+    b.model.cloud_chat = cloud_chat;
     Ok(())
 }
 
@@ -32,23 +34,8 @@ pub fn submit(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     }
 }
 
-// Explicit analysis intent from the normal non-command composer. Text cannot
-// select this entry through the legacy command parser. Its only new capability
-// is the existing typed, readonly, single-current-case input channel.
-pub fn submit_analysis(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
-    let strict = { let _mute = crate::diagnostics::Mute::new(); check_text(q) };
-    if strict.is_ok() { return submit(b, q, t); }
-    if !b.config.onboarded || !b.model.enabled || !b.model.cloud_chat
-        || b.model.analysis_engine != "opencode" || !b.model.question.is_empty()
-        || !b.model.queued.is_empty() {
-        return Err("目前無法確認分析範圍，未送出".into());
-    }
-    let ids = check_scope(b, q, t)?;
-    if ids.is_empty() { return super::local_question::submit(b,q,t); }
-    if ids.len() > 1 { return super::local_comparison::submit(b,q,t); }
-    let id = ids.into_iter().next().unwrap();
-    super::local_analysis::submit(b, &id, q, t)
-}
+// Both composer actions use the same authorization and command routing.
+pub use submit as submit_analysis;
 
 pub(super) fn available(b: &Board, id: &str) -> bool {
     b.cases
@@ -97,10 +84,6 @@ fn case_input(
     if !b.config.onboarded || !available(b, id) {
         return Err("案件狀態已變更，請重新確認追問對象".into());
     }
-    let strict = { let _mute=crate::diagnostics::Mute::new(); check_text(text) };
-    if strict.is_err() {
-        return super::local_analysis::submit(b,id,text,t);
-    }
     check_text(text)?;
     let text = text.trim();
     // Resolve a single explicit lookup before check_scope folds every token
@@ -112,7 +95,7 @@ fn case_input(
     {
         return Ok(());
     }
-    let ids = check_scope(b, text, t)?;
+    let ids = checked_scope(b, text, t, true)?;
     if ids.iter().any(|other| other != id) {
         return Err("問題包含其他單號。要比對多件，請回一般對話並指定單號。".into());
     }
@@ -137,7 +120,14 @@ fn case_input(
     if !b.model.question.is_empty() {
         return Err("請等目前的問題完成後再送出追問".into());
     }
-    accept_chat(b, q, Some(id.to_owned()), vec![id.to_owned()], t)?;
+    accept_chat(
+        b,
+        q,
+        Some(id.to_owned()),
+        vec![id.to_owned()],
+        Some(text),
+        t,
+    )?;
     b.model.scope_prefixed = !ids.contains(id);
     b.model.subscription = b.model.cloud_chat;
     Ok(())
@@ -177,15 +167,6 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
             return Err("無法確認原本的追問案件".into());
         }
         case_input(b, &id, text, t, false)?;
-    } else if {let _mute=crate::diagnostics::Mute::new();check_text(text).is_err()} && sent.cases.is_empty() {
-        super::local_question::submit(b,text,t)?;
-    } else if {let _mute=crate::diagnostics::Mute::new();check_text(text).is_err()} && sent.cases.len()==2 {
-        // A retry may reuse only the exact original authorized comparison set.
-        // The typed comparison path rechecks live sources and the model route;
-        // neither generic management input nor saved questions are relaxed.
-        let cases=check_scope(b,text,t)?.into_iter().collect::<Vec<_>>();
-        if cases!=sent.cases {return Err("請保留原比較的兩張工單，未重新送出".into());}
-        super::local_comparison::submit(b,text,t)?;
     } else {
         check_text(text)?;
         let text = text.trim();
@@ -196,13 +177,13 @@ pub fn submit_retry(b: &mut Board, number: &str, text: &str, t: u64) -> Result<(
             return Err("重新編輯時請直接指定完整單號".into());
         }
         let cases = check_scope(b, text, t)?.into_iter().collect::<Vec<_>>();
-        if !sent.cases.is_empty() && cases != sent.cases {
+        if cases != sent.cases {
             return Err("請保留原問題的單號。若要改問其他案件，請另開提問。".into());
         }
         if cases.iter().any(|id| !available(b, id)) {
             return Err("請核對案件狀態，再送出問題".into());
         }
-        accept_chat(b, text.to_owned(), None, cases, t)?;
+        accept_chat(b, text.to_owned(), None, cases, Some(text), t)?;
         b.model.subscription = true;
     }
     // Consume the old action only after validation, in the same transaction.
@@ -251,7 +232,17 @@ pub(super) fn tokens(q: &str) -> BTreeSet<String> {
 }
 
 pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>, String> {
+    checked_scope(b, q, t, false)
+}
+
+pub(super) fn checked_scope(
+    b: &Board,
+    q: &str,
+    t: u64,
+    bound: bool,
+) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
+    let mut unknown_ticket = false;
     for key in tokens(q) {
         if let Some(c) = b
             .cases
@@ -266,15 +257,10 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
             }
             ids.insert(c.id.clone());
         } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
-            if b.model.company
-                && b.model.analysis_engine == "opencode"
-                && (company::assigned::valid_id(&key)
-                    || (prefix == "KUMA"
-                        && !suffix.is_empty()
-                        && suffix.bytes().all(|c| c.is_ascii_digit())))
-            {
-                return Err("找不到指定 Ticket，請核對後再提問".into());
-            }
+            unknown_ticket |= company::assigned::valid_id(&key)
+                || (prefix == "KUMA"
+                    && !suffix.is_empty()
+                    && suffix.bytes().all(|c| c.is_ascii_digit()));
             if !suffix.is_empty()
                 && suffix.bytes().all(|v| v.is_ascii_digit())
                 && b.cases.keys().any(|id| {
@@ -285,6 +271,15 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
                 return Err("找不到指定單號，請核對後再提問".into());
             }
         }
+    }
+    // In personal chat an unrelated version or status can look like a
+    // Ticket. It never selects a source. Once a case is involved, check
+    // every candidate ID, including those preceding the first known case.
+    if unknown_ticket
+        && b.model.analysis_engine == "opencode"
+        && (b.model.company || (b.model.cloud_chat && (bound || !ids.is_empty())))
+    {
+        return Err("找不到指定 Ticket，請核對後再提問".into());
     }
     if ids.len() > 3 {
         return Err("一次最多比較三件，請縮小範圍".into());
@@ -297,21 +292,30 @@ pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>
 // to the ordinary subscription/company worker as a side effect of routing.
 // The explicit advanced UI action only moves a draft into the same local
 // authorized case pane. It never queues, persists, dispatches or changes route.
-pub(crate) fn native_draft_target(b:&Board,scope:&str,text:&str,page:Option<u64>,t:u64)->Result<(String,String),String> {
-    let strict={let _mute=crate::diagnostics::Mute::new();check_text(text).is_ok()};
-    if strict {return native_target(b,scope,text,page,t);}
-    if !b.config.advanced_ui || !b.config.onboarded || !b.model.enabled || b.model.company || b.model.cloud_chat
-        || workspace::has_row_reference(text) {return Err("請由已授權的本案草稿入口操作，未轉送".into());}
-    let typed=super::local_analysis::Text::parse(text)?;
-    let mut ids=ticket_scope(b,text,t)?;
-    if !scope.is_empty(){ids.insert(scope.into());}
-    if ids.len()!=1 {return Err("請明確指定一張已授權工單，未轉送".into());}
-    let id=ids.pop_first().unwrap();
-    if text.nfkc().collect::<String>().split(|c:char|!c.is_ascii_alphanumeric() && c!='-' && c!='_')
-        .any(|v|company::assigned::valid_id(&v.to_ascii_uppercase()) && !v.eq_ignore_ascii_case(&id))
-        || !within_ticket(b,&id,text,t) {return Err("草稿包含其他案件範圍，未轉送".into());}
-    native_target(b,&id,"本機暫存分析草稿",page,t)?;
-    Ok((id,typed.as_str().into()))
+pub(crate) fn native_draft_target(
+    b: &Board,
+    scope: &str,
+    text: &str,
+    page: Option<u64>,
+    t: u64,
+) -> Result<(String, String), String> {
+    if !b.config.advanced_ui
+        || !b.config.onboarded
+        || !b.model.enabled
+        || b.model.company
+        || b.model.cloud_chat
+    {
+        return Err("請由已授權的本案草稿入口操作，未轉送".into());
+    }
+    let (id, q) = native_target(b, scope, text, page, t)?;
+    if workspace::has_row_reference(&q)
+        || tokens(&q)
+            .iter()
+            .any(|key| company::assigned::valid_id(key) && !key.eq_ignore_ascii_case(&id))
+    {
+        return Err("請核對工作總覽編號或輸入完整單號".into());
+    }
+    Ok((id, q))
 }
 
 pub(crate) fn native_target(
@@ -372,7 +376,7 @@ fn ticket_scope(b: &Board, text: &str, t: u64) -> Result<BTreeSet<String>, Strin
                 if b.model.company && company::assigned::valid_id(&token.to_ascii_uppercase()) {
                     return Err("包含未確認的 Ticket 編號，請核對範圍".into());
                 }
-                check_scope(b, token, t)?;
+                checked_scope(b, token, t, true)?;
             }
             continue;
         };

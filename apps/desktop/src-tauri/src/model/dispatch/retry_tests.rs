@@ -298,7 +298,6 @@ fn reassignment_after_revision_stops_an_unclaimed_or_late_answer() {
 }
 
 #[test]
-#[ignore = "explicit operational terminology acceptance (known red)"]
 fn operational_acceptance_retry_entries() {
     let mut failed = 0;
     for company in [false, true] {
@@ -311,6 +310,7 @@ fn operational_acceptance_retry_entries() {
             ] {
                 let t = now();
                 let mut b = board(t, company);
+                b.model.analysis_engine = "opencode".into();
                 if scoped {
                     submit_case(&mut b, "CI-3142", "請核對影響範圍", t).unwrap();
                 } else {

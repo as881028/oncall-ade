@@ -44,6 +44,7 @@ test("loopback access, duplicate delivery, credentials, closed visibility and sc
   await send(answer(30));
   await send({ ...answer(30), time: 55 }, 409);
   await send(reply(2, { text: "Bearer FAKE" }), 422);
+  await send(reply(2, { text: "ordinary reply" }), 422);
   assert.equal((await read("demo-b")).events.length, 0);
   assert.equal((await read()).events.length, 1);
   await send(reply(20, { samePlan: true }));
@@ -107,7 +108,9 @@ test("same privacy fixtures apply at the HTTP boundary", () => {
   );
   for (const [input, ok] of rows)
     assert.equal(permitted({ items: [{ message: input }] }), ok);
-  assert.equal(permitted({ x: { password: "demo" } }), false);
+  assert.equal(permitted({ x: { password: "demo" } }), true);
+  assert.equal(permitted({ x: "\u0000" }), false);
+  assert.equal(permitted({ x: "a".repeat(4097) }), false);
 });
 test("cursor includes newly visible old records without duplicates", async (t) => {
   const server = service(

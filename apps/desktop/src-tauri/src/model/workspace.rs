@@ -913,7 +913,7 @@ mod tests {
             .or_default()
             .turns
             .push(Turn {
-                    provenance: Vec::new(),
+                provenance: Vec::new(),
                 automatic: false,
                 chat_message: None,
                 after_message: Some(b.agent.serial),
@@ -1097,6 +1097,7 @@ mod tests {
         answer(&mut b, 90).retry = Some(crate::agent::Retry {
             scope: None,
             prefixed: false,
+            volatile: false,
             company: false,
         });
         answer(&mut b, 90).sop = true;
@@ -1296,7 +1297,7 @@ mod tests {
             let s = c.sessions.entry("standard".into()).or_default();
             s.state = "done".into();
             s.turns.push(Turn {
-                    provenance: Vec::new(),
+                provenance: Vec::new(),
                 automatic: false,
                 chat_message: None,
                 after_message: None,

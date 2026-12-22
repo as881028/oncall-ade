@@ -68,17 +68,27 @@ fn original_cases_and_permissions() {
     for cmd in ["exec", "jira.transition", "jira.comment", "deploy"] {
         assert!(!allowed(cmd, true))
     }
-    for bad in [
+    for text in [
         "Bearer FAKE",
         "password=FAKE",
         "access_token=FAKE",
         "-----BEGIN PRIVATE KEY-----",
     ] {
-        for op in ["standard", "reply"] {
-            assert!(b.apply(op, ID, bad, T).is_err())
-        }
+        let mut demo = boot();
+        demo.finish_tick(T + 1);
+        demo.apply("standard", ID, text, T + 2).unwrap();
+        demo.finish_tick(T + 3);
+        demo.apply("reply", ID, text, T + 4).unwrap();
+        assert_eq!(demo.pending.last().unwrap()["data"]["samePlan"], false);
+        assert!(!serde_json::to_string(&demo.pending).unwrap().contains(text));
+        assert!(demo.pending.iter().all(|v| feedback::validate(v).is_ok()));
+        let answer = session(&demo, ID).turns[0].answer.clone();
+        let old = serde_json::json!({"kind":"reply","data":{"text":format!("{answer}！ ")},"id":ID,"time":T,"key":"1"});
+        assert!(feedback::validate(&old).is_err());
+        let projected = demo.feedback_event(&old);
+        assert!(feedback::validate(&projected).is_ok());
+        assert_eq!(projected["data"]["samePlan"], true);
     }
-    assert!(!serde_json::to_string(&b).unwrap().contains("FAKE"));
 }
 #[test]
 fn pagination_rate_limit_and_updates() {
@@ -252,7 +262,7 @@ fn check_nested_payload_and_unsafe_adapter() {
     impl Investigator for Unsafe {
         fn ask(&self, _: &Request, now: u64, _: bool) -> Result<Turn, Failure> {
             Ok(Turn {
-                    provenance: Vec::new(),
+                provenance: Vec::new(),
                 automatic: false,
                 chat_message: None,
                 after_message: None,
@@ -473,7 +483,8 @@ fn privacy_rules_on_both_paths() {
         let s = item[0].as_str().unwrap();
         assert_eq!(check_text(s).is_ok(), item[1].as_bool().unwrap());
         let row = serde_json::json!({"nested":[{"answer":s}]});
-        assert_eq!(feedback::validate(&row).is_ok(), item[1].as_bool().unwrap());
+        assert_eq!(privacy::validate(&row).is_ok(), item[1].as_bool().unwrap());
+        assert!(feedback::validate(&row).is_err());
     }
 }
 
@@ -557,7 +568,8 @@ fn agent_explicit_comparison_is_read_only() {
     assert!(m.text.contains("不能判定") && m.text.contains("stage"));
     assert!(b.cases[ID].related.is_empty());
     assert!(b.apply("agent", "", "DEMO-999 跟 DEMO-101", T + 3).is_err());
-    assert!(b.apply("agent", "", "password=BAD", T + 3).is_err());
+    assert!(b.apply("agent", "", "bad\0field", T + 3).is_err());
+    b.clone().apply("agent", "", "password=BAD", T + 3).unwrap();
     b.agent.forget(ID);
     assert!(b.agent.messages.is_empty());
 }

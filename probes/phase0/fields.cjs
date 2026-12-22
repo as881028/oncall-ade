@@ -12,9 +12,6 @@ function project(destination, record) {
     if (!Object.hasOwn(record, key)) continue;
     const value = record[key];
     if (typeof value !== 'string') throw Error('unexpected field type');
-    // Reject the whole example when credentials are suspected, including multiline text.
-    if (/bearer\s+|authorization|password|passwd|token|api[-_ ]?key|secret|private key|密碼|權杖|私鑰|:\/\/[^/\s]+:[^/\s]+@/i.test(value))
-      throw Error('credential review required');
     result[key] = value;
   }
   return result;

@@ -1,8 +1,14 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {DatabaseSync}=require('node:sqlite');
+// Even ASCII controls such as component-latest must not occur verbatim in
+// the seeded config.scenario. Keep every SQLite field in the leakage checks.
+function scenarioTerm(term) {
+  return Buffer.from(term, "utf8").toString("hex").replace(/../g, "%$&");
+}
 exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,completed,exports})=>{
  const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
- const independentSuffix=entry.sopBody?(entry.echo?':echo:sop-source':':sop-source'):entry.independent?':'+encodeURIComponent(entry.term):'';
+ const independentSuffix=entry.sopBody?(entry.echo?':echo:sop-source':':sop-source'):(entry.independent || entry.audit)?':'+scenarioTerm(entry.term):'';
+ const auditSuffix=entry.audit?(entry.independent?':live':':fixed'):'';
  const before=started.length;
  assert(['manual','follow','retry','general','sop','comparison','monitor','personal','feedback'].includes(entry.route));
  const state=home+'/entry-state';
@@ -12,7 +18,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  const dbfile=dir+(entry.route==='monitor'?'/kuma-'+port+'.sqlite':'/investigations.sqlite');
  const db=new DatabaseSync(dbfile);
  db.exec('CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)');
- db.prepare('INSERT INTO workspace VALUES(1,?)').run(JSON.stringify({config:{ai:true,logs:true,auto:!!process.env.ADE_RUN_ISOLATION,advanced_ui:!!entry.gap,scenario:(process.env.ADE_RUN_ISOLATION?'run-isolation':entry.gap?'gap-entry:'+entry.gap.route+':'+entry.gap.kind+':'+entry.index:process.env.ADE_JOURNEY_EVIDENCE?'journey-evidence:'+entry.route+':'+entry.index:process.env.ADE_JOURNEY_BOUNDARY?'journey-boundary:'+entry.route+':'+entry.index:process.env.ADE_PERSONAL_JOURNEY?'personal-journey:'+(process.env.ADE_LEGACY_NEGATIVE?'legacy-negative':process.env.ADE_PERSONAL_JOURNEY)+':'+entry.index:process.env.ADE_LOCAL_QUOTE_ACCEPTANCE?'local-quotes:'+entry.index+':'+entry.quoteCase:(process.env.ADE_LOCAL_NEGATIVE_ACCEPTANCE?'local-negative:':process.env.ADE_LOCAL_INPUT_ACCEPTANCE?'local-input:':'entry-acceptance:')+entry.route+':'+entry.index)+independentSuffix,jira:personal?'mock':'company',skill:'oncall',onboarded:true,team:'平台',feedback:false}}));db.close();
+ db.prepare('INSERT INTO workspace VALUES(1,?)').run(JSON.stringify({config:{ai:true,logs:true,auto:!!process.env.ADE_RUN_ISOLATION,advanced_ui:!!entry.gap,scenario:(process.env.ADE_RUN_ISOLATION?'run-isolation':entry.gap?'gap-entry:'+entry.gap.route+':'+entry.gap.kind+':'+entry.index:process.env.ADE_JOURNEY_EVIDENCE?'journey-evidence:'+entry.route+':'+entry.index:process.env.ADE_JOURNEY_BOUNDARY?'journey-boundary:'+entry.route+':'+entry.index:process.env.ADE_PERSONAL_JOURNEY?'personal-journey:'+(process.env.ADE_LEGACY_NEGATIVE?'legacy-negative':process.env.ADE_PERSONAL_JOURNEY)+':'+entry.index:process.env.ADE_LOCAL_QUOTE_ACCEPTANCE?'local-quotes:'+entry.index+':'+entry.quoteCase:(process.env.ADE_LOCAL_NEGATIVE_ACCEPTANCE?'local-negative:':process.env.ADE_LOCAL_INPUT_ACCEPTANCE?'local-input:':'entry-acceptance:')+entry.route+':'+entry.index)+independentSuffix+auditSuffix,jira:personal?'mock':'company',skill:'oncall',onboarded:true,team:'平台',feedback:false}}));db.close();
  fs.writeFileSync(home+'/workers.entry',JSON.stringify(entry));
  let extra={...env,ADE_TEST_HOME:state};
  if(entry.route==='feedback'){exports.references=true;extra.ADE_OPENCODE_REFERENCE_TOOLS=JSON.stringify({desk_search:'history'});}
@@ -44,6 +50,37 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  }
  assert.equal(result.route,entry.route);assert.equal(result.index,entry.index);
  const stored=new DatabaseSync(dbfile);
+ if (entry.audit && result.status === "PASS") {
+   assert.equal(result.modelTurnsObserved, 1, "unexpected additional turn");
+   const {receipt} = require("../../apps/desktop/src/testVerbatimFinal.json");
+   const state = JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
+   const last = state.agent.messages.at(-1);
+   const session = entry.route === "general" ? null :
+     JSON.parse(stored.prepare("SELECT body FROM cases WHERE id=?").get("OPS-401").body).sessions.standard;
+   if (entry.route === "manual") {
+     const quote = "OPS-401 " + entry.term;
+     assert.equal(session.state, "done");
+     assert.equal(session.turns.length, 1);
+     const [turn] = session.turns;
+     assert.equal(last.number, turn.chat_message);
+     assert(turn.provenance.some(p => p.quote === quote && p.case_id === "OPS-401" &&
+       p.generation === session.generation && p.observed_at === turn.time && /^[a-f0-9]{64}$/.test(p.source_hash)),
+       "the complete original quote needs current source provenance");
+     result.verified = true;
+   } else {
+     assert(last.text === receipt && !last.retry && !last.advice && !last.evidence.length,
+       "expected fixed receipt with no evidence");
+     if (session) assert(session.state === "blocked" && !session.draft && !session.turns.length
+       && session.issue?.text === receipt && session.issue.chat_message === last.number);
+     for (const table of ["workspace", "investigations", "cases", "history", "audit", "outbox"]) {
+       const data = JSON.stringify(stored.prepare("SELECT * FROM " + table).all());
+       for (const value of [entry.term, "ENTRY分析：", "核對部署時間", "前例回饋記錄", "ARCH-901"]) {
+         assert(!data.includes(value), "unverified input or answer persisted in " + table);
+       }
+     }
+     result.receiptOnly = true;
+   }
+ }
  if(entry.gap?.kind==="verbatim") {
    assert.equal(result.modelTurnsObserved,1,"expected exactly one model turn");
    const {receipt,sopEcho,sopReply} = require("../../apps/desktop/src/testVerbatimFinal.json");
@@ -52,6 +89,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    for(const table of ["workspace","investigations","cases","history","audit","outbox"]) {
      const data=JSON.stringify(stored.prepare("SELECT * FROM "+table).all());
      if(entry.sopBody) {
+       if(entry.sopProbe)assert(!data.includes(entry.sopProbe),"manual probe persisted in "+table);
        for(const [field,value] of Object.entries(fields)) {
          if(data.includes(value))leaked.push(table+"."+field);
        }
@@ -111,7 +149,20 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    state.config.scenario=(process.env.ADE_PERSISTENT_EVIDENCE && entry.quoteCase==='positive'?'persistent-proof-restart:':'local-quotes-restart:')+entry.index+':'+entry.quoteCase;
    stored.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));
  }
- if((entry.gap || process.env.ADE_PERSONAL_JOURNEY || process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE) && (entry.index>0 || entry.gap?.kind.includes('trusted') || process.env.ADE_LEGACY_NEGATIVE || entry.gap?.kind.endsWith('negative'))) {
+ // A grounded comparison may quote the search term in its verified answer.
+ // Only the receipt may stand in for the operator's question after restart.
+ if (entry.route === "comparison" && entry.gap?.kind === "positive" && entry.independent) {
+   const {questionReceipts} = require("../../apps/desktop/src/testVerbatimFinal.json");
+   const state = JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
+   const m = state.agent.messages.at(-1);
+   assert.equal(m.question, questionReceipts.comparison);
+   assert(m.text.includes("ENTRY分析：核對「" + entry.term + "」的變更時序"));
+   assert(["OPS-401","OPS-402"].every(id=>m.evidence.some(q=>q.includes(id))));
+   for (const table of ["workspace","investigations","cases","history","audit","outbox"]) {
+     const data = JSON.stringify(stored.prepare("SELECT * FROM " + table).all());
+     assert(!data.includes(entry.question) && !data.includes("local_analysis"), "transient comparison input persisted in " + table);
+   }
+ } else if((entry.gap || process.env.ADE_PERSONAL_JOURNEY || process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE) && (entry.index>0 || entry.gap?.kind.includes('trusted') || process.env.ADE_LEGACY_NEGATIVE || entry.gap?.kind.endsWith('negative'))) {
    const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
    if(serialized.includes(entry.term)) {
      for(const table of ['workspace','investigations','cases','history','audit','outbox']) {

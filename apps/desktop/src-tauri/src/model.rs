@@ -10,12 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 mod analysis;
-pub(crate) mod final_text;
-pub(crate) mod local_reply;
-pub(crate) mod local_analysis;
-pub(crate) mod local_comparison;
-pub(crate) mod monitor_source;
-pub(crate) mod local_question;
 #[cfg(test)]
 mod assignment_tests;
 pub(crate) mod changes;
@@ -23,8 +17,11 @@ pub(crate) mod company;
 pub(crate) mod control;
 pub(crate) mod daily;
 pub mod dispatch;
+pub(crate) mod final_text;
 #[cfg(test)]
 mod live_queries;
+pub(crate) mod local_analysis;
+pub(crate) mod monitor_source;
 #[cfg(test)]
 mod paired_test;
 mod platform;
@@ -50,21 +47,14 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
-    // Explicit case analysis text only. No Serialize/Deserialize implementation
-    // exists for its values; queue and durable question fields remain strict.
+    // One bounded map for native questions. Only the fixed receipt is durable.
     #[serde(skip)]
-    local_analysis: std::collections::BTreeMap<u64, local_analysis::Input>,
-    #[serde(skip)]
-    local_questions: std::collections::BTreeMap<u64, local_question::Input>,
-    #[serde(skip)]
-    local_replies: std::collections::BTreeMap<u64, local_reply::Entry>,
+    local_analysis: std::collections::BTreeMap<u64, Arc<local_analysis::Input>>,
     #[serde(skip)]
     finals: std::collections::BTreeMap<String, final_text::Entry>,
     // Only display keys, never the text, on copies returned to the WebView.
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     final_keys: Vec<String>,
-    #[serde(skip)]
-    local_comparisons: std::collections::BTreeMap<u64, local_comparison::Input>,
     // One in-memory reservation for the active model question. Never replay on boot.
     #[serde(skip)]
     ticket: Option<ticket::Binding>,
@@ -171,9 +161,20 @@ fn accept_chat(
     q: String,
     scope: Option<String>,
     cases: Vec<String>,
+    operator_text: Option<&str>,
     t: u64,
 ) -> Result<(), String> {
     let ticket = ticket::capture(b, &cases, &q, t)?;
+    // A built-in initial investigation has no operator input. All native
+    // free text, including edits and follow-ups, uses the same memory lease.
+    let input = operator_text
+        .filter(|_| ticket::native_mode(b))
+        .map(|text| local_analysis::Input::capture(b, text, &cases, scope.as_deref(), t))
+        .transpose()?;
+    let q = match &input {
+        Some(_) => local_analysis::receipt(&cases),
+        None => q,
+    };
     // Assign once at acceptance. Identical questions may enter the queue
     // in the same second and remain distinct as they move to the worker.
     b.model.chat_serial += 1;
@@ -211,7 +212,11 @@ fn accept_chat(
         });
     b.model.begin_chat(q, scope, t, following);
     b.model.ticket = ticket;
-    ticket::route(b, t)
+    ticket::route(b, t)?;
+    if let Some(input) = input {
+        input.remember(b);
+    }
+    Ok(())
 }
 pub fn tickets(t: u64) -> Vec<Case> {
     const CI: &str = "建置工作一直顯示 Pending，請協助檢查可用的 Runner。";
@@ -325,7 +330,14 @@ pub fn ask(b: &mut Board, q: &str, t: u64) -> Result<(), String> {
     if !b.model.question.is_empty() && b.model.queued.len() >= 8 {
         return Err("已有 8 個問題排隊，請稍後再試".into());
     }
-    accept_chat(b, q.trim().into(), None, cases.into_iter().collect(), t)
+    accept_chat(
+        b,
+        q.trim().into(),
+        None,
+        cases.into_iter().collect(),
+        Some(q.trim()),
+        t,
+    )
 }
 fn short(s: &str, n: usize) -> String {
     if n == 0 {
@@ -703,9 +715,10 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
         return None;
     }
     if !q.is_empty() && !ticket::explicit(b) {
+        let text = local_analysis::current_text(b).unwrap_or(q);
         let prompt = scope
-            .and_then(|id| q.strip_prefix(id))
-            .map_or(q.as_str(), str::trim_start);
+            .and_then(|id| text.strip_prefix(id))
+            .map_or(text, str::trim_start);
         if let Some(intent) = manual_intent(prompt, b.model.follows_sop) {
             if b.model.company || ticket::native_mode(b) {
                 return Some(Job {
@@ -750,8 +763,13 @@ fn plan(b: &Board, t: u64) -> Option<Job> {
             .iter()
             .filter(|id| b.kuma.is_some() && (!b.model.company || b.cases[*id].alert))
             .map(|id| {
-                let at=match &target {Target::Case(case,round,_) if case==id=>b.cases[id].sessions[round].started,_=>t};
-                short(&card(&b.cases[id], at),398)
+                let at = match &target {
+                    Target::Case(case, round, _) if case == id => {
+                        b.cases[id].sessions[round].started
+                    }
+                    _ => t,
+                };
+                short(&card(&b.cases[id], at), 398)
             })
             .collect::<Vec<_>>();
         if topics.is_empty() && !ticket::native_mode(b) {
@@ -1058,7 +1076,11 @@ fn finish_with_issue(
     b.model.status = if ok {
         "上次調查成功"
     } else if let Some(problem) = &issue {
-        if problem.received { "已收到 OpenCode 回覆，證據待核對" } else { &problem.summary }
+        if problem.received {
+            "已收到 OpenCode 回覆，證據待核對"
+        } else {
+            &problem.summary
+        }
     } else {
         "無法取得回覆"
     }
@@ -1073,12 +1095,14 @@ fn finish_with_issue(
     match &j.target {
         Target::Chat(id) => {
             let cloud = b.model.subscription && (j.manual.is_none() || ticket::native_mode(b));
-            let retry = (cloud && b.model.claimed && !ok && !issue.as_ref().is_some_and(|i| i.received))
-                .then(|| crate::agent::Retry {
-                scope: b.model.scope.clone(),
-                prefixed: b.model.scope_prefixed,
-                company: b.model.company,
-            });
+            let retry =
+                (cloud && b.model.claimed && !ok && !issue.as_ref().is_some_and(|i| i.received))
+                    .then(|| crate::agent::Retry {
+                        scope: b.model.scope.clone(),
+                        prefixed: b.model.scope_prefixed,
+                        volatile: b.model.local_analysis.contains_key(id),
+                        company: b.model.company,
+                    });
             let binding = b.model.ticket.take();
             let (q, sent) = b.model.end_chat(t, j.manual.is_some());
             // Candidate topics are not citations. A direct answer or failure

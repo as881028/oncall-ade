@@ -55,7 +55,10 @@ fn context_only(document: Value) {
     assert!(turn.next.contains("請提供版本"));
     assert!(turn.gaps.iter().any(|s| s.contains("SOP 只供參考")));
     turn.at = control.at;
-    assert_eq!(serde_json::to_value(turn).unwrap(), serde_json::to_value(control).unwrap());
+    assert_eq!(
+        serde_json::to_value(turn).unwrap(),
+        serde_json::to_value(control).unwrap()
+    );
 }
 
 #[test]
@@ -98,7 +101,7 @@ fn sop_body_limits_and_exact_envelope_only() {
         json!({"result":body(4096),"other":"extra"}),
         json!({"result":"{}"}),
         json!({"result":""}),
-        json!({"result":body(4096),"kb":{"token":"SYNTHETIC_VALUE"}}),
+        json!({"result":body(4096),"kb":{"token":"SYNTHETIC_VALUE\u{1}"}}),
         json!({"result":body(4096),"kb":"OPS-402"}),
     ] {
         isolated(run(output, draft()));
@@ -180,7 +183,9 @@ fn sop_body_and_metadata_cannot_be_copied_or_be_evidence() {
     }
     let mut answer = draft();
     answer["next"] = json!("token=SYNTHETIC_VALUE");
-    assert!(run(json!({"result":body(14*1024)}), answer).is_err());
+    let turn = run(json!({"result":body(14*1024)}), answer).unwrap();
+    assert_eq!(turn.next, "token=SYNTHETIC_VALUE");
+    assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
 }
 
 #[test]
@@ -188,7 +193,10 @@ fn sop_envelope_budget_remains_below_global_tool_receipt_limit() {
     let value = json!({"result":"\n".repeat(25 * 1024)});
     let envelope = value.to_string();
     assert!(envelope.len() > 48 * 1024 && envelope.len() < 65536);
-    assert!(matches!(sop_body::classify(&value, &envelope, &|_| true, &mut Vec::new()), Some(History::Restricted)));
+    assert!(matches!(
+        sop_body::classify(&value, &envelope, &|_| true, &mut Vec::new()),
+        Some(History::Restricted)
+    ));
 }
 
 #[test]
@@ -217,13 +225,18 @@ fn sop_concept_phrases_keep_reference_analysis_but_never_become_evidence() {
         "api_key 範例代碼",
     ] {
         context_only(json!({"result":body(24 * 1024)+value}));
-        isolated(run(json!({"result":"Azure token 更新失敗","kb":value}), draft()));
+        context_only(json!({"result":"Azure token 更新失敗","kb":value}));
     }
 }
 
 #[test]
 fn registered_plain_sop_is_reference_only_with_existing_small_budget() {
-    for text in ["Azure token 更新失敗", "API key 輪替", "authorization 設定錯誤", "Kubernetes Secret 已過期"] {
+    for text in [
+        "Azure token 更新失敗",
+        "API key 輪替",
+        "authorization 設定錯誤",
+        "Kubernetes Secret 已過期",
+    ] {
         let turn = run(json!(text), draft()).unwrap();
         assert!(turn.conclusion.contains("需再確認部署條件"), "{text}");
         assert!(turn.next.contains("請提供版本"));
@@ -233,31 +246,74 @@ fn registered_plain_sop_is_reference_only_with_existing_small_budget() {
 
 #[test]
 fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
-    for raw in ["Azure token 更新失敗", "Azure %74oken 更新失敗", r"Azure \u0074oken 更新失敗",
-        "API key 輪替。https://example.invalid/manual%20v2"] {
-        assert!(matches!(observations::reference(observations::Reference::Sop, raw,
-            Some(&json!({"document":"release"})), &|s| !s.contains("OPS-402"), &mut Vec::new()), Some(History::References)));
+    for raw in [
+        "Azure token 更新失敗",
+        "Azure %74oken 更新失敗",
+        r"Azure \u0074oken 更新失敗",
+        "API key 輪替。https://example.invalid/manual%20v2",
+    ] {
+        assert!(matches!(
+            observations::reference(
+                observations::Reference::Sop,
+                raw,
+                Some(&json!({"document":"release"})),
+                &|s| !s.contains("OPS-402"),
+                &mut Vec::new(),
+                &mut Vec::new()
+            ),
+            Some(History::References)
+        ));
         let mut answer = draft();
         answer["conclusion"] = json!(raw);
         isolated(run(json!(raw), answer));
     }
-    for raw in ["token=a", "token abc", "token 機密短語", "%74oken=a", r"\u0074oken=a",
-        "Authorization: Bearer a", "secret 私人片語",
-        "https://user:fixture@example.invalid", "user@example.invalid"] {
+    for raw in [
+        "token=a",
+        "token abc",
+        "token 機密短語",
+        "%74oken=a",
+        r"\u0074oken=a",
+        "Authorization: Bearer a",
+        "secret 私人片語",
+        "https://user:fixture@example.invalid",
+        "user@example.invalid",
+    ] {
         context_only(json!(raw));
     }
-    for raw in ["OPS-402 token 更新失敗", "token 更新失敗\u{0001}",
-        "{malformed", "[malformed", "{\"document\":\"Azure token 更新失敗\"}"] {
+    for raw in [
+        "OPS-402 token 更新失敗",
+        "token 更新失敗\u{0001}",
+        "{malformed",
+        "[malformed",
+        "{\"document\":\"Azure token 更新失敗\"}",
+    ] {
         let result = run(json!(raw), draft());
-        if let Ok(turn) = &result { assert!(!turn.conclusion.contains("需再確認部署條件"), "unexpected admission: {raw}"); }
+        if let Ok(turn) = &result {
+            assert!(
+                !turn.conclusion.contains("需再確認部署條件"),
+                "unexpected admission: {raw}"
+            );
+        }
         isolated(result);
     }
     let prefix = "Azure token 更新失敗。";
-    let exact = format!("{prefix}{}", " ".repeat(4096-prefix.len()));
-    assert!(run(json!(exact), draft()).unwrap().conclusion.contains("需再確認部署條件"));
+    let exact = format!("{prefix}{}", " ".repeat(4096 - prefix.len()));
+    assert!(run(json!(exact), draft())
+        .unwrap()
+        .conclusion
+        .contains("需再確認部署條件"));
     isolated(run(json!(format!("{exact} ")), draft()));
     for name in ["desk_spoof", "desk_search"] {
-        let result = check(&receipt(name, json!({"document":"release"}), json!(prefix), true, draft()), Some("OPS-401"));
+        let result = check(
+            &receipt(
+                name,
+                json!({"document":"release"}),
+                json!(prefix),
+                true,
+                draft(),
+            ),
+            Some("OPS-401"),
+        );
         if let Ok(turn) = result {
             assert!(!turn.evidence.iter().any(|text| text.contains(prefix)));
             assert!(!turn.conclusion.contains(prefix));
@@ -309,7 +365,10 @@ fn registered_sop_wording_keeps_current_analysis() {
             }
         }
     }
-    assert!(failures.is_empty(), "SOP lost the current answer: {failures:?}");
+    assert!(
+        failures.is_empty(),
+        "SOP lost the current answer: {failures:?}"
+    );
 }
 
 #[test]
@@ -317,8 +376,9 @@ fn registered_sop_lists_check_each_row_and_the_remaining_metadata() {
     let exact = format!("token{}", " ".repeat(1019));
     let rows = json!([{"key":"ARCH-901", "summary":exact, "rank":1}]);
     context_only(json!({"results":rows, "kb":"guide"}));
+    context_only(json!({"results":rows, "kb":{"token":"SYNTHETIC"}}));
     for bad in [
-        json!({"results":rows, "kb":{"token":"SYNTHETIC"}}),
+        json!({"results":rows, "kb":{"token":"SYNTHETIC\u{1}"}}),
         json!({"results":rows, "kb":"OPS-402"}),
         json!({"results":[{"key":"ARCH-901", "summary":"token", "content":"extra"}]}),
         json!({"results":[{"key":"ARCH-901", "summary":format!("{exact}x")}]}),

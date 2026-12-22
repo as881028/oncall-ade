@@ -47,15 +47,41 @@ fn chat_and_opencode_cannot_both_dispatch_the_same_ticket() {
 }
 
 #[test]
+fn source_binding_keeps_the_persisted_fingerprint_across_upgrades() {
+    let mut b = board();
+    let id = "OPS-401";
+    let c = b.cases.get_mut(id).unwrap();
+    c.description = "部署\n通知：\"值班人員\"".repeat(200);
+    let prior = json!([
+        b.model.company,
+        id,
+        c.assignee,
+        c.opened,
+        c.updated,
+        c.source_version,
+        c.title,
+        c.description,
+        c.service,
+        c.env,
+        c.severity
+    ]);
+    assert_eq!(
+        source(&b, id, now()).unwrap(),
+        format!("{:x}", Sha256::digest(prior.to_string()))
+    );
+}
+
+#[test]
 fn reservation_is_scoped_and_source_changes_revoke_outstanding_work() {
     let mut b = board();
     let env = environment();
     let t = now();
     let id = "OPS-401";
-    for bad in ["", "也查 OPS-402", "token=secret", "OPS-490"] {
+    for bad in ["", "也查 OPS-402", "token=secret\u{0001}", "OPS-490"] {
         assert!(reserve(&mut b, "start", id, bad, 0, &env, t).is_err());
     }
-    let job = reserve(&mut b, "start", id, "問題", 0, &env, t).unwrap();
+    let job = reserve(&mut b, "start", id, "token=secret", 0, &env, t).unwrap();
+    assert!(job.prompt.as_ref().unwrap().contains("token=secret"));
     assert!(!job.prompt.as_ref().unwrap().contains("OPS-402"));
     assert!(job.owns(&b));
     assert!(busy(&b));
@@ -413,9 +439,6 @@ fn case_distinct_ids_and_context_limits_are_enforced_by_the_host() {
     e.binding.message = "msg_1".into();
     e.record.turns = vec![
         Turn {
-            source_reply: None,
-            transient_reply: None,
-            ephemeral_evidence: Vec::new(),
             proofs: Vec::new(),
             question: "查證".into(),
             conclusion: "結果".into(),
@@ -440,7 +463,6 @@ fn case_distinct_ids_and_context_limits_are_enforced_by_the_host() {
 }
 
 #[test]
-#[ignore = "explicit operational terminology acceptance (known red)"]
 fn operational_acceptance_dispatch_entries() {
     let mut failures = Vec::new();
     for entry in [
@@ -458,6 +480,7 @@ fn operational_acceptance_dispatch_entries() {
         ] {
             let mut b = board();
             b.model.cloud_chat = true;
+            b.model.analysis_engine = "opencode".into();
             let question = match entry {
                 "comparison" => format!("比較 OPS-401 和 OPS-402：{term}"),
                 "sop-question" => format!("查 SOP：{term}"),

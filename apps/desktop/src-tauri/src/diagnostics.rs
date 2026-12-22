@@ -35,7 +35,6 @@ pub(crate) enum Reason {
     Unavailable,
     Timeout,
     Rejected,
-    PrivacyRejected,
     FormatUnsupported,
     FormatUnclassified,
     ReferenceIsolated,
@@ -43,38 +42,10 @@ pub(crate) enum Reason {
     ScopeRejected,
     ToolFailed,
 }
-// Descriptive diagnostics only. These enums grant no permission and contain no values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PrivacyCause {
-    MaintenanceWordingCandidate,
-    CredentialPattern,
-    CredentialAssignment,
-    AmbiguousCredentialContext,
-    PersonalDataPattern,
-    EncodedContent,
-    RestrictedOrUnknown,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PrivacyOrigin {
-    SensitiveScan,
-    OutputStatus,
-    CredentialFamily,
-    ReferenceProse,
-    Unclassified,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct PrivacyDetail {
-    pub cause: PrivacyCause,
-    pub origin: PrivacyOrigin,
-}
 #[derive(Clone, Serialize)]
 struct Event {
     field_path: Option<String>,
     rule_id: Option<Rule>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    privacy_detail: Option<PrivacyDetail>,
     stage: Stage,
     status: Status,
     elapsed_ms: u64,
@@ -190,7 +161,7 @@ impl Run {
         Context(CONTEXT.with(|c| c.replace(next)))
     }
     pub(crate) fn event(&mut self, stage: Stage, status: Status, reason: Reason) {
-        self.detail(stage, status, reason, None, None, None);
+        self.detail(stage, status, reason, None, None);
     }
     fn detail(
         &mut self,
@@ -199,7 +170,6 @@ impl Run {
         reason: Reason,
         field_path: Option<String>,
         rule_id: Option<Rule>,
-        privacy_detail: Option<PrivacyDetail>,
     ) {
         let Some(id) = &self.id else {
             return;
@@ -237,7 +207,6 @@ impl Run {
         r.events.push(Event {
             field_path,
             rule_id,
-            privacy_detail,
             stage,
             status,
             elapsed_ms: elapsed,
@@ -320,7 +289,7 @@ mod tests {
         assert_eq!(id.len(), 24);
         assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
         safe_diagnostics(Some(false));
-        r.fail(Reason::PrivacyRejected);
+        r.fail(Reason::FormatUnsupported);
         assert!(safe_diagnostics(None).runs.is_empty());
     }
 }
@@ -329,12 +298,10 @@ mod tests {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) enum Rule {
     P001,
-    P002,
     P003,
     P004,
     P005,
     P006,
-    P007,
     F001,
     F002,
     F003,
@@ -347,7 +314,6 @@ pub(crate) enum Rule {
     E001,
     E002,
     E003,
-    O001,
 }
 thread_local! {
     static FIELD: std::cell::RefCell<Option<(Stage,String)>> = const { std::cell::RefCell::new(None) };
@@ -412,17 +378,6 @@ impl Drop for Mute {
     }
 }
 pub(crate) fn reject(rule: Rule) {
-    reject_detail(rule, None);
-}
-// No payload or inferred substring crosses into the diagnostics store.
-pub(crate) fn reject_privacy(detail: PrivacyDetail) {
-    reject_detail(Rule::P002, Some(detail));
-}
-pub(crate) fn rejection_recording() -> bool {
-    !MUTED.with(|m| m.get()) && FIELD.with(|f| f.borrow().is_some())
-        && CONTEXT.with(|c| c.borrow().is_some())
-}
-fn reject_detail(rule: Rule, detail: Option<PrivacyDetail>) {
     if MUTED.with(|m| m.get()) {
         return;
     }
@@ -433,22 +388,12 @@ fn reject_detail(rule: Rule, detail: Option<PrivacyDetail>) {
         return;
     }
     let reason = match rule {
-        Rule::P001
-        | Rule::P002
-        | Rule::P003
-        | Rule::P004
-        | Rule::P005
-        | Rule::P006
-        | Rule::P007 => Reason::PrivacyRejected,
+        Rule::P001 | Rule::P003 | Rule::P004 | Rule::P005 | Rule::P006 => Reason::FormatUnsupported,
         Rule::F007 => Reason::ToolFailed,
         Rule::S001 | Rule::S002 => Reason::ScopeRejected,
         Rule::E001 | Rule::E002 => Reason::EvidenceMissing,
         Rule::E003 => Reason::ReferenceIsolated,
         _ => Reason::FormatUnsupported,
     };
-    let detail = detail.or_else(|| (rule == Rule::P002).then_some(PrivacyDetail {
-        cause: PrivacyCause::RestrictedOrUnknown,
-        origin: PrivacyOrigin::Unclassified,
-    }));
-    Run::new().detail(stage, Status::Failed, reason, Some(path), Some(rule), detail);
+    Run::new().detail(stage, Status::Failed, reason, Some(path), Some(rule));
 }

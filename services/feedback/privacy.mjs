@@ -1,26 +1,10 @@
-import { readFileSync } from "node:fs";
-const pattern = new RegExp(
-  readFileSync(
-    new URL(
-      "../../apps/desktop/src-tauri/src/sensitive.regex",
-      import.meta.url,
-    ),
-    "utf8",
-  ).trim(),
-  "u",
-);
+// Only representation limits are shared with the desktop. Event structure
+// and authorization are enforced by the feedback service.
 const invalid = (s) =>
-  Buffer.byteLength(s) > 4096 ||
-  pattern.test(
-    s
-      .normalize("NFKC")
-      .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "")
-      .toLowerCase(),
-  ) ||
-  /[\x00-\x08\x0e-\x1f\x7f]/u.test(s);
+  Buffer.byteLength(s) > 4096 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(s);
 export function permitted(value, depth = 0) {
   if (depth > 12) return false;
-  if (typeof value === "string") return value === "mock@1" || !invalid(value);
+  if (typeof value === "string") return !invalid(value);
   if (typeof value === "number")
     return Number.isSafeInteger(value) && Math.abs(value) < 100_000_000_000;
   if (value && typeof value === "object")

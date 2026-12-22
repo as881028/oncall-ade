@@ -163,7 +163,8 @@ async function model(req, res) {
   const [id] = ids;
   if(company?.preview) {
     const current=JSON.stringify(messages[index]);
-    assert(!current.includes("Azure token") && !current.includes("ARCH-901"),"Unsafe or foreign source prose forwarded instead of ID lookup");
+    assert.equal(current.includes("Azure token 更新失敗"),id==="OPS-401","Expected only the assigned current title");
+    assert(!current.includes("ARCH-901") && !current.includes("OAuth authorization"),"Cross-ticket title entered OpenCode");
   }
   const reference = company?.ticketSop ? "desk_manual" :
     company && company.references && (id === issue ? "desk_search" : "desk_manual");
@@ -179,11 +180,24 @@ async function model(req, res) {
     if(process.env.ADE_LOCAL_INPUT_ACCEPTANCE && contains(messages[index],"請建立重試對照")) {
       res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic scoped retry",type:"invalid_request_error"}}));return;
     }
+    if (mode === "--desktop" && started.length > 1) {
+      const request = messages[index];
+      const original = contains(request, "請再次核對") ? "請再次核對 CI-3142。"
+        : messages.slice(0,index).some(m=>m.role==="assistant" && contains(m,id+" 服務延遲")) ? "還缺哪些資訊？"
+        : "請用工單與監控工具核對 "+id+" 的現況和處理建議。";
+      assert(contains(request,original), "Current personal investigation question changed");
+    }
     if (mode === "--rust" || mode === "--desktop") await requireConcurrent(id);
     const prior = messages.slice(0, index).some(m => shift
       ? m.role === "assistant" || m.role === "user"
       : m.role === "assistant" && contains(m, id + " 服務延遲"));
-    if (prior) resumed.push(id);
+    if (prior) {
+      if (!entry && mode === "--company" && !company.preview && !company.references && !company.outcome && !company.unverified)
+        assert(contains(messages[index], "請分析 OPS-401 延遲原因及影響"), "Follow-up question changed");
+      if (!entry && personal)
+        assert(contains(messages[index], "請分析 CI-3142 延遲原因及影響"), "Personal follow-up question changed");
+      resumed.push(id);
+    }
     if (id === "OPS-403" || contains(messages[index], "請再次核對")) {
       assert(!prior, "new case or round reused the old session");
       const disconnected = once(res, "close");
@@ -255,7 +269,7 @@ async function model(req, res) {
     }
     if(entry.route==="feedback") {
       if(returned.length===3)return stream(res,null,"desk_search",{keywords:"服務延遲"});
-      assert(JSON.parse(returned[3].content).result.results[0].summary.includes(entry.term),"feedback source lost terminology");
+      assert.equal(JSON.parse(returned[3].content).result.results[0].summary,entry.term+"。前例回饋記錄","feedback source changed");
     }
     if(entry.route==="follow" && JSON.stringify(messages[index]).includes("；"+entry.term))assert(messages.slice(0,index).some(m=>m.role==="assistant" && JSON.stringify(m.content).includes("ENTRY分析")),"follow-up lost its original session");
     const action=entry.independent?(["manual","feedback"].includes(entry.route)||JSON.stringify(messages[index]).includes("；"+entry.term)?"核對「"+entry.term+"」的變更時序":"需要核對服務版本"):["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][["manual","feedback"].includes(entry.route) || JSON.stringify(messages[index]).includes("；"+entry.term)?entry.index:0];
@@ -285,7 +299,7 @@ async function model(req, res) {
   }
   if (reference) {
     assert(names.includes(reference), "missing " + reference);
-    if (returned.length === 3) return stream(res, null, reference, {keywords: company.restricted ? "受限參考" : company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
+    if (returned.length === 3) return stream(res, null, reference, {keywords: company.unsupported ? "未知欄位" : company.mcpError ? "來源暫停" : company.quarantine ? "格式隔離" : company.freeText ? "正文短版" : "服務延遲"});
     let data = JSON.parse(returned[3].content);
     const plainSop = reference === "desk_manual" && process.env.ADE_SOP_PLAIN === "1";
     if (plainSop) {
@@ -294,7 +308,7 @@ async function model(req, res) {
       data = {result: data};
     }
     const history = reference === "desk_search";
-    if (company.restricted) {
+    if (company.unsupported) {
       assert.equal(data.token,"SYNTHETIC_RESTRICTED_SENTINEL");
       completed.push(id);
       return stream(res, JSON.stringify({conclusion, evidence, next:"回覆草稿（未送出）請提供影響時段"}));
@@ -432,6 +446,22 @@ async function testAde(evidence) {
   const expected = [issue, issue, issue, second];
   assert.deepEqual(completed.sort(), expected.sort());
   assert.deepEqual(resumed, [issue], "follow-up must see the earlier response exactly once");
+  if (mode === "--desktop") {
+    const {DatabaseSync} = require("node:sqlite");
+    const db = new DatabaseSync(home + "/state/investigations.sqlite", {readOnly:true});
+    try {
+      const {data} = db.prepare("SELECT data FROM investigations").get();
+      assert.doesNotMatch(data,/請用工單與監控工具核對|還缺哪些資訊|請再次核對|local_question|final_text/);
+      const {records} = JSON.parse(data);
+      for (const id of [issue, second]) {
+        const {record} = records[id];
+        assert.equal(record.question, "本機暫存分析問題（原文不保存）");
+        assert(record.turns.length && record.turns.every(turn => turn.question === record.question),
+          "Legacy personal investigation failed to retain fixed receipts");
+      }
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
+    } finally { db.close(); }
+  }
   if (!ui) assert.deepEqual(cancelled, ["OPS-403"], "provider did not receive cancellation");
   assert.deepEqual(started.sort(), [...expected, ...cancelled].sort());
 }
@@ -475,6 +505,12 @@ async function testPersonal() {
       assert.equal(session.runtime, "OpenCode · watcher");
       assert.equal(session.turns.filter(t => t.chat_message).length, 2);
       assert(!rows.some(c => JSON.stringify(c).includes(key)), "Credential persisted");
+      const {data} = db.prepare("SELECT data FROM workspace WHERE id=1").get();
+      const sample = require("../../apps/desktop/src/testVerbatimFinal.json");
+      const direct = JSON.parse(data).agent.messages.filter(m=>m.question===sample.questionReceipts.direct);
+      assert.equal(direct.length,2,"Missing personal direct receipts");
+      assert(direct.every(m=>m.text===sample.receipt && !m.evidence.length && !m.retry && !m.advice));
+      assert.doesNotMatch(data + JSON.stringify(rows), /請分析 CI-3142 延遲原因及影響|如何判斷服務延遲的影響範圍|先確認受影響的服務與時間區間|手冊建議先確認資料來源/);
     } finally { db.close(); }
     console.log("PASS personal", model, "general, SOP, Ticket button, chat follow-up via Skill and MCP; no automatic preview dispatch");
   }

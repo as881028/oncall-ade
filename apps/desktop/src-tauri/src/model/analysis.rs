@@ -31,7 +31,11 @@ impl Request {
 // Both the permission to run and the selected evidence must still be current
 // at the point of dispatch, during polling, and when accepting the result.
 fn active(b: &Board, j: &Job, t: u64) -> bool {
-    if !b.model.enabled || !ticket::native_mode(b) || dispatch::source_gap(b, &j.topics, t) || super::local_question::for_job(b,j).is_err() || super::local_comparison::for_job(b,j).is_err() || super::monitor_source::for_job(b,j,t).is_err() {
+    if !b.model.enabled
+        || !ticket::native_mode(b)
+        || dispatch::source_gap(b, &j.topics, t)
+        || super::local_analysis::for_job(b, j, t).is_err()
+    {
         return false;
     }
     match &j.target {
@@ -64,8 +68,8 @@ fn active(b: &Board, j: &Job, t: u64) -> bool {
 }
 
 fn within(b: &Board, j: &Job, text: &str, t: u64) -> bool {
-    super::local_comparison::for_job(b,j).is_ok_and(|v|v.is_none_or(|v|v.within(text)))
-        && dispatch::check_scope(b, text, t).is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
+    dispatch::checked_scope(b, text, t, !j.topics.is_empty())
+        .is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
 }
 
 // A Jira summary by itself never proves an investigation. The adapter
@@ -80,8 +84,15 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
     if !j.topics.is_empty() && (evidence.is_empty() || analysis.evidence.is_empty()) {
         return None;
     }
-    let monitor_reply = analysis.source_reply.as_ref().is_some_and(|q| q.monitor_for(
-        &j.input, [&analysis.answer, &analysis.gap, &analysis.next], &analysis.evidence));
+    // Live provenance is optional for ordinary readings, but when present
+    // must name this investigation and an actual quote in this result.
+    if !analysis.proofs.iter().all(|p| {
+        j.input["investigate"] == true
+            && j.topics.len() == 1
+            && analysis.evidence.iter().any(|q| p.covers(&j.topics[0], q))
+    }) {
+        return None;
+    }
     let readings = evidence.len();
     for quote in &analysis.evidence {
         if j.input["investigate"] != true
@@ -92,21 +103,14 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
             continue;
         }
         let line = format!("MCP OpenCode · {quote}");
-        let typed=j.input["investigate"]==true && j.topics.len()==1
-            && analysis.proofs.iter().any(|p|p.covers(&j.topics[0],quote));
-        if !typed {check_text(&line).ok()?;}
+        check_text(&line).ok()?;
         evidence.push(line);
     }
     // OpenCode can return three complete fields even for a general question
     // or runbook. Check each one before adding display labels, just as for an
     // unverified investigation. Advice is reserved for a grounded result.
     for field in [&analysis.answer, &analysis.gap, &analysis.next] {
-        // Only the same private current-source capability already accepted by
-        // protocol may cross this local delivery check. Generic responses,
-        // references and durable historical records cannot create it.
-        let bound = j.input["investigate"] == true && j.topics.len() == 1
-            && native::VerifiedQuote::supports_narrative(&analysis.proofs, &j.topics[0], field);
-        if !bound && !monitor_reply { check_text(field).ok()?; }
+        check_text(field).ok()?;
     }
     let advice = (!j.topics.is_empty()
         && !evidence.is_empty()
@@ -151,13 +155,8 @@ fn failure_fields(reason: &str) -> (&'static str, &'static str, &'static str) {
             "UNAVAILABLE",
             "確認 OpenCode 登入與模型可用後，手動重新查案",
         ),
-        "回覆含疑似憑證、個資或受限內容，已停止顯示"
-        | "回覆含受限欄位的內容，已停止顯示"
-        | "OpenCode 回覆含受限資料，已停止匯入"
-        | "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入" => (
-            "輸出驗證",
-            "PRIVACY_REJECTED",
-            "請在核准環境移除敏感內容後，手動重新查案",
+        "欄位超出大小或結構限制，或包含不支援的控制字元" => (
+            "回覆格式核對", "FORMAT_UNSUPPORTED", "請核對欄位長度或格式",
         ),
         "查案結果超出已核對範圍，已捨棄結果"
         | "無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定" => (
@@ -194,7 +193,7 @@ fn received_unadopted(reason: &str) -> InvestigationIssue {
     InvestigationIssue {received:true,summary:summary.clone(),text:format!("{summary}\n階段：證據與輸出採用\n本輪 OpenCode 最終文字已收到，原文另列、未經查證；這項採用判定不會隱藏原文。\n下一步：可直接查看原文，本次不需為了顯示回答而重查。未送出或寫回。"),chat_message:None}
 }
 
-// Only an already scoped, privacy-checked result
+// Only an already scoped, structurally valid result
 // can be shown as provisional. It never enters the verified Reply path.
 fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
     if info.answer.trim().is_empty() {
@@ -203,15 +202,12 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
     if j.input["sources"].as_object().is_none_or(|s| s.is_empty()) {
         return failure("本輪缺少可核對的查案來源，請更新資料");
     }
-    let rejected = "OpenCode 回覆含受限資料或超出可顯示範圍，已停止匯入";
-    // Missing memory-only conversion must never fall back to durable text.
-    let reference_reply = info.source_reply.as_ref().is_some_and(|q| q.is_reference());
     if !info.evidence.is_empty()
-        || reference_reply || ([&info.answer, &info.gap, &info.next]
+        || [&info.answer, &info.gap, &info.next]
             .iter()
-            .any(|field| check_text(field).is_err()))
+            .any(|field| check_text(field).is_err())
     {
-        return failure(rejected);
+        return failure("欄位超出大小或結構限制，或包含不支援的控制字元");
     }
     let summary = "AI 初版回覆｜尚未驗證";
     let mut text = format!("{summary}\n{}", info.answer);
@@ -238,12 +234,7 @@ fn finish_response(
 ) -> Option<String> {
     let mut issue = match response {
         Ok(info) => {
-            if let Some(narrative) = &info.transient_reply {
-                if super::local_reply::deliver(b, j, narrative, t) {
-                    return None;
-                }
-                failure("暫存分析綁定已失效")
-            } else if let Some(result) = reply(j, info) {
+            if let Some(result) = reply(j, info) {
                 if !j.topics.is_empty() && !result.evidence.is_empty() {
                     finish(b, j, Some(result), t);
                     return None;
@@ -269,7 +260,7 @@ fn finish_response(
     // from a reference. Bind the optional ADE detail to the volatile final only.
     let detail = issue
         .received
-        .then(|| std::mem::replace(&mut issue.text, local_reply::RECEIPT.into()));
+        .then(|| std::mem::replace(&mut issue.text, final_text::RECEIPT.into()));
     let issue = if received && !issue.received {
         super::final_text::issue()
     } else {
@@ -321,26 +312,24 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         )
         .map(Output::Ticket),
         Request::Separate => {
-            let input=app.board.lock().map_err(|_| "無法確認分析狀態".to_owned())
-                .and_then(|b|super::local_question::for_job(&b,j));
-            let comparison=app.board.lock().map_err(|_| "無法確認比較狀態".to_owned()).and_then(|b|super::local_comparison::for_job(&b,j));
-            let snapshot=app.board.lock().map_err(|_| "無法確認監控狀態".to_owned()).and_then(|b|super::monitor_source::for_job(&b,j,now()));
-            match (input,comparison,snapshot) {
-                (Ok(local), Ok(comparison), Ok(snapshot))
-                    if [local.is_some(), comparison.is_some(), snapshot.is_some()]
-                        .into_iter().filter(|present| *present).count() <= 1 =>
-                {
-                    native::analyze(
-                        hub, &j.input, local.as_ref(), comparison.as_ref(), snapshot.as_ref(),
-                        &final_text,
-                        &|| app.board.lock().is_ok_and(|b| active(&b, j, now())),
-                        &|s| app.board.lock().is_ok_and(|b| within(&b, j, s, now())),
-                    ).map(Output::Separate)
-                }
-                (Err(error),_,_)|(_,Err(error),_)|(_,_,Err(error))=>Err(error.into()),
-                _=>Err("分析綁定衝突，未送出".into()),
+            let input = app
+                .board
+                .lock()
+                .map_err(|_| "無法確認分析狀態".to_owned())
+                .and_then(|b| super::local_analysis::for_job(&b, j, now()));
+            match input {
+                Ok(local) => native::analyze(
+                    hub,
+                    &j.input,
+                    local.as_ref(),
+                    &final_text,
+                    &|| app.board.lock().is_ok_and(|b| active(&b, j, now())),
+                    &|s| app.board.lock().is_ok_and(|b| within(&b, j, s, now())),
+                )
+                .map(Output::Separate),
+                Err(error) => Err(error.into()),
             }
-        },
+        }
     };
     if result.is_err() && !trace.has_failure() {
         trace.fail(Reason::Rejected);
@@ -458,8 +447,6 @@ mod tests {
             assert!(claim(&mut b, &j).unwrap());
             Request::from_job(&mut b, &j, t);
             let analysis = native::Analysis {
-                source_reply: None,
-                transient_reply: None,
                 proofs: Vec::new(),
                 answer: "先確認受影響的服務與時間區間".into(),
                 next: "1. 核對資料\n2. 確認 **影響範圍**".into(),
@@ -477,7 +464,7 @@ mod tests {
                 assert!(!saved.contains(field.lines().next().unwrap()));
             }
             assert!(!saved.contains("DEMOZ726VALUETEST"));
-            assert_eq!(b.agent.messages.last().unwrap().text, local_reply::RECEIPT);
+            assert_eq!(b.agent.messages.last().unwrap().text, final_text::RECEIPT);
             let view = progress::with_question_links(b.clone(), None);
             let m = view.agent.messages.last().unwrap();
             assert_eq!(
@@ -494,13 +481,13 @@ mod tests {
     }
 
     #[test]
-    fn direct_answers_keep_safe_fields_separate_from_limits_and_reject_unsafe_ones() {
+    fn direct_answers_apply_only_per_field_bounds() {
         let t = now();
         let mut b = personal(t);
         dispatch::submit(&mut b, "查 SOP", t).unwrap();
         let j = next(&b, t).unwrap();
-        let mut analysis = native::Analysis { source_reply: None, transient_reply: None,
-                proofs: Vec::new(),
+        let mut analysis = native::Analysis {
+            proofs: Vec::new(),
             answer: "處理建議".repeat(340),
             gap: "尚待查證".into(),
             next: "請核對最新紀錄".into(),
@@ -518,8 +505,16 @@ mod tests {
         analysis.next = "操作".repeat(700);
         assert!(reply(&j, &analysis).is_none());
         analysis.next = "token=private_fixture".into();
-        assert!(reply(&j, &analysis).is_none());
+        assert!(reply(&j, &analysis)
+            .unwrap()
+            .answer
+            .ends_with(&analysis.next));
         analysis.gap = std::mem::take(&mut analysis.next);
+        assert!(reply(&j, &analysis)
+            .unwrap()
+            .answer
+            .ends_with(&analysis.gap));
+        analysis.gap.push('\0');
         assert!(reply(&j, &analysis).is_none());
     }
 
@@ -544,7 +539,7 @@ mod tests {
                 matches!(Request::from_job(&mut b, &j, t), Request::Ticket {id,..} if id == "CI-3142")
             );
             assert!(active(&b, &j, t));
-            let mut analysis = native::Analysis { source_reply: None, transient_reply: None,
+            let mut analysis = native::Analysis {
                 proofs: Vec::new(),
                 answer: "等待排程".into(),
                 next: "查看可用節點".into(),
@@ -577,8 +572,6 @@ mod tests {
         Request::from_job(&mut b, &j, t);
         assert!(active(&b, &j, t));
         let analysis = native::Analysis {
-            source_reply: None,
-            transient_reply: None,
             proofs: Vec::new(),
             answer: "等待排程".into(),
             next: "查看可用節點".into(),
@@ -606,7 +599,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .text,
-            local_reply::RECEIPT
+            final_text::RECEIPT
         );
         let view = progress::with_question_links(b.clone(), None);
         let message = view.agent.messages.last().unwrap();
@@ -640,7 +633,7 @@ mod tests {
         let stale = progress::with_question_links(changed, None);
         assert_eq!(
             stale.agent.messages.last().unwrap().text,
-            local_reply::RECEIPT
+            final_text::RECEIPT
         );
         assert!(b.notices[0].contains("AI 初版回覆｜尚未驗證"));
         assert!(!b.notices[0].contains(&analysis.answer));
@@ -669,8 +662,6 @@ mod tests {
         let j = next(&b, t).unwrap();
         assert!(claim(&mut b, &j).unwrap());
         let info = native::Analysis {
-            source_reply: None,
-            transient_reply: None,
             proofs: vec![],
             answer: "青禾甲八".into(),
             gap: "青禾乙九".into(),
@@ -700,7 +691,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .text,
-            local_reply::RECEIPT
+            final_text::RECEIPT
         );
     }
 
@@ -712,7 +703,7 @@ mod tests {
         let j = next(&b, t).unwrap();
         assert!(claim(&mut b, &j).unwrap());
         Request::from_job(&mut b, &j, t);
-        let reason = "OpenCode 回覆含受限資料，已停止匯入";
+        let reason = "欄位超出大小或結構限制，或包含不支援的控制字元";
         finish_response(&mut b, &j, Err(reason), false, t);
         assert_eq!(b.agent.messages.last().unwrap().text, failure(reason).text);
         assert!(b.notices[0].contains(&failure(reason).summary));
@@ -759,21 +750,27 @@ mod tests {
         let body = "Password reset completed; 請核對登入恢復時間。";
         let quote = format!("{id} {body}");
         let proof = native::VerifiedQuote::fixture_quote(id, &quote).unwrap();
-        let mut j = Job { manual: None, target: Target::Case(id.into(), "standard".into(), 1),
-            topics: vec![id.into()], input: json!({"investigate":true,"sources":{"Jira OPS-401":"服務延遲"}}) };
-        let mut info = native::Analysis { source_reply: None, transient_reply: None, proofs: vec![proof.clone()], answer: format!("{id} 初步分析；{body}"),
-            next: "核對服務狀態".into(), evidence: vec![quote], gap: String::new(), tools: vec!["fixture".into()],
-            model: "fixture/analyst".into(), agent: "watcher".into() };
-        assert!(check_text(&info.answer).is_err()); // No general/egress policy change.
-        assert!(reply(&j, &info).is_some());
-        let original = info.answer.clone();
-        for tail in [" token 機密短語", " token=a", " user@example.invalid", " OTHER-999 狀態"] {
-            info.answer = original.clone()+tail;
-            assert!(reply(&j, &info).is_none());
+        let mut j = Job {
+            manual: None,
+            target: Target::Case(id.into(), "standard".into(), 1),
+            topics: vec![id.into()],
+            input: json!({"investigate":true,"sources":{"Jira OPS-401":"服務延遲"}}),
+        };
+        let mut info = native::Analysis {
+            proofs: vec![proof.clone()],
+            answer: format!("{id} 初步分析；{body}"),
+            next: "核對服務狀態".into(),
+            evidence: vec![quote],
+            gap: String::new(),
+            tools: vec!["fixture".into()],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        for tail in [" token 機密短語", " token=a", " user@example.invalid"] {
+            info.answer.push_str(tail);
+            assert_eq!(reply(&j, &info).unwrap().answer, info.answer);
         }
-        info.answer = original;
         info.proofs.clear();
-        assert!(reply(&j, &info).is_none());
         info.proofs.push(proof);
         j.input["investigate"] = json!(false);
         assert!(reply(&j, &info).is_none());
@@ -787,8 +784,8 @@ mod tests {
             topics: vec!["KUMA-1".into()],
             input: json!({"sources":{"Uptime Kuma":"延遲　２３１ms"}}),
         };
-        let info = native::Analysis { source_reply: None, transient_reply: None,
-                proofs: Vec::new(),
+        let info = native::Analysis {
+            proofs: Vec::new(),
             answer: "觀察延遲".into(),
             next: String::new(),
             evidence: vec!["延遲 231ms".into()],
@@ -809,8 +806,8 @@ mod tests {
         let mut b = personal(t);
         ticket::investigate(&mut b, "CI-3142", "", t).unwrap();
         let j = next(&b, t).unwrap();
-        let mut info = native::Analysis { source_reply: None, transient_reply: None,
-                proofs: Vec::new(),
+        let mut info = native::Analysis {
+            proofs: Vec::new(),
             answer: "等待排程".into(),
             next: String::new(),
             evidence: vec![],
@@ -825,8 +822,7 @@ mod tests {
         info.tools.push("desk_monitor".into());
         info.next = "token=private_fixture".into();
         let issue = unverified(&j, &info);
-        assert!(issue.text.contains("PRIVACY_REJECTED"));
-        assert!(!issue.text.contains("private_fixture"));
+        assert!(issue.received && issue.text.contains(&info.next));
     }
 
     #[test]
@@ -851,14 +847,17 @@ mod delivery_classification_tests {
     fn foreign_source_keeps_its_scope_reason_for_received_and_missing_text() {
         let reason = "無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定";
         assert_eq!(failure(reason).summary, "調查未完成｜SCOPE_REJECTED");
-        assert_eq!(received_unadopted(reason).summary, "回覆已收到｜SCOPE_REJECTED");
+        assert_eq!(
+            received_unadopted(reason).summary,
+            "回覆已收到｜SCOPE_REJECTED"
+        );
         assert!(!received_unadopted(reason).text.contains(reason));
     }
 
     #[test]
     fn received_text_is_not_a_whole_run_failure_or_a_request_to_repeat() {
         for reason in [
-            "回覆含疑似憑證、個資或受限內容，已停止顯示",
+            "OpenCode 未回傳分析結論",
             "查案結果超出已核對範圍，已捨棄結果",
             "SYNTHETIC_UNKNOWN_REASON",
         ] {
@@ -872,5 +871,4 @@ mod delivery_classification_tests {
             assert!(failure(reason).summary.starts_with("調查未完成｜"));
         }
     }
-
 }

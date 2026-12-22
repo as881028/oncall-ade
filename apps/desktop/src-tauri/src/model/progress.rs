@@ -56,7 +56,8 @@ pub(crate) fn active_question(b: &Board) -> Option<u64> {
 // Only a command produces its own immediate receipt.
 pub(crate) fn interrupts(b: &Board, op: &str, id: &str, serial: u64) -> bool {
     match op {
-        "agent" | "ask_analysis" | "ask_case" | "ask_shift" | "local_command" | "daily" | "list_page" => b
+        "agent" | "ask_analysis" | "ask_case" | "ask_shift" | "local_command" | "daily"
+        | "list_page" => b
             .agent
             .messages
             .last()
@@ -131,11 +132,10 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
         });
     b.model.final_keys = super::final_text::keys(&b);
     super::final_text::project(&mut b);
-    let mut volatile=super::local_analysis::project(&mut b);
-    volatile.extend(super::local_comparison::project(&mut b));
-    volatile.extend(super::local_question::project(&mut b));
-    volatile.extend(super::local_reply::project(&mut b));
-    if let Some(links)=b.model.question_links.as_mut() { links.volatile=volatile; }
+    let volatile = super::local_analysis::project(&mut b);
+    if let Some(links) = b.model.question_links.as_mut() {
+        links.volatile = volatile;
+    }
     b
 }
 

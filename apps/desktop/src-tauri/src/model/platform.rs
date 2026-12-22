@@ -161,7 +161,12 @@ mod tests {
         assert_eq!(r.evidence, ["sensor · sample-891"]);
         assert!(!r.answer.contains("private"));
         assert!(r.draft.is_empty());
-        j.input["sources"]["sensor"] = json!("x".repeat(400));
+        j.input["sources"]["sensor"] = json!("x".repeat(320));
+        assert_eq!(
+            local(&j).unwrap().evidence[0],
+            format!("sensor · {}", "x".repeat(320))
+        );
+        j.input["sources"]["sensor"] = json!("x".repeat(4097));
         assert!(local(&j).is_none());
         j.input["sources"]["sensor"] = json!("valid");
         j.input["required"] = json!(["missing"]);

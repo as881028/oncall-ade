@@ -484,9 +484,10 @@ mod tests {
         b.decide(decision(&keys[0], "answer", &["Stage", "Production"]))
             .unwrap();
         assert!(b
-            .decide(decision(&keys[2], "answer", &["password=abc"]))
+            .decide(decision(&keys[2], "answer", &["bad\0field"]))
             .is_err());
-        b.decide(decision(&keys[2], "answer", &["半小時"])).unwrap();
+        b.decide(decision(&keys[2], "answer", &["password=abc"]))
+            .unwrap();
         assert!(b.view.cards.is_empty());
         b.decide(decision("", "demo", &[])).unwrap();
         assert!(b.decide(decision(&keys[1], "once", &[])).is_err());
@@ -513,9 +514,9 @@ mod tests {
         assert!(check_unique(&[json!({"id":"../reply"})]).is_err());
     }
     #[test]
-    fn sensitive_paths_stay_out_of_view() {
+    fn long_path_segments_are_not_sensitive_words() {
         let row = json!({"id":"p2","permission":"read","patterns":[format!("/tmp/{}/test.log","a".repeat(50))]});
-        assert!(Card::new("permission", "OPS-2".into(), vec!["root".into()], row).is_err());
+        assert!(Card::new("permission", "OPS-2".into(), vec!["root".into()], row).is_ok());
     }
     #[test]
     fn multi_form_requires_all_answers() {

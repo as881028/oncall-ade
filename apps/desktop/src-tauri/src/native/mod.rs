@@ -2,13 +2,11 @@
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
 mod source_json;
-mod source_reply;
-pub(crate) use protocol::transient_reply::Narrative;
-pub(crate) use protocol::verified_quote::{VerifiedQuote,HistoricalEvidence,historical_records};
-pub(crate) use protocol::{source_contains, check_source_prose};
+pub(crate) use protocol::source_contains;
+pub(crate) use protocol::verified_quote::{historical_records, HistoricalEvidence, VerifiedQuote};
 mod references;
-mod runtime;
 pub(crate) mod reply_lifetime;
+mod runtime;
 #[cfg(test)]
 mod tests;
 mod ticket;
@@ -128,12 +126,16 @@ struct Entry {
     binding: protocol::Binding,
 }
 impl Entry {
-    fn final_scope(&self, b: &Board, id: &str) -> bool {
-        matches!(self.record.state.as_str(), "received" | "done")
-            && self.reset_at == b.model.reset_at
+    fn display_scope(&self, b: &Board, id: &str) -> bool {
+        self.reset_at == b.model.reset_at
             && b.config.onboarded
             && !b.unconfirmed.cases.contains_key(id)
-            && b.cases.get(id).is_some_and(|c| c.comment_epoch == self.comment_epoch)
+            && b.cases
+                .get(id)
+                .is_some_and(|c| c.comment_epoch == self.comment_epoch)
+    }
+    fn final_scope(&self, b: &Board, id: &str) -> bool {
+        self.display_scope(b, id) && matches!(self.record.state.as_str(), "received" | "done")
     }
 }
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -154,13 +156,7 @@ struct Record {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Turn {
     #[serde(skip)]
-    transient_reply: Option<Narrative>,
-    #[serde(skip)]
-    ephemeral_evidence: Vec<String>,
-    #[serde(skip)]
     proofs: Vec<VerifiedQuote>,
-    #[serde(skip)]
-    source_reply: Option<source_reply::QualifiedReply>,
     question: String,
     conclusion: String,
     evidence: Vec<String>,
@@ -171,23 +167,6 @@ struct Turn {
     round: u64,
     model: String,
     agent: String,
-}
-
-impl Turn {
-    // A transient input must not acquire a durable copy through a matching
-    // source quote. Only already verified exact evidence gets the local view.
-    fn keep_transient_evidence(&mut self,id:&str) {
-        self.evidence.retain(|quote| {
-            if check_text(quote).is_ok() { return true; }
-            if self.proofs.iter().any(|p|p.covers(id,quote)) {
-                self.ephemeral_evidence.push(quote.clone());
-            }
-            false
-        });
-        if !self.ephemeral_evidence.is_empty() {
-            self.gaps.push("部分已核對引文僅留本機記憶體，重開或另開一輪後不保留原文".into());
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -249,20 +228,27 @@ pub(super) fn source(b: &Board, id: &str, t: u64) -> Option<String> {
     {
         return None;
     }
-    let data = json!([
-        b.model.company,
-        id,
-        c.assignee,
-        c.opened,
-        c.updated,
-        c.source_version,
-        c.title,
-        c.description,
-        c.service,
-        c.env,
-        c.severity
-    ]);
-    Some(format!("{:x}", Sha256::digest(data.to_string())))
+    // Emit the same JSON array as existing persisted bindings directly to
+    // the digest. Rechecking a source must not copy the case description.
+    let mut stamp = Sha256::new();
+    serde_json::to_writer(
+        &mut stamp,
+        &(
+            b.model.company,
+            id,
+            &c.assignee,
+            c.opened,
+            c.updated,
+            &c.source_version,
+            &c.title,
+            &c.description,
+            &c.service,
+            &c.env,
+            c.severity,
+        ),
+    )
+    .ok()?;
+    Some(format!("{:x}", stamp.finalize()))
 }
 
 pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
@@ -274,8 +260,10 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
         if restart || !e.final_scope(b, id) {
             e.final_text = None;
         }
+        if restart || !e.display_scope(b, id) {
+            e.local_question = None;
+        }
         let r = &mut e.record;
-        if restart { e.local_question=None; for turn in &mut r.turns { turn.ephemeral_evidence.clear(); } }
         if restart && r.state == "running" {
             if e.binding.message.is_empty() {
                 r.state = "failed".into();
@@ -292,9 +280,8 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
             return false;
         }
         if r.state != "stale" && source(b, id, t).as_deref() != Some(&e.source) {
-            e.local_question=None;
+            e.local_question = None;
             e.final_text = None;
-            for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
             r.state = "stale".into();
             r.reviewed = false;
             r.note = EXPIRED.into();
@@ -350,14 +337,21 @@ impl Hub {
             .filter(|(id, _)| b.cases.get(*id).is_some_and(visible))
             .map(|(id, e)| {
                 let mut r = e.record.clone();
-                if source(&b,id,now()).as_deref()==Some(&e.source) {
-                    r.has_final = e.final_scope(&b, id) && e.final_text.as_ref().is_some_and(FinalText::current);
-                    if let Some(q)=&e.local_question { r.question=format!("{}（本機暫存，原文不保存）",q.as_str()); }
-                    for turn in &mut r.turns {
-                        turn.evidence.extend(turn.ephemeral_evidence.clone());
+                if e.display_scope(&b, id) && source(&b, id, now()).as_deref() == Some(&e.source) {
+                    r.has_final = e.final_scope(&b, id)
+                        && e.final_text.as_ref().is_some_and(FinalText::current);
+                    if let Some(q) = &e.local_question {
+                        r.question = q.as_str().to_owned();
+                        if r.state == "done" {
+                            if let Some(turn) =
+                                r.turns.last_mut().filter(|turn| turn.round == r.round)
+                            {
+                                turn.question = q.as_str().to_owned();
+                            }
+                        }
                     }
                 }
-                (id.clone(),r)
+                (id.clone(), r)
             })
             .collect();
         Ok(Status {
@@ -437,8 +431,7 @@ impl Hub {
                         return Err(CHANGED.into());
                     }
                     if op == "cancel" && r.state == "running" {
-                        e.local_question=None;
-                        for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
+                        e.local_question = None;
                         r.state = "cancelled".into();
                         r.note = "已取消本案，後續結果不會採用".into();
                         r.at = now();
@@ -545,7 +538,6 @@ fn reserve(
             return Err("本輪已查證六次，請另開一輪".into());
         }
     } else {
-        for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
         r.round += 1;
         e.source = current;
         e.binding = protocol::Binding::new()?;
@@ -553,33 +545,18 @@ fn reserve(
     let prompt = if recovering {
         None
     } else {
-        // This action already selected one authorized case. General routing and
-        // administration retain native_target's strict durable input contract.
-        let scoped = |text: &str| model::dispatch::within_ticket(b,id,text,t)
-            && protocol::verified_quote::same_case_mentions(text,id);
-        let strict = {
-            let _mute = crate::diagnostics::Mute::new();
-            check_text(question).is_ok()
+        let scoped = |text: &str| {
+            model::dispatch::within_ticket(b, id, text, t)
+                && protocol::verified_quote::same_case_mentions(text, id)
         };
-        let body = if strict {
-            let (_,q)=model::dispatch::native_target(b,id,question,None,t)?;
-            r.question=q;
-            e.local_question=None;
-            protocol::prompt(c,&r.question,&scoped)?
-        } else {
-            // Re-run existing authorization with a fixed receipt, never with
-            // stripped user text. The original only lives in a typed capability.
-            let receipt=LOCAL_RECEIPT;
-            model::dispatch::native_target(b,id,receipt,None,t)?;
-            if b.model.company || model::workspace::has_row_reference(question) || !scoped(question) {
-                return Err("請保留本案分析範圍，未送出".into());
-            }
-            let text=model::local_analysis::Text::parse(question)?;
-            let body=protocol::local_analysis_prompt(c,&text,&scoped)?;
-            r.question=receipt.into();
-            e.local_question=Some(text);
-            body
-        };
+        model::dispatch::native_target(b, id, question, None, t)?;
+        if model::workspace::has_row_reference(question) || !scoped(question) {
+            return Err("請保留本案分析範圍，未送出".into());
+        }
+        let text = model::local_analysis::Text::parse(question)?;
+        let body = protocol::local_analysis_prompt(c, &text, &scoped)?;
+        r.question = LOCAL_RECEIPT.into();
+        e.local_question = Some(text);
         if !model::dispatch::within_ticket(b, id, &body, t) {
             return Err("工單內容涉及其他案件，未送出查證".into());
         }
@@ -660,13 +637,10 @@ impl Job {
         let r = &mut e.record;
         r.at = now();
         match result {
-            Ok(mut turn) => {
-                if self.question == LOCAL_RECEIPT {
-                    turn.keep_transient_evidence(&self.id);
-                }
+            Ok(turn) => {
                 // A parsed answer can still have no verified citations. Keep
                 // such text only in the live final, never in the SQLite Book.
-                if !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty() {
+                if !turn.evidence.is_empty() {
                     r.turns.push(turn);
                     if r.turns.len() > 24 {
                         r.turns.remove(0);
@@ -707,20 +681,17 @@ impl Job {
         let mut binding = self.binding.clone();
         let request = protocol::Request {
             final_text: Some(final_text),
-            allow_transient: false,
             question: &self.question,
             round: self.round,
             prompt: self.prompt.as_deref(),
             sources: None,
-            snapshot: None,
             ticket: Some(&self.id),
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
             scoped: &|text| {
-                app.board
-                    .lock()
-                    .is_ok_and(|b| model::dispatch::within_ticket(&b, &self.id, text, now())
-                        && (self.question != LOCAL_RECEIPT
-                            || protocol::verified_quote::same_case_mentions(text,&self.id)))
+                app.board.lock().is_ok_and(|b| {
+                    model::dispatch::within_ticket(&b, &self.id, text, now())
+                        && protocol::verified_quote::same_case_mentions(text, &self.id)
+                })
             },
             checkpoint: &|binding| {
                 self.publish(app, |e| {

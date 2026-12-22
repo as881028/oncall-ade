@@ -101,7 +101,11 @@ pub struct Session {
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
-    #[serde(default,skip_serializing_if="Vec::is_empty",deserialize_with="crate::native::historical_records")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::native::historical_records"
+    )]
     pub(crate) provenance: Vec<crate::native::HistoricalEvidence>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) automatic: bool,

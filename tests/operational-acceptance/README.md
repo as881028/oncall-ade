@@ -1,3 +1,45 @@
+# OpenCode 桌面驗收
+
+## v2.97.24 重跑方式
+
+請在有圖形登入工作階段的 macOS 上執行，使用 Node.js 22.22、已安裝的 OpenCode 1.19.6 和同一版前後端封裝的 ADE。從儲存庫根目錄執行，將 `app` 設為套件內可執行檔的絕對路徑。若 OpenCode 裝在其他位置，可設定 `ADE_OPENCODE_BIN` 指向該執行檔。
+
+```sh
+app='/absolute/path/Oncall ADE.app/Contents/MacOS/oncall-ade'
+node tests/operational-acceptance/word-independent.cjs "$app"
+node tests/operational-acceptance/independent-terminology.cjs "$app"
+node tests/operational-acceptance/verbatim-final.cjs "$app"
+sh scripts/test-native-opencode.sh --company "$app"
+sh scripts/test-native-opencode.sh --personal "$app"
+sh scripts/test-native-opencode.sh --desktop "$app"
+sh scripts/test-native-opencode.sh --shift "$app"
+sh scripts/test-native-opencode.sh --picker "$app"
+node tests/operational-acceptance/run-isolation.cjs "$app" 1
+```
+
+腳本會啟動實際的桌面 WebView 與 OpenCode，在暫存目錄建立獨立的 `HOME`、設定、合成登入資料與 SQLite 資料庫。模型回覆由本機迴路服務提供，MCP 使用本機合成資料。無須公司的 SOP、帳密或工單內容。測試檢查 ADE 資料表、空的寄送佇列及工作程序結束情形，無法據此判定外部模型、OpenCode 本身的紀錄或其他作業系統的行為。
+
+### 驗收範圍
+
+| 腳本或模式 | 驗證項目 |
+| --- | --- |
+| `word-independent.cjs` | 46 例。16 個一般問題，其餘六組各 5 例。使用中性對照與密碼到期、套件名稱、長時間戳及網址等實例，分辨問題、工具回傳和回答各自的影響。 |
+| `independent-terminology.cjs` | 48 例。手動調查、續問、重試、一般問答、SOP、跨案比較、監控與歷史回饋各測 6 組詞句。 |
+| `verbatim-final.cjs` | 7 例。逐字比對 Markdown、JSON、空白和標記文字，檢查未驗證回覆沒有成為證據或寫入資料庫。含已登錄 SOP 與模型重述 SOP 內容的重啟檢查。 |
+| `--company` | 公司自動調查、手動重查、問答、跨案和參考來源。確認本案標題原樣傳送、他案資料隔離、已驗證結果保留、原始回覆重開後不重播。 |
+| `--shift`、`--picker`、`run-isolation.cjs` | 同一班次與直接使用 OpenCode 的四輪結果對照、重選案件、快速切案及取消後重跑。 |
+| `--personal`、`--desktop` | 個人聊天及手動查案的模型選擇、追問、當輪原文和儲存收據。手動查案另測雙案並行。取消則由 `--rust` 模式驗證。 |
+
+可用 `node tests/operational-acceptance/word-independent.cjs "$app" general 4` 單跑密碼到期問題。省略末尾數字會跑完整群組。`general` 的索引為 0 至 15，其他群組採用相同清單的 0、4、7、8、9。`manual` 和 `feedback` 讓模型回覆帶有被測詞句。`fixed-manual` 和 `fixed-feedback` 固定結論，僅更換讀取內容。`ticket-sop` 更換已登錄手冊正文，`verbatim` 則改變本案工單內容並維持同一份無引文回答。
+
+以每個命令的結束碼及輸出判定結果。逐字比對使用 WebView 原文區塊的完整文字，同時確認該區塊沒有把文字解析成 HTML 元素。通過還須確認本輪來源、結果歸屬及儲存方式。手動調查的有效引文可保存其來源、代次與時間。歷史和 SOP 只供參考。未驗證回答只留固定收據，畫面顯示原文與採用證據分別檢查。
+
+### 歷史資料
+
+下方 v2.97.16 的紀錄和 [舊桌面矩陣](DESKTOP_MATRIX.md) 保留原始判準。早期的 `local-negative.cjs`、`journey-boundaries.cjs`、`local-quotes.cjs`、`production-gaps.cjs` 和 `personal-journeys.cjs` 含有按詞彙拒絕或不同儲存政策的舊版對照。若要重現過往結果，請配合各自版本的測試和應用程式。v2.97.24 的驗收請使用上方命令。
+
+---
+
 # Operational terminology acceptance (known red)
 
 第二階段已補實際桌面入口；最新結果與原八組缺口的覆蓋見 [DESKTOP_MATRIX.md](DESKTOP_MATRIX.md)。以下保留第一階段 64 組結果與其當時限制，不代表目前仍只有該覆蓋。

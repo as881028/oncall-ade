@@ -93,6 +93,11 @@ export async function testOpenCode(
   }
   async function completed(id: string, ms: number, question: string) {
     await expect("complete " + id, () => state() === "done" && !!button("review"));
+    const original = () => pane()?.querySelector<HTMLElement>('[data-native-final="'+id+'"] [data-opencode-final-text]');
+    const expected = JSON.stringify({conclusion:id+" 服務延遲", evidence:[id+" 工單延遲",id+" 監控 "+ms+"ms"],
+      gaps:["未確認影響人數"],next:"確認影響範圍"});
+    await expect("original " + id, () => !!original()?.getClientRects().length && original()?.textContent===expected);
+    if (original()!.childElementCount) throw Error("Original text interpreted as markup");
     const article = pane()!.querySelector<HTMLElement>("article")!;
     const evidence = Array.from(article.querySelectorAll(".proofRow"), row => row.textContent);
     const tools = article.querySelector("[data-tools]")?.textContent || "";

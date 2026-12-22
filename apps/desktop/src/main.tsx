@@ -172,7 +172,7 @@ export type Board = {
       return_status?: boolean;
       case_status?: boolean;
       sent?: QuestionPosition;
-      retry?: {scope: string | null; prefixed: boolean; company: boolean};
+      retry?: {scope: string | null; prefixed: boolean; company: boolean; volatile?: boolean};
       through?: number;
       page?: [string, number];
       page_state?: import("./workOverview").PageState;

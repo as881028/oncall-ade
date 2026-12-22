@@ -156,6 +156,7 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
     assert.equal(rows.length, 3);
     const cases = new Map(rows.map(({body}) => {
       assert(!body.includes(key), "Credential persisted in Ticket");
+      assert(!body.includes(question), "Operator question persisted in Ticket");
       const item = JSON.parse(body);
       return [item.id, item];
     }));
@@ -178,10 +179,8 @@ exports.run = async ({home, port, cli, desktop, started, completed, resumed, key
           assert.deepEqual(answer.evidence, [reading]);
           assert(turn.evidence.some(line => line.includes(reading)));
         } else {
-          // ADE stores full-width ASCII in its half-width form. Match every
-          // complete MCP line, including order and all measurement digits.
-          const expected = answer.evidence.map(quote => "MCP OpenCode · " +
-            quote.replace(/[！-～]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)));
+          // Compare each original citation, including full-width punctuation.
+          const expected = answer.evidence.map(quote => "MCP OpenCode · " + quote);
           assert.deepEqual(turn.evidence.filter(line => line.startsWith("MCP OpenCode · ")), expected);
         }
         for (const other of cases.keys()) if (id !== other)

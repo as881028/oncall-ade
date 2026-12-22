@@ -117,9 +117,6 @@ impl Lease {
         self.revoked = Arc::new(AtomicBool::new(false));
         self
     }
-    pub(crate) fn revoke(&self) {
-        self.revoked.store(true, Ordering::SeqCst);
-    }
     pub(crate) fn current(&self) -> bool {
         let valid = self.context.running()
             && !self.revoked.load(Ordering::SeqCst)

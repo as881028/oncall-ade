@@ -17,10 +17,10 @@ async function checkProvisional(id: string, text: string) {
     if (!/服務延遲.*6 則引用.*0 則/s.test(text) || text.includes("未取得的量測"))
       throw Error("Unmatched references promoted or lost");
   } else {
-    if (!text.includes(id + " 監控 " + (second ? "608" : "231") + "ms"))
+    if (!text.replace(/\s+/g," ").includes(id + " 監控 " + (second ? "608" : "231") + "ms"))
       throw Error("Wrong or missing current reading");
-    if (text.includes("REF_RESTRICTED")) kind = "restricted";
-    else if (text.includes("REF_FORMAT_")) kind = "quarantine";
+    if (text.includes("REF_FORMAT_UNSUPPORTED/")) kind = "unsupported";
+    else if (text.includes("REF_FORMAT_UNCLASSIFIED/")) kind = "quarantine";
     else if (text.includes("TOOL_RESULT_UNAVAILABLE")) {
       kind = "mcp-error";
       if (/服務延遲|REF_FORMAT/.test(text)) throw Error("Unavailable tool misclassified");
@@ -133,7 +133,7 @@ export async function testCompanyOpenCode(
       const done=await observe("normal final manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
       const generation=done.cases[first].sessions.standard.generation;
       if((await fetchText(first,priorGeneration)).parts!==null)throw Error("Old round exposed the new answer");
-      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_RESTRICTED"))throw Error("Reference evidence isolation lost");
+      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_FORMAT_UNSUPPORTED/history"))throw Error("Reference evidence isolation lost");
       if(n===3 && !done.cases[first].sessions.standard.issue?.text.startsWith("回覆已收到｜"))throw Error("Received text mislabeled as whole-run failure");
       if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched evidence was falsely verified");
       await showDetails(first);
@@ -208,17 +208,15 @@ export async function testCompanyOpenCode(
   if (provisional(dispatch)) {
     // Read the SOP before the history fixture explicitly starts a new turn.
     for (const id of [second, first]) {
-      if(memoryReference(dispatch.cases[id].sessions.standard.issue?.text)) {
-        if(id!==first && dispatch.cases[id].sessions.standard.issue?.text!==sample.receipt)
-          throw Error("unexpected source promoted to memory-reference path");
+      const detail = dispatch.cases[id].sessions.standard.issue?.text;
+      if(detail === sample.receipt || (id === first && memoryReference(detail))) {
         await testReferenceRetention(wait,read,showDetails,id);
         continue;
       }
       const session = dispatch.cases[id].sessions.standard;
       const msg = dispatch.agent.messages.find(m => m.number === session.issue?.chat_message);
       const unavailable = msg?.text.includes("TOOL_RESULT_UNAVAILABLE");
-      const restricted = msg?.text.includes("[REF_RESTRICTED]");
-      const isolated = restricted || unavailable || msg?.text.includes("[REF_FORMAT_");
+      const isolated = unavailable || msg?.text.includes("[REF_FORMAT_");
       if (session.state !== "blocked" || session.turns.length || session.draft || !msg || msg.evidence.length || msg.retry || msg.advice ||
           msg.text !== session.issue?.text || !msg.text.includes(id + (isolated ? " 工單延遲" : " 服務延遲")))
         throw Error("Unverified Ticket was lost or promoted");
@@ -228,7 +226,8 @@ export async function testCompanyOpenCode(
         if(observed.progress)await wait(()=>Array.from(document.querySelectorAll('[data-opencode-final="'+id+'"] [data-failed]')).some(el=>Number(el.getAttribute("data-failed"))>0));
         else if(observed.state!=="not_retained")throw Error("Missing source-failure progress without restart");
       }
-      const code = restricted ? "REF_RESTRICTED" : unavailable ? "TOOL_RESULT_UNAVAILABLE" : id === first ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop";
+      const code = unavailable ? "TOOL_RESULT_UNAVAILABLE" : id === first ? "REF_FORMAT_UNSUPPORTED/history" :
+        msg.text.includes("REF_FORMAT_UNSUPPORTED/sop") ? "REF_FORMAT_UNSUPPORTED/sop" : "REF_FORMAT_UNCLASSIFIED/sop";
       if (isolated && (!msg.text.includes(code) || !msg.text.includes(id + " 監控 ") ||
           /回覆草稿（未送出）|可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類|合成來源暫停/.test(msg.text)))
         throw Error("Reference isolation lost current readings or exposed a draft/source");
@@ -270,6 +269,35 @@ export async function testCompanyOpenCode(
     await replay(dispatch);
     return;
   }
+  // The provider deliberately adds a fake history_labels field. The original
+  // remains viewable, but only the two bound current observations are evidence.
+  const assignment = "token=SYNTHETIC_OUTPUT_SENTINEL";
+  if ([first, second].some(id => dispatch.cases[id].sessions.standard?.turns[0]?.answer.includes(assignment))) {
+    const ready = await observe("verified assignment", b => [first,second].every(id =>
+      b.cases[id]?.sessions.standard?.state==="done" && b.cases[id].sessions.standard.turns.length===1));
+    for (const id of [first,second]) {
+      const session=ready.cases[id].sessions.standard;
+      const evidence=[id+" 工單延遲",id+" 監控 "+(id===first?"231":"608")+"ms"];
+      const [turn]=session.turns;
+      const observations=turn.evidence.filter(e=>e.startsWith("MCP OpenCode · "));
+      if(!turn.answer.includes(assignment) || observations.length!==2 || !evidence.every(q=>observations.includes("MCP OpenCode · "+q))
+        || turn.evidence.some(e=>e.includes("ARCH-901")))
+        throw Error("Current answer or bound evidence changed");
+      await showDetails(id);
+      const final=await invoke<{history_labels:string[];state:string;parts:string[]|null}>("opencode_final_text",{id,generation:session.generation});
+      if(final.history_labels.length || document.querySelector(card(id)+" [data-history-references]"))
+        throw Error("Unregistered history label was trusted");
+      if(final.state==="not_retained") {
+        if(final.parts!==null || document.querySelector(card(id)+" [data-opencode-final-text]"))throw Error("Raw final was replayed");
+      } else {
+        const expected=JSON.stringify({conclusion:assignment,history_labels:["ARCH-901"],evidence,next:"確認影響範圍"});
+        await wait(()=>document.querySelector(card(id)+" [data-opencode-final-text]")?.textContent===expected);
+        await invoke("rendered",{step:id===first?250:251});
+      }
+    }
+    await replay(ready);
+    return;
+  }
   const restored = initial.cases[first].sessions.standard?.turns.length === 3;
   async function results(count: number) {
     const done = await observe("investigation " + count, b => ready(b) && !b.model.question &&
@@ -288,10 +316,11 @@ export async function testCompanyOpenCode(
         if (!m || m.sent?.cases?.join() !== id || !!m.sent.automatic !== (index === 0) ||
             !!turn.automatic !== (index === 0) ||
             m.text !== turn.answer || !turn.answer.includes(id + " 服務延遲") ||
-            !turn.evidence.some(s => s.includes(evidence)) || !m.evidence.some(s => s.includes(evidence)))
+            !turn.evidence.some(s => s.normalize("NFKC").replace(/\s+/g," ").includes(evidence)) ||
+            !m.evidence.some(s => s.normalize("NFKC").replace(/\s+/g," ").includes(evidence)))
           throw Error("Missing or mixed evidence for " + id + " at " + index);
         const selector = '.msg[data-line="agent-' + m.number + '"]';
-        await wait(() => !!document.querySelector(selector + " .proofList")?.textContent?.includes(evidence));
+        await wait(() => !!document.querySelector(selector + " .proofList")?.textContent?.normalize("NFKC").replace(/\s+/g," ").includes(evidence));
         if (index === 0 && document.querySelector('.msg[data-line="agent-' + m.number + '-q"]'))
           throw Error("Automatic review displayed as operator input");
       }
@@ -307,9 +336,11 @@ export async function testCompanyOpenCode(
   if (restored) {
     if (!firstPass.cases[first].contact?.next || firstPass.cases[second].contact || firstPass.pending.length)
       throw Error("Local registration did not survive company restart");
-    for (const question of [sample.questions.general, sample.questions.sop]) {
-      const m = firstPass.agent.messages.find(m => m.question === question);
-      if (m?.text !== sample.receipt || m.advice || m.retry || m.evidence.length || m.topics.length)
+    const receipts = firstPass.agent.messages.filter(m => m.question === sample.questionReceipts.direct);
+    if (receipts.length !== 2 || receipts.filter(m => m.sop).length !== 1)
+      throw Error("Missing direct question receipts after restart");
+    for (const m of receipts) {
+      if (m.text !== sample.receipt || m.advice || m.retry || m.evidence.length || m.topics.length)
         throw Error("Unverified direct answer replayed after restart");
       const row = '.msg[data-line="agent-' + m.number + '"]';
       await wait(() => !!document.querySelector(row)?.textContent?.includes("重開後不重播"));
@@ -340,7 +371,8 @@ export async function testCompanyOpenCode(
   const question = "請分析 OPS-401 延遲原因及影響";
   await ask(question);
   const last = await results(3);
-  if (!last.cases[first].sessions.standard.turns.at(-1)?.question.includes(question))
+  const follow=last.cases[first].sessions.standard.turns.at(-1)!;
+  if (last.agent.messages.find(m=>m.number===follow.chat_message)?.question !== question)
     throw Error("The chat question did not reach the Ticket");
 
   const snapshot = (b: Board) => JSON.stringify([first, second].map(id => b.cases[id].sessions));
@@ -358,7 +390,7 @@ export async function testCompanyOpenCode(
       throw Error("Unexpected analysis or Ticket mutation after " + text);
     await wait(() => !!document.querySelector('.msg[data-line="agent-' + m.number + '"]')?.textContent?.includes(expected));
     if (direct) {
-      checkDirectAnswer(m);
+      await checkDirectAnswer(m,wait);
       const gap = m.sop ? "尚未核對手冊版本" : "缺少受影響的時段";
       const step = m.sop ? "適用版本" : "影響範圍";
       if (!m.text.endsWith("\n\n待確認事項\n" + gap + "\n\n建議下一步\n1. 核對資料\n2. 確認 **" + step + "**"))

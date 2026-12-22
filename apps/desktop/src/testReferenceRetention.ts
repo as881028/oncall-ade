@@ -1,8 +1,7 @@
 import type {Board} from "./main";
 import sample from "./testVerbatimFinal.json";
 
-export const memoryReference = (text?:string) => !!text &&
-  (text.startsWith("本機暫存分析｜") || text.startsWith("本輪分析回覆僅本機暫存"));
+export const memoryReference = (text?:string) => text === sample.receipt || !!text?.includes("歷史搜尋或 SOP 只供參考");
 
 // Isolated synthetic --company fixture only. Check the same assigned Ticket,
 // then a real explicit recheck; emit fixed test markers, never model text.
@@ -43,27 +42,24 @@ export async function testReferenceRetention(
   const s=b.cases[id].sessions.standard,m=b.agent.messages.find(m=>m.number===s.issue?.chat_message);
   const text=s.issue?.text || "";
   if(!m || m.text!==text || m.retry || m.advice || m.evidence.length || s.turns.length ||
-     !text.startsWith("本機暫存分析｜") || !text.includes(id+" 服務延遲") ||
-     !text.includes(id+" 監控 231ms") || !text.includes("回覆草稿（未送出）請提供影響時段") ||
+     !text.startsWith("AI 初版回覆｜尚未驗證") || !text.includes("歷史搜尋或 SOP 只供參考") || !text.includes(id+" 服務延遲") ||
+     !text.replace(/\s+/g," ").includes(id+" 監控 231ms") || !text.includes("回覆草稿（未送出）請提供影響時段") ||
      /REF_RESTRICTED|REF_FORMAT|P002|REWRITTEN_MEASUREMENT/.test(text))
     throw Error("reference analysis, next step or non-evidence boundary lost");
   try {await showDetails(id);} catch {throw Error("reference-retention: completed detail");}
-  const note=()=>document.querySelector(card+" [data-local-analysis-reply]");
-  try {await checkedWait("complete inert note",()=>note()?.textContent===text);} catch {
-    const current=await read();
-    throw Error("reference note facts "+JSON.stringify({
-      card:!!document.querySelector(card),note:!!note(),
-      noteCount:document.querySelectorAll("[data-local-analysis-reply]").length,
-      linkedAtReceipt:b.model.question_links?.volatile?.includes("agent-"+m.number)===true,
-      linkedNow:current.model.question_links?.volatile?.includes("agent-"+m.number)===true,
-      sameIssue:current.cases[id].sessions.standard.issue?.text===text,
-      primaryContainsAnswer:document.querySelector(card+" .answerText")?.textContent?.includes(id+" 服務延遲")===true,
-      sameMessage:document.querySelector(card)?.getAttribute("data-line")==="agent-"+m.number,
-    }));
+  const receipt=await invoke<{parts:string[]|null;history_labels:string[]}>("opencode_final_text",{id,generation:s.generation});
+  const exact=receipt.parts?.join("");
+  if(!exact || !exact.includes(id+" 服務延遲") || !exact.includes("回覆草稿（未送出）請提供影響時段"))
+    throw Error("history reply missing from this generation");
+  const original=()=>document.querySelector(card+" [data-opencode-final-text]");
+  await checkedWait("complete inert reply",()=>!!original()?.getClientRects().length && original()?.textContent===exact);
+  if(original()!.childElementCount)throw Error("original history response interpreted as markup");
+  if(exact.startsWith("## ")) {
+    if(!["**第一代建議**","Modify，尚未核對尖峰時間","未確認影響人數","請使用者提供時段"].every(v=>text.includes(v)))
+      throw Error("literal formatted reference answer lost");
+  } else if(!text.includes("引文未核對，不列為證據") || !text.includes("可核對並顯示 2 則")) {
+    throw Error("unverified reference promoted or current quotes lost");
   }
-  if(note()?.querySelector("a,script,h2,strong,ul,ol"))throw Error("reference text interpreted as markup");
-  if(text.includes("## ") && !["**第一代建議**","Modify，尚未核對尖峰時間","未確認影響人數","請使用者提供時段"].every(v=>text.includes(v)))throw Error("literal formatted reference answer lost");
-  const receipt=await invoke<{history_labels:string[]}>("opencode_final_text",{id,generation:s.generation});
   if(JSON.stringify(receipt.history_labels)!==JSON.stringify(["ARCH-901"]))throw Error("registered history label lost");
   await checkedWait("history label",()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-history-references]')?.textContent?.includes("ARCH-901"));
   const item=b.cases[id];

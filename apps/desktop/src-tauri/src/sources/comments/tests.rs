@@ -132,7 +132,7 @@ fn rejects_ambiguous_or_misplaced_text_and_incomplete_activity() {
 }
 
 #[test]
-fn rejects_wrong_ticket_or_version_and_never_echoes_unsafe_text() {
+fn checks_ticket_version_and_limits_without_filtering_words() {
     let b = board();
     let before = b.lock().unwrap().clone();
     for (field, value) in [
@@ -160,11 +160,13 @@ fn rejects_wrong_ticket_or_version_and_never_echoes_unsafe_text() {
         preview(&b, &Fake(|| p.clone()), ID, &proof(), 1),
         Err(STALE)
     );
-    for body in [
-        " \n\t".to_owned(),
-        "demo@example.invalid".into(),
-        "單".repeat(1366),
-    ] {
+    let mut current = page();
+    current["issues"][0]["oncallActivity"]["events"][0]["body"] = json!("demo@example.invalid");
+    assert_eq!(
+        preview(&b, &Fake(|| current.clone()), ID, &proof(), 1).unwrap(),
+        "demo@example.invalid"
+    );
+    for body in [" \n\t".to_owned(), "a\0b".into(), "單".repeat(1366)] {
         let mut p = page();
         p["issues"][0]["oncallActivity"]["events"][0]["body"] = json!(body);
         assert_eq!(

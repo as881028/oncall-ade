@@ -20,7 +20,7 @@ export function revisionFor(b: Board, m: Message): Revision | undefined {
   const scope = retry.scope ?? "";
   const cases = sent.cases ?? [];
   if (scope && (cases.length !== 1 || cases[0] !== scope)) return;
-  if (retry.prefixed && (!scope || !question.startsWith(scope + " "))) return;
+  if (retry.prefixed && (!scope || (!retry.volatile && !question.startsWith(scope + " ")))) return;
   if (cases.some(id => !visibleCase(b.cases[id]))) return;
   const opencode = ticketOpenCode(b);
   const reason = cases.some(id => b.cases[id].closed || b.cases[id].unlisted)
@@ -30,6 +30,10 @@ export function revisionFor(b: Board, m: Message): Revision | undefined {
     : !b.model.cloud_chat || (!opencode && (b.model.company || b.model.analysis_engine))
       ? "請先切回 OpenCode 再編輯。"
       : undefined;
-  const text = retry.prefixed ? question.slice(scope.length + 1) : question;
+  // Native text is projected without a routing prefix. When its lease has
+  // expired, allow retyping but never offer a saved receipt as user input.
+  const text = retry.volatile
+    ? (b.model.question_links?.volatile?.includes(`agent-${number}-q`) ? question : "")
+    : retry.prefixed ? question.slice(scope.length + 1) : question;
   return {number, scope, text, reason};
 }

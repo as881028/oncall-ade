@@ -1,105 +1,41 @@
-//! A typed snapshot of one current Kuma observation, never arbitrary source text.
+//! Kuma source ownership depends on the current observation and generation.
 use super::*;
-#[derive(Clone, PartialEq)]
-pub(crate) struct Snapshot {
-    input: Value,
-    name: String,
-    lines: Vec<String>,
-}
-impl Snapshot {
-    pub(crate) fn validate_body(&self, body: &Value) -> Result<(), String> {
-        let expected = json!({"kind":self.input["kind"],"worker":self.input["worker"],"question":self.input["question"],"sources":self.input["sources"],"context":self.input["context"],"links":self.input["links"]});
-        if body != &expected {
-            return Err("監控快照已失效，未送出".into());
-        }
-        let mut checked = body.clone();
-        for value in checked["sources"]
-            .as_object_mut()
-            .ok_or("監控格式無效")?
-            .values_mut()
-        {
-            *value = json!(value
-                .as_str()
-                .ok_or("監控格式無效")?
-                .replace(&self.name, "已核對監控"));
-        }
-        checked["context"] = json!(checked["context"]
-            .as_str()
-            .ok_or("監控格式無效")?
-            .replace(&self.name, "已核對監控"));
-        validate(&checked)
-    }
-    pub(crate) fn matches_input(&self, input: &Value) -> bool {
-        &self.input == input
-    }
-    // Exact observed name only; all additional prose remains subject to the
-    // ordinary output policy. Source grammar still checks assignment/value syntax.
-    pub(crate) fn supports_narrative(&self, text: &str) -> bool {
-        text.len() <= 4096 && text.contains(&self.name)
-            && crate::native::check_source_prose(text).is_ok()
-            && crate::privacy::check_text(&text.replace(&self.name, "已核對監控")).is_ok()
-    }
-    pub(crate) fn matches_quote(&self, quote: &str) -> bool {
-        !quote.is_empty()
-            && quote.len() <= 1024
-            && quote.contains(&self.name)
-            && self.lines.iter().any(|line| line.contains(quote))
-    }
-}
-pub(super) fn for_job(b: &Board, j: &Job, t: u64) -> Result<Option<Snapshot>, String> {
+
+pub(super) fn validate_job(b: &Board, j: &Job, t: u64) -> Result<(), String> {
     let Target::Case(id, round, generation) = &j.target else {
-        return Ok(None);
+        return Ok(());
     };
     let Some(c) = b.cases.get(id).filter(|c| c.alert) else {
-        return Ok(None);
+        return Ok(());
     };
-    // A persisted/live Kuma label still needs its typed-source validation even
-    // when the generic text scanner does not recognize a credential field word.
-    if b.kuma.as_ref().is_some_and(|k| k.down(c.kuma_id) && k.validated_name(c).is_none()) {
-        return Err("監控來源或世代無法確認，未送出".into());
-    }
-    let strict = {
-        let _mute = crate::diagnostics::Mute::new();
-        validate(&json!({"sources":j.input["sources"],"context":j.input["context"]})).is_ok()
-    };
-    if strict {
-        return Ok(None);
-    }
     let invalid = "監控來源或世代無法確認，未送出";
     let k = b.kuma.as_ref().ok_or(invalid)?;
     let name = k.validated_name(c).ok_or(invalid)?;
-    if b.unified
-        || b.unknown
+    let session = c.sessions.get(round).ok_or(invalid)?;
+    if b.unknown
         || !b.monitor_error.is_empty()
         || !k.fresh(b.sample, t)
         || c.closed
-        || j.topics != [id.clone()]
         || c.title != format!("{name} · 探測異常")
-        || !c
-            .sessions
-            .get(round)
-            .is_some_and(|s| s.generation == *generation && s.state == "running")
+        || session.generation != *generation
+        || session.state != "running"
+        || j.input["kind"] != "alert"
+        || j.input["worker"] != "monitor"
+        || j.input["question"] != session.question
     {
         return Err(invalid.into());
     }
     let (key, value) = crate::unified::evidence(b, c);
-    let sources = json!({key.clone():short(&value,320)});
-    if j.input["kind"] != "alert"
-        || j.input["worker"] != "monitor"
-        || j.input["sources"] != sources
-        || j.input["context"] != short(&card(c, c.sessions[round].started), 398)
-        || j.input["links"] != json!([])
+    if j.input["sources"][&key] != short(&value, 320)
+        || (!b.unified
+            && (j.topics.as_slice() != [id.as_str()]
+                || j.input["sources"].as_object().is_none_or(|s| s.len() != 1)
+                || j.input["context"] != short(&card(c, session.started), 398)
+                || j.input["links"] != json!([])))
     {
         return Err(invalid.into());
     }
-    let snapshot = Snapshot {
-        input: j.input.clone(),
-        name,
-        lines: vec![format!("{key} · {}", short(&value, 320))],
-    };
-    let body = json!({"kind":j.input["kind"],"worker":j.input["worker"],"question":j.input["question"],"sources":j.input["sources"],"context":j.input["context"],"links":j.input["links"]});
-    snapshot.validate_body(&body)?;
-    Ok(Some(snapshot))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -124,7 +60,7 @@ mod tests {
         b
     }
     #[test]
-    fn monitoring_snapshot_is_exact_fresh_and_does_not_authorize_other_text() {
+    fn monitoring_readings_use_exact_fresh_source_and_generation() {
         for term in [
             "Azure token 更新失敗",
             "API key 輪替",
@@ -142,19 +78,12 @@ mod tests {
             let b = board(term);
             let t = now();
             let j = next(&b, t).unwrap();
-            let v = for_job(&b, &j, t).unwrap().unwrap();
-            assert!(v.matches_quote(term));
-            assert!(v.matches_input(&j.input));
-            let mut changed_input = j.input.clone();
-            changed_input["question"] = json!("another request");
-            assert!(!v.matches_input(&changed_input));
-            assert!(v.supports_narrative(&format!("KUMA-1 ENTRY分析：核對「{term}」的變更時序")));
-            for extra in ["token=a", "password abc", "Authorization: Bearer fixture", "值=fixture", "user@example.invalid", "%74oken=a"] {
-                assert!(!v.supports_narrative(&format!("核對「{term}」。{extra}")), "{extra}");
-            }
-            assert!(!v.supports_narrative("核對改寫的監控名稱"));
-            assert!(!v.matches_quote("改寫的內容"));
-            assert!(!v.matches_quote("token=a"));
+            validate_job(&b, &j, t).unwrap();
+            assert!(j.input["sources"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|v| v.as_str().unwrap().contains(term)));
             for kind in ["generation", "closed", "unknown", "old", "changed"] {
                 let mut bad = b.clone();
                 match kind {
@@ -172,20 +101,19 @@ mod tests {
                     "old" => bad.sample = 1,
                     _ => bad.cases.get_mut("KUMA-1").unwrap().title = "other".into(),
                 };
-                assert!(for_job(&bad, &j, t).is_err(), "{kind}");
+                assert!(validate_job(&bad, &j, t).is_err(), "{kind}");
             }
             let mut wrong = next(&b, t).unwrap();
             wrong.input["sources"]["foreign"] = json!("token=a");
-            assert!(for_job(&b, &wrong, t).is_err());
+            assert!(validate_job(&b, &wrong, t).is_err());
             wrong = next(&b, t).unwrap();
             wrong.input["context"] = json!("token=a");
-            assert!(for_job(&b, &wrong, t).is_err());
+            assert!(validate_job(&b, &wrong, t).is_err());
         }
     }
     #[test]
-    fn monitor_values_and_opaque_names_do_not_get_snapshot_capability() {
+    fn monitor_fields_preserve_original_text_and_reject_other_tickets() {
         for name in [
-            "OPS-499 token 更新失敗",
             "token=a",
             "token abc",
             "token 機密短語",
@@ -202,7 +130,14 @@ mod tests {
         ] {
             let b = board(name);
             let j = next(&b, now()).unwrap();
-            assert!(for_job(&b, &j, now()).is_err(), "{name}");
+            validate_job(&b, &j, now()).unwrap();
+            assert!(j.input["sources"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|v| v.as_str().unwrap().contains(name)));
         }
+        let b = board("OPS-499 token 更新失敗");
+        assert!(validate_job(&b, &next(&b, now()).unwrap(), now()).is_err());
     }
 }

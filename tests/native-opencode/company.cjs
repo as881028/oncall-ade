@@ -54,6 +54,10 @@ exports.analysis = (messages, index, tools) => {
     const suffix=entry.term;
     if(entry.gap?.kind.startsWith('retry') && question==='比較 OPS-401 和 OPS-402 的延遲原因')return {entryFail:true};
     if(entry.gap)assert.equal(question,entry.question,'literal gap question changed');
+    else if(entry.audit && entry.route==="general") {
+      assert.equal(question,"如何判斷服務延遲的影響範圍？；"+suffix,"question changed on its way to OpenCode");
+      assert.deepEqual(sources,{});
+    }
     else if(worker!=="monitor")assert(question.endsWith("；"+suffix),"entry question lost terminology");
     const evidence=Object.values(sources).map(v=>String(v));
     if(worker==="monitor")exports.entrySourcePresent=JSON.stringify(sources).includes(suffix);
@@ -222,8 +226,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const item=JSON.parse(body);
         const role=item.id==="OPS-401"?(process.env.ADE_REFERENCE_FEEDBACK === "1" ? "feedback" : "history"):"sop";
         const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term] ?? "核對維護作業的變更時間";
-        const restricted = process.env.ADE_REFERENCE_EXPECT_RESTRICTED === "1";
-        const memoryHistory = item.id==="OPS-401" && !restricted;
+        const memoryHistory = item.id==="OPS-401";
         const actionIndex=sample.actions.indexOf(action);
         const {data}=db.prepare("SELECT data FROM workspace").get();
         expectReceipt(item, data);
@@ -232,11 +235,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const offset = item.id==="OPS-402" ? 10 : 0;
         const pass = !uiError && completed.slice(completionOffset).filter(id=>id===item.id).length===(memoryHistory ? 2 : 1)
           && (memoryHistory ? rendered(220) && rendered(230+actionIndex)
-            : restricted ? (rendered(sample.companySteps.restricted+offset) || rendered(sample.companySteps.quarantine+offset))
-              && !body.includes(term) && !data.includes(term)
             : rendered(sample.companySteps.references+offset) && rendered(240+actionIndex));
         console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] "
-          +(restricted ? "unsafe reference isolated; no value or draft persisted" : memoryHistory ? "automatic receipt + explicit current analysis/reference/next; receipt-only persistence" : "analysis + adopted reference + next step"));
+          +(memoryHistory ? "automatic receipt + explicit current analysis/reference/next; receipt-only persistence" : "analysis + adopted reference + next step"));
         if(!pass) failed++;
       }
     } finally {db.close();}
@@ -250,7 +251,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   require("node:fs").writeFileSync(home+"/workers.slow","synthetic delay");
   exports.preview = true;
   exports.references = true;
-  exports.restricted = true;
+  exports.unsupported = true;
   const previewHome=home+"/local-preview";
   const previewOffset=started.length;
   exports.previewOffset=previewOffset;
@@ -268,7 +269,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   }
   issues.forEach((item,i)=>{item.title=originalTitles[i];});
   require("node:fs").unlinkSync(home+"/workers.slow");
-  exports.preview=false;exports.references=false;exports.restricted=false;
+  exports.preview=false;exports.references=false;exports.unsupported=false;
   }
   if(previewOnly) {await checkPreview();return;}
   if (picker) {
@@ -348,14 +349,17 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     try {
       const {data} = db.prepare("SELECT data FROM workspace").get();
       const messages = JSON.parse(data).agent.messages;
-      for (const question of [sample.questions.general, sample.questions.sop]) {
-        const matches = messages.filter(m => m.question === question);
-        assert.equal(matches.length, 1, "Missing or duplicate direct answer on " + phase);
-        const [m] = matches;
+      const direct = messages.filter(m => m.question === sample.questionReceipts.direct);
+      assert.equal(direct.length, 2, "Missing or duplicate direct answer on " + phase);
+      assert.equal(direct.filter(m => m.sop).length, 1, "Missing distinct SOP receipt");
+      for (const m of direct) {
         assert(m.text === sample.receipt, "Direct answer persisted");
         assert(!m.advice && !m.evidence.length && !m.topics.length && !m.retry);
       }
-      const comparison = messages.find(m => m.question === sample.questions.comparison);
+      const comparison = messages.find(m => m.question === sample.questionReceipts.comparison);
+      assert(messages.some(m => m.question === sample.questionReceipts.follow), "Missing follow-up receipt");
+      assert(![sample.questions.general,sample.questions.comparison,"請分析 OPS-401 延遲原因及影響"].some(q=>data.includes(q)),
+        "Unredacted question persisted in workspace");
       assert(comparison?.text.includes("尚無證據顯示兩起異常具有相同根因") &&
         issues.every(({id, title}) => comparison.evidence.some(row => row.includes(id) && row.includes(title))),
         "Verified comparison lost its answer or evidence");
@@ -372,7 +376,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       const sessions = rows.map(r => JSON.parse(r.body).sessions.standard);
       assert.deepEqual(sessions.map(s => s.turns.length), [3, 1]);
       const answer = sessions[1].turns[0].answer;
-      assert(answer.includes("已過期") && !/token|example.invalid/.test(answer));
+      assert(answer.includes("OPS-402 服務延遲，GitLab token 已過期，請參考 https://example.invalid/help"), "Verified conclusion changed");
       assert.deepEqual(sessions.map(s => s.model), ["fixture/analyst", "fixture/analyst"]);
       assert.deepEqual(Object.keys(JSON.parse(book).records ?? {}), [], "Created separate manual records");
     } finally { db.close(); }
@@ -409,8 +413,8 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   // These tools return only previous cases, without the current Ticket ID
   // in the query or the envelope. Neither may supply current case proof.
   exports.references = true;
-  for (const variant of ["references", "natural", "quarantine", "mcp-error", "restricted"]) {
-    exports.restricted = variant === "restricted";
+  for (const variant of ["references", "natural", "quarantine", "mcp-error", "unsupported"]) {
+    exports.unsupported = variant === "unsupported";
     exports.freeText = variant === "natural";
     exports.quarantine = variant === "quarantine";
     exports.mcpError = variant === "mcp-error";
@@ -448,20 +452,20 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           if (phase.endsWith("-restart")) expectRendered(output, item.id, "restart");
           else if (item.id === "OPS-401" && (variant === "references" || variant === "natural"))
             assert(output.includes("ADE rendered 220"), "Missing explicit history recheck");
-          else expectRendered(output, item.id, variant);
+          else expectRendered(output, item.id, variant==="quarantine" && item.id==="OPS-401" ? "unsupported" : variant);
           assert(!/OPS-40[12] 服務延遲|回覆草稿（未送出）請提供影響時段|Modify，尚未核對尖峰時間|REWRITTEN_MEASUREMENT|SYNTHETIC_RESTRICTED_SENTINEL|合成來源暫停|合成來源格式尚未支援|合成 SOP 尚未分類|未確認影響人數/.test(body + data + book),
             "Reference text, provisional answer or draft persisted");
         }
       } finally { db.close(); }
       console.log("PASS", phase, phase.endsWith("-restart") ? "fixed receipts, no raw text, evidence promotion or dispatch"
-        : exports.restricted ? "genuine restricted reference remains isolated, current quotes visible, no draft" : exports.mcpError
+        : exports.unsupported ? "unknown flat reference rejected on format only; current quotes visible, no draft" : exports.mcpError
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
         : "keyword history and bounded SOP result body preserve analysis, current quote and next; no reference proof or retry");
     }
   }
-  exports.restricted = false;
+  exports.unsupported = false;
   exports.references = false;
   exports.quarantine = false;
   exports.mcpError = false;
@@ -485,9 +489,21 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       try {
         const rows = db.prepare("SELECT body FROM cases").all();
         const stored = rows.map(r=>r.body).join(" ") + db.prepare("SELECT data FROM investigations").get().data + db.prepare("SELECT data FROM workspace").get().data;
-        assert.doesNotMatch(stored, /SYNTHETIC_OUTPUT_SENTINEL|SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_ERROR_SENTINEL|OPS-499|未取得的量測/);
+        assert.doesNotMatch(stored, /SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_ERROR_SENTINEL|OPS-499|未取得的量測|ARCH-901/);
+        if (variant === "sensitive") {
+          assert.equal(rows.length, 2);
+          for (const {body} of rows) {
+            const {id,sessions:{standard:session}} = JSON.parse(body);
+            assert.equal(session.state, "done");
+            assert.equal(session.turns.length, 1);
+            assert(session.turns[0].answer.includes("token=SYNTHETIC_OUTPUT_SENTINEL"));
+            assert.equal(output.includes("ADE rendered " + (id==="OPS-401" ? 250 : 251)), phase===variant,
+              "Original final missing or replayed after restart");
+          }
+        } else assert(!stored.includes("SYNTHETIC_OUTPUT_SENTINEL"));
         const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
-        assert(issues.length > 0);
+        if (variant === "sensitive") assert.equal(issues.length, 0);
+        else assert(issues.length > 0);
         if (variant === "empty") {
           const {data} = db.prepare("SELECT data FROM workspace").get();
           assert.equal(rows.length, 2);
@@ -499,7 +515,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert(!stored.includes("服務延遲，請人工確認"), "Unverified answer persisted");
         } else for (const issue of issues) {
           assert(issue.text.includes(variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
-          const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
+          const code = {foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);

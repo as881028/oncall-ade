@@ -46,78 +46,73 @@ fn contains(text: &str, quote: &str) -> bool {
         })
 }
 
+// Only documented readings can supply citations. An arbitrary metadata leaf
+// is never evidence, even if its value also occurs in the assistant's text.
+fn reading_field(key: &str, value: &Value) -> bool {
+    match key {
+        "content" | "structuredContent" | "fields" | "data" | "result" => {
+            value.is_array() || value.is_object()
+        }
+        "summary" | "description" | "title" | "status" | "text" | "message" | "policy"
+        | "service" | "environment" | "severity" | "priority" | "resolution" | "version"
+        | "latency" | "duration" | "uptime" | "responseTime" | "errorRate" | "reading" => {
+            value.is_string() || value.is_number() || value.is_boolean()
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Observations {
     fields: Vec<String>,
-    restricted: Vec<String>,
     pairs: Vec<String>,
+    pub has_related: bool,
 }
 
 impl Observations {
     pub fn add(&mut self, raw: &str) {
-        self.text(raw, 0, false);
+        self.text(raw, 0);
     }
 
-    // Keep the same restricted-value checks without exposing reference
-    // text, field pairs or numbers to the evidence matcher.
-    pub fn exclude(&mut self, raw: &str) {
-        let (fields, pairs) = (self.fields.len(), self.pairs.len());
-        self.add(raw);
-        self.fields.truncate(fields);
-        self.pairs.truncate(pairs);
-    }
-
-    fn text(&mut self, raw: &str, depth: usize, private: bool) {
-        if let Some(value) = parse(raw) {
-            if depth < 3 {
-                self.collect(&value, depth + 1, private);
-            }
-        } else if private {
-            if !raw.trim().is_empty() {
-                self.restricted.push(normalize(raw));
-            }
-        } else {
-            self.fields.push(normalize(raw));
+    fn text(&mut self, raw: &str, depth: usize) {
+        match source_json::parse(raw) {
+            Ok(Some(value)) if depth < 3 => self.collect(&value, depth + 1),
+            Ok(None) if !raw.trim_start().starts_with('{') => self.fields.push(normalize(raw)),
+            _ => (),
         }
     }
 
-    fn collect(&mut self, value: &Value, depth: usize, private: bool) {
+    fn collect(&mut self, value: &Value, depth: usize) {
         match value {
-            Value::String(s) => self.text(s, depth, private),
-            Value::Array(a) => a.iter().for_each(|v| self.collect(v, depth, private)),
+            Value::String(s) => self.text(s, depth),
+            Value::Array(a) => a.iter().for_each(|v| self.collect(v, depth)),
             Value::Object(o) => {
                 for (k, v) in o {
-                    if (k == "type" && v == "text") || k == "isError" {
+                    if related_field(k, v) {
+                        self.has_related = true;
+                    }
+                    if !reading_field(k, v) {
                         continue;
                     }
-                    // Never index credentials by their bare values or flatten
-                    // the entire JSON envelope into another searchable source.
-                    let sensitive =
-                        private || crate::privacy::check_text(&format!("{k}:")).is_err();
-                    if !sensitive
-                        && (v.is_number()
-                            || v.is_boolean()
-                            || v.as_str().is_some_and(|s| parse(s).is_none()))
+                    if v.is_number()
+                        || v.is_boolean()
+                        || v.as_str()
+                            .is_some_and(|s| matches!(source_json::parse(s), Ok(None)))
                     {
                         self.pairs
                             .push(normalize(&format!("{}:{v}", Value::String(k.clone()))));
                     }
-                    self.collect(v, depth, sensitive);
+                    self.collect(v, depth);
                 }
             }
-            Value::Number(n) => self.text(&n.to_string(), depth, private),
+            Value::Number(n) => self.fields.push(n.to_string()),
             _ => {}
         }
     }
-    pub fn allows(&self, text: &str) -> bool {
-        self.restricted.is_empty() || {
-            let text = normalize(text);
-            !self.restricted.iter().any(|s| text.contains(s))
-        }
-    }
+
     pub fn matches(&self, quote: &str) -> bool {
         let q = normalize(quote);
-        self.allows(&q) && (self.fields.iter().any(|s| contains(s, &q)) || self.pairs.contains(&q))
+        self.fields.iter().any(|s| contains(s, &q)) || self.pairs.contains(&q)
     }
 }
 
@@ -130,34 +125,44 @@ fn parse(raw: &str) -> Option<Value> {
 
 // Recognize only the MCP result's own status, not a business field nested in data.
 // Some runtimes serialize the result once more. Preserve the existing decode bound.
-// Some(true) also failed the privacy gate; it must suppress model interpretation.
-pub(super) fn failed_result(raw: &str) -> Option<bool> {
+#[derive(Clone, Copy)]
+pub(super) enum SourceFailure {
+    Duplicate,
+    Unavailable,
+    Malformed,
+}
+
+impl SourceFailure {
+    pub fn report(self) {
+        match self {
+            Self::Duplicate => reject(Rule::F003),
+            _ => {
+                let _field = Field::child("isError");
+                reject(Rule::F007);
+            }
+        }
+    }
+}
+
+pub(super) fn failed_result(raw: &str) -> Option<SourceFailure> {
     let value = match source_json::output(raw) {
         Ok(value) => value?,
-        Err(()) => {
-            reject(Rule::F003);
-            return Some(false);
-        }
+        Err(()) => return Some(SourceFailure::Duplicate),
     };
-    let status = value.as_object()?.get("isError")?;
-    if status == false {
+    if value.as_object()?.get("isError")? == false {
         return None;
     }
-    {
-        let _field = Field::child("isError");
-        reject(Rule::F007);
-    }
-    Some(crate::privacy::validate(&value).is_err())
+    let _mute = crate::diagnostics::Mute::new();
+    Some(if crate::privacy::validate(&value).is_ok() {
+        SourceFailure::Unavailable
+    } else {
+        SourceFailure::Malformed
+    })
 }
 
 pub(crate) fn source_contains(source: &str, quote: &str) -> bool {
     let mut lines = Observations::default();
     lines.add(source);
-    if let Ok(display) = crate::privacy::answer_text(source) {
-        if display != source {
-            lines.add(&display);
-        }
-    }
     lines.matches(quote)
 }
 
@@ -189,6 +194,7 @@ pub(super) fn reference(
     input: Option<&Value>,
     within: &dyn Fn(&str) -> bool,
     summaries: &mut Vec<String>,
+    labels: &mut Vec<String>,
 ) -> Option<History> {
     let _args = {
         let _field = Field::root(super::reference_stage(Some(role)), "input");
@@ -229,16 +235,6 @@ pub(super) fn reference(
             return Some(History::References);
         }
     }
-    // A complete, narrowly shaped registered history result is checked before
-    // the generic fallback. No arbitrary JSON leaf gains the summary policy.
-    if matches!(role, Reference::History) {
-        if let Some(v) = &value {
-            if history_concept_result(v, within, summaries) {
-                return Some(History::References);
-            }
-        }
-    }
-    // Direct foreign reads remain a hard stop even if the response is also private.
     if let Some(v) = &value {
         for (i, obj) in [v, &v["result"]].into_iter().enumerate() {
             let _parent = if i == 1 {
@@ -257,14 +253,7 @@ pub(super) fn reference(
             }
         }
     }
-    // History retains its existing gate. For registered SOPs, first
-    // separate known summary fields so the fallback cannot scan them as
-    // generic metadata. The remaining envelope is still checked below.
-    let fallback = matches!(role, Reference::History)
-        .then(|| unsupported_reference(value.as_ref(), raw, within));
-    if fallback == Some(History::Restricted) {
-        return fallback;
-    }
+    let previous_labels = labels.len();
     let allowed = match value.as_ref() {
         None | Some(Value::String(_)) => false,
         Some(original) => {
@@ -295,7 +284,7 @@ pub(super) fn reference(
                     reject(Rule::F003);
                 }
                 hits.as_array().is_some_and(|items| match role {
-                    Reference::History => history_hits(items, within, summaries),
+                    Reference::History => history_hits(items, within, summaries, labels),
                     Reference::Sop => {
                         if items.len() > 64 {
                             reject(Rule::F004);
@@ -322,7 +311,10 @@ pub(super) fn reference(
     Some(if allowed {
         History::References
     } else {
-        let fallback = fallback.unwrap_or_else(|| unsupported_reference(value.as_ref(), raw, within));
+        // A label belongs to a validated result, never to a partial row
+        // scan or to a competing metadata array in another envelope.
+        labels.truncate(previous_labels);
+        let fallback = unsupported_reference(value.as_ref(), raw, within);
         if fallback == History::Restricted {
             return Some(fallback);
         }
@@ -346,11 +338,11 @@ fn unsupported_reference(
         Value::String(s) => parse(s).is_none() && !s.trim_start().starts_with(['{', '[', '"']),
         v => !v.is_array() && !v.is_object(),
     };
-    let private = match value {
+    let malformed = match value {
         Some(v) => super::reference_privacy::validate(v).is_err(),
         None => super::reference_privacy::check_text(raw).is_err(),
     };
-    if private {
+    if malformed {
         return History::Restricted;
     }
     let flat = match value {
@@ -396,7 +388,7 @@ pub(super) fn reference_note(role: Reference, state: History) -> Option<String> 
         ),
         History::Restricted => (
             "REF_RESTRICTED",
-            "參考資料未通過隱私或安全限制，已排除模型推論與草稿",
+            "參考資料超出大小、編碼或結構限制，已排除模型推論與草稿",
         ),
         _ => return None,
     };
@@ -413,6 +405,12 @@ const RELATED_FIELDS: [&str; 6] = [
     "relatedTickets",
 ];
 
+fn related_field(key: &str, value: &Value) -> bool {
+    RELATED_FIELDS.contains(&key)
+        && !value.is_null()
+        && !value.as_array().is_some_and(Vec::is_empty)
+}
+
 fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
     IDENTIFIERS
         .iter()
@@ -422,24 +420,30 @@ fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
 // A completed call can return just an identifier or an empty MCP envelope.
 // For an unquoted answer alongside history we also need a positive link
 // to this Ticket, not just the absence of a different Ticket identifier.
-pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (bool, bool) {
-    fn content(value: &Value, id: &str, depth: usize) -> bool {
+pub(super) struct TicketReading {
+    pub usable: bool,
+    pub bound: bool,
+    pub related: bool,
+}
+
+pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> TicketReading {
+    fn content(value: &Value, id: &str, depth: usize, related: &mut bool) -> bool {
         match value {
             Value::String(s) => match parse(s) {
-                Some(inner) => depth < 3 && content(&inner, id, depth + 1),
+                Some(inner) => depth < 3 && content(&inner, id, depth + 1, related),
                 None => {
                     let s = s.trim();
                     !matches!(s, "" | "null") && s != id && s.chars().any(char::is_alphanumeric)
                 }
             },
-            Value::Array(items) => items.iter().any(|item| content(item, id, depth)),
-            Value::Object(obj) => obj.iter().any(|(k, v)| {
-                !IDENTIFIERS.contains(&k.as_str())
-                    && !RELATED_FIELDS.contains(&k.as_str())
-                    && !matches!(k.as_str(), "type" | "meta" | "isError" | "ok" | "success")
-                    && crate::privacy::check_text(&format!("{k}:")).is_ok()
-                    && content(v, id, depth)
-            }),
+            Value::Array(items) => items.iter().any(|item| content(item, id, depth, related)),
+            Value::Object(obj) => {
+                // A related-only result may have no usable current field. Record
+                // its role before the caller skips that result as evidence.
+                *related |= obj.iter().any(|(k, v)| related_field(k, v));
+                obj.iter()
+                    .any(|(k, v)| reading_field(k, v) && content(v, id, depth, related))
+            }
             Value::Number(_) => true,
             _ => false,
         }
@@ -449,8 +453,13 @@ pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> (boo
         .into_iter()
         .flatten()
         .any(|v| v.as_object().is_some_and(|obj| targets(obj, id)));
-    let usable = content(&value, id, 1);
-    (usable, bound && usable)
+    let mut related = false;
+    let usable = content(&value, id, 1, &mut related);
+    TicketReading {
+        usable,
+        bound: bound && usable,
+        related,
+    }
 }
 
 // Keep both representations for the copy guard, never as source evidence.
@@ -464,44 +473,12 @@ fn reference_copy(copies: &mut Vec<String>, text: &str) {
     }
 }
 
-// This alternate contract admits only an identifier + summary (including the
-// existing ticket_id/title aliases), with the original
-// supported results envelope. Every other byte retains the existing policy.
-// The temporary metadata copy is for validation only, never a source/evidence.
-fn history_concept_result(value: &Value, within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
-    let mut metadata = value.clone();
-    let hits = if value.is_array() {
-        metadata.take()
-    } else if value.as_object().is_some_and(|o| o.keys().all(|k| k == "results" || k == "kb")) {
-        metadata["results"].take()
-    } else if value.as_object().is_some_and(|o| o.keys().all(|k| k == "result" || k == "kb"))
-        && value["result"].as_object().is_some_and(|o| o.len() == 1 && o.contains_key("results")) {
-        metadata["result"]["results"].take()
-    } else { return false; };
-    let Some(items) = hits.as_array() else { return false; };
-    if items.is_empty() || items.len() > 64
-        || super::reference_privacy::validate(&metadata).is_err()
-        || !super::reference_privacy::in_scope(&metadata, within) { return false; }
-    let mut accepted = Vec::new();
-    for item in items {
-        let Some(row) = item.as_object() else { return false; };
-        if row.len() != 2 { return false; }
-        // Select aliases exactly as history_hits/history_labels do. Requiring
-        // two fields excludes conflicting aliases and unvalidated metadata.
-        let id = row.get("key").or_else(|| row.get("ticket_id"));
-        let text = row.get("summary").or_else(|| row.get("title"));
-        let (Some(id), Some(text)) = (id.and_then(Value::as_str), text.and_then(Value::as_str)) else { return false; };
-        if !crate::model::company::assigned::valid_id(id)
-            || super::reference_privacy::check_text(id).is_err()
-            || !history_summary(text, id, within) { return false; }
-        reference_copy(&mut accepted, id);
-        reference_copy(&mut accepted, text);
-    }
-    copies.extend(accepted);
-    true
-}
-
-fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec<String>) -> bool {
+fn history_hits(
+    items: &[Value],
+    within: &dyn Fn(&str) -> bool,
+    copies: &mut Vec<String>,
+    labels: &mut Vec<String>,
+) -> bool {
     if items.len() > 64 {
         reject(Rule::F004);
         return false;
@@ -514,7 +491,7 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
             return false;
         };
         // The upstream model has already seen the raw result. Keep the
-        // existing failure behavior for sensitive or full-detail responses.
+        // existing structure and size limits for full-detail responses.
         if super::reference_privacy::validate(item).is_err()
             || row.iter().any(|(field, value)| {
                 let _field = Field::child(field);
@@ -574,9 +551,15 @@ fn history_hits(items: &[Value], within: &dyn Fn(&str) -> bool, copies: &mut Vec
         });
         let summary = row.get("summary").or_else(|| row.get("title"));
         let id = key.and_then(Value::as_str).unwrap();
-        usable |= summary
+        if summary
             .and_then(Value::as_str)
-            .is_some_and(|s| history_summary(s, id, within));
+            .is_some_and(|s| history_summary(s, id, within))
+        {
+            usable = true;
+            if labels.len() < 8 && !labels.iter().any(|s| s == id) {
+                labels.push(id.to_owned());
+            }
+        }
     }
     usable || items.is_empty()
 }
@@ -606,56 +589,22 @@ fn history_summary(text: &str, id: &str, within: &dyn Fn(&str) -> bool) -> bool 
     )
 }
 
-// Called only for this round's registered history tool after the complete
-// reference contract has passed. Return IDs only, never summary text/URLs.
+#[cfg(test)]
 pub(super) fn history_labels(
     raw: &str,
     input: Option<&Value>,
     within: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
-    if !input.is_some_and(|v| in_scope(&v.to_string(), within))
-        || reference(Reference::History, raw, input, within, &mut Vec::new())
-            != Some(History::References)
-    {
-        return Vec::new();
-    }
-    let Ok(Some(value)) = source_json::output(raw) else {
-        return Vec::new();
-    };
-    // Match the classifier's envelope precedence exactly; never choose an
-    // alternate metadata array after the classifier validated another one.
-    let items = if value.is_array() {
-        value.as_array()
-    } else if value["result"].is_object() {
-        value["result"]["results"].as_array()
-    } else {
-        value["results"].as_array()
-    };
     let mut labels = Vec::new();
-    for item in items.into_iter().flatten() {
-        let key = item
-            .get("key")
-            .or_else(|| item.get("ticket_id"))
-            .and_then(Value::as_str);
-        let summary = item
-            .get("summary")
-            .or_else(|| item.get("title"))
-            .and_then(Value::as_str);
-        if let (Some(id), Some(summary)) = (key, summary) {
-            if crate::model::company::assigned::valid_id(id)
-                && !item
-                    .get("key")
-                    .zip(item.get("ticket_id"))
-                    .is_some_and(|(a, b)| a != b)
-                && history_summary(summary, id, within)
-                && !labels.iter().any(|s| s == id)
-            {
-                labels.push(id.to_owned());
-                if labels.len() == 8 {
-                    break;
-                }
-            }
-        }
+    if input.is_some_and(|v| in_scope(&v.to_string(), within)) {
+        reference(
+            Reference::History,
+            raw,
+            input,
+            within,
+            &mut Vec::new(),
+            &mut labels,
+        );
     }
     labels
 }
@@ -673,12 +622,11 @@ fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, history: bool) -> bool {
         let Ok(decoded) = super::reference_privacy::decoded(s) else {
             return false;
         };
-        let text = decoded.replace("://", "/");
-        if text.len() > 1024 {
+        if decoded.len() > 1024 {
             reject(Rule::P001);
             return false;
         }
-        if super::reference_privacy::check_prose(&text).is_err() {
+        if crate::privacy::check_history_summary(&decoded).is_err() {
             return false;
         }
         if !within(&decoded) {
@@ -854,7 +802,7 @@ mod citation_format_audit {
 
     #[test]
     fn rewrites_and_cross_field_joins_do_not_become_quotes() {
-        let source = r#"{"first":"Queue delay 231 ms","second":"Version v2"}"#;
+        let source = r#"{"description":"Queue delay 231 ms","status":"Version v2"}"#;
         assert!(source_contains(source, "Queue delay 231 ms"));
         for quote in [
             "Queue delay 232 ms",
@@ -874,13 +822,17 @@ mod citation_format_audit {
     }
 
     #[test]
-    fn excluded_reference_and_credential_values_are_not_evidence() {
+    fn unregistered_fields_never_supply_quotes_but_do_not_censor_authorized_readings() {
         let mut observations = Observations::default();
         observations
             .add(r#"{"description":"Current delay 231 ms","token":"SYNTHETIC_CREDENTIAL"}"#);
-        observations.exclude(r#"{"summary":"Historical delay 999 ms"}"#);
+        observations.add(r#"{"history":[{"summary":"Historical delay 999 ms"}],"unknown":"Arbitrary","metadata":{"status":"untrusted"}}"#);
+        assert!(!observations.matches("Arbitrary"));
+        assert!(!observations.matches("untrusted"));
         assert!(observations.matches("Current delay 231 ms"));
         assert!(!observations.matches("Historical delay 999 ms"));
         assert!(!observations.matches("SYNTHETIC_CREDENTIAL"));
+        observations.add(r#"{"status":"SYNTHETIC_CREDENTIAL"}"#);
+        assert!(observations.matches("SYNTHETIC_CREDENTIAL"));
     }
 }

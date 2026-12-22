@@ -3,11 +3,15 @@ import {revealShiftHistory} from "./testDisplayMode";
 
 // Both fixtures receive structured but ungrounded general and SOP replies.
 // They must preserve Markdown instructions without turning them into evidence.
-export function checkDirectAnswer(m: Board["agent"]["messages"][number]) {
+export async function checkDirectAnswer(m: Board["agent"]["messages"][number], wait:(check:()=>boolean)=>Promise<void>) {
   const row = document.querySelector('.msg[data-line="agent-' + m.number + '"]')!;
   const gap = m.sop ? "尚未核對手冊版本" : "缺少受影響的時段";
   const step = m.sop ? "適用版本" : "影響範圍";
-  if (m.advice || m.evidence.length || m.topics.length || row.querySelector(".investigationBrief, .proofList") ||
+  const expected = JSON.stringify({conclusion:m.sop?"手冊建議先確認資料來源":"先確認受影響的服務與時間區間",
+    evidence:[], gaps:[gap], next:"1. 核對資料\n2. 確認 **"+step+"**"});
+  const original=()=>row.querySelector<HTMLElement>("[data-opencode-final-text]");
+  await wait(()=>!!original()?.getClientRects().length && original()?.textContent===expected);
+  if (original()!.childElementCount || m.advice || m.evidence.length || m.topics.length || row.querySelector(".investigationBrief, .proofList") ||
       !row.textContent?.includes(gap) || row.querySelector("ol li")?.textContent !== "核對資料" ||
       row.querySelector("ol strong")?.textContent !== step)
     throw Error("Direct OpenCode instructions lost or shown as verified evidence");
@@ -83,7 +87,7 @@ export async function testPersonalOpenCode(
     if (last.retry || !last.text.includes(answer) || (text === "查 SOP" && !last.sop))
       throw Error("Missing OpenCode analysis " + text + " " + last.text);
     await wait("reply " + text, () => !!document.querySelector('.msg[data-line="agent-' + last.number + '"]')?.textContent?.includes(answer));
-    checkDirectAnswer(last);
+    await checkDirectAnswer(last,poll);
   }
 
   async function verify(b: Board) {

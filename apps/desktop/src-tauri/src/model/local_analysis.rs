@@ -1,179 +1,211 @@
-//! Explicit same-case read-only input, not a management command or queue item.
-//! Only the validated text crosses the already-approved native model route.
-use super::*;
-#[path = "analysis_input.rs"]
-mod analysis_input;
+//! Native chat keeps the operator's text in memory under the chat ID.
+//! The worker and WebView borrow it only while the original scope is current.
+use super::{final_text::Source, *};
+
 #[derive(Clone, PartialEq)]
-pub(crate) struct Text(String);
+pub(crate) struct Text(Arc<str>);
 impl Text {
-    pub(crate) fn as_str(&self)->&str { &self.0 }
-    // Only explicit analysis callers supply a fixed action heading built from
-    // their authorized case set. The delimiter is syntax, never a value grant.
-    pub(super) fn headed(raw:&str, headings:&[String])->Result<Self,String> {
-        if let Ok(text)=Self::parse(raw) { return Ok(text); }
-        let invalid="分析標題或正文無法安全確認，未送出";
-        if raw.len()>1024 || raw.chars().count()>900 {return Err(invalid.into());}
-        let q=raw.trim();
-        for heading in headings {
-            if heading.len()>200 || heading.contains([':', '：', '=', '＝']) || check_text(heading).is_err() {continue;}
-            if q.get(..heading.len()).is_none_or(|prefix|!prefix.eq_ignore_ascii_case(heading)) {continue;}
-            // Horizontal spacing belongs to the fixed action delimiter, not the body.
-            // Do not consume line breaks or normalize any submitted content.
-            let suffix=q[heading.len()..].trim_start_matches([' ', '\t', '　']);
-            let Some(body)=suffix.strip_prefix(':').or_else(||suffix.strip_prefix('：')) else {continue;};
-            Self::parse(body)?; // Full bounded body, including every trailing byte.
-            return Ok(Self(raw.into()));
-        }
-        Err(invalid.into())
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
-    pub(crate) fn parse(raw:&str)->Result<Self,String> {
-        analysis_input::check(raw)?;
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        check_text(raw)?;
+        if raw.trim().is_empty() || raw.chars().count() > 900 {
+            return Err("請輸入 1 到 900 個字的問題".into());
+        }
         Ok(Self(raw.into()))
     }
 }
+
 #[derive(Clone, PartialEq)]
-pub(crate) struct Input {
+pub(super) struct Input {
     text: Text,
-    case: String,
-    generation:u64,
-    source:String,
-    company:bool,
-    reset:u64,
+    scope: Option<String>,
+    sources: Vec<Source>,
+    company: bool,
+    reset: u64,
 }
-fn visible(b:&Board,input:&Input,t:u64)->bool {
-    b.model.enabled && b.model.cloud_chat && b.model.analysis_engine=="opencode"
-        && b.model.company==input.company && b.model.reset_at==input.reset
-        && dispatch::available(b,&input.case)
-        && b.cases.get(&input.case).is_some_and(|c|dispatch::source_current(b,c,t))
-        && crate::native::source(b,&input.case,t).as_deref()==Some(input.source.as_str())
-}
-// Called only by the existing explicit case-followup or scoped-retry entry.
-// No general-question or management-command parser can select this channel.
-pub(super) fn submit(b:&mut Board,id:&str,raw:&str,t:u64)->Result<(),String> {
-    let text=Text::parse(raw)?;
-    if !b.config.onboarded || !b.model.enabled || !b.model.cloud_chat
-        || b.model.analysis_engine!="opencode" || !b.model.question.is_empty() || !b.model.queued.is_empty()
-        || !dispatch::available(b,id) || b.cases[id].alert || !dispatch::source_current(b,&b.cases[id],t) {
-        return Err("本案暫存分析目前不可用，未送出".into());
+
+pub(super) fn receipt(cases: &[String]) -> String {
+    match cases {
+        [] => "本機暫存一般分析問題（原文不保存）".into(),
+        [id] => format!("{id} 本機暫存分析問題（原文不保存）"),
+        many => format!(
+            "比較 {} 的本機暫存分析問題（原文不保存）",
+            many.join(" 和 ")
+        ),
     }
-    let ids=dispatch::check_scope(b,raw,t)?;
-    if ids.iter().any(|other|other!=id) || !dispatch::within_ticket(b,id,raw,t) {
-        return Err("請保留原案件範圍，未送出".into());
-    }
-    let mut next=b.clone();
-    // A fixed, explicit receipt is durable; the actual text never enters it.
-    let receipt=format!("{id} 本機暫存分析問題（原文不保存）");
-    check_text(&receipt)?;
-    accept_chat(&mut next,receipt,Some(id.into()),vec![id.into()],t)?;
-    let generation=next.cases[id].sessions.get("standard").filter(|s|s.agent_dispatch && s.state=="running").ok_or("本案調查尚未綁定")?.generation;
-    let source=crate::native::source(&next,id,t).ok_or("來源尚未綁定")?;
-    let input=Input{text,case:id.into(),generation,source,company:next.model.company,reset:next.model.reset_at};
-    next.model.local_analysis.insert(next.model.chat_id,input);
-    while next.model.local_analysis.len()>8 {next.model.local_analysis.pop_first();}
-    next.model.subscription=true;
-    *b=next;
-    Ok(())
 }
-pub(crate) fn for_prompt<'a>(b:&'a Board,id:&str,chat:u64)->Result<Option<&'a Text>,String> {
-    let Some(input)=b.model.local_analysis.get(&chat) else {return Ok(None)};
-    if input.case!=id || b.model.chat_id!=chat || !visible(b,input,now())
-        || !b.cases[id].sessions.get("standard").is_some_and(|s|s.generation==input.generation && s.state=="running") {
+
+impl Input {
+    pub(super) fn capture(
+        b: &Board,
+        raw: &str,
+        cases: &[String],
+        scope: Option<&str>,
+        t: u64,
+    ) -> Result<Self, String> {
+        if !b.config.onboarded
+            || !b.model.enabled
+            || !b.model.question.is_empty()
+            || !b.model.queued.is_empty()
+        {
+            return Err("目前無法確認分析範圍，未送出".into());
+        }
+        let text = Text::parse(raw)?;
+        let sources = cases
+            .iter()
+            .map(|id| Source::snapshot(b, id, t))
+            .collect::<Option<_>>()
+            .ok_or("請重新確認案件狀態與來源")?;
+        Ok(Self {
+            text,
+            scope: scope.map(str::to_owned),
+            sources,
+            company: b.model.company,
+            reset: b.model.reset_at,
+        })
+    }
+    pub(super) fn remember(mut self, b: &mut Board) {
+        // Reserving an explicit Ticket advances exactly one generation.
+        if let ([source], Some((_, generation))) =
+            (self.sources.as_mut_slice(), ticket::executing(b))
+        {
+            source.generation = Some(generation);
+        }
+        let inputs = &mut b.model.local_analysis;
+        inputs.insert(b.model.chat_id, Arc::new(self));
+        while inputs.len() > 8 {
+            inputs.pop_first();
+        }
+    }
+    fn visible(&self, b: &Board, t: u64) -> bool {
+        b.config.onboarded
+            && b.model.enabled
+            && ticket::native_mode(b)
+            && b.model.company == self.company
+            && b.model.reset_at == self.reset
+            && self
+                .sources
+                .iter()
+                .all(|source| Source::snapshot(b, &source.id, t).as_ref() == Some(source))
+    }
+    fn current(&self, b: &Board, chat: u64, t: u64) -> bool {
+        b.model.chat_id == chat
+            && b.model.scope == self.scope
+            && self.visible(b, t)
+            && b.model.sent.as_ref().is_some_and(|s| {
+                s.cases
+                    .iter()
+                    .eq(self.sources.iter().map(|source| &source.id))
+            })
+    }
+}
+
+pub(super) fn current_text(b: &Board) -> Option<&str> {
+    b.model
+        .local_analysis
+        .get(&b.model.chat_id)
+        .map(|v| v.text.as_str())
+}
+
+pub(crate) fn for_prompt<'a>(
+    b: &'a Board,
+    id: &str,
+    chat: u64,
+) -> Result<Option<&'a Text>, String> {
+    let Some(input) = b.model.local_analysis.get(&chat) else {
+        return Ok(None);
+    };
+    if !input.current(b, chat, now()) || !ticket::reserved(b, id) || !ticket::current(b, now()) {
         return Err("暫存分析綁定已失效，未送出".into());
     }
     Ok(Some(&input.text))
 }
-// Exported Board copy only. Never called on the live/persisted Board.
-pub(super) fn project(b:&mut Board)->Vec<String> {
-    let inputs:std::collections::BTreeMap<_,_>=b.model.local_analysis.iter()
-        .filter(|(_,v)|visible(b,v,now())).map(|(k,v)|(*k,v.text.0.clone())).collect();
-    let mut labels=Vec::new();
+
+pub(super) fn for_job(b: &Board, j: &Job, t: u64) -> Result<Option<Text>, String> {
+    let Target::Chat(chat) = j.target else {
+        monitor_source::validate_job(b, j, t)?;
+        return Ok(None);
+    };
+    let Some(input) = b.model.local_analysis.get(&chat) else {
+        return Ok(None);
+    };
+    let invalid = "分析來源或案件綁定已失效，未送出";
+    if !input.current(b, chat, t) || j.input["question"] != b.model.question {
+        return Err(invalid.into());
+    }
+    // A bound Ticket uses its reserved source and generation. Independent
+    // analysis must still own exactly the readings selected by the host.
+    if !ticket::explicit(b) {
+        let cases = b.model.sent.as_ref().ok_or(invalid)?.cases.clone();
+        let (ids, mut readings) = if j.manual.is_some() || cases.is_empty() {
+            (cases, Default::default())
+        } else {
+            incident_sources(b, cases)
+        };
+        for value in readings.values_mut() {
+            *value = json!(short(value.as_str().ok_or(invalid)?, 320));
+        }
+        if j.topics != ids || j.input["sources"].as_object() != Some(&readings) {
+            return Err(invalid.into());
+        }
+    }
+    Ok(Some(input.text.clone()))
+}
+
+// Called only on the export copy. Never write text into the persisted Board.
+pub(super) fn project(b: &mut Board) -> Vec<String> {
+    let t = now();
+    let inputs: std::collections::BTreeMap<_, _> = b
+        .model
+        .local_analysis
+        .iter()
+        .filter(|(_, input)| input.visible(b, t))
+        .map(|(chat, input)| (*chat, input.as_ref()))
+        .collect();
+    let mut labels = Vec::new();
     for m in &mut b.agent.messages {
-        if let Some(text)=b.model.chat_replies.get(&m.number).and_then(|chat|inputs.get(chat)) {
-            m.question=text.clone();labels.push(format!("agent-{}-q",m.number));
+        if let Some(input) = b
+            .model
+            .chat_replies
+            .get(&m.number)
+            .and_then(|chat| inputs.get(chat))
+        {
+            m.question = input.text.as_str().to_owned();
+            labels.push(format!("agent-{}-q", m.number));
+            // A completed Ticket is also rendered from its latest Turn. Both
+            // views must refer to the same chat, case and current generation.
+            let [source] = input.sources.as_slice() else {
+                continue;
+            };
+            let Some(session) = b
+                .cases
+                .get_mut(&source.id)
+                .and_then(|case| case.sessions.get_mut("standard"))
+                .filter(|session| session.agent_dispatch && session.state == "done")
+            else {
+                continue;
+            };
+            if let Some(turn) = session
+                .turns
+                .last_mut()
+                .filter(|turn| turn.chat_message == Some(m.number))
+            {
+                turn.question.clone_from(&m.question);
+                session.question.clone_from(&m.question);
+            }
         }
     }
     if !b.model.question.is_empty() {
-        if let Some(text)=inputs.get(&b.model.chat_id) {b.model.question=text.clone();labels.push("asking".into());}
+        if let Some(input) = inputs.get(&b.model.chat_id) {
+            b.model.question = input.text.as_str().to_owned();
+            labels.push("asking".into());
+        }
     }
     labels
 }
 
 #[cfg(test)]
-mod tests {
- use super::*;
- const ID:&str="APP-42";
- fn board()->Board {
-  let t=now(); let mut b=Board::default();
-  b.config.onboarded=true;b.model.enabled=true;b.model.company=true;b.model.cloud_chat=true;
-  b.model.analysis_engine="opencode".into();b.config.jira="company".into();b.jira_at=t;
-  b.assignments=Some(serde_json::from_value(json!({"state":"ready","at":t,"count":1})).unwrap());
-  b.cases.insert(ID.into(),Case{id:ID.into(),assignee:"demo".into(),title:"服務延遲".into(),service:"catalog".into(),opened:t,updated:t,source_version:t.to_string(),signal:Some(crate::unified::Signal{origin:"Jira".into(),owner:ID.into(),symptom:String::new()}),..Default::default()});b
- }
- #[test]
- fn local_analysis_concepts_are_memory_only_and_generic_entry_stays_strict(){
-  for term in ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"] {
-   let mut b=board();let old=b.clone();
-   assert!(dispatch::submit(&mut b,term,now()).is_err());assert!(b==old);
-   dispatch::submit_case(&mut b,ID,term,now()).unwrap();
-   assert_eq!(for_prompt(&b,ID,b.model.chat_id).unwrap().unwrap().as_str(),term);
-   let bytes=serde_json::to_string(&b).unwrap();assert!(!bytes.contains(term));
-   assert!(bytes.contains("本機暫存分析問題"));
-   let loaded:Board=serde_json::from_str(&bytes).unwrap();assert!(loaded.model.local_analysis.is_empty());
-   let original=b.clone();let view=progress::with_question_links(b.clone(),None);
-   assert_eq!(view.model.question,term);assert!(b==original);
-   assert!(for_prompt(&b,"APP-83",b.model.chat_id).is_err());
-   for mutation in ["generation","company","source","reset","disabled","assignee"] {
-    let mut stale=b.clone();match mutation {
-     "generation"=>stale.cases.get_mut(ID).unwrap().sessions.get_mut("standard").unwrap().generation+=1,
-     "company"=>stale.model.company=false,
-     "source"=>stale.cases.get_mut(ID).unwrap().source_version.push('x'),
-     "reset"=>stale.model.reset_at+=1,
-     "disabled"=>stale.model.enabled=false,
-     _=>stale.cases.get_mut(ID).unwrap().assignee="someone-else".into(),
-    }
-    assert!(for_prompt(&stale,ID,stale.model.chat_id).is_err(),"{mutation}");
-   }
-  }
- }
- #[test]
- fn local_analysis_scoped_retry_retains_authority_and_single_use(){
-  for term in ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"] {
-   let t=now();let mut b=board();dispatch::submit_case(&mut b,ID,"請核對目前狀態",t).unwrap();
-   let job=next(&b,t).unwrap();assert!(claim(&mut b,&job).unwrap());finish(&mut b,&job,None,t);
-   let number=b.agent.messages.last().unwrap().number.to_string();
-   assert_eq!(b.agent.messages.last().unwrap().retry.as_ref().unwrap().scope.as_deref(),Some(ID));
-   let before=b.clone();assert!(dispatch::submit_retry(&mut b,&number,"token=a",t).is_err());assert!(b==before);
-   dispatch::submit_retry(&mut b,&number,term,t).unwrap();
-   assert_eq!(for_prompt(&b,ID,b.model.chat_id).unwrap().unwrap().as_str(),term);
-   assert!(dispatch::submit_retry(&mut b,&number,term,t).is_err());
-   assert!(b.agent.messages.last().unwrap().question.contains("請核對目前狀態"));
-   assert!(!serde_json::to_string(&b).unwrap().contains(term));
-  }
- }
- #[test]
- fn explicit_analysis_action_only_binds_one_authorized_case() {
-  for term in ["Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"] {
-   let mut b=board();let q=format!("請分析 {ID} 延遲原因及影響；{term}");
-   dispatch::submit_analysis(&mut b,&q,now()).unwrap();
-   assert_eq!(for_prompt(&b,ID,b.model.chat_id).unwrap().unwrap().as_str(),q);
-   assert!(!serde_json::to_string(&b).unwrap().contains(term));
-  }
-  for q in ["APP-83 token 更新失敗","APP-42 APP-83 token 更新失敗","APP-42 token=a","APP-42 authorization: Bearer a","APP-42 token 機密短語","APP-42 token 更新失敗。user@example.invalid",r"APP-42 \u0074oken=a"] {
-   let mut b=board();let old=b.clone();assert!(dispatch::submit_analysis(&mut b,q,now()).is_err());assert!(b==old);
-  }
-  let mut b=board();let mut old=b.clone();
-  dispatch::submit_analysis(&mut b,"工作總覽",now()).unwrap();
-  dispatch::submit(&mut old,"工作總覽",now()).unwrap();assert!(b==old);
- }
- #[test]
- fn local_analysis_values_unknown_encodings_and_scope_reject_atomically(){
-  for raw in ["token=a","token abc","token 機密短語","secret 私人片語","api_key 範例代碼","credential=正常","authorization: Bearer a","Bearer a","token 更新失敗。glpat-syntheticValue","token 更新失敗。user@example.invalid","%74oken=a",r"\u0074oken=a","token 更新失敗。https://user:fixture@example.invalid","token 更新失敗，值=正常","token 更新失敗=正常","token 更新失敗\u{0001}","to\u{200b}ken 更新失敗","APP-83 token 更新失敗"] {
-   if raw=="credential=正常" {
-    // Existing strict entry accepts this synthetic value. This candidate does
-    // not change that shared boundary; the new typed channel must reject it.
-    assert!(check_text(raw).is_ok());assert!(Text::parse(raw).is_err());continue;
-   }
-   let mut b=board();let before=b.clone();assert!(dispatch::submit_case(&mut b,ID,raw,now()).is_err(),"unexpected acceptance: {raw}");assert!(b==before);
-  }
- }
-}
+#[path = "local_analysis_tests.rs"]
+mod tests;

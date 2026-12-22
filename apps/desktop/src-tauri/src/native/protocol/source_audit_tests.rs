@@ -171,7 +171,7 @@ fn failed_sources_never_supply_evidence_or_reference_drafts() {
 }
 
 #[test]
-fn failed_output_never_bypasses_scope_or_privacy_checks() {
+fn failed_output_never_bypasses_scope_or_supplies_evidence() {
     for name in ["desk_ticket", "desk_monitor", "desk_search", "desk_manual"] {
         let foreign = clean_receipt(
             name,
@@ -191,6 +191,7 @@ fn failed_output_never_bypasses_scope_or_privacy_checks() {
         assert!(check(&foreign_input, Some("OPS-401")).is_err());
         let mut answer = draft();
         answer["next"] = json!("synthetic_private_fixture");
+        answer["evidence"] = json!(["待確認版本", "synthetic_private_fixture"]);
         let restricted = clean_receipt(
             name,
             json!({"id":"OPS-401"}),
@@ -199,11 +200,22 @@ fn failed_output_never_bypasses_scope_or_privacy_checks() {
             answer,
         );
         let turn = check(&restricted, Some("OPS-401")).unwrap();
-        assert!(turn.conclusion.contains("待確認版本"));
-        let stored = serde_json::to_string(&turn).unwrap();
-        assert!(!stored.contains("synthetic_private_fixture"));
-        assert!(!stored.contains("需再確認部署條件"));
-        assert!(turn.evidence.is_empty());
+        assert!(turn
+            .gaps
+            .iter()
+            .any(|g| g.contains("TOOL_RESULT_UNAVAILABLE")));
+        assert!(!turn
+            .evidence
+            .iter()
+            .any(|e| e == "synthetic_private_fixture"));
+        if matches!(name, "desk_search" | "desk_manual") {
+            assert!(turn.conclusion.contains("待確認版本"));
+            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+        } else {
+            assert_eq!(turn.next, "synthetic_private_fixture");
+            assert_eq!(turn.evidence, ["待確認版本"]);
+        }
     }
 }
 

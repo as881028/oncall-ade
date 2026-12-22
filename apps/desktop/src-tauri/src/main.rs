@@ -45,7 +45,7 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     native::reconcile(after, t, restart);
     model::dispatch::expire_scope(after, t);
     model::ticket::reconcile(after, t);
-    model::local_reply::reconcile(after);
+    model::final_text::reconcile(after);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
@@ -128,7 +128,10 @@ fn action(
         return state
             .board
             .lock()
-            .map(|mut b| {model::local_reply::reconcile(&mut b);model::progress::with_question_links(b.clone(), None)})
+            .map(|mut b| {
+                model::final_text::reconcile(&mut b);
+                model::progress::with_question_links(b.clone(), None)
+            })
             .map_err(|_| "狀態鎖定".into());
     }
     state.operator_action(&op, &id, |b| {
@@ -353,7 +356,11 @@ fn upload(state: Arc<App>) {
                 continue;
             }
             (
-                b.pending.iter().take(50).cloned().collect::<Vec<_>>(),
+                b.pending
+                    .iter()
+                    .take(50)
+                    .map(|row| b.feedback_event(row))
+                    .collect::<Vec<_>>(),
                 b.cursor,
             )
         };

@@ -6,14 +6,22 @@ export async function testEntryAcceptance(
   wait:(check:()=>boolean)=>Promise<void>, read:()=>Promise<Board>,
   enter:(el:HTMLInputElement|HTMLTextAreaElement,value:string)=>void, scenario:string,
 ) {
-  const [,route,index]=scenario.split(":");
+  const [,route,index,override,audit]=scenario.split(":");
   const terms=["服務版本需要核對","Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"];
-  const override=scenario.split(":")[3];
   const term=override?decodeURIComponent(override):terms[Number(index)], initial=await read();
   const id=route==="personal"?"CI-3142":route==="monitor"?"KUMA-1":"OPS-401";
-  const action=override?"核對「"+term+"」的變更時序":["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
+  const action=override && audit!=="fixed"?"核對「"+term+"」的變更時序":["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
   if((route==="personal")===initial.model.company)throw Error("Wrong company/personal fixture mode");
   let stage="entry", clicked=false;
+  const checks: Record<string,boolean> = {};
+  async function checkRaw(selector:string, expected:object) {
+    stage="original-answer";
+    const raw=()=>document.querySelector<HTMLElement>(selector+" [data-opencode-final-text]");
+    await wait(()=>!!raw()?.getClientRects().length);
+    checks.exact=raw()!.textContent===JSON.stringify(expected);
+    checks.inert=raw()!.childElementCount===0;
+    if(!checks.exact || !checks.inert)throw Error("original-answer-changed");
+  }
   const sleep=()=>new Promise(r=>setTimeout(r,100));
   async function until(check:(b:Board)=>boolean, max=450) {
     for(let i=0;i<max;i++){const b=await read();if(check(b))return b;await sleep();}
@@ -43,6 +51,12 @@ export async function testEntryAcceptance(
     stage="reply";
     if(!m || m.retry || !m.text.includes("ENTRY分析："+action) || !(m.text+(m.advice?.next||"")).includes("核對部署時間"))throw Error("no-complete-answer");
     await wait(()=>!!document.querySelector('.msg[data-line="agent-'+m.number+'"]')?.textContent?.includes("ENTRY分析"));
+    if(audit) {
+      if(m.evidence.length || m.advice)throw Error("unverified-analysis-promoted");
+      await checkRaw('.msg[data-line="agent-'+m.number+'"]', {
+        conclusion:"ENTRY分析："+action,evidence:[],gaps:[],next:"核對部署時間",
+      });
+    }
     return b;
   }
   try {
@@ -66,6 +80,16 @@ export async function testEntryAcceptance(
         await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"]')?.textContent?.includes("ARCH-901"));
         if(turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
       }
+      if(audit) {
+        const evidence=[id+" "+(route==="manual"?term:"工單延遲"),id+" 監控 231ms"];
+        if(route==="feedback" && (session.turns.length || session.draft || session.state!=="blocked"))
+          throw Error("reference-promoted-to-case");
+        if(route==="manual" && !evidence.every(q=>turn?.evidence.some(e=>e.includes(q))))
+          throw Error("current-evidence-not-adopted");
+        await checkRaw('[data-opencode-final="'+id+'"]', {
+          conclusion:id+" ENTRY分析："+action,evidence,next:"核對部署時間",
+        });
+      }
       stage="evidence";
       if(route!=="feedback" && !turn?.evidence.some(e=>e.includes(route==="manual"?id+" "+term:term)))throw Error("tested-source-not-adopted");
       await wait(()=>!!document.querySelector('.msg[data-current][data-case="'+id+'"]')?.textContent?.includes("ENTRY分析"));
@@ -87,7 +111,7 @@ export async function testEntryAcceptance(
       const base=route==="follow"?"請分析 OPS-401 延遲原因及影響":route==="comparison"?"比較 OPS-401 和 OPS-402 的延遲原因及影響":route==="sop"?"查 SOP":"如何判斷服務延遲的影響範圍？";
       await answer(base+"；"+term);
     }
-    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"visible-answer",clicked}));
+    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"visible-answer",clicked,...checks}));
   } catch(error) {
     if(String(error).includes("ACCEPTANCE_RESULT="))throw error;
     throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"FAIL",stage,clicked,reason:String(error).includes("timeout")?"not-observed":"rejected-or-incomplete"}));

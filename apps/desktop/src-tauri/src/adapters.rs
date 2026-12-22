@@ -301,7 +301,10 @@ impl Board {
                     Ok(mut turn)
                         if check_text(&turn.answer).is_ok()
                             && check_text(&turn.question).is_ok()
-                            && turn.evidence.iter().all(|v| check_text(v).is_ok()) =>
+                            && turn.evidence.iter().all(|v| {
+                                check_text(v).is_ok()
+                                    && allowed(v.split_whitespace().next().unwrap_or(""), true)
+                            }) =>
                     {
                         if let Some(next) = turn.evidence.get_mut(s.events.len()) {
                             let name = next.split_whitespace().next().unwrap_or("");
@@ -341,7 +344,7 @@ impl Board {
                             }
                         }
                         payload = Some(
-                            serde_json::json!({"turn":turn,"round":req.round,"skill":s.skill,"model":"template-1","runtime":"mock@1","session":s.id,"elapsed":now-s.started,"title":c.title,"service":c.service,"description":c.description,"env":c.env,"opened":c.opened,"sources":c.sources,"closed":c.closed,"first":s.turns.is_empty()}),
+                            serde_json::json!({"turn":{"time":turn.time,"answer":turn.answer,"evidence":turn.evidence},"round":req.round,"skill":s.skill,"model":"template-1","runtime":"mock@1","session":s.id,"elapsed":now-s.started,"title":c.title,"service":c.service,"description":c.description,"env":c.env,"opened":c.opened,"sources":c.sources,"closed":c.closed,"first":s.turns.is_empty()}),
                         );
                         if s.turns.is_empty()
                             && req.round == "standard"

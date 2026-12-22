@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.24 · 移除敏感詞過濾</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.65rem 0}aside{padding:1rem;background:#eaf6f1;border-left:4px solid #067e68}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.5rem;border-bottom:1px solid #cfdddf}
+td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<main>
+<small>Oncall ADE　v2.97.24　·　2026-12-23</small>
+<h1>移除敏感詞過濾</h1>
+<aside>「OpenCode 本輪原文」依序顯示收到的全部最終文字，保留空白、換行、網址、Markdown 和 JSON。要了解引文是否來自當前案件，可展開「查看 ADE 核對紀錄」。</aside>
+<h2>這次改了什麼</h2>
+<p>提問、重試、工具回傳和分析採用都移除了敏感詞判斷。每次送出仍核對案件範圍、權限和來源狀態。即使工具回傳格式不符或查無引文，同輪已收到的回答仍可查看。若模型端截斷，ADE 會另列狀態。</p>
+<h2>哪些內容會留下來</h2>
+<p>完整回答只供本機暫時查看。未驗證的分析在重啟後只留收件狀態。已採用的正式結論與引文會隨案件保存。輸入與畫面都可能出現真實敏感值，送出前請核對模型與用途，分享畫面時也請留意。</p>
+<h2>桌面驗收</h2>
+<table>
+<thead><tr><th>合成情境</th><th>通過</th></tr></thead>
+<tbody>
+<tr><td>改變提問、來源與回答，檢查逐字呈現和保存</td><td>46 / 46</td></tr>
+<tr><td>八個入口，涵蓋重試、追問、監控及 SOP</td><td>48 / 48</td></tr>
+<tr><td>最終文字、標記、換行與手冊引用</td><td>7 / 7</td></tr>
+</tbody></table>
+<p>使用 macOS arm64、OpenCode 1.19.6 及本機合成模型。沒有新增模型呼叫或常駐服務。過去送出前被攔截的問題，現在會正常呼叫模型。公司環境及其他平台待驗。</p>
+<p><a href="../validation/v2.97.24.md">資源數據、重跑方式與限制</a>　<a href="../specs/Oncall-ADE-Spec-v2.97.md">規格</a></p>
+</main>
+</html>

@@ -218,9 +218,11 @@ impl Runtime {
             .spawn()
             .map_err(|_| "無法啟動指定的 OpenCode")?;
         let stdout = child.stdout.take().expect("piped stdout");
-        let mut reply_paths=config_paths(&home,&directory);
+        let mut reply_paths = config_paths(&home, &directory);
         reply_paths.insert(home.join(".local/share/opencode/auth.json"));
-        if let Some(data)=env::var_os("XDG_DATA_HOME") {reply_paths.insert(PathBuf::from(data).join("opencode/auth.json"));}
+        if let Some(data) = env::var_os("XDG_DATA_HOME") {
+            reply_paths.insert(PathBuf::from(data).join("opencode/auth.json"));
+        }
         let service = Self {
             reply_context: Default::default(),
             reply_paths: reply_paths.into_iter().collect(),
@@ -393,11 +395,7 @@ impl Drop for Runtime {
 }
 
 pub(super) fn label(s: &str) -> Option<&str> {
-    (!s.is_empty()
-        && s.len() <= 160
-        && !s.chars().any(char::is_control)
-        && crate::privacy::check_text(s).is_ok())
-    .then_some(s)
+    (!s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control)).then_some(s)
 }
 
 // On a personal installation OpenCode may choose the model at prompt time
@@ -552,8 +550,10 @@ impl Runtime {
         self.reply_context.lease(self.reply_paths.clone())
     }
     pub(super) fn probe(&self) -> Result<Environment, String> {
-        let result=self.probe_observed();
-        if result.is_err() {self.reply_context.advance();}
+        let result = self.probe_observed();
+        if result.is_err() {
+            self.reply_context.advance();
+        }
         result
     }
     fn probe_observed(&self) -> Result<Environment, String> {
@@ -563,7 +563,8 @@ impl Runtime {
         let agents = self.get("agent")?;
         let providers = self.get("provider")?;
         let skills = self.get("skill").unwrap_or(Value::Null);
-        self.reply_context.observe(&serde_json::json!([location,config,agents,providers]));
+        self.reply_context
+            .observe(&serde_json::json!([location, config, agents, providers]));
         let mut info = inspect(&config, &agents, &providers, &skills)?;
         info.reference_tools = super::references::configured()?.clone();
         info.version = version;
@@ -635,7 +636,8 @@ mod tests {
         assert!(info.connected);
         assert_eq!(info.agent, "ops");
         assert_eq!(info.model, "internal/analyst");
-        assert_eq!(info.skills, ["read-case"]);
+        assert_eq!(info.skills, ["read-case", "secret"]);
+        assert!(label("bad\nlabel").is_none());
         assert_eq!(info.mcp, ["docs (connected)", "jira (needs_auth)"]);
         assert!(!serde_json::to_string(&info)
             .unwrap()
