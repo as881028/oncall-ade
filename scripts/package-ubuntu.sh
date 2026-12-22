@@ -36,6 +36,8 @@ trap 'rm -r "$stage"' EXIT
 chmod 755 "$stage"
 mkdir -p "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/applications"
 install -m755 "$out/oncall-ade" "$stage/usr/bin/oncall-ade"
+mkdir -p "$stage/usr/share/icons/hicolor/256x256/apps"
+install -m644 icons/256x256.png "$stage/usr/share/icons/hicolor/256x256/apps/oncall-ade.png"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: oncall-ade-demo
 Version: ${version}+git$revision
@@ -50,6 +52,7 @@ cat > "$stage/usr/share/applications/oncall-ade.desktop" <<'EOF'
 Type=Application
 Name=Oncall ADE
 Exec=/usr/bin/oncall-ade
+Icon=oncall-ade
 Terminal=false
 Categories=Development;
 EOF

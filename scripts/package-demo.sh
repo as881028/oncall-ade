@@ -15,6 +15,7 @@ notes_version=$(node -p "require('../releases.json')[0].version")
 cargo build --release --locked
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "${CARGO_TARGET_DIR:-target}/release/oncall-ade" "$app/Contents/MacOS/oncall-ade"
+cp icons/icon.icns "$app/Contents/Resources/icon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -23,6 +24,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Oncall ADE</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleIconFile</key><string>icon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
