@@ -172,6 +172,28 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   if (process.env.ADE_ENTRY_ACCEPTANCE) {
     return require("../operational-acceptance/entry-host.cjs").run({home,port,run,env,state,workspace,tool,exports,issues,setMonitoring:v=>{monitoring=v;},started,completed});
   }
+
+  const sample = require("../../apps/desktop/src/testVerbatimFinal.json");
+
+  // Check the independent, durable side of the live WebView assertions.
+  function expectReceipt(item, data) {
+    const session = item.sessions.standard;
+    assert.equal(session.state, "blocked");
+    assert(!session.turns.length && !session.draft && session.issue?.text === sample.receipt,
+      "Unverified investigation retained a result instead of the fixed receipt");
+    const messages = JSON.parse(data).agent.messages.filter(m => m.sent?.cases?.includes(item.id));
+    assert(messages.some(m => m.number === session.issue.chat_message), "Missing linked receipt");
+    for (const m of messages) {
+      assert(m.text === sample.receipt && !m.advice && !m.retry && !m.evidence.length,
+        "Unverified message retained analysis, evidence or retry");
+    }
+  }
+
+  function expectRendered(output, id, kind) {
+    const step = sample.companySteps[kind] + (id === "OPS-402" ? 10 : 0);
+    assert(output.includes("ADE rendered " + step), "Missing " + kind + " WebView check for " + id);
+  }
+
   if (process.env.ADE_TERMINOLOGY_ACCEPTANCE) {
     const term = process.env.ADE_TERMINOLOGY_ACCEPTANCE;
     assert(process.env.ADE_REFERENCE_MAINTENANCE === "1"
@@ -197,22 +219,22 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       const rows=db.prepare("SELECT body FROM cases ORDER BY id").all();
       assert.equal(rows.length,2);
       for(const {body} of rows) {
-        const item=JSON.parse(body), text=item.sessions?.standard?.issue?.text || "";
+        const item=JSON.parse(body);
         const role=item.id==="OPS-401"?(process.env.ADE_REFERENCE_FEEDBACK === "1" ? "feedback" : "history"):"sop";
         const action={"Azure token 更新失敗":"先核對更新作業的失敗時間", "API key 輪替":"先核對輪替作業的生效時間", "authorization 設定錯誤":"先核對授權設定的最近變更", "Kubernetes Secret 已過期":"先核對叢集設定的到期時間"}[term] ?? "核對維護作業的變更時間";
         const restricted = process.env.ADE_REFERENCE_EXPECT_RESTRICTED === "1";
         const memoryHistory = item.id==="OPS-401" && !restricted;
-        const actionIndex=["核對維護作業的變更時間","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"].indexOf(action);
-        const pass = memoryHistory
-          ? !uiError && completed.slice(completionOffset).filter(id=>id===item.id).length===2
-            && uiOutput.includes("ADE rendered 220") && uiOutput.includes("ADE rendered "+(230+actionIndex))
-            && text.startsWith("本輪分析回覆僅本機暫存") && !body.includes(action)
-            && !body.includes("回覆草稿（未送出）請提供影響時段") && item.sessions.standard.turns.length===0
-          : restricted
-          ? completed.includes(item.id) && /REF_RESTRICTED|REF_FORMAT/.test(text)
-            && !text.includes(action) && !body.includes(term)
-            && !text.includes("回覆草稿（未送出）請提供影響時段")
-          : text.includes(action) && !uiError && completed.includes(item.id) && text.includes(item.id+" 服務延遲") && text.includes("回覆草稿（未送出）請提供影響時段") && !/REF_RESTRICTED|REF_FORMAT|P002/.test(text);
+        const actionIndex=sample.actions.indexOf(action);
+        const {data}=db.prepare("SELECT data FROM workspace").get();
+        expectReceipt(item, data);
+        assert(![body,data].some(row => row.includes(action) || row.includes("回覆草稿（未送出）請提供影響時段")), "Reference analysis persisted");
+        const rendered = step => uiOutput.includes("ADE rendered " + step);
+        const offset = item.id==="OPS-402" ? 10 : 0;
+        const pass = !uiError && completed.slice(completionOffset).filter(id=>id===item.id).length===(memoryHistory ? 2 : 1)
+          && (memoryHistory ? rendered(220) && rendered(230+actionIndex)
+            : restricted ? (rendered(sample.companySteps.restricted+offset) || rendered(sample.companySteps.quarantine+offset))
+              && !body.includes(term) && !data.includes(term)
+            : rendered(sample.companySteps.references+offset) && rendered(240+actionIndex));
         console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] "
           +(restricted ? "unsafe reference isolated; no value or draft persisted" : memoryHistory ? "automatic receipt + explicit current analysis/reference/next; receipt-only persistence" : "analysis + adopted reference + next step"));
         if(!pass) failed++;
@@ -326,16 +348,19 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     try {
       const {data} = db.prepare("SELECT data FROM workspace").get();
       const messages = JSON.parse(data).agent.messages;
-      for (const [question, gap, step] of [
-        ["如何判斷服務延遲的影響範圍？", "缺少受影響的時段", "影響範圍"],
-        ["查 SOP", "尚未核對手冊版本", "適用版本"],
-      ]) {
+      for (const question of [sample.questions.general, sample.questions.sop]) {
         const matches = messages.filter(m => m.question === question);
         assert.equal(matches.length, 1, "Missing or duplicate direct answer on " + phase);
         const [m] = matches;
-        assert(m.text.endsWith("\n\n待確認事項\n" + gap + "\n\n建議下一步\n1. 核對資料\n2. 確認 **" + step + "**"));
+        assert(m.text === sample.receipt, "Direct answer persisted");
         assert(!m.advice && !m.evidence.length && !m.topics.length && !m.retry);
       }
+      const comparison = messages.find(m => m.question === sample.questions.comparison);
+      assert(comparison?.text.includes("尚無證據顯示兩起異常具有相同根因") &&
+        issues.every(({id, title}) => comparison.evidence.some(row => row.includes(id) && row.includes(title))),
+        "Verified comparison lost its answer or evidence");
+      assert(!/先確認受影響的服務與時間區間|手冊建議先確認資料來源|缺少受影響的時段|尚未核對手冊版本/.test(data),
+        "Unverified direct answer leaked outside the receipt");
       const rows = db.prepare("SELECT body FROM cases ORDER BY id").all();
       const book = db.prepare("SELECT data FROM investigations").get().data;
       for (const secret of [key, "fixture-mcp", "fixture-model"])
@@ -356,7 +381,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
   }
   console.log("PASS company review, manual registration, daily summary and restart without writeback or new dispatch");
-  console.log("PASS OpenCode selected analyst, correlation, general and SOP gaps and next steps retained on restart, local status without extra dispatch");
+  console.log("PASS OpenCode selected analyst and verified comparison retained; general and SOP answers displayed once, fixed receipts only on restart");
 
   exports.unverified = true;
   const unverified = home + "/unverified";
@@ -366,15 +391,18 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     assert.equal(started.length, 7, "Unverified result triggered a retry");
     const db = database(unverified);
     try {
-      for (const row of db.prepare("SELECT body FROM cases").all()) {
-        const session = JSON.parse(row.body).sessions.standard;
-        assert.equal(session.state, "blocked");
-        assert.equal(session.turns.length, 0);
-        assert.match(session.issue.text, /AI 初版回覆｜尚未驗證.*服務延遲.*6 則引用.*0 則/s);
-        assert(!row.body.includes("未取得的量測"));
+      const {data} = db.prepare("SELECT data FROM workspace").get();
+      const rows = db.prepare("SELECT body FROM cases").all();
+      assert.equal(rows.length, 2);
+      for (const {body} of rows) {
+        const item = JSON.parse(body);
+        expectRendered(output, item.id, phase.endsWith("-restart") ? "restart" : "unmatched");
+        expectReceipt(item, data);
+        assert(!/未取得的量測|6 則引用|OPS-40[12] 服務延遲/.test(body + data), "Unmatched answer persisted");
       }
+      assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
     } finally { db.close(); }
-    console.log("PASS", phase, "two visible provisional answers, no reviewable evidence, no retries");
+    console.log("PASS", phase, phase.endsWith("-restart") ? "receipts only, no replay" : "two visible provisional answers, no reviewable evidence, no retries");
   }
   exports.unverified = false;
 
@@ -416,50 +444,17 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert.equal(item.review.at, 0);
           assert.equal(item.review.draft, "");
           assert.notEqual(item.prompt?.kind, "review");
-          if(item.id==="OPS-401" && (variant==="references" || variant==="natural")) {
-            // The original persisted-answer expectation is archived in the
-            // regression review. Current contract: real UI answer, no replay.
-            assert.match(output,new RegExp("ADE rendered "+(phase.endsWith("-restart")?221:220)));
-            assert(session.issue.text.startsWith("本輪分析回覆僅本機暫存"));
-            assert.doesNotMatch(body,/OPS-401 服務延遲|回覆草稿（未送出）請提供影響時段|Modify，尚未核對尖峰時間/);
-            const messages=JSON.parse(data).agent.messages.filter(m=>m.sent?.cases?.includes(item.id));
-            assert(messages.length>0);
-            for(const m of messages) {
-              assert(m.text.startsWith("本輪分析回覆僅本機暫存"));
-              assert.deepEqual(m.evidence,[]);assert.equal(m.advice??null,null);assert.equal(m.retry??null,null);
-            }
-            continue;
-          }
-          assert(session.issue.text.startsWith("AI 初版回覆｜尚未驗證"));
-          assert(session.issue.text.includes(item.id + ((exports.quarantine || exports.mcpError || exports.restricted) ? " 工單延遲" : " 服務延遲")));
-          assert(session.issue.text.includes(item.id + " 監控 " + (item.id === "OPS-401" ? "231" : "608") + "ms"));
-          assert.equal(session.issue.text.includes("回覆草稿（未送出）請提供影響時段"), !exports.quarantine && !exports.mcpError && !exports.restricted);
-          if (variant === "references") {
-            assert(session.issue.text.includes("引文未核對，不列為證據"));
-            assert(session.issue.text.includes("可核對並顯示 2 則"));
-            assert(!session.issue.text.includes("REWRITTEN_MEASUREMENT"));
-          }
-          if (exports.restricted) {
-            assert(session.issue.text.includes("REF_RESTRICTED"));
-            assert.doesNotMatch(body,/SYNTHETIC_RESTRICTED_SENTINEL/);
-          }
-          if (exports.mcpError) {
-            assert(session.issue.text.includes("TOOL_RESULT_UNAVAILABLE"));
-            assert.doesNotMatch(session.issue.text, /合成來源暫停|服務延遲|可能引用他案|REF_FORMAT/);
-          }
-          if (exports.quarantine) {
-            assert(session.issue.text.includes(item.id === "OPS-401" ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop"));
-            assert.doesNotMatch(session.issue.text, /可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類/);
-          }
-          if (exports.freeText) {
-            assert(session.issue.text.includes("未確認影響人數"));
-            assert(session.issue.text.includes(item.id === "OPS-401"
-              ? "Modify，尚未核對尖峰時間" : "[初判]"));
-            assert(!session.issue.text.includes("本案可核對的引文"));
-          }
+          expectReceipt(item, data);
+          if (phase.endsWith("-restart")) expectRendered(output, item.id, "restart");
+          else if (item.id === "OPS-401" && (variant === "references" || variant === "natural"))
+            assert(output.includes("ADE rendered 220"), "Missing explicit history recheck");
+          else expectRendered(output, item.id, variant);
+          assert(!/OPS-40[12] 服務延遲|回覆草稿（未送出）請提供影響時段|Modify，尚未核對尖峰時間|REWRITTEN_MEASUREMENT|SYNTHETIC_RESTRICTED_SENTINEL|合成來源暫停|合成來源格式尚未支援|合成 SOP 尚未分類|未確認影響人數/.test(body + data + book),
+            "Reference text, provisional answer or draft persisted");
         }
       } finally { db.close(); }
-      console.log("PASS", phase, exports.restricted ? "genuine restricted reference remains isolated, current quotes retained, no draft" : exports.mcpError
+      console.log("PASS", phase, phase.endsWith("-restart") ? "fixed receipts, no raw text, evidence promotion or dispatch"
+        : exports.restricted ? "genuine restricted reference remains isolated, current quotes visible, no draft" : exports.mcpError
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
@@ -493,8 +488,17 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         assert.doesNotMatch(stored, /SYNTHETIC_OUTPUT_SENTINEL|SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_ERROR_SENTINEL|OPS-499|未取得的量測/);
         const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
         assert(issues.length > 0);
-        for (const issue of issues) {
-          assert(issue.text.includes(variant === "empty" ? "AI 初版回覆｜尚未驗證" : variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
+        if (variant === "empty") {
+          const {data} = db.prepare("SELECT data FROM workspace").get();
+          assert.equal(rows.length, 2);
+          for (const {body} of rows) {
+            const item = JSON.parse(body);
+            expectReceipt(item, data);
+            expectRendered(output, item.id, phase.endsWith("-restart") ? "restart" : "empty");
+          }
+          assert(!stored.includes("服務延遲，請人工確認"), "Unverified answer persisted");
+        } else for (const issue of issues) {
+          assert(issue.text.includes(variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
           const code = {sensitive:"PRIVACY_REJECTED", foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }

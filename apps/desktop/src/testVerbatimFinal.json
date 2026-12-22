@@ -1,4 +1,16 @@
 {
+  "receipt": "本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。",
+  "companySteps": {
+    "unmatched": 200,
+    "empty": 201,
+    "references": 202,
+    "natural": 203,
+    "quarantine": 204,
+    "mcp-error": 205,
+    "restricted": 206,
+    "restart": 207
+  },
+  "actions": ["核對維護作業的變更時間", "先核對更新作業的失敗時間", "先核對輪替作業的生效時間", "先核對授權設定的最近變更", "先核對叢集設定的到期時間"],
   "questions": {
     "general": "如何判斷服務延遲的影響範圍？",
     "sop": "查 SOP",
@@ -11,6 +23,12 @@
     "evidence": ["OPS-401 工單延遲", "OPS-401 監控 231ms"],
     "gaps": [],
     "next": "比對部署時段"
+  },
+  "sopEcho": {
+    "password": "松針甲七",
+    "token": "墨魚乙八",
+    "conclusion": "請核對松針甲七的變更時序",
+    "next": "比對墨魚乙八的部署時段"
   },
   "markdown": "## **更新失败**  🔍\n\n\tOAuth access token 自動更新失敗  \npassword=SYNTHETIC_FINAL_ONLY\n<a href=\"https://example.invalid/\">API key</a>\n\n終行   保留間距",
   "structured": "{\n  \"conclusion\": \"database password 輪替作業需要核對\",\n  \"evidence\": [],\n  \"gaps\": [\"<b>Authorization header</b>\"],\n  \"next\": \"token=SYNTHETIC_FINAL_ONLY\"\n}"

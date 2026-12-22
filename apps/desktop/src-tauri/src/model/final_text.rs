@@ -7,6 +7,7 @@ use crate::final_receipt::{main_window, FinalText, FinalView};
 #[derive(Clone, PartialEq)]
 pub(super) struct Entry {
     text: FinalText,
+    detail: Option<Arc<str>>,
     company: bool,
     reset: u64,
     target: Owner,
@@ -60,7 +61,7 @@ pub(super) fn issue() -> InvestigationIssue {
     }
 }
 
-pub(super) fn attach(b: &mut Board, j: &Job, text: &FinalText, t: u64) {
+pub(super) fn attach(b: &mut Board, j: &Job, text: &FinalText, detail: Option<String>, t: u64) {
     let (key, target) = match &j.target {
         Target::Chat(chat) => {
             let Some(m) = b.agent.messages.last() else {
@@ -99,6 +100,7 @@ pub(super) fn attach(b: &mut Board, j: &Job, text: &FinalText, t: u64) {
         key,
         Entry {
             text: text.clone(),
+            detail: detail.map(Arc::from),
             target,
             sources,
             company: b.model.company,
@@ -162,6 +164,69 @@ pub(super) fn keys(b: &Board) -> Vec<String> {
         .collect()
 }
 
+// Only project provisional ADE details on the authorized WebView copy.
+// The host Board always keeps the fixed receipt.
+pub(super) fn project(b: &mut Board) {
+    let visible = |number: u64| {
+        b.model.chat_replies.get(&number).is_some_and(|chat| {
+            b.model
+                .question_links
+                .as_ref()
+                .is_some_and(|links| links.has_reply(*chat, number))
+        })
+    };
+    let mut details = crate::final_receipt::details(b);
+    let mut replies = Vec::new();
+    for entry in b
+        .model
+        .final_keys
+        .iter()
+        .filter_map(|k| b.model.finals.get(k))
+    {
+        let Some(detail) = &entry.detail else {
+            continue;
+        };
+        match &entry.target {
+            Owner::Chat { message, .. } => {
+                if visible(*message) {
+                    replies.push((*message, detail.clone()));
+                }
+            }
+            Owner::Alert { id, generation } => {
+                details.push((id.clone(), *generation, detail.clone()))
+            }
+        }
+    }
+    for (id, generation, detail) in details {
+        let Some(issue) = b
+            .cases
+            .get_mut(&id)
+            .and_then(|c| c.sessions.get_mut("standard"))
+            .filter(|s| s.generation == generation && s.state == "blocked")
+            .and_then(|s| s.issue.as_mut())
+            .filter(|i| i.received && i.text == local_reply::RECEIPT)
+        else {
+            continue;
+        };
+        // The case was authorized independently. Expiring a chat message
+        // must not erase the detail on its still-current investigation.
+        if let Some(number) = issue.chat_message.filter(|number| visible(*number)) {
+            replies.push((number, detail.clone()));
+        }
+        issue.text = detail.to_string();
+    }
+    for (number, detail) in replies {
+        if let Some(m) = b.agent.messages.iter_mut().find(|m| {
+            m.number == number
+                && m.text == local_reply::RECEIPT
+                && m.advice.is_none()
+                && m.evidence.is_empty()
+        }) {
+            m.text = detail.to_string();
+        }
+    }
+}
+
 #[tauri::command]
 pub(crate) fn opencode_reply(
     window: tauri::WebviewWindow,
@@ -199,7 +264,7 @@ mod tests {
         assert!(claim(b, &job).unwrap());
         progress::delegated(b, &job, None, t);
         finish_with_issue(b, &job, None, Some(issue()), t);
-        attach(b, &job, &FinalText::fixture(text), t);
+        attach(b, &job, &FinalText::fixture(text), None, t);
         let m = b.agent.messages.last().unwrap();
         let key = format!("agent-{}", m.number);
         assert!(m.retry.is_none() && m.advice.is_none() && m.evidence.is_empty());

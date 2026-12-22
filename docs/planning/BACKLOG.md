@@ -121,3 +121,4 @@ P0–P7 已完成一輪合成演練。勾選只代表該項在外部測試範圍
 | 2026-12-18 V1.2 | P1–P7 | macOS arm64 | [桌面與回饋測試](../validation/external-desktop.md) | [逐階段內部驗證](../handoff/INTERNAL_HANDOFF.md)，負責人待指派 |
 | 2026-12-22 V2.97.21 | D03、D04、D13 原文顯示 | macOS arm64、OpenCode 1.19.6 | [合成測試](../validation/v2.97.21.md) | 公司環境及其他平台待驗，內部 Agent 複驗 |
 | 2026-12-22 V2.97.22 | 工單查案的 SOP 文字 | macOS arm64、OpenCode 1.19.6 | [合成結果](../validation/v2.97.22.md) | 內部 Agent 複驗，公司與其他平台待驗，多案卡片展開仍有間歇逾時 |
+| 2026-12-22 V2.97.23 | OpenCode 原文、未驗證回答保存與 SOP 結構核對 | macOS arm64、OpenCode 1.19.6 | [合成結果](../validation/v2.97.23.md) | 內部 Agent 複驗，公司與其他平台待驗，歷史資料未遷移 |

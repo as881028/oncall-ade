@@ -348,3 +348,150 @@ fn registered_sop_examples_never_supply_current_evidence_or_a_copied_conclusion(
         isolated(run(output, reply));
     }
 }
+
+#[test]
+fn registered_sop_preserves_numeric_text_and_bracketed_headlines() {
+    for text in ["1730000000000", "20261222", "%31%32%33"] {
+        context_only(json!(text));
+        context_only(json!({"result": text}));
+        context_only(json!([{"key":"ARCH-901","summary":text}]));
+    }
+    for text in [
+        "[部署] 請核對版本",
+        "[部署] token 輪替",
+        "%5B部署%5D 請核對版本",
+    ] {
+        context_only(json!(text));
+        context_only(json!({"result": text}));
+        context_only(json!({"result":{"results":[{"key":"ARCH-901","summary":text}]}}));
+    }
+    for text in [
+        "[部署] OPS-402",
+        "[malformed",
+        "[{\"id\":\"other\"}]",
+        "%5B%22other%22%5D",
+    ] {
+        isolated(run(json!([{"key":"ARCH-901","summary":text}]), draft()));
+    }
+}
+
+#[test]
+fn registered_sop_keeps_numeric_metadata_checks() {
+    for name in ["rank", "score"] {
+        for value in [json!(1), json!(0.92), json!(99_999_999_999_u64)] {
+            context_only(json!([{"key":"ARCH-901","summary":"token",name:value}]));
+        }
+        for value in [
+            json!(100_000_000_000_u64),
+            json!(1_700_000_000_000_u64),
+            json!("1"),
+        ] {
+            let row = json!({"key":"ARCH-901","summary":"核對版本",name:value});
+            for output in [
+                json!([row]),
+                json!({"results":[row]}),
+                json!({"result":{"results":[row]}}),
+            ] {
+                isolated(run(output, draft()));
+            }
+        }
+    }
+}
+
+const DUPLICATE_SOURCES: &[&str] = &[
+    r#"{"isError":true,"isError":false,"results":[{"key":"ARCH-901","summary":"token"}]}"#,
+    r#"[{"key":"ARCH-901","summary":"OPS-402","summ\u0061ry":"token"}]"#,
+    r#"{"result":{"results":[{"key":"ARCH-901","summary":"token","score":1700000000000,"score":1}]}}"#,
+    r#"{"results":[{"key":"ARCH-901","summary":"OPS-402"}],"results":[]}"#,
+    r#"{"result":"token","kb":{"nested":[{"id":"OPS-402","id":"OPS-401"}]}}"#,
+];
+
+#[test]
+fn registered_sop_rejects_duplicate_keys_before_unwrapping_json() {
+    for &data in DUPLICATE_SOURCES {
+        let mut encoded = data.to_owned();
+        for _ in 0..=2 {
+            let mut rows = receipt(
+                "desk_manual",
+                json!({"document":"release"}),
+                Value::Null,
+                true,
+                draft(),
+            );
+            rows[1]["parts"][0]["state"]["output"] = json!(encoded);
+            isolated(check(&rows, Some("OPS-401")));
+            encoded = json!(encoded).to_string();
+        }
+    }
+}
+
+#[test]
+fn registered_sop_metadata_cannot_shadow_a_case_during_scope_decoding() {
+    let duplicate = r#"{"id":"OPS-402","id":"OPS-401","line":"\n"}"#;
+    for kb in [
+        duplicate.to_owned(),
+        duplicate.replace('\\', "%5C"),
+        json!({"note": duplicate}).to_string(),
+    ] {
+        isolated(run(json!({"result":"核對部署","kb":kb}), draft()));
+    }
+    context_only(json!({"result":"核對部署","kb":"操作說明的範例 {\"id\":1,\"id\":2}"}));
+}
+
+#[test]
+fn registered_sop_duplicate_direct_output_fails_only_that_source() {
+    let mut rows = receipt(
+        "desk_manual",
+        json!({"document":"release"}),
+        Value::Null,
+        true,
+        draft(),
+    );
+    rows[1]["parts"][0]["state"]["output"] = json!("__SOURCE__");
+    let raw = rows.to_string();
+    let binding = Binding {
+        session: "ses_1234".into(),
+        message: "msg_1".into(),
+        ..Default::default()
+    };
+    let env = Environment {
+        agent: "ops".into(),
+        model: "local/test".into(),
+        ..Default::default()
+    };
+    for &data in DUPLICATE_SOURCES {
+        let payload = raw.replace(r#""__SOURCE__""#, data);
+        let parsed = serde_json::from_str::<crate::native::source_json::Messages>(&payload)
+            .unwrap()
+            .0;
+        let parts = bound_final_parts(&parsed, &binding, &env).unwrap().unwrap();
+        assert_eq!(parts, [draft().to_string()]);
+        assert_eq!(parsed[1]["parts"][1], rows[1]["parts"][1]);
+        assert!(super::tool_failed(&parsed[1]["parts"][0]["state"]));
+        isolated(check(&parsed, Some("OPS-401")));
+    }
+}
+
+#[test]
+fn registered_sop_poll_preserves_regular_values_and_verbatim_text() {
+    let text = "  \n  {\"isError\":true,\"isError\":false} token=EXAMPLE \n";
+    let mut rows = receipt(
+        "desk_manual",
+        json!({"document":"release"}),
+        Value::Null,
+        true,
+        json!(text),
+    );
+    rows[1]["parts"][0]["state"]["output"] = json!({
+        "results":[
+            {"key":"ARCH-901","summary":"[部署] 說明","rank":1,"score":0.92},
+            {"key":"ARCH-902","summary":"1730000000000","rank":2,"score":0.8}
+        ],
+        "kb":{"flags":[true,false,null,-1]}
+    });
+    let parsed = serde_json::from_str::<crate::native::source_json::Messages>(&rows.to_string())
+        .unwrap()
+        .0;
+    assert_eq!(parsed, rows);
+    assert!(!super::tool_failed(&parsed[1]["parts"][0]["state"]));
+}

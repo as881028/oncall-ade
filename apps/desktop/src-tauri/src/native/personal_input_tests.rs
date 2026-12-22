@@ -73,6 +73,106 @@ fn legacy_final_is_verbatim_even_when_adoption_fails_and_is_never_persisted() {
 }
 
 #[test]
+fn legacy_unverified_turn_stays_out_of_sqlite_and_cannot_resume() {
+    let id = "OPS-401";
+    let mut b = board();
+    let job = reserve(&mut b, "start", id, "核對延遲", 0, &env(), now()).unwrap();
+    let raw = "  **未查證** LEGACY_DRAFT_BODY\r\nLEGACY_DRAFT_GAP\nLEGACY_DRAFT_NEXT  ";
+    let turn = serde_json::from_value(json!({
+        "question":"核對延遲", "conclusion":"未查證 LEGACY_DRAFT_BODY", "evidence":[],
+        "gaps":["LEGACY_DRAFT_GAP"], "next":"LEGACY_DRAFT_NEXT", "tools":["desk_ticket"],
+        "at":1, "round":1, "agent":"watcher", "model":"fixture/analyst"
+    }))
+    .unwrap();
+    let path = std::env::temp_dir().join(format!(
+        "ade-legacy-draft-{}-{}.sqlite",
+        std::process::id(),
+        now()
+    ));
+    crate::storage::load(&path).unwrap();
+    let app = Arc::new(App {
+        board: Mutex::new(b),
+        path: path.clone(),
+    });
+    job.publish(&app, |e| {
+        e.binding.session = "ses_legacy_fixture".into();
+        job.settle(e, Ok(turn), Some(FinalText::fixture(raw)));
+    })
+    .unwrap();
+    let hub = Hub::default();
+    let review = hub.act(app.clone(), "review", id, "", job.revision);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let saved: String = db
+        .query_row("SELECT data FROM investigations WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let outbox: u64 = db
+        .query_row("SELECT count(*) FROM outbox", [], |r| r.get(0))
+        .unwrap();
+    drop(db);
+    let reopened = crate::storage::load(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert!(
+        !saved.contains("LEGACY_DRAFT_"),
+        "unverified text reached investigations"
+    );
+    assert!(!saved.contains("ses_legacy_fixture"));
+    assert_eq!(outbox, 0);
+    let record = &reopened.investigations.records[id].record;
+    assert_eq!(record.state, "received");
+    assert!(!record.reviewed && record.turns.is_empty());
+    assert!(legacy_final(&reopened, id, job.revision).is_none());
+    let status = hub.status(&app).unwrap();
+    assert!(status.records[id].has_final && status.records[id].turns.is_empty());
+    assert!(matches!(review, Err(reason) if reason == CHANGED));
+    let mut b = app.board.lock().unwrap();
+    assert_eq!(legacy_final(&b, id, job.revision).unwrap().text(), raw);
+    assert!(reserve(&mut b, "follow", id, "追問", job.revision, &env(), now()).is_err());
+}
+
+#[test]
+fn legacy_unverified_followup_never_replaces_verified_history() {
+    let mut b = board();
+    let id = "OPS-401";
+    let first = reserve(&mut b, "start", id, "查證", 0, &env(), now()).unwrap();
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    entry.binding.session = "ses_fixture".into();
+    let mut turn: Turn = serde_json::from_value(json!({
+        "question":"查證", "conclusion":"服務延遲", "evidence":["OPS-401 監控 231ms"],
+        "gaps":[], "next":"核對時間", "tools":[], "at":1, "round":1,
+        "model":"fixture/analyst", "agent":"watcher"
+    }))
+    .unwrap();
+    first.settle(
+        entry,
+        Ok(turn.clone()),
+        Some(FinalText::fixture("服務延遲")),
+    );
+    let follow = reserve(
+        &mut b,
+        "follow",
+        id,
+        "擴大調查",
+        first.revision,
+        &env(),
+        now(),
+    )
+    .unwrap();
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    turn.evidence.clear();
+    turn.conclusion = "LEGACY_DRAFT_FOLLOW".into();
+    // A missing or expired display lease must not fall back to saving a draft.
+    follow.settle(entry, Ok(turn), None);
+    assert_eq!(entry.record.state, "failed");
+    assert_eq!(entry.record.turns.len(), 1);
+    assert_eq!(entry.record.turns[0].evidence, ["OPS-401 監控 231ms"]);
+    assert!(!serde_json::to_string(&b.investigations)
+        .unwrap()
+        .contains("LEGACY_DRAFT_FOLLOW"));
+}
+
+#[test]
 fn legacy_followup_clears_previous_raw_final_and_no_text_is_not_a_success() {
     let mut b = board();
     let id = "OPS-401";

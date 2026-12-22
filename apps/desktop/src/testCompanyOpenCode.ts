@@ -3,6 +3,46 @@ import {revealShiftHistory} from "./testDisplayMode";
 import type {Progress} from "./OpenCodeProgress";
 import {checkDirectAnswer} from "./testPersonalOpenCode";
 import {memoryReference, testReferenceRetention} from "./testReferenceRetention";
+import sample from "./testVerbatimFinal.json";
+
+// The host cannot read a transient answer from SQLite. Check it while
+// visible and signal only the matched synthetic scenario and Ticket.
+async function checkProvisional(id: string, text: string) {
+  const second = id === "OPS-402";
+  const invoke = window.__TAURI__.core.invoke;
+  let kind: keyof typeof sample.companySteps;
+  if (text.includes("本輪沒有成功")) kind = "empty";
+  else if (text.includes("6 則引用")) {
+    kind = "unmatched";
+    if (!/服務延遲.*6 則引用.*0 則/s.test(text) || text.includes("未取得的量測"))
+      throw Error("Unmatched references promoted or lost");
+  } else {
+    if (!text.includes(id + " 監控 " + (second ? "608" : "231") + "ms"))
+      throw Error("Wrong or missing current reading");
+    if (text.includes("REF_RESTRICTED")) kind = "restricted";
+    else if (text.includes("REF_FORMAT_")) kind = "quarantine";
+    else if (text.includes("TOOL_RESULT_UNAVAILABLE")) {
+      kind = "mcp-error";
+      if (/服務延遲|REF_FORMAT/.test(text)) throw Error("Unavailable tool misclassified");
+    } else {
+      if (!text.includes("回覆草稿（未送出）請提供影響時段") || /P002|REWRITTEN_MEASUREMENT/.test(text))
+        throw Error("Reference next step lost or invalid quote promoted");
+      if (text.includes("[初判]")) {
+        kind = "natural";
+        if (!text.includes("未確認影響人數") || text.includes("本案可核對的引文"))
+          throw Error("Free text lost or promoted");
+      } else {
+        kind = "references";
+        if (!text.includes("引文未核對，不列為證據") || !text.includes("可核對並顯示 2 則"))
+          throw Error("Citation mismatch or current quote count lost");
+        for (const [index, action] of sample.actions.entries()) {
+          if (second && text.includes(action)) await invoke("rendered", {step: 240 + index});
+        }
+      }
+    }
+  }
+  await invoke("rendered", {step: sample.companySteps[kind] + (second ? 10 : 0)});
+}
 
 // Only entered by the isolated --company fixture. A fresh installation
 // must deliver both results before the first simulated operator interaction.
@@ -29,7 +69,7 @@ export async function testCompanyOpenCode(
       const b = await read();
       if (check(b)) return b;
       if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !memoryReference(c.sessions.standard.issue?.text) && !terminal(c.sessions.standard.issue?.text)))) {
-        throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + (b.agent.messages.at(-1)?.text ?? ""));
+        throw Error(label + " failed, " + b.model.status + " " + b.jira_error);
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -166,9 +206,11 @@ export async function testCompanyOpenCode(
     return;
   }
   if (provisional(dispatch)) {
-    for (const id of [first, second]) {
+    // Read the SOP before the history fixture explicitly starts a new turn.
+    for (const id of [second, first]) {
       if(memoryReference(dispatch.cases[id].sessions.standard.issue?.text)) {
-        if(id!==first)throw Error("unexpected source promoted to memory-reference path");
+        if(id!==first && dispatch.cases[id].sessions.standard.issue?.text!==sample.receipt)
+          throw Error("unexpected source promoted to memory-reference path");
         await testReferenceRetention(wait,read,showDetails,id);
         continue;
       }
@@ -177,7 +219,7 @@ export async function testCompanyOpenCode(
       const unavailable = msg?.text.includes("TOOL_RESULT_UNAVAILABLE");
       const restricted = msg?.text.includes("[REF_RESTRICTED]");
       const isolated = restricted || unavailable || msg?.text.includes("[REF_FORMAT_");
-      if (session.state !== "blocked" || session.turns.length || !msg || msg.evidence.length ||
+      if (session.state !== "blocked" || session.turns.length || session.draft || !msg || msg.evidence.length || msg.retry || msg.advice ||
           msg.text !== session.issue?.text || !msg.text.includes(id + (isolated ? " 工單延遲" : " 服務延遲")))
         throw Error("Unverified Ticket was lost or promoted");
       await showDetails(id);
@@ -200,6 +242,7 @@ export async function testCompanyOpenCode(
       }
       const marker = isolated ? code : msg.text.includes("本輪沒有成功") ? "本輪沒有成功" : msg.text.includes("未送出") ? "回覆草稿（未送出）請提供影響時段" : "6 則引用";
       await wait(() => !!document.querySelector(card(id))?.textContent?.includes(marker));
+      await checkProvisional(id, msg.text);
       if (msg.text.includes("引文未核對")) {
         await wait(() => !!document.querySelector(card(id))?.textContent?.includes("引文未核對，不列為證據"));
         const received = await invoke<{parts:string[]|null;state:string}>("opencode_final_text", {id,generation:session.generation});
@@ -264,6 +307,15 @@ export async function testCompanyOpenCode(
   if (restored) {
     if (!firstPass.cases[first].contact?.next || firstPass.cases[second].contact || firstPass.pending.length)
       throw Error("Local registration did not survive company restart");
+    for (const question of [sample.questions.general, sample.questions.sop]) {
+      const m = firstPass.agent.messages.find(m => m.question === question);
+      if (m?.text !== sample.receipt || m.advice || m.retry || m.evidence.length || m.topics.length)
+        throw Error("Unverified direct answer replayed after restart");
+      const row = '.msg[data-line="agent-' + m.number + '"]';
+      await wait(() => !!document.querySelector(row)?.textContent?.includes("重開後不重播"));
+      if (document.querySelector(row + " [data-opencode-final-text]"))
+        throw Error("Raw direct answer replayed after restart");
+    }
     return;
   }
 
@@ -303,9 +355,15 @@ export async function testCompanyOpenCode(
     const m = b.agent.messages.at(-1)!;
     if (snapshot(b) !== snapshot(last) || m.retry || !m.text.includes(expected) ||
         (text === "查 SOP" && !m.sop) || (!expected && (!m.case_status || m.sent)))
-      throw Error("Unexpected analysis or Ticket mutation after " + text + " " + m.text);
+      throw Error("Unexpected analysis or Ticket mutation after " + text);
     await wait(() => !!document.querySelector('.msg[data-line="agent-' + m.number + '"]')?.textContent?.includes(expected));
-    if (direct) checkDirectAnswer(m);
+    if (direct) {
+      checkDirectAnswer(m);
+      const gap = m.sop ? "尚未核對手冊版本" : "缺少受影響的時段";
+      const step = m.sop ? "適用版本" : "影響範圍";
+      if (!m.text.endsWith("\n\n待確認事項\n" + gap + "\n\n建議下一步\n1. 核對資料\n2. 確認 **" + step + "**"))
+        throw Error("Direct answer changed before display");
+    }
   }
   // Simulate the human steps on the synthetic company desk. This profile
   // has no Jira write tool. The local receipt must follow, never precede,

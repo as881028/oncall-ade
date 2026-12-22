@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import sample from "./testVerbatimFinal.json";
 
 export const memoryReference = (text?:string) => !!text &&
   (text.startsWith("本機暫存分析｜") || text.startsWith("本輪分析回覆僅本機暫存"));
@@ -19,12 +20,14 @@ export async function testReferenceRetention(
   try {await showDetails(id);} catch {throw Error("reference-retention: initial detail");}
   const card='.msg[data-current][data-case="'+id+'"]';
   if(raw.state==="not_retained") {
+    const m = before.agent.messages.find(message => message.number === old.issue?.chat_message);
     if(raw.parts!==null || raw.history_labels.length || raw.verified_quotes.length ||
-       !old.issue?.text.startsWith("本輪分析回覆僅本機暫存") || old.turns.length)
+       old.issue?.text!==sample.receipt || old.turns.length || old.state!=="blocked" || old.draft ||
+       m?.text!==sample.receipt || m.evidence.length || m.advice || m.retry)
       throw Error("reference restart retained raw state");
     await checkedWait("restart receipt",()=>!!document.querySelector(card)?.textContent?.includes("重開後不重播"));
-    if(document.querySelector(card+" [data-local-analysis-reply]"))throw Error("reference replayed after restart");
-    await invoke("rendered",{step:221});
+    if(document.querySelector(card+" [data-local-analysis-reply], "+card+" [data-opencode-final-text]"))throw Error("reference replayed after restart");
+    await invoke("rendered",{step:sample.companySteps.restart + (id==="OPS-402" ? 10 : 0)});
     return;
   }
   if(!raw.parts?.length)throw Error("automatic reference request had no final text");
@@ -66,6 +69,5 @@ export async function testReferenceRetention(
   const item=b.cases[id];
   if(!item.review?.reason || item.review.at || item.review.draft || item.contact || item.closed || item.prompt?.kind==="review")throw Error("reference enabled review or side effect");
   await invoke("rendered",{step:220});
-  const actions=["核對維護作業的變更時間","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"];
-  for(const [index,action] of actions.entries())if(text.includes(action))await invoke("rendered",{step:230+index});
+  for(const [index,action] of sample.actions.entries())if(text.includes(action))await invoke("rendered",{step:230+index});
 }

@@ -4,7 +4,7 @@ import type { Board, Item } from "./main";
 import { visibleCase } from "./laterUpdates";
 import { ticketOpenCode } from "./ticketInvestigation";
 import { Evidence, InvestigationBrief } from "./Activity";
-import { LocalFinalReply } from "./OpenCodeFinalReply";
+import { AdoptionDetails, LocalFinalReply } from "./OpenCodeFinalReply";
 import "./openCode.css";
 
 type Environment = {
@@ -216,12 +216,14 @@ export function OpenCodeSettings({client, board}: {client: Client; board: Board}
   </section>;
 }
 
-function Result({turn, status}: {turn: Turn; status?: string}) {
+function Result({turn, status, hasFinal = false}: {turn: Turn; status?: string; hasFinal?: boolean}) {
   return <article data-round={turn.round}>
     <small>{status && <b role="status">{status} · </b>}第 {turn.round} 輪 · {new Date(turn.at * 1000).toLocaleString("zh-TW")} · {turn.agent} · {turn.model}</small>
     <p>{turn.question}</p>
-    <InvestigationBrief conclusion={turn.evidence.length ? turn.conclusion : "AI 初判，引用待核對\n" + turn.conclusion}
-      advice={{gap:turn.gaps.join("\n") || "未列出資訊缺口", next:turn.next}}/>
+    <AdoptionDetails separate={hasFinal}>
+      <InvestigationBrief conclusion={turn.evidence.length ? turn.conclusion : "AI 初判，引用待核對\n" + turn.conclusion}
+        advice={{gap:turn.gaps.join("\n") || "未列出資訊缺口", next:turn.next}}/>
+    </AdoptionDetails>
     <small data-tools="">OpenCode 工具紀錄　{turn.tools.join("、") || "未取得工具事件"}</small>
     {turn.evidence.length ? <Evidence rows={turn.evidence} raw expanded={!!status}/> : <p>未取得查證依據</p>}
   </article>;
@@ -238,10 +240,9 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
   const running = record?.state === "running";
   const complete = record?.state === "done";
   const turns = record?.turns ?? [];
-  const last = turns.at(-1);
-  const provisional = (record?.state === "failed" || record?.state === "received") &&
-    last?.round === record.round && !last.evidence.length;
-  const latest = complete || provisional ? last : undefined;
+  // A received, unverified answer has no new durable turn. Its predecessor
+  // may belong to the same round, but it is still a historical result.
+  const latest = complete ? turns.at(-1) : undefined;
   const previous = latest ? turns.slice(0, -1) : turns;
   const limit = turns.filter(t => t.round === record?.round).length >= 6;
   const follow = complete && !limit && !fresh;
@@ -282,7 +283,7 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
           key={JSON.stringify([draftKey(item), item.comment_epoch, record.revision])}
           id={id} revision={record.revision}/>}
         {latest && record && <>
-          <Result turn={latest} status={openCodeStatus(record)}/>
+          <Result turn={latest} status={openCodeStatus(record)} hasFinal={allowed && record.has_final}/>
           {complete && !!latest.evidence.length && !record.reviewed && <div className="ocRow">
             <button data-native="review" disabled={!allowed || busy !== undefined}
               onClick={() => void action(id, "review")}>確認已覆核</button>

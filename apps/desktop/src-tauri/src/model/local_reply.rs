@@ -1,7 +1,7 @@
 //! Current-run display only. Persist a fixed receipt; never turn this narrative
 //! into evidence, an investigation turn, a continuation or an outbound draft.
 use super::*;
-const RECEIPT: &str =
+pub(super) const RECEIPT: &str =
     "本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
 #[derive(Clone, PartialEq)]
 pub(super) struct Entry {

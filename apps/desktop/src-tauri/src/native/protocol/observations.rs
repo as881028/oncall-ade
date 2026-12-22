@@ -1,5 +1,6 @@
 //! Compare within a single observation, never across tools or JSON fields.
 use crate::diagnostics::{reject, Field, Rule};
+use crate::native::source_json;
 use serde_json::Value;
 
 pub(super) fn normalize(text: &str) -> String {
@@ -131,16 +132,13 @@ fn parse(raw: &str) -> Option<Value> {
 // Some runtimes serialize the result once more. Preserve the existing decode bound.
 // Some(true) also failed the privacy gate; it must suppress model interpretation.
 pub(super) fn failed_result(raw: &str) -> Option<bool> {
-    let mut value = parse(raw)?;
-    for _ in 0..2 {
-        if let Value::String(s) = &value {
-            if let Some(inner) = parse(s) {
-                value = inner;
-                continue;
-            }
+    let value = match source_json::output(raw) {
+        Ok(value) => value?,
+        Err(()) => {
+            reject(Rule::F003);
+            return Some(false);
         }
-        break;
-    }
+    };
     let status = value.as_object()?.get("isError")?;
     if status == false {
         return None;
@@ -208,16 +206,13 @@ pub(super) fn reference(
         }
         args
     };
-    let mut value = parse(raw);
-    for _ in 0..2 {
-        if let Some(Value::String(s)) = &value {
-            if let Some(inner) = parse(s) {
-                value = Some(inner);
-                continue;
-            }
+    let value = match source_json::output(raw) {
+        Ok(value) => value,
+        Err(()) => {
+            reject(Rule::F003);
+            return Some(History::Quarantined);
         }
-        break;
-    }
+    };
     if matches!(role, Reference::Sop) && raw.trim_start().starts_with('{') {
         if let Some(value) = value.as_ref().filter(|v| super::sop_body::matches(v)) {
             return super::sop_body::classify(value, raw, within, summaries);
@@ -624,19 +619,9 @@ pub(super) fn history_labels(
     {
         return Vec::new();
     }
-    let mut value = match parse(raw) {
-        Some(v) => v,
-        None => return Vec::new(),
+    let Ok(Some(value)) = source_json::output(raw) else {
+        return Vec::new();
     };
-    for _ in 0..2 {
-        if let Value::String(s) = &value {
-            if let Some(v) = parse(s) {
-                value = v;
-                continue;
-            }
-        }
-        break;
-    }
     // Match the classifier's envelope precedence exactly; never choose an
     // alternate metadata array after the classifier validated another one.
     let items = if value.is_array() {
@@ -720,12 +705,18 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
         return false;
     };
     for (field, value) in row {
-        if !(matches!(field.as_str(), "key" | "summary")
-            || (ranked && matches!(field.as_str(), "rank" | "score") && value.is_number()))
-        {
-            let _field = Field::child(field);
-            reject(Rule::F006);
-            return false;
+        let _field = Field::child(field);
+        match field.as_str() {
+            "key" | "summary" => (),
+            "rank" | "score" if ranked && value.is_number() => {
+                if super::reference_privacy::validate(value).is_err() {
+                    return false;
+                }
+            }
+            _ => {
+                reject(Rule::F006);
+                return false;
+            }
         }
     }
     {
@@ -814,7 +805,11 @@ pub(super) fn in_scope(raw: &str, within: &dyn Fn(&str) -> bool) -> bool {
         fn decode(value: &Value, depth: usize, out: &mut String) -> bool {
             match value {
                 Value::String(s) => {
-                    if let Some(inner) = parse(s) {
+                    let Ok(parsed) = source_json::parse(s) else {
+                        reject(Rule::F003);
+                        return false;
+                    };
+                    if let Some(inner) = parsed {
                         return depth < 3 && decode(&inner, depth + 1, out);
                     }
                     out.push('\n');
@@ -830,7 +825,11 @@ pub(super) fn in_scope(raw: &str, within: &dyn Fn(&str) -> bool) -> bool {
                 _ => true,
             }
         }
-        if let Some(value) = parse(raw) {
+        let Ok(parsed) = source_json::parse(raw) else {
+            reject(Rule::F003);
+            return false;
+        };
+        if let Some(value) = parsed {
             let mut decoded = String::new();
             return decode(&value, 1, &mut decoded) && within(&decoded);
         }

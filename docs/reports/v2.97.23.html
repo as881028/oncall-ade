@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.23 · 原文顯示與保存</title>
+<style>
+body{max-width:42rem;margin:4rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.6rem 0}aside{padding:1rem;background:#eaf6f1;border-left:4px solid #067e68}
+</style>
+<main>
+<small>Oncall ADE　v2.97.23　·　2026-12-22</small>
+<h1>完整顯示 OpenCode 回答</h1>
+<aside>「OpenCode 本輪原文」按收到的順序顯示全部最終文字。詞彙、空白、換行、網址和標記都保留。展開「查看 ADE 核對紀錄」可另看來源判定。</aside>
+<h2>這次修正了什麼</h2>
+<p>先前模型若只引用手冊某個欄位的值，這個值可能隨未驗證的分析一起存入案件。現在只在本機記憶體顯示，重開後只留收件狀態。舊版已存紀錄保持原狀。</p>
+<p>已登錄的 SOP 可用方括號標題和純數字。來源含重複欄位或排序數值異常時，ADE 會排除有問題的來源，仍顯示收到的回答。</p>
+<h2>桌面驗收</h2>
+<p>7 組原文逐字比對與 48 個維運用語案例通過，包含模型只回引手冊欄位值的情況。使用本機合成資料，公司環境尚待複驗。</p>
+<p><a href="../validation/v2.97.23.md">重跑方式與限制</a>　<a href="../specs/Oncall-ADE-Spec-v2.97.md">規格</a></p>
+</main>
+</html>

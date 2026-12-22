@@ -6,9 +6,10 @@ const path = require("node:path");
 const sample = require("../../apps/desktop/src/testVerbatimFinal.json");
 assert(process.argv[2], "Usage: node tests/operational-acceptance/verbatim-final.cjs BINARY [route]");
 const binary = path.resolve(process.argv[2]);
-const routes = process.argv[3] ? [process.argv[3]] : [...Object.keys(sample.questions), "ticket-sop"];
+const routes = process.argv[3] ? [process.argv[3]] : [...Object.keys(sample.questions), "ticket-sop", "ticket-sop-echo"];
 for (const scenario of routes) {
-  const sop = scenario === "ticket-sop";
+  const echo = scenario === "ticket-sop-echo";
+  const sop = scenario === "ticket-sop" || echo;
   const route = sop ? "manual" : scenario;
   assert(Object.hasOwn(sample.questions, route), "Unknown route");
   const entry = {
@@ -16,9 +17,11 @@ for (const scenario of routes) {
     gap: {route, kind: "verbatim"},
   };
   if (sop) {
-    // Only the registered manual contains these examples. Keep the user
-    // request, current readings and final answer ordinary to isolate the cause.
+    // The control and echo variant use exactly the same registered SOP.
+    // In the latter the model repeats two values without their labels.
+    entry.echo = echo;
     entry.sopBody = [
+      "password=" + sample.sopEcho.password, "token=" + sample.sopEcho.token,
       "輪替操作範例（合成手冊）", "password=<SYNTHETIC_SOP_ONLY>", "token=${SYNTHETIC_TOKEN}",
       "聯絡 @oncall 或 shift@example.invalid", "時間戳 1700000000000",
       "git clone https://*****:*****@host.example.invalid/demo",
@@ -37,7 +40,7 @@ for (const scenario of routes) {
   const pass = r.status === 0 && output.includes("PASS profile unchanged, OpenCode and MCP workers stopped")
     && row?.status === "PASS" && row.stage === "verbatim" && row.noPersistence
     && row.route === route && row.modelTurnsObserved === 1
-    && (!sop || (row.referenceObserved && row.sopAccepted && row.sourceRestricted === false));
+    && (!sop || (row.referenceObserved && row.sopAccepted && row.receiptOnly && row.restartCleared && row.sourceRestricted === false));
   console.log(JSON.stringify({scenario, exit: r.status, ...row, status: pass ? "PASS" : "FAIL"}));
   if (!pass) {
     if (!match) console.error(r.error?.code || output.slice(-1800));

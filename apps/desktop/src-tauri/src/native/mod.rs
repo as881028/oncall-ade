@@ -1,6 +1,7 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
+mod source_json;
 mod source_reply;
 pub(crate) use protocol::transient_reply::Narrative;
 pub(crate) use protocol::verified_quote::{VerifiedQuote,HistoricalEvidence,historical_records};
@@ -663,17 +664,19 @@ impl Job {
                 if self.question == LOCAL_RECEIPT {
                     turn.keep_transient_evidence(&self.id);
                 }
-                let accepted = !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty();
-                r.turns.push(turn);
-                if r.turns.len() > 24 {
-                    r.turns.remove(0);
-                }
-                if accepted {
+                // A parsed answer can still have no verified citations. Keep
+                // such text only in the live final, never in the SQLite Book.
+                if !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty() {
+                    r.turns.push(turn);
+                    if r.turns.len() > 24 {
+                        r.turns.remove(0);
+                    }
                     r.note = "查案完成，請核對證據".into();
                     r.state = "done".into();
                     return;
                 }
-                r.note = "僅有 AI 初判，缺少可核對的證據，請查看本輪說明".into();
+                e.binding = Default::default();
+                r.note = "本輪沒有可核對的證據，也沒有可讀取的原文。".into();
                 r.state = "failed".into();
             }
             Err(protocol::Failure::Stop(reason) | protocol::Failure::Unavailable(reason)) => {

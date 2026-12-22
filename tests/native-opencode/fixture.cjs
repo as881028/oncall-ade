@@ -235,11 +235,20 @@ async function model(req, res) {
       if (entry.sopBody) {
         if (returned.length === 3) return stream(res, null, "desk_manual", {keywords:"服務延遲"});
         assert.equal(returned.length, 4);
-        assert.deepEqual(JSON.parse(returned[3].content), {result: entry.sopBody});
+        const manual = JSON.parse(returned[3].content);
+        assert(manual.result === entry.sopBody && Object.keys(manual).length === 1, "Registered SOP body changed");
         assert.deepEqual(evidence, verbatim.sopReply.evidence);
         company.gapReferenceObserved = true;
         completed.push(id);
-        return stream(res, JSON.stringify(verbatim.sopReply, null, 2));
+        const reply = {...verbatim.sopReply};
+        if (entry.echo) {
+          const {password, token, conclusion, next} = verbatim.sopEcho;
+          assert(conclusion.includes(password) && next.includes(token));
+          assert(!/password|token/.test(conclusion + next));
+          reply.conclusion = conclusion;
+          reply.next = next;
+        }
+        return stream(res, JSON.stringify(reply, null, 2));
       }
       completed.push(id);
       return stream(res, verbatim.markdown);
@@ -384,7 +393,15 @@ async function execute(file, args, cwd, extra = {}) {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];
     assert(!output.includes(key) && !diagnostic.includes(key), "credential in output");
-    if(process.env.ADE_ENTRY_ACCEPTANCE)assert.doesNotMatch(output+diagnostic,/SYNTHETIC_FINAL_ONLY|SYNTHETIC_SOP_ONLY/,"Raw final or SOP entered process output");
+    if(process.env.ADE_ENTRY_ACCEPTANCE) {
+      const logs = output + diagnostic;
+      assert(!/SYNTHETIC_FINAL_ONLY|SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN/.test(logs), "Raw final or SOP entered process output");
+      if (JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE).sopBody) {
+        const {sopReply, sopEcho} = require("../../apps/desktop/src/testVerbatimFinal.json");
+        assert([sopEcho.password, sopEcho.token, sopReply.conclusion, sopReply.next].every(v => !logs.includes(v)),
+          "Unverified SOP analysis entered process output");
+      }
+    }
     if(company?.preview) assert.doesNotMatch(output+diagnostic,
       /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");

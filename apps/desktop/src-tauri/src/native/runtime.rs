@@ -315,16 +315,21 @@ impl Runtime {
         match response.status().as_u16() {
             204 => Ok(Some(Value::Null)),
             404 if loading_mcp => Ok(Some(Value::Null)),
-            200..=203 => match response
-                .body_mut()
-                .with_config()
-                .limit(32 * 1024 * 1024)
-                .read_json()
-            {
-                Ok(value) => Ok(Some(value)),
-                Err(ureq::Error::Timeout(_)) if polling => Ok(None),
-                Err(_) => Err(INVALID.into()),
-            },
+            200..=203 => {
+                let reader = response.body_mut().with_config().limit(32 * 1024 * 1024);
+                let result = if polling {
+                    reader
+                        .read_json::<super::source_json::Messages>()
+                        .map(|m| m.0)
+                } else {
+                    reader.read_json()
+                };
+                match result {
+                    Ok(value) => Ok(Some(value)),
+                    Err(ureq::Error::Timeout(_)) if polling => Ok(None),
+                    Err(_) => Err(INVALID.into()),
+                }
+            }
             401 | 403 => Err("OpenCode 未授權此次操作，請重新檢查".into()),
             _ => Err(OFF.into()),
         }

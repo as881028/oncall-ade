@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
 import sample from "./testVerbatimFinal.json";
 
 // Provider-only synthetic payloads. Read the actual reply element to catch
@@ -11,9 +12,15 @@ export async function testVerbatimFinal(
   const id = route === "manual" ? "OPS-401" : route === "monitor" ? "KUMA-1" : undefined;
   const question = sample.questions[route];
   const ticketSop = scenario.endsWith(":sop-source");
-  const expected = ticketSop ? JSON.stringify(sample.sopReply, null, 2)
+  const sopReply = {...sample.sopReply};
+  if (scenario.endsWith(":echo:sop-source")) {
+    sopReply.conclusion = sample.sopEcho.conclusion;
+    sopReply.next = sample.sopEcho.next;
+  }
+  const expected = ticketSop ? JSON.stringify(sopReply, null, 2)
     : route === "sop" || route === "comparison" ? sample.structured : sample.markdown;
   const marker = "SYNTHETIC_FINAL_ONLY";
+  const privateValues = [marker, sample.sopEcho.password, sample.sopEcho.token, sample.sopReply.conclusion, sample.sopReply.next];
   const invoke = window.__TAURI__.core.invoke;
   let stage = "ready";
   const result = (status: string, facts: Record<string, boolean> = {}) => {
@@ -29,6 +36,26 @@ export async function testVerbatimFinal(
   }
   try {
     const before = await until(b => b.assignments?.state === "ready" && (!id || !!b.cases[id]));
+    if (scenario.endsWith(":restart:sop-source")) {
+      stage = "restart-cleared";
+      const session = before.cases["OPS-401"].sessions.standard;
+      const message = before.agent.messages.find(m => m.number === session.issue?.chat_message);
+      const preview = await invoke<{state:string;parts:string[]|null;history_labels:string[];verified_quotes:unknown[]}>(
+        "opencode_final_text", {id, generation: session.generation});
+      await revealShiftHistory(wait);
+      const card = '.msg[data-current][data-case="OPS-401"]';
+      await wait(() => !!document.querySelector(card)?.getClientRects().length);
+      document.querySelector<HTMLButtonElement>(card + " .shiftEntry")?.click();
+      await wait(() => !!document.querySelector(card)?.textContent?.includes("重開後不重播"));
+      const visible = JSON.stringify(before) + document.body.textContent;
+      const cleared = session.state === "blocked" && !session.turns.length && !session.draft
+        && session.issue?.text === sample.receipt && message?.text === sample.receipt
+        && !message.evidence.length && !message.advice && !message.retry && !before.pending.length
+        && preview.state === "not_retained" && preview.parts === null && !preview.history_labels.length && !preview.verified_quotes.length
+        && !document.querySelector("[data-opencode-final-text], [data-local-analysis-reply]")
+        && privateValues.every(value => !visible.includes(value));
+      result(cleared ? "PASS" : "FAIL");
+    }
     await invoke("safe_diagnostics", {enabled: true});
     stage = "dispatch";
     if (id) {
@@ -61,7 +88,7 @@ export async function testVerbatimFinal(
       received: !/調查未完成|這次調查沒有完成|無法取得回覆/.test(shown) && !m?.retry,
       noPromotion: !b.agent.messages.some(msg => msg.evidence.some(e => e.includes(marker))) &&
         Object.values(b.cases).every(c => !c.sessions.standard?.turns.length && !c.sessions.standard?.draft),
-      diagnosticsClean: !JSON.stringify(diagnostics).includes(marker),
+      diagnosticsClean: privateValues.every(value => !JSON.stringify(diagnostics).includes(value)),
     };
     if (ticketSop) {
       const events = diagnostics.runs.flatMap(r => r.events).filter(e => e.stage === "sop");
@@ -69,9 +96,10 @@ export async function testVerbatimFinal(
       const issueText = issue?.text ?? "";
       // Transport success by itself does not prove that ADE accepted a manual.
       facts.sopAccepted = events.some(e => e.status === "success") && !events.some(e => e.status === "failed")
-        && issueText.includes(sample.sopReply.conclusion) && issueText.includes("SOP 只供參考")
+        && issueText.startsWith("AI 初版回覆｜尚未驗證") && issueText.includes("SOP 只供參考")
+        && issueText.includes(sopReply.conclusion) && issueText.includes(sopReply.next)
         && !/REF_RESTRICTED|REF_FORMAT|REF_MODEL_REFERENCE/.test(shown);
-      facts.referenceOnly = !!m && m.number === issue?.chat_message && !m.evidence.length
+      facts.referenceOnly = !!m && m.number === issue?.chat_message && m.text === issueText && !m.evidence.length && !m.advice
         && sample.sopReply.evidence.every(quote => issueText.includes(quote))
         && !/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//.test(
           shown + JSON.stringify(diagnostics) + JSON.stringify(b));

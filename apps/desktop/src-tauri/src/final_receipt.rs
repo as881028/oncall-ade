@@ -78,6 +78,7 @@ struct Record {
     epoch: Option<u64>,
     reset: u64,
     parts: Option<Vec<String>>,
+    detail: Option<Arc<str>>,
     history_labels: Vec<String>,
     verified_quotes: Vec<crate::native::VerifiedQuote>,
     sent: bool,
@@ -176,6 +177,7 @@ fn capture_record(s: &mut Store, serial: Option<u64>, id: Option<&str>, parts: V
         .and_then(|id| s.records.get_mut(id))
         .filter(|r| Some(r.serial) == serial)
     {
+        r.detail = None;
         r.parts = Some(parts);
         r.received = true;
     }
@@ -322,6 +324,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             epoch: c.comment_epoch,
                             reset: b.model.reset_at,
                             parts: None,
+                            detail: None,
                             history_labels: Vec::new(),
                             verified_quotes: Vec::new(),
                             sent: false,
@@ -380,6 +383,7 @@ mod tests {
             epoch: Some(2),
             reset: 0,
             parts: None,
+            detail: None,
             history_labels: Vec::new(),
             verified_quotes: Vec::new(),
             sent: false,
@@ -572,6 +576,7 @@ mod phase_tests {
             epoch: None,
             reset: 0,
             parts: None,
+            detail: None,
             history_labels: Vec::new(),
             verified_quotes: Vec::new(),
             sent: false,
@@ -608,6 +613,34 @@ pub(crate) fn received(id: &str, generation: u64) -> bool {
                     .is_some_and(|p| p.iter().any(|s| !s.is_empty()))
         })
     })
+}
+
+// A late provisional detail must never attach to a newer investigation.
+pub(crate) fn attach_detail(detail: Option<String>) {
+    let Some(serial) = CONTEXT.with(Cell::get) else {
+        return;
+    };
+    let Ok(mut s) = STORE.lock() else { return };
+    if let Some(r) = s
+        .records
+        .values_mut()
+        .find(|r| r.serial == serial && r.received)
+    {
+        r.detail = detail.map(Arc::from);
+    }
+}
+
+pub(crate) fn details(b: &Board) -> Vec<(String, u64, Arc<str>)> {
+    let Ok(s) = STORE.lock() else {
+        return Vec::new();
+    };
+    s.records
+        .values()
+        .filter_map(|r| {
+            let detail = r.detail.as_ref()?;
+            current_record(b, r).then(|| (r.id.clone(), r.generation, detail.clone()))
+        })
+        .collect()
 }
 
 // Typed protocol proof only, tied to the same local request serial and case.

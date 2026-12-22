@@ -108,11 +108,14 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
             && native::VerifiedQuote::supports_narrative(&analysis.proofs, &j.topics[0], field);
         if !bound && !monitor_reply { check_text(field).ok()?; }
     }
-    let advice =
-        (!evidence.is_empty() && !analysis.next.is_empty() && j.manual.is_none()).then(|| Advice {
-            gap: analysis.gap.clone(),
-            next: analysis.next.clone(),
-        });
+    let advice = (!j.topics.is_empty()
+        && !evidence.is_empty()
+        && !analysis.next.is_empty()
+        && j.manual.is_none())
+    .then(|| Advice {
+        gap: analysis.gap.clone(),
+        next: analysis.next.clone(),
+    });
     let mut answer = analysis.answer.clone();
     if advice.is_none() {
         for (label, text) in [
@@ -232,29 +235,48 @@ fn finish_response(
     response: Result<&native::Analysis, &str>,
     received: bool,
     t: u64,
-) {
-    let issue = match response {
+) -> Option<String> {
+    let mut issue = match response {
         Ok(info) => {
             if let Some(narrative) = &info.transient_reply {
                 if super::local_reply::deliver(b, j, narrative, t) {
-                    return;
+                    return None;
                 }
                 failure("暫存分析綁定已失效")
             } else if let Some(result) = reply(j, info) {
-                return finish(b, j, Some(result), t);
+                if !j.topics.is_empty() && !result.evidence.is_empty() {
+                    finish(b, j, Some(result), t);
+                    return None;
+                }
+                // A standalone answer has no bound case, even if it quotes a tool.
+                InvestigationIssue {
+                    received: true,
+                    summary: "回覆已收到｜分析尚未驗證".into(),
+                    text: result.answer,
+                    chat_message: None,
+                }
             } else {
                 unverified(j, info)
             }
         }
-        Err(reason) if received && ticket::executing(b).is_some() => received_unadopted(reason),
+        Err(reason) if received && ticket::executing(b).is_some() => {
+            finish_with_issue(b, j, None, Some(received_unadopted(reason)), t);
+            return None;
+        }
         Err(reason) => failure(reason),
     };
+    // Never serialize provisional fields, even a single unlabeled value copied
+    // from a reference. Bind the optional ADE detail to the volatile final only.
+    let detail = issue
+        .received
+        .then(|| std::mem::replace(&mut issue.text, local_reply::RECEIPT.into()));
     let issue = if received && !issue.received {
         super::final_text::issue()
     } else {
         InvestigationIssue { received, ..issue }
     };
     finish_with_issue(b, j, None, Some(issue), t);
+    detail.filter(|_| received)
 }
 
 enum Output {
@@ -348,9 +370,11 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         let received = final_text.get().filter(|v| v.current());
         let ticket_received = ticket::executing(b)
             .is_some_and(|(id, generation)| crate::final_receipt::received(&id, generation));
-        finish_response(b, j, response, ticket_received || received.is_some(), t);
+        let detail = finish_response(b, j, response, ticket_received || received.is_some(), t);
         if let Some(text) = received {
-            super::final_text::attach(b, j, text, t);
+            super::final_text::attach(b, j, text, detail, t);
+        } else if ticket_received {
+            crate::final_receipt::attach_detail(detail);
         }
         let session = case
             .and_then(|id| b.cases.get_mut(id))
@@ -423,24 +447,39 @@ mod tests {
     #[test]
     fn general_chat_and_sop_keep_the_unverified_next_step() {
         let t = now();
-        for question in ["如何判斷服務延遲的影響範圍？", "查 SOP"] {
+        for (question, evidence) in [
+            ("如何判斷服務延遲的影響範圍？", vec![]),
+            ("服務更新有哪些檢查項目？", vec!["先核對服務版本".into()]),
+            ("查 SOP", vec![]),
+        ] {
             let mut b = personal(t);
             dispatch::submit(&mut b, question, t).unwrap();
             let j = next(&b, t).unwrap();
             assert!(claim(&mut b, &j).unwrap());
             Request::from_job(&mut b, &j, t);
-            let analysis = native::Analysis { source_reply: None, transient_reply: None,
+            let analysis = native::Analysis {
+                source_reply: None,
+                transient_reply: None,
                 proofs: Vec::new(),
                 answer: "先確認受影響的服務與時間區間".into(),
                 next: "1. 核對資料\n2. 確認 **影響範圍**".into(),
-                evidence: vec![],
+                evidence,
                 gap: "缺少監控資料".into(),
                 tools: vec!["skill".into()],
                 model: "fixture/analyst".into(),
                 agent: "watcher".into(),
             };
-            finish_response(&mut b, &j, Ok(&analysis), false, t);
-            let m = b.agent.messages.last().unwrap();
+            let detail = finish_response(&mut b, &j, Ok(&analysis), true, t);
+            let raw = crate::final_receipt::FinalText::fixture("  原文\r\nDEMOZ726VALUETEST  ");
+            final_text::attach(&mut b, &j, &raw, detail, t);
+            let saved = serde_json::to_string(&b).unwrap();
+            for field in [&analysis.answer, &analysis.gap, &analysis.next] {
+                assert!(!saved.contains(field.lines().next().unwrap()));
+            }
+            assert!(!saved.contains("DEMOZ726VALUETEST"));
+            assert_eq!(b.agent.messages.last().unwrap().text, local_reply::RECEIPT);
+            let view = progress::with_question_links(b.clone(), None);
+            let m = view.agent.messages.last().unwrap();
             assert_eq!(
                 m.text,
                 format!(
@@ -537,8 +576,10 @@ mod tests {
         assert!(claim(&mut b, &j).unwrap());
         Request::from_job(&mut b, &j, t);
         assert!(active(&b, &j, t));
-        let analysis = native::Analysis { source_reply: None, transient_reply: None,
-                proofs: Vec::new(),
+        let analysis = native::Analysis {
+            source_reply: None,
+            transient_reply: None,
+            proofs: Vec::new(),
             answer: "等待排程".into(),
             next: "查看可用節點".into(),
             evidence: vec![],
@@ -547,20 +588,60 @@ mod tests {
             model: "fixture/analyst".into(),
             agent: "watcher".into(),
         };
-        finish_response(&mut b, &j, Ok(&analysis), false, t);
-        let message = b.agent.messages.last().unwrap();
+        let app = Arc::new(App {
+            board: std::sync::Mutex::new(b.clone()),
+            path: Default::default(),
+        });
+        let _receipt = crate::final_receipt::begin(&app, Some(id));
+        crate::final_receipt::capture(Some(id), vec!["原文".into()]);
+        let detail = finish_response(&mut b, &j, Ok(&analysis), true, t);
+        crate::final_receipt::attach_detail(detail);
+        let saved = serde_json::to_string(&b).unwrap();
+        for field in [&analysis.answer, &analysis.gap, &analysis.next] {
+            assert!(!saved.contains(field));
+        }
+        assert_eq!(
+            b.cases[id].sessions["standard"]
+                .issue
+                .as_ref()
+                .unwrap()
+                .text,
+            local_reply::RECEIPT
+        );
+        let view = progress::with_question_links(b.clone(), None);
+        let message = view.agent.messages.last().unwrap();
         assert!(message.text.contains(&analysis.answer), "{}", message.text);
         assert!(message.text.contains("AI 初版回覆｜尚未驗證"));
         assert!(message.text.contains(&analysis.gap));
         assert!(message.evidence.is_empty());
-        let session = &b.cases[id].sessions["standard"];
+        let session = &view.cases[id].sessions["standard"];
         assert_eq!(session.state, "blocked");
         assert!(session.turns.is_empty());
         let issue = session.issue.as_ref().unwrap();
         assert_eq!(issue.text, message.text);
         assert_eq!(issue.chat_message, Some(message.number));
         assert_eq!(message.sent.as_ref().unwrap().cases, [id]);
-        assert!(message.retry.is_some());
+        assert!(message.retry.is_none());
+        let mut evicted = b.clone();
+        evicted.agent.messages.clear();
+        evicted.model.chat_replies.clear();
+        let view = progress::with_question_links(evicted, None);
+        assert!(view.agent.messages.is_empty());
+        assert_eq!(
+            view.cases[id].sessions["standard"]
+                .issue
+                .as_ref()
+                .unwrap()
+                .text,
+            message.text
+        );
+        let mut changed = b.clone();
+        changed.cases.get_mut(id).unwrap().updated += 1;
+        let stale = progress::with_question_links(changed, None);
+        assert_eq!(
+            stale.agent.messages.last().unwrap().text,
+            local_reply::RECEIPT
+        );
         assert!(b.notices[0].contains("AI 初版回覆｜尚未驗證"));
         assert!(!b.notices[0].contains(&analysis.answer));
         let confirmation = json!({"revision":b.cases[id].review.revision, "note":"已確認"});
@@ -571,6 +652,56 @@ mod tests {
         assert!(b.cases[id].sessions["standard"].issue.is_none());
         finish_response(&mut b, &j, Ok(&analysis), false, t + 1);
         assert_eq!(b.cases[id].sessions["standard"].state, "running");
+    }
+
+    #[test]
+    fn unverified_alert_detail_expires_with_the_reading() {
+        let t = now();
+        let mut b = personal(t);
+        b.kuma = Some(Default::default());
+        crate::kuma::apply(
+            &mut b,
+            Some([(1, ("checkout".into(), Some(false)))].into()),
+            t,
+        );
+        let id = "KUMA-1";
+        request_alert(&mut b, id, "請核對影響", t).unwrap();
+        let j = next(&b, t).unwrap();
+        assert!(claim(&mut b, &j).unwrap());
+        let info = native::Analysis {
+            source_reply: None,
+            transient_reply: None,
+            proofs: vec![],
+            answer: "青禾甲八".into(),
+            gap: "青禾乙九".into(),
+            next: "青禾丙十".into(),
+            evidence: vec![],
+            tools: vec![],
+            model: "fixture/analyst".into(),
+            agent: "watcher".into(),
+        };
+        let detail = finish_response(&mut b, &j, Ok(&info), true, t);
+        let raw = crate::final_receipt::FinalText::fixture("  青禾原文  ");
+        final_text::attach(&mut b, &j, &raw, detail, t);
+        let saved = serde_json::to_string(&b).unwrap();
+        assert!(!saved.contains("青禾"));
+        let view = progress::with_question_links(b.clone(), None);
+        let session = &view.cases[id].sessions["standard"];
+        assert!(session.turns.is_empty());
+        for field in [&info.answer, &info.gap, &info.next] {
+            assert!(session.issue.as_ref().unwrap().text.contains(field));
+        }
+        b.cases.get_mut(id).unwrap().closed = true;
+        let stale = progress::with_question_links(b, None);
+        assert!(stale.model.final_keys.is_empty());
+        assert_eq!(
+            stale.cases[id].sessions["standard"]
+                .issue
+                .as_ref()
+                .unwrap()
+                .text,
+            local_reply::RECEIPT
+        );
     }
 
     #[test]

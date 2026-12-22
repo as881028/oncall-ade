@@ -22,6 +22,24 @@ pub(super) fn matches(value: &Value) -> bool {
     })
 }
 
+// A title in brackets can start any registered text field. Check the
+// entire value for JSON before distinguishing a heading from a broken array.
+fn document_text(s: &str) -> bool {
+    let s = s.trim();
+    if s.is_empty() || s.starts_with(['{', '"']) {
+        return false;
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(s) {
+        return value.is_number();
+    }
+    if let Some(rest) = s.strip_prefix('[') {
+        return rest.split_once(']').is_some_and(|(title, _)| {
+            !title.trim().is_empty() && !title.contains(['[', '{', '"'])
+        });
+    }
+    true
+}
+
 // A registered SOP only supplies context. Its text is never admitted as
 // evidence or sent to the UI. Validate encoding and scope, not vocabulary.
 fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
@@ -41,11 +59,7 @@ fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
     }
     // Check the original form and its decoded counterpart. Neither may
     // smuggle a second serialized payload in place of a document.
-    if [raw, text.as_str()].iter().any(|s| {
-        s.trim().is_empty()
-            || s.trim_start().starts_with(['{', '[', '"'])
-            || serde_json::from_str::<Value>(s).is_ok()
-    }) {
+    if !document_text(raw) || !document_text(&text) {
         reject(Rule::F003);
         return Err(History::Quarantined);
     }

@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const {DatabaseSync}=require('node:sqlite');
 exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,completed,exports})=>{
  const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
- const independentSuffix=entry.sopBody?':sop-source':entry.independent?':'+encodeURIComponent(entry.term):'';
+ const independentSuffix=entry.sopBody?(entry.echo?':echo:sop-source':':sop-source'):entry.independent?':'+encodeURIComponent(entry.term):'';
  const before=started.length;
  assert(['manual','follow','retry','general','sop','comparison','monitor','personal','feedback'].includes(entry.route));
  const state=home+'/entry-state';
@@ -46,18 +46,40 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  const stored=new DatabaseSync(dbfile);
  if(entry.gap?.kind==="verbatim") {
    assert.equal(result.modelTurnsObserved,1,"expected exactly one model turn");
+   const {receipt,sopEcho,sopReply} = require("../../apps/desktop/src/testVerbatimFinal.json");
+   const fields={conclusion:sopReply.conclusion,next:sopReply.next,password:sopEcho.password,token:sopEcho.token};
+   const leaked = [];
    for(const table of ["workspace","investigations","cases","history","audit","outbox"]) {
-     const rows=stored.prepare("SELECT * FROM "+table).all();
-     assert(!JSON.stringify(rows).includes("SYNTHETIC_FINAL_ONLY"),"raw final persisted in "+table);
-     if(entry.sopBody)assert.doesNotMatch(JSON.stringify(rows),/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//,"SOP body persisted in "+table);
+     const data=JSON.stringify(stored.prepare("SELECT * FROM "+table).all());
+     if(entry.sopBody) {
+       for(const [field,value] of Object.entries(fields)) {
+         if(data.includes(value))leaked.push(table+"."+field);
+       }
+       assert(!/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//.test(data),"SOP body persisted in "+table);
+     }
+     assert(!/SYNTHETIC_FINAL_ONLY|OAuth access token 自動更新失敗|終行   保留間距|database password 輪替作業需要核對|Authorization header/.test(data),
+       "unverified answer or individual field persisted in "+table);
    }
    if(entry.sopBody) {
      const item=JSON.parse(stored.prepare("SELECT body FROM cases WHERE id=?").get("OPS-401").body);
      const session=item.sessions.standard;
      result.sourceRestricted=/REF_RESTRICTED/.test(session.issue?.text || "");
      assert.equal(session.turns.length,0,"reference turned into verified Ticket evidence");
+     const state=JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
+     const message=state.agent.messages.find(m=>m.number===session.issue?.chat_message);
+     result.receiptOnly=session.state==="blocked" && !session.draft && session.issue?.text===receipt
+       && message?.text===receipt && !message.retry && !message.advice && !message.evidence.length;
+     if(!result.receiptOnly)result.status="FAIL";
+     if(result.status==="PASS" && !leaked.length) {
+       state.config.scenario="gap-entry:manual:verbatim:0:restart:sop-source";
+       stored.prepare("UPDATE workspace SET data=? WHERE id=1").run(JSON.stringify(state));
+     }
    }
-   result.noPersistence=true;
+   result.noPersistence=leaked.length===0;
+   if(leaked.length) {
+     result.leaked=leaked;
+     result.status="FAIL";
+   }
  }
  if(process.env.ADE_JOURNEY_BOUNDARY) {
    const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
@@ -121,6 +143,13 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    stored.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));
  }
  stored.close();
+ if(entry.sopBody && result.status==="PASS") {
+   const calls=started.length+(exports.entryGenerations||0);
+   const reopened=await run(extra);
+   result.restartCleared=reopened.includes('"stage":"restart-cleared"') && reopened.includes('"status":"PASS"');
+   assert.equal(started.length+(exports.entryGenerations||0),calls,"SOP restart dispatched");
+   if(!result.restartCleared)result.status="FAIL";
+ }
  if(process.env.ADE_PERSONAL_JOURNEY==='legacy' && !process.env.ADE_LEGACY_NEGATIVE && (!entry.gap || !['negative','foreign'].includes(entry.gap.kind)) && entry.index>0 && result.status==='PASS') {
    const calls=started.length+(exports.entryGenerations||0);
    const reopened=await run(extra);

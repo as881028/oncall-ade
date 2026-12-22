@@ -130,6 +130,7 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
             volatile: Vec::new(),
         });
     b.model.final_keys = super::final_text::keys(&b);
+    super::final_text::project(&mut b);
     let mut volatile=super::local_analysis::project(&mut b);
     volatile.extend(super::local_comparison::project(&mut b));
     volatile.extend(super::local_question::project(&mut b));
