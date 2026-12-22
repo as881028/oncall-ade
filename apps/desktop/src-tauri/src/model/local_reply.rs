@@ -10,6 +10,7 @@ pub(super) struct Entry {
     company: bool,
     reset: u64,
     case: Option<(String, u64, String)>,
+    comparison: Option<local_comparison::Input>,
 }
 use crate::native;
 fn eligible(b: &Board, j: &Job, narrative: &native::Narrative) -> bool {
@@ -29,11 +30,11 @@ fn eligible(b: &Board, j: &Job, narrative: &native::Narrative) -> bool {
     } else if j.topics.len() == 1 {
         local_analysis::for_prompt(b, &j.topics[0], chat).is_ok_and(|v| v.is_some())
     } else {
-        false
+        local_comparison::for_job(b, j).is_ok_and(|v| v.is_some())
     };
     authorized
         && chat == b.model.chat_id
-        && j.manual.is_none()
+        && (j.manual.is_none() || (j.topics.is_empty() && j.input["worker"] == "manual"))
         && b.model.enabled
         && b.model.claimed
         && b.model.cloud_chat
@@ -49,7 +50,8 @@ pub(super) fn deliver(b: &mut Board, j: &Job, narrative: &native::Narrative, t: 
     let Target::Chat(chat) = j.target else {
         return false;
     };
-    let case = if let Some(id) = j.topics.first() {
+    let Ok(comparison) = local_comparison::for_job(b, j) else {return false};
+    let case = if let [id] = j.topics.as_slice() {
         let Some(source) = native::source(b, id, t) else {
             return false;
         };
@@ -70,12 +72,14 @@ pub(super) fn deliver(b: &mut Board, j: &Job, narrative: &native::Narrative, t: 
         company: b.model.company,
         reset: b.model.reset_at,
         case,
+        comparison,
     };
     finish_with_issue(
         b,
         j,
         None,
         Some(InvestigationIssue {
+            received: true,
             summary: "回覆已收到｜分析尚未驗證".into(),
             text: RECEIPT.into(),
             chat_message: None,
@@ -116,7 +120,11 @@ fn scoped(b: &Board, chat: u64, e: &Entry) -> bool {
             .messages
             .iter()
             .any(|m| m.number == e.message && m.sent.is_some())
-        && (if e.narrative.is_reference() {
+        && (if let Some(input) = &e.comparison {
+            b.model.local_comparisons.get(&chat) == Some(input)
+                && input.current_readings(b, now()).is_some()
+                && b.model.finals.contains_key(&format!("agent-{}",e.message))
+        } else if e.narrative.is_reference() {
             e.case.as_ref().is_some_and(|(id, _, _)| e.narrative.reference_for(id))
         } else {
             b.model.local_analysis.contains_key(&chat) || b.model.local_questions.contains_key(&chat)
@@ -131,12 +139,14 @@ fn scoped(b: &Board, chat: u64, e: &Entry) -> bool {
         })
 }
 pub(super) fn clear(b: &mut Board) {
+    b.model.finals.clear();
     for e in b.model.local_replies.values() {
         e.narrative.revoke();
     }
     b.model.local_replies.clear();
 }
 pub(crate) fn reconcile(b: &mut Board) {
+    super::final_text::reconcile(b);
     let stale: Vec<_> = b
         .model
         .local_replies
@@ -172,6 +182,11 @@ pub(super) fn project(b: &mut Board) -> Vec<String> {
         .collect();
     let mut labels = Vec::new();
     for e in entries {
+        // In a comparison only show the already supplied case readings.
+        // These are never the model's text or tool claims, and never persisted.
+        let readings = e.comparison.as_ref()
+            .filter(|_| e.narrative.cited_pair())
+            .and_then(|v| v.current_readings(b, now()));
         let Some(m) = b
             .agent
             .messages
@@ -181,6 +196,9 @@ pub(super) fn project(b: &mut Board) -> Vec<String> {
             continue;
         };
         m.text = e.narrative.render();
+        if let Some(readings) = readings {
+            m.evidence = readings;
+        }
         m.advice = None;
         m.retry = None;
         if let Some((id, _, _)) = &e.case {

@@ -4,6 +4,7 @@ import type { Board, Item } from "./main";
 import { visibleCase } from "./laterUpdates";
 import { ticketOpenCode } from "./ticketInvestigation";
 import { Evidence, InvestigationBrief } from "./Activity";
+import { LocalFinalReply } from "./OpenCodeFinalReply";
 import "./openCode.css";
 
 type Environment = {
@@ -16,8 +17,8 @@ type Turn = {
 };
 type Investigation = {
   revision: number; round: number; note: string; question: string; at: number;
-  state: "running" | "done" | "cancelled" | "interrupted" | "failed" | "stale";
-  reviewed: boolean; turns: Turn[];
+  state: "running" | "done" | "received" | "cancelled" | "interrupted" | "failed" | "stale";
+  reviewed: boolean; turns: Turn[]; has_final?: boolean;
 };
 type Snapshot = {
   environment: Environment | null; records: Record<string, Investigation>; error: string;
@@ -143,7 +144,7 @@ type Client = ReturnType<typeof useOpenCode>;
 export function openCodeStatus(record?: Investigation) {
   if (!record) return "";
   return {
-    running: "查證中", done: record.reviewed ? "已覆核" : "待覆核",
+    running: "查證中", done: record.reviewed ? "已覆核" : "待覆核", received: "回覆已收到",
     cancelled: "已取消", interrupted: "待接續", failed: "查證失敗", stale: "結果已失效",
   }[record.state];
 }
@@ -154,7 +155,7 @@ export function OpenCodeQueue({client, board, open}: {
   const rows = Object.values(board.cases).flatMap(c => {
     if (!draftKey(c)) return [];
     const r = client.records[c.id];
-    const active = r?.state === "running" || r?.state === "interrupted" ||
+    const active = r?.state === "running" || r?.state === "interrupted" || (r?.state === "received" && r.has_final) ||
       (r?.state === "done" && !r.reviewed);
     const draft = !!client.draft(c)?.text;
     if (!active && !draft) return [];
@@ -238,7 +239,8 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
   const complete = record?.state === "done";
   const turns = record?.turns ?? [];
   const last = turns.at(-1);
-  const provisional = record?.state === "failed" && last?.round === record.round && !last.evidence.length;
+  const provisional = (record?.state === "failed" || record?.state === "received") &&
+    last?.round === record.round && !last.evidence.length;
   const latest = complete || provisional ? last : undefined;
   const previous = latest ? turns.slice(0, -1) : turns;
   const limit = turns.filter(t => t.round === record?.round).length >= 6;
@@ -276,6 +278,9 @@ export function OpenCodeCase({client, item, sourceReady, historyOnly}: {
           <p>{record.question}</p>
           <p role="status" className={record.state === "interrupted" ? "warning" : undefined}>{record.note}</p>
         </>}
+        {allowed && record?.has_final && <LocalFinalReply
+          key={JSON.stringify([draftKey(item), item.comment_epoch, record.revision])}
+          id={id} revision={record.revision}/>}
         {latest && record && <>
           <Result turn={latest} status={openCodeStatus(record)}/>
           {complete && !!latest.evidence.length && !record.reviewed && <div className="ocRow">

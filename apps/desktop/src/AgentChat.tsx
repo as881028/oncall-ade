@@ -1,4 +1,4 @@
-import {OpenCodeFinalReply} from "./OpenCodeFinalReply";
+import {AdoptionDetails, LocalFinalReply, OpenCodeFinalReply} from "./OpenCodeFinalReply";
 import React, { useState, useRef, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -1125,6 +1125,9 @@ export function AgentChat({
           )}
           {events.slice(start).map((row, index) => {
             const c = row.item, page = row.page;
+            const finalKey = row.current && c?.alert && c.sessions.standard
+              ? `alert-${c.id}-${c.sessions.standard.generation}` : row.id;
+            const hasFinal = b.model.final_keys?.includes(finalKey);
             // Unopened automatic results stay short even when they arrive
             // while the operator is writing a general question.
             if (!advanced && b.model.enabled && row.current && c &&
@@ -1204,9 +1207,9 @@ export function AgentChat({
                     <b>{original.text}</b>
                   </button>}
                   {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
+                  {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
                   {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
                     <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation} running={c.sessions.standard.state==="running"}/>}
-                  {row.current && c?.sessions.standard?.agent_dispatch && <small>證據與採用判定（與上方原文分開）</small>}
                   {activity && <small className="reviewBlock" data-comment-at={activity.at}>
                     {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
                       ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}
@@ -1277,14 +1280,16 @@ export function AgentChat({
                     ? <FollowSummary result={row.followResult} time={time}/>
                     : row.id === "waiting" && b.model.subscription
                     ? <PendingCheck model={b.model}/>
-                    : !row.mine && b.model.question_links?.volatile?.includes(row.id)
-                      ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
-                          style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
-                    : row.advice
-                      ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
-                      : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
-                      : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
-                      : <AnswerText text={row.text}/>}
+                    : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
+                    : <AdoptionDetails separate={!!hasFinal || !!(row.current && c?.sessions.standard?.agent_dispatch &&
+                        (row.turn || c.sessions.standard.issue?.received))}>
+                        {b.model.question_links?.volatile?.includes(row.id)
+                          ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
+                              style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
+                          : row.advice ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
+                          : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
+                          : <AnswerText text={row.text}/>}
+                      </AdoptionDetails>}
                   {row.current && row.turn && c?.sessions.standard?.state === "done" &&
                     c.sessions.standard.runtime?.startsWith("OpenCode") &&
                     row.turn === c.sessions.standard.turns.at(-1) &&

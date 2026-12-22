@@ -13,6 +13,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Context {
     revision: AtomicU64,
+    request: AtomicU64,
     closed: AtomicBool,
     observed: Mutex<Option<[u8; 32]>>,
     process: Mutex<Option<std::sync::Weak<Mutex<Option<std::process::Child>>>>>,
@@ -56,6 +57,11 @@ impl Context {
         self.closed.store(true, Ordering::SeqCst);
         self.advance();
     }
+    // Starting another job expires the transient note, not a separately
+    // bound final for another case. Both still expire on identity changes.
+    pub(super) fn next_request(&self) {
+        self.request.fetch_add(1, Ordering::SeqCst);
+    }
     pub(super) fn lease(self: &Arc<Self>, paths: Vec<PathBuf>) -> Option<Lease> {
         let files = paths
             .into_iter()
@@ -64,6 +70,7 @@ impl Context {
         Some(Lease {
             context: self.clone(),
             revision: self.revision.load(Ordering::SeqCst),
+            request: Some(self.request.load(Ordering::SeqCst)),
             files,
             revoked: Arc::new(AtomicBool::new(false)),
         })
@@ -91,6 +98,7 @@ fn stamp(path: &PathBuf) -> Option<Stamp> {
 pub(crate) struct Lease {
     context: Arc<Context>,
     revision: u64,
+    request: Option<u64>,
     files: Vec<(PathBuf, Stamp)>,
     revoked: Arc<AtomicBool>,
 }
@@ -98,11 +106,17 @@ impl PartialEq for Lease {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.context, &other.context)
             && self.revision == other.revision
+            && self.request == other.request
             && self.files == other.files
             && Arc::ptr_eq(&self.revoked, &other.revoked)
     }
 }
 impl Lease {
+    pub(super) fn for_final(mut self) -> Self {
+        self.request = None;
+        self.revoked = Arc::new(AtomicBool::new(false));
+        self
+    }
     pub(crate) fn revoke(&self) {
         self.revoked.store(true, Ordering::SeqCst);
     }
@@ -111,6 +125,9 @@ impl Lease {
             && !self.revoked.load(Ordering::SeqCst)
             && !self.context.closed.load(Ordering::SeqCst)
             && self.context.revision.load(Ordering::SeqCst) == self.revision
+            && self
+                .request
+                .is_none_or(|n| self.context.request.load(Ordering::SeqCst) == n)
             && self.files.iter().all(|(p, s)| stamp(p).as_ref() == Some(s));
         if !valid {
             self.revoked.store(true, Ordering::SeqCst);
@@ -141,6 +158,17 @@ mod tests {
             c.close();
             assert!(!next.current());
         }
+    }
+    #[test]
+    fn independent_final_survives_other_jobs_but_expires_on_identity_change() {
+        let c = Arc::new(Context::default());
+        let note = c.lease(vec![]).unwrap();
+        let text = note.clone().for_final();
+        c.next_request();
+        assert!(!note.current());
+        assert!(text.current());
+        c.advance();
+        assert!(!text.current());
     }
     #[test]
     fn exited_runtime_cannot_keep_a_reply_current() {

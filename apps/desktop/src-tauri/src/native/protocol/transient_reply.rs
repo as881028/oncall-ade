@@ -4,6 +4,7 @@
 pub(crate) struct Narrative {
     lifetime: Option<crate::native::reply_lifetime::Lease>,
     reference: Option<crate::native::source_reply::QualifiedReply>,
+    cited_pair: bool,
     answer: String,
     gaps: Vec<String>,
     next: String,
@@ -23,10 +24,24 @@ impl Narrative {
         Some(Self {
             lifetime: None,
             reference: None,
+            cited_pair: false,
             answer: answer.into(),
             gaps: gaps.to_vec(),
             next: next.into(),
         })
+    }
+    // The comparison can label its own readings only when the checked
+    // citations include both source values. Retain no model text as proof.
+    pub(super) fn check_pair(&mut self, sources: &[String], quotes: &[String]) {
+        self.cited_pair = sources.len() == 2 && sources.iter().all(|line| {
+            line.split_once(" · ").is_some_and(|(_, value)| {
+                let expected = super::observations::normalize(value);
+                !expected.is_empty() && quotes.contains(&expected)
+            })
+        });
+    }
+    pub(crate) fn cited_pair(&self) -> bool {
+        self.cited_pair
     }
     pub(super) fn bind(&mut self, lease: crate::native::reply_lifetime::Lease) {
         self.lifetime = Some(lease);
@@ -54,6 +69,7 @@ impl Narrative {
         let narrative = Self {
             lifetime: Some(lease),
             reference: turn.source_reply.take(),
+            cited_pair: false,
             answer: std::mem::replace(&mut turn.conclusion,
                 "本機暫存分析回覆，未採用為證據".into()),
             gaps: std::mem::take(&mut turn.gaps),
@@ -118,6 +134,17 @@ mod tests {
         Answer{inputs:vec![],outputs:vec![],text:serde_json::json!({"conclusion":text,"evidence":["未取得的引文"],"next":"核對部署時間"}).to_string(),model:"fixture/model".into(),agent:"watcher".into(),tools:vec![],failed:false,history:History::None,reference_summaries:vec![],reference_notes:vec![]}
     }
     const TEXT: &str = "ENTRY分析：核對「OAuth access token 自動更新失敗」的變更時序";
+    #[test]
+    fn comparison_needs_both_checked_source_values() {
+        let mut n = Narrative::fixture(TEXT).unwrap();
+        let lines = ["Jira OPS-401 · 讀值甲".into(), "Jira OPS-402 · 讀值乙".into()];
+        n.check_pair(&lines, &["讀值甲".into(), "讀值乙".into()]);
+        assert!(n.cited_pair());
+        for quotes in [vec![], vec!["讀值甲".into()], vec!["讀值甲".into(), "改寫乙".into()]] {
+            n.check_pair(&lines, &quotes);
+            assert!(!n.cited_pair());
+        }
+    }
     #[test]
     fn qualified_history_retention_requires_exact_case_fields_and_live_lease() {
         use super::super::reference_tests::{check, receipt};

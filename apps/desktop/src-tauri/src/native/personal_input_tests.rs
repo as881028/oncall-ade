@@ -26,6 +26,77 @@ fn env() -> Environment {
         ..Default::default()
     }
 }
+
+#[test]
+fn legacy_final_is_verbatim_even_when_adoption_fails_and_is_never_persisted() {
+    let mut b = board();
+    let id = "OPS-401";
+    let job = reserve(&mut b, "start", id, "調查延遲", 0, &env(), now()).unwrap();
+    let text = format!("  # 手冊\r\nAPI key=LEGACY_SYNTHETIC\n{}<em>結尾</em>  \n", "授權".repeat(5000));
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    job.settle(
+        entry,
+        Err(protocol::Failure::Stop("回覆含受限欄位的內容，已停止顯示".into())),
+        Some(FinalText::fixture(&text)),
+    );
+    assert_eq!(entry.record.state, "received");
+    assert!(!entry.record.reviewed && entry.record.turns.is_empty());
+    assert_eq!(legacy_final(&b, id, job.revision).unwrap().text(), text);
+    assert!(legacy_final(&b, id, job.revision + 1).is_none());
+    assert!(legacy_final(&b, "OPS-402", job.revision).is_none());
+    let app = App { board: Mutex::new(b.clone()), path: Default::default() };
+    let status = Hub::default().status(&app).unwrap();
+    assert!(status.records[id].has_final);
+    assert!(!serde_json::to_string(&status).unwrap().contains("LEGACY_SYNTHETIC"));
+    assert!(reserve(&mut b, "follow", id, "追問", job.revision, &env(), now()).is_err());
+    let saved = serde_json::to_string(&b.investigations).unwrap();
+    assert!(!saved.contains("LEGACY_SYNTHETIC") && !saved.contains("has_final"));
+    let mut loaded: Value = serde_json::from_str(&saved).unwrap();
+    loaded["records"][id]["final_text"] = json!(text);
+    let mut reopened = b.clone();
+    reopened.investigations = serde_json::from_value(loaded).unwrap();
+    assert!(legacy_final(&reopened, id, job.revision).is_none());
+    for kind in 0..6 {
+        let mut changed = b.clone();
+        match kind {
+            0 => changed.model.reset_at += 1,
+            1 => changed.cases.get_mut(id).unwrap().updated += 1,
+            2 => changed.cases.get_mut(id).unwrap().assignee = "someone-else".into(),
+            3 => changed.model.enabled = false,
+            4 => changed.cases.get_mut(id).unwrap().comment_epoch = Some(1),
+            _ => changed.investigations.records.get_mut(id).unwrap().record.state = "cancelled".into(),
+        }
+        assert!(legacy_final(&changed, id, job.revision).is_none());
+    }
+    reconcile(&mut b, now(), true);
+    assert!(legacy_final(&b, id, job.revision).is_none());
+}
+
+#[test]
+fn legacy_followup_clears_previous_raw_final_and_no_text_is_not_a_success() {
+    let mut b = board();
+    let id = "OPS-401";
+    let first = reserve(&mut b, "start", id, "查證", 0, &env(), now()).unwrap();
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    entry.binding.session = "ses_fixture".into();
+    let turn = serde_json::from_value(json!({
+        "question":"查證","conclusion":"服務延遲","evidence":["OPS-401 監控 231ms"],
+        "gaps":[],"next":"核對時間","tools":[],"at":1,"round":1,
+        "model":"fixture/analyst","agent":"watcher"
+    })).unwrap();
+    first.settle(entry, Ok(turn), Some(FinalText::fixture(" **服務延遲**  ")));
+    assert_eq!(entry.record.state, "done");
+    assert_eq!(legacy_final(&b, id, first.revision).unwrap().text(), " **服務延遲**  ");
+    let follow = reserve(&mut b, "follow", id, "影響範圍", first.revision, &env(), now()).unwrap();
+    assert!(!first.owns(&b));
+    assert!(legacy_final(&b, id, first.revision).is_none());
+    let entry = b.investigations.records.get_mut(id).unwrap();
+    assert!(entry.final_text.is_none());
+    follow.settle(entry, Err(protocol::Failure::Stop("無回覆".into())), None);
+    assert_eq!(entry.record.state, "failed");
+    assert!(legacy_final(&b, id, follow.revision).is_none());
+}
+
 #[test]
 fn legacy_book_keeps_strict_questions_but_typed_terms_are_transient() {
     let mut b = board();

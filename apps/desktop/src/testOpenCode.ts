@@ -9,6 +9,10 @@ export async function testOpenCode(
 ) {
   const {model,config} = await read();
   if(config.scenario === "run-isolation") {const {testRunIsolation}=await import("./testRunIsolation");return testRunIsolation(wait,read,enter);}
+  if (/^gap-entry:[a-z]+:verbatim:/.test(config.scenario)) {
+    const {testVerbatimFinal}=await import("./testSopComparisonNote");
+    return testVerbatimFinal(wait,read,enter,config.scenario);
+  }
   if (/^gap-entry:(sop|comparison):note-contract:/.test(config.scenario)) {
     const {testSopComparisonNote}=await import("./testSopComparisonNote");
     return testSopComparisonNote(wait,read,enter,config.scenario);

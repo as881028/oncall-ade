@@ -543,7 +543,7 @@ impl Runtime {
 
     // Retain the live model, agent and sharing checks on every turn.
     pub(super) fn reply_lease(&self) -> Option<super::reply_lifetime::Lease> {
-        self.reply_context.advance();
+        self.reply_context.next_request();
         self.reply_context.lease(self.reply_paths.clone())
     }
     pub(super) fn probe(&self) -> Result<Environment, String> {

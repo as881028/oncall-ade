@@ -320,7 +320,16 @@ pub(super) fn settle(
         s.state = "blocked".into();
         if let Some(mut issue) = issue.filter(|_| valid) {
             issue.chat_message = Some(m.number);
-            let notice = format!("{} 調查受阻，{}", link.id, issue.summary);
+            let notice = if issue.received {
+                let detail = if issue.summary.starts_with("AI 初版回覆") {
+                    issue.summary.as_str()
+                } else {
+                    "證據待核對"
+                };
+                format!("{} 已收到 OpenCode 回覆，{detail}", link.id)
+            } else {
+                format!("{} 調查受阻，{}", link.id, issue.summary)
+            };
             s.issue = Some(issue);
             b.notice(notice);
             return;

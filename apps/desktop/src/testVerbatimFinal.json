@@ -1,0 +1,11 @@
+{
+  "questions": {
+    "general": "如何判斷服務延遲的影響範圍？",
+    "sop": "查 SOP",
+    "comparison": "比較 OPS-401 和 OPS-402 的延遲原因及影響",
+    "monitor": "重新查證",
+    "manual": ""
+  },
+  "markdown": "## **更新失败**  🔍\n\n\tOAuth access token 自動更新失敗  \npassword=SYNTHETIC_FINAL_ONLY\n<a href=\"https://example.invalid/\">API key</a>\n\n終行   保留間距",
+  "structured": "{\n  \"conclusion\": \"database password 輪替作業需要核對\",\n  \"evidence\": [],\n  \"gaps\": [\"<b>Authorization header</b>\"],\n  \"next\": \"token=SYNTHETIC_FINAL_ONLY\"\n}"
+}

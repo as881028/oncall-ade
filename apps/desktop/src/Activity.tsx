@@ -89,7 +89,7 @@ export function ActivityFeed({
           ? "無法查詢 GitLab Runner"
           : "GitLab 排隊量超過門檻"
       : item
-        ? (recovered
+        ? (msg.includes("已收到 OpenCode 回覆") ? "已收到回覆，證據待核對" : recovered
             ? "告警已解除"
             : error
               ? "調查未完成"

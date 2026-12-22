@@ -43,6 +43,14 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  }
  assert.equal(result.route,entry.route);assert.equal(result.index,entry.index);
  const stored=new DatabaseSync(dbfile);
+ if(entry.gap?.kind==="verbatim") {
+   assert.equal(result.modelTurnsObserved,1,"expected exactly one model turn");
+   for(const table of ["workspace","investigations","cases","history","audit","outbox"]) {
+     const rows=stored.prepare("SELECT * FROM "+table).all();
+     assert(!JSON.stringify(rows).includes("SYNTHETIC_FINAL_ONLY"),"raw final persisted in "+table);
+   }
+   result.noPersistence=true;
+ }
  if(process.env.ADE_JOURNEY_BOUNDARY) {
    const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
    assert(!serialized.includes(entry.term),'rejected source/input persisted');

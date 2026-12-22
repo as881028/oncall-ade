@@ -178,6 +178,7 @@ fn failure(reason: &str) -> InvestigationIssue {
     let (stage, code, action) = failure_fields(reason);
     let summary = format!("調查未完成｜{code}");
     InvestigationIssue {
+        received: false,
         summary: summary.clone(),
         text: format!("{summary}\n階段：{stage}\n本次沒有通過既有核對的結果；未送出或寫回。\n下一步：{action}。"),
         chat_message: None,
@@ -187,7 +188,7 @@ fn failure(reason: &str) -> InvestigationIssue {
 fn received_unadopted(reason: &str) -> InvestigationIssue {
     let (_, code, _) = failure_fields(reason);
     let summary = format!("回覆已收到｜{code}");
-    InvestigationIssue {summary:summary.clone(),text:format!("{summary}\n階段：證據與輸出採用\n本輪 OpenCode 最終文字已收到，原文另列、未經查證；這項採用判定不會隱藏原文。\n下一步：可直接查看原文，本次不需為了顯示回答而重查。未送出或寫回。"),chat_message:None}
+    InvestigationIssue {received:true,summary:summary.clone(),text:format!("{summary}\n階段：證據與輸出採用\n本輪 OpenCode 最終文字已收到，原文另列、未經查證；這項採用判定不會隱藏原文。\n下一步：可直接查看原文，本次不需為了顯示回答而重查。未送出或寫回。"),chat_message:None}
 }
 
 // Only an already scoped, privacy-checked result
@@ -218,33 +219,40 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
         text.push_str(&format!("\n建議下一步　{}", info.next));
     }
     InvestigationIssue {
+        received: true,
         summary: summary.into(),
         text,
         chat_message: None,
     }
 }
 
-fn finish_response(b: &mut Board, j: &Job, response: Result<&native::Analysis, &str>, t: u64) {
-    if let Ok(info)=response {
-        if let Some(narrative)=&info.transient_reply {
-            if super::local_reply::deliver(b,j,narrative,t) {return;}
-            return finish_with_issue(b,j,None,Some(failure("暫存分析綁定已失效")),t);
-        }
-    }
+fn finish_response(
+    b: &mut Board,
+    j: &Job,
+    response: Result<&native::Analysis, &str>,
+    received: bool,
+    t: u64,
+) {
     let issue = match response {
-        Ok(info) => match reply(j, info) {
-            Some(result) => return finish(b, j, Some(result), t),
-            None => unverified(j, info),
-        },
-        Err(reason) => {
-            if ticket::executing(b)
-                .is_some_and(|(id, generation)| crate::final_receipt::received(&id, generation))
-            {
-                received_unadopted(reason)
+        Ok(info) => {
+            if let Some(narrative) = &info.transient_reply {
+                if super::local_reply::deliver(b, j, narrative, t) {
+                    return;
+                }
+                failure("暫存分析綁定已失效")
+            } else if let Some(result) = reply(j, info) {
+                return finish(b, j, Some(result), t);
             } else {
-                failure(reason)
+                unverified(j, info)
             }
         }
+        Err(reason) if received && ticket::executing(b).is_some() => received_unadopted(reason),
+        Err(reason) => failure(reason),
+    };
+    let issue = if received && !issue.received {
+        super::final_text::issue()
+    } else {
+        InvestigationIssue { received, ..issue }
     };
     finish_with_issue(b, j, None, Some(issue), t);
 }
@@ -275,6 +283,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
     let mut trace = Run::new();
     let _context = trace.context();
     trace.begin(Stage::Runtime);
+    let final_text = std::cell::OnceCell::new();
     let result = match &request {
         Request::Ticket {
             id,
@@ -295,18 +304,17 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             let comparison=app.board.lock().map_err(|_| "無法確認比較狀態".to_owned()).and_then(|b|super::local_comparison::for_job(&b,j));
             let snapshot=app.board.lock().map_err(|_| "無法確認監控狀態".to_owned()).and_then(|b|super::monitor_source::for_job(&b,j,now()));
             match (input,comparison,snapshot) {
-                (Ok(None),Ok(None),Ok(Some(v)))=>native::analyze_monitor(hub,&j.input,&v,
-                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
-                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
-                (Ok(None),Ok(Some(v)),Ok(None))=>native::analyze_comparison(hub,&j.input,&v,
-                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
-                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
-                (Ok(None),Ok(None),Ok(None))=>native::analyze(hub,&j.input,
-                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
-                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
-                (Ok(Some(text)),Ok(None),Ok(None))=>native::analyze_local(hub,&j.input,Some(&text),
-                    &|| app.board.lock().is_ok_and(|b| active(&b,j,now())),
-                    &|s| app.board.lock().is_ok_and(|b| within(&b,j,s,now()))).map(Output::Separate),
+                (Ok(local), Ok(comparison), Ok(snapshot))
+                    if [local.is_some(), comparison.is_some(), snapshot.is_some()]
+                        .into_iter().filter(|present| *present).count() <= 1 =>
+                {
+                    native::analyze(
+                        hub, &j.input, local.as_ref(), comparison.as_ref(), snapshot.as_ref(),
+                        &final_text,
+                        &|| app.board.lock().is_ok_and(|b| active(&b, j, now())),
+                        &|s| app.board.lock().is_ok_and(|b| within(&b, j, s, now())),
+                    ).map(Output::Separate)
+                }
                 (Err(error),_,_)|(_,Err(error),_)|(_,_,Err(error))=>Err(error.into()),
                 _=>Err("分析綁定衝突，未送出".into()),
             }
@@ -337,7 +345,13 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             .as_ref()
             .map(Output::analysis)
             .map_err(|f| f.reason.as_str());
-        finish_response(b, j, response, t);
+        let received = final_text.get().filter(|v| v.current());
+        let ticket_received = ticket::executing(b)
+            .is_some_and(|(id, generation)| crate::final_receipt::received(&id, generation));
+        finish_response(b, j, response, ticket_received || received.is_some(), t);
+        if let Some(text) = received {
+            super::final_text::attach(b, j, text, t);
+        }
         let session = case
             .and_then(|id| b.cases.get_mut(id))
             .and_then(|c| c.sessions.get_mut("standard"));
@@ -356,7 +370,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
                 }
             }
             Err(failure) => {
-                b.model.initial_paused |= failure.pause;
+                b.model.initial_paused |= failure.pause && received.is_none() && !ticket_received;
             }
         }
         Ok(())
@@ -425,7 +439,7 @@ mod tests {
                 model: "fixture/analyst".into(),
                 agent: "watcher".into(),
             };
-            finish_response(&mut b, &j, Ok(&analysis), t);
+            finish_response(&mut b, &j, Ok(&analysis), false, t);
             let m = b.agent.messages.last().unwrap();
             assert_eq!(
                 m.text,
@@ -533,7 +547,7 @@ mod tests {
             model: "fixture/analyst".into(),
             agent: "watcher".into(),
         };
-        finish_response(&mut b, &j, Ok(&analysis), t);
+        finish_response(&mut b, &j, Ok(&analysis), false, t);
         let message = b.agent.messages.last().unwrap();
         assert!(message.text.contains(&analysis.answer), "{}", message.text);
         assert!(message.text.contains("AI 初版回覆｜尚未驗證"));
@@ -555,7 +569,7 @@ mod tests {
         assert!(next(&b, t).is_none());
         ticket::investigate(&mut b, id, "", t + 1).unwrap();
         assert!(b.cases[id].sessions["standard"].issue.is_none());
-        finish_response(&mut b, &j, Ok(&analysis), t + 1);
+        finish_response(&mut b, &j, Ok(&analysis), false, t + 1);
         assert_eq!(b.cases[id].sessions["standard"].state, "running");
     }
 
@@ -568,7 +582,7 @@ mod tests {
         assert!(claim(&mut b, &j).unwrap());
         Request::from_job(&mut b, &j, t);
         let reason = "OpenCode 回覆含受限資料，已停止匯入";
-        finish_response(&mut b, &j, Err(reason), t);
+        finish_response(&mut b, &j, Err(reason), false, t);
         assert_eq!(b.agent.messages.last().unwrap().text, failure(reason).text);
         assert!(b.notices[0].contains(&failure(reason).summary));
         b.agent.messages.clear();
@@ -583,7 +597,7 @@ mod tests {
         assert!(claim(&mut b, &alert).unwrap());
         assert!(active(&b, &alert, t));
         let timeout = "讀取 MCP 狀態逾時";
-        finish_response(&mut b, &alert, Err(timeout), t);
+        finish_response(&mut b, &alert, Err(timeout), false, t);
         assert!(b.notices[0].contains(&failure(timeout).summary));
         assert!(next(&b, t).is_none());
 

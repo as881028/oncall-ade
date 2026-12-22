@@ -1,5 +1,5 @@
 pub(crate) mod progress;
-// Bound final assistant text for the normal local Ticket UI. Never serialized
+// Bound final assistant text for local OpenCode views. Never serialized
 // into Board, SQLite, diagnostics, notifications, exports or writeback.
 use crate::{domain::Board, model, now, App};
 use serde::Serialize;
@@ -8,6 +8,60 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
+// Only retained in memory. The WebView reads one authorized reply at a time.
+#[derive(Clone, PartialEq)]
+pub(crate) struct FinalText {
+    text: Arc<str>,
+    lifetime: crate::native::reply_lifetime::Lease,
+    pub(crate) completion: Option<Completion>,
+    pub(crate) source_failed: bool,
+}
+#[derive(Serialize)]
+pub(crate) struct FinalView {
+    text: String,
+    completion: Option<Completion>,
+    source_failed: bool,
+}
+impl From<&FinalText> for FinalView {
+    fn from(value: &FinalText) -> Self {
+        Self {
+            text: value.text().to_owned(),
+            completion: value.completion,
+            source_failed: value.source_failed,
+        }
+    }
+}
+impl FinalText {
+    pub(crate) fn new(
+        parts: &[String],
+        lifetime: crate::native::reply_lifetime::Lease,
+        completion: Option<Completion>,
+        source_failed: bool,
+    ) -> Self {
+        Self {
+            text: parts.concat().into(),
+            lifetime,
+            completion,
+            source_failed,
+        }
+    }
+    pub(crate) fn current(&self) -> bool {
+        !self.text.is_empty() && self.lifetime.current()
+    }
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+    #[cfg(test)]
+    pub(crate) fn fixture(text: &str) -> Self {
+        Self::new(
+            &[text.into()],
+            crate::native::reply_lifetime::Lease::fixture(),
+            Some(Completion::Complete),
+            false,
+        )
+    }
+}
+
 #[derive(Default)]
 struct Store {
     serial: u64,
@@ -137,7 +191,10 @@ fn finish_record(s: &mut Store, serial: Option<u64>) {
 }
 fn receipt_state(r: &Record) -> &'static str {
     if r.received {
-        if r.parts.as_ref().is_some_and(|p| !p.is_empty()) {
+        if r.parts
+            .as_ref()
+            .is_some_and(|p| p.iter().any(|s| !s.is_empty()))
+        {
             "received"
         } else {
             "no_text"
@@ -172,6 +229,15 @@ pub fn interrupted(reason: &'static str) {
         }
     }
 }
+pub(crate) fn main_window(window: &tauri::WebviewWindow) -> bool {
+    window.label() == "main"
+        && window.url().is_ok_and(|url| {
+            (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+                || (matches!(url.scheme(), "http" | "https")
+                    && url.host_str() == Some("tauri.localhost"))
+        })
+}
+
 #[tauri::command]
 pub fn opencode_final_text(
     window: tauri::WebviewWindow,
@@ -179,12 +245,7 @@ pub fn opencode_final_text(
     id: String,
     generation: u64,
 ) -> Result<View, String> {
-    let url = window.url().map_err(|_| "本案回覆不可用")?;
-    if window.label() != "main"
-        || !((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
-            || (matches!(url.scheme(), "http" | "https")
-                && url.host_str() == Some("tauri.localhost")))
-    {
+    if !main_window(&window) {
         return Err("本案回覆不可用".into());
     }
     let b = state.board.lock().map_err(|_| "本案回覆不可用")?;
@@ -542,7 +603,9 @@ pub(crate) fn received(id: &str, generation: u64) -> bool {
         s.records.get(id).is_some_and(|r| {
             r.generation == generation
                 && r.received
-                && r.parts.as_ref().is_some_and(|p| !p.is_empty())
+                && r.parts
+                    .as_ref()
+                    .is_some_and(|p| p.iter().any(|s| !s.is_empty()))
         })
     })
 }

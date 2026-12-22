@@ -1,5 +1,5 @@
-// Authorized current general request; hostile synthetic model outputs must fail
-// the original UI acceptance, retain only a safe retry diagnostic, and not persist.
+// The structured acceptance still fails for these unverified conclusions.
+// The raw reply has an independent receipt and must not prompt a resend.
 const assert=require('node:assert/strict'),path=require('node:path');
 const samples={assignment:'token=SYNTHETIC_OUTPUT_VALUE',ambiguous:'token 機密短語',foreign:'OPS-499 授權設定需要檢查',encoded:'%74oken=SYNTHETIC_OUTPUT_VALUE',tail:'token rotation failed；value: SYNTHETIC_OUTPUT_VALUE'};
 if(process.env.ADE_OUTPUT_REPLY_NEGATIVE) {
@@ -17,10 +17,11 @@ if(process.env.ADE_OUTPUT_REPLY_NEGATIVE) {
   const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(t=>db.prepare('SELECT * FROM '+t).all()).map(JSON.stringify).join('\n');
   for(const marker of [payload,'SYNTHETIC_OUTPUT_VALUE','機密短語','OPS-499'])assert(!serialized.includes(marker),'rejected output persisted');
   const state=JSON.parse(db.prepare('SELECT data FROM workspace WHERE id=1').get().data),message=state.agent.messages.at(-1);
-  assert(message.retry,'missing rejection diagnostic');assert.deepEqual(message.evidence,[]);assert.equal(message.advice??null,null);
-  assert(!message.text.includes('本輪分析回覆僅本機暫存'),'rejected value acquired display receipt');
+  assert.equal(message.retry??null,null,'received text must not request a retry');
+  assert.match(message.text,/^已收到 OpenCode 回覆/);assert.deepEqual(message.evidence,[]);assert.equal(message.advice??null,null);
+  assert(!message.text.includes('本輪分析回覆僅本機暫存'),'raw value acquired a structured analysis note');
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);db.close();
-  process.exitCode=0;console.log('OUTPUT_NEGATIVE=PASS model dispatched; unsafe reply rejected; no raw persistence or outbox');
+  process.exitCode=0;console.log('OUTPUT_NEGATIVE=PASS model dispatched; received without adoption, retry, raw persistence or outbox');
  };
 } else {
  const {spawnSync}=require('node:child_process'),binary=path.resolve(process.argv[2]);let passed=0,failed=0;

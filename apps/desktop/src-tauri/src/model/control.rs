@@ -33,6 +33,14 @@ pub(super) fn status(c: &Case) -> &str {
         Some("running") => "待執行或調查中",
         Some("cancelled") => "已取消",
         Some("interrupted") => "中斷，可重新查證",
+        Some("blocked")
+            if c.sessions["standard"]
+                .issue
+                .as_ref()
+                .is_some_and(|i| i.received) =>
+        {
+            "已收到回覆，證據待核對"
+        }
         Some("blocked") => "受阻，可重新查證",
         _ if c.changed => "資料有更新，待重新查證",
         Some("done") if c.alert => "調查完成，告警尚未解除",

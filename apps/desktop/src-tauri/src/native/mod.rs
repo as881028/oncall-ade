@@ -7,14 +7,15 @@ pub(crate) use protocol::verified_quote::{VerifiedQuote,HistoricalEvidence,histo
 pub(crate) use protocol::{source_contains, check_source_prose};
 mod references;
 mod runtime;
-mod reply_lifetime;
+pub(crate) mod reply_lifetime;
 #[cfg(test)]
 mod tests;
 mod ticket;
-pub(crate) use ticket::{analyze, analyze_local, analyze_comparison, analyze_monitor, investigate, Analysis, Outcome};
+pub(crate) use ticket::{analyze, investigate, Analysis, Outcome};
 
 use crate::{
     domain::{Board, Case},
+    final_receipt::{FinalText, FinalView},
     model, now,
     privacy::check_text,
     App,
@@ -24,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    cell::OnceCell,
     collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
@@ -112,12 +114,33 @@ struct Entry {
     // UI-only input; storage serializes Book independently of Board.
     #[serde(skip)]
     local_question: Option<model::local_analysis::Text>,
+    // Raw text belongs only to this revision, never to a durable turn or
+    // the all-cases status response.
+    #[serde(skip)]
+    final_text: Option<FinalText>,
+    #[serde(skip)]
+    reset_at: u64,
+    #[serde(skip)]
+    comment_epoch: Option<u64>,
     record: Record,
     source: String,
     binding: protocol::Binding,
 }
+impl Entry {
+    fn final_scope(&self, b: &Board, id: &str) -> bool {
+        matches!(self.record.state.as_str(), "received" | "done")
+            && self.reset_at == b.model.reset_at
+            && b.config.onboarded
+            && !b.unconfirmed.cases.contains_key(id)
+            && b.cases.get(id).is_some_and(|c| c.comment_epoch == self.comment_epoch)
+    }
+}
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 struct Record {
+    // Availability only, set on a live status copy. The raw reply is read
+    // through a separate per-revision command.
+    #[serde(skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    has_final: bool,
     revision: u64,
     round: u64,
     state: String,
@@ -247,6 +270,9 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
         b.unconfirmed.cases.contains_key(id) || source(b, id, t).as_deref() == Some(&c.source)
     });
     book.records.retain(|id, e| {
+        if restart || !e.final_scope(b, id) {
+            e.final_text = None;
+        }
         let r = &mut e.record;
         if restart { e.local_question=None; for turn in &mut r.turns { turn.ephemeral_evidence.clear(); } }
         if restart && r.state == "running" {
@@ -266,6 +292,7 @@ pub(super) fn reconcile(b: &mut Board, t: u64, restart: bool) {
         }
         if r.state != "stale" && source(b, id, t).as_deref() != Some(&e.source) {
             e.local_question=None;
+            e.final_text = None;
             for turn in &mut r.turns { turn.ephemeral_evidence.clear(); }
             r.state = "stale".into();
             r.reviewed = false;
@@ -323,6 +350,7 @@ impl Hub {
             .map(|(id, e)| {
                 let mut r = e.record.clone();
                 if source(&b,id,now()).as_deref()==Some(&e.source) {
+                    r.has_final = e.final_scope(&b, id) && e.final_text.as_ref().is_some_and(FinalText::current);
                     if let Some(q)=&e.local_question { r.question=format!("{}（本機暫存，原文不保存）",q.as_str()); }
                     for turn in &mut r.turns {
                         turn.evidence.extend(turn.ephemeral_evidence.clone());
@@ -557,6 +585,9 @@ fn reserve(
         Some(body)
     };
     b.investigations.serial += 1;
+    e.final_text = None;
+    e.reset_at = b.model.reset_at;
+    e.comment_epoch = c.comment_epoch;
     r.revision = b.investigations.serial;
     r.at = t;
     r.reviewed = false;
@@ -603,7 +634,8 @@ impl Job {
         Ok(())
     }
     fn run(mut self, app: &App, rt: &Runtime) {
-        let result = self.execute(app, rt);
+        let final_text = OnceCell::new();
+        let result = self.execute(app, rt, &final_text);
         // Cancellation/reassignment wins races with a delayed response. Only
         // touch the private session opened for this worker, never a global one.
         // A failed read cannot tell us whether the provider finished. Keep
@@ -615,51 +647,63 @@ impl Job {
         {
             self.binding.abort_if_owned(rt);
         }
-        let settled = self.publish(app, |e| {
-            let r = &mut e.record;
-            r.at = now();
-            match result {
-                Ok(mut turn) => {
-                    if self.question == LOCAL_RECEIPT {
-                        turn.keep_transient_evidence(&self.id);
-                    }
-                    let accepted = !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty();
-                    r.turns.push(turn);
-                    if r.turns.len() > 24 {
-                        r.turns.remove(0);
-                    }
-                    if !accepted {
-                        r.note = "僅有 AI 初判，缺少可核對的證據，請查看本輪說明".into();
-                        r.state = "failed".into();
-                    } else {
-                        r.note = "查案完成，請核對證據".into();
-                        r.state = "done".into();
-                    }
-                }
-                Err(protocol::Failure::Stop(reason) | protocol::Failure::Unavailable(reason)) => {
-                    r.state = "failed".into();
-                    r.note = reason;
-                }
-                Err(protocol::Failure::Unknown) => {
-                    if e.binding.message.is_empty() {
-                        r.state = "failed".into();
-                        r.note = "OpenCode 無法確認查案環境，未送出問題".into();
-                    } else {
-                        r.state = "interrupted".into();
-                        r.note = INTERRUPTED.into();
-                    }
-                }
-            }
-        });
+        let settled = self.publish(app, |e| self.settle(e, result, final_text.into_inner()));
         if settled.is_err() {
             // Time alone can expire an assignment. Complete reconciliation
             // even when no poll has arrived since the worker lost ownership.
             let _ = app.change(|_| Ok(()));
         }
     }
-    fn execute(&mut self, app: &App, rt: &Runtime) -> protocol::Result<Turn> {
+    fn settle(&self, e: &mut Entry, result: protocol::Result<Turn>, final_text: Option<FinalText>) {
+        e.final_text = final_text.filter(FinalText::current);
+        let r = &mut e.record;
+        r.at = now();
+        match result {
+            Ok(mut turn) => {
+                if self.question == LOCAL_RECEIPT {
+                    turn.keep_transient_evidence(&self.id);
+                }
+                let accepted = !turn.evidence.is_empty() || !turn.ephemeral_evidence.is_empty();
+                r.turns.push(turn);
+                if r.turns.len() > 24 {
+                    r.turns.remove(0);
+                }
+                if accepted {
+                    r.note = "查案完成，請核對證據".into();
+                    r.state = "done".into();
+                    return;
+                }
+                r.note = "僅有 AI 初判，缺少可核對的證據，請查看本輪說明".into();
+                r.state = "failed".into();
+            }
+            Err(protocol::Failure::Stop(reason) | protocol::Failure::Unavailable(reason)) => {
+                r.state = "failed".into();
+                r.note = reason;
+            }
+            Err(protocol::Failure::Unknown) if e.binding.message.is_empty() => {
+                r.state = "failed".into();
+                r.note = "OpenCode 無法確認查案環境，未送出問題".into();
+            }
+            Err(protocol::Failure::Unknown) => {
+                r.state = "interrupted".into();
+                r.note = INTERRUPTED.into();
+            }
+        }
+        if e.final_text.is_some() {
+            r.state = "received".into();
+            r.note = "本輪尚未查證，原文僅在本機暫存，重開後不保留。".into();
+        }
+    }
+
+    fn execute(
+        &mut self,
+        app: &App,
+        rt: &Runtime,
+        final_text: &OnceCell<FinalText>,
+    ) -> protocol::Result<Turn> {
         let mut binding = self.binding.clone();
         let request = protocol::Request {
+            final_text: Some(final_text),
             allow_transient: false,
             question: &self.question,
             round: self.round,
@@ -687,6 +731,31 @@ impl Job {
         self.binding = binding;
         result
     }
+}
+
+fn legacy_final<'a>(b: &'a Board, id: &str, revision: u64) -> Option<&'a FinalText> {
+    let e = b.investigations.records.get(id)?;
+    if e.record.revision != revision
+        || !e.final_scope(b, id)
+        || source(b, id, now()).as_deref() != Some(&e.source)
+    {
+        return None;
+    }
+    e.final_text.as_ref().filter(|v| v.current())
+}
+
+#[tauri::command]
+pub(super) fn native_final_text(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<App>>,
+    id: String,
+    revision: u64,
+) -> Result<Option<FinalView>, String> {
+    if !crate::final_receipt::main_window(&window) {
+        return Err("本案回覆不可用".into());
+    }
+    let b = state.board.lock().map_err(|_| LOCK)?;
+    Ok(legacy_final(&b, &id, revision).map(FinalView::from))
 }
 
 #[tauri::command]

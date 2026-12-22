@@ -778,7 +778,7 @@ impl Answer<'_> {
         }
         proofs.retain(|p|ticket.is_some_and(|id|answer.evidence.iter().any(|q|p.covers(id,q))));
         let transient_reply=if transient.get() {
-            let narrative=transient_reply::Narrative::new(&originals.0,&originals.1,&originals.2)
+            let mut narrative=transient_reply::Narrative::new(&originals.0,&originals.1,&originals.2)
                 .ok_or_else(||Stop("回覆含受限資料，未顯示暫存分析".into()))?;
             // Every original field must remain in the current request scope;
             // replacing a field with a receipt must not conceal a foreign ID.
@@ -786,6 +786,7 @@ impl Answer<'_> {
                 .all(|s|within(s) && ticket.is_none_or(|id|verified_quote::same_case_mentions(s,id))) {
                 return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
             }
+            narrative.check_pair(sources.unwrap_or_default(), &answer.evidence);
             answer.conclusion="本機暫存分析回覆，未採用為證據".into();
             answer.gaps.clear();answer.next.clear();answer.evidence.clear();proofs.clear();
             Some(narrative)
@@ -816,7 +817,7 @@ impl Answer<'_> {
     }
 }
 
-// Metadata-only receipt validation for the normal local Ticket view. Never admit tools,
+// Metadata-only validation for all local final-text views. Never admit tools,
 // reasoning, old rows or content as evidence, and never parse final text as JSON.
 fn bound_final_parts(
     messages: &Value,
@@ -1180,6 +1181,7 @@ fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &B
 // Every entry point uses the same authenticated transport, per-session
 // restrictions, ownership checks, evidence gate and timeout.
 pub(super) struct Request<'a> {
+    pub final_text: Option<&'a std::cell::OnceCell<receipt::FinalText>>,
     pub allow_transient: bool,
     pub question: &'a str,
     pub round: u64,
@@ -1274,7 +1276,7 @@ impl Request<'_> {
             };
             self.current()?;
             let mut waiting_for_final = false;
-            if crate::final_receipt::recording() {
+            if self.final_text.is_some() || receipt::recording() {
                 let final_parts = bound_final_parts(&messages, binding, &env)?;
                 if let Some(counts) = observed_tools(&messages, binding, &env) {
                     receipt::tools(counts);
@@ -1287,7 +1289,6 @@ impl Request<'_> {
                         .map_err(Unavailable)?;
                     binding.verify(rt)?;
                     self.current()?;
-                    crate::final_receipt::capture(self.ticket, parts);
                     let completion = messages
                         .as_array()
                         .and_then(|v| v.last())
@@ -1301,7 +1302,18 @@ impl Request<'_> {
                         .skip(1)
                         .flat_map(|r| r["parts"].as_array().into_iter().flatten())
                         .any(|p| p["type"] == "tool" && tool_failed(&p["state"]));
-                    crate::final_receipt::receipt_details(completion, source_failed);
+                    // The complete, bound assistant text is independent of
+                    // parsing, privacy checks and evidence adoption below.
+                    if let Some(cell) = self.final_text {
+                        if let Some(lease) = reply_lease.clone().map(|l| l.for_final()) {
+                            let _ = cell.set(receipt::FinalText::new(
+                                &parts, lease, completion, source_failed,
+                            ));
+                        }
+                    } else {
+                        receipt::capture(self.ticket, parts);
+                        receipt::receipt_details(completion, source_failed);
+                    }
                     receipt::phase(ReceiptPhase::Validation);
                 } else {
                     // Content/evidence checks must not stop reception halfway

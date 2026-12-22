@@ -161,9 +161,10 @@ fn collect(old: Option<&Case>, c: &Case) -> Vec<Event> {
         events.push(Event::Reviewable)
     }
     let blocked = |v: &Case| {
-        v.sessions
-            .get("standard")
-            .is_some_and(|s| matches!(s.state.as_str(), "blocked" | "interrupted"))
+        v.sessions.get("standard").is_some_and(|s| {
+            matches!(s.state.as_str(), "blocked" | "interrupted")
+                && !s.issue.as_ref().is_some_and(|i| i.received)
+        })
     };
     if !blocked(old) && blocked(c) {
         events.push(Event::Blocked)

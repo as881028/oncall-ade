@@ -84,7 +84,7 @@ function outcome(c: Item, entry: Seen, gap: boolean) {
   const s = c.sessions.standard;
   switch (s.state) {
     case "cancelled": return "已取消";
-    case "blocked": return "查證受阻";
+    case "blocked": return s.issue?.received ? "已收到回覆，證據待核對" : "查證受阻";
     case "interrupted": return "查證中斷";
     case "done": {
       const turn = s.turns[entry.turns];

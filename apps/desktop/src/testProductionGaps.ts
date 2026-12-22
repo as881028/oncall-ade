@@ -38,7 +38,7 @@ export async function testProductionGaps(wait:(f:()=>boolean)=>Promise<void>,rea
    if(status.records[id])return result("FAIL"); // Transfer must not start or reserve a model call.
    await wait(()=>!!pane()?.querySelector<HTMLButtonElement>('[data-native="start"]:enabled'));
    stage="explicit-dispatch";pane()!.querySelector<HTMLButtonElement>('[data-native="start"]')!.click();
-   await wait(()=>["done","failed"].includes(pane()?.dataset.state||"") || !!pane()?.querySelector('[role="alert"]'));
+   await wait(()=>["done","failed","received"].includes(pane()?.dataset.state||"") || !!pane()?.querySelector('[role="alert"]'));
    if(kind==="foreign") {
     if([...pane()!.querySelectorAll(".proofRow")].some(row=>row.textContent?.includes("OTHER-999")))return result("FAIL");
     stage="foreign-source-not-adopted";return result(pane()?.dataset.state!=="done"?"PASS":"FAIL");

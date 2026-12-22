@@ -538,6 +538,8 @@ fn main() {
             final_receipt::opencode_final_text,
             native::native_route,
             native::native_status,
+            native::native_final_text,
+            model::final_text::opencode_reply,
             native::native_action,
             native::native_check,
             native::native_ui_test,

@@ -119,3 +119,4 @@ P0–P7 已完成一輪合成演練。勾選只代表該項在外部測試範圍
 |---|---|---|---|---|
 | 2026-12-18 V1.2 | P0-01、P0-06 外部與合成調查 | macOS arm64 | [通過及限制](../validation/phase0-external.md) | P0-02 至 P0-07 公司部分與整合待驗，負責人待指派 |
 | 2026-12-18 V1.2 | P1–P7 | macOS arm64 | [桌面與回饋測試](../validation/external-desktop.md) | [逐階段內部驗證](../handoff/INTERNAL_HANDOFF.md)，負責人待指派 |
+| 2026-12-22 V2.97.21 | D03、D04、D13 原文顯示 | macOS arm64、OpenCode 1.19.6 | [合成測試](../validation/v2.97.21.md) | 公司環境及其他平台待驗，內部 Agent 複驗 |

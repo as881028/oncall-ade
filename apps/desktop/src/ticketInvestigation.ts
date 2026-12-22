@@ -87,6 +87,8 @@ export function ticketIssueMessage(b: Board, c: Item) {
   if (number && b.agent.messages.some(m => {
     if(m.number!==number || m.sent?.cases?.length!==1 || m.sent.cases[0]!==c.id)return false;
     if(m.retry)return true;
+    if (s.issue?.received && m.text === s.issue.text &&
+        !m.advice && m.evidence.length === 0) return true;
     // A successful local note deliberately has no retry action. Reuse only
     // its exact host-issued row so the case also uses the inert renderer.
     const leased=b.model.question_links?.volatile?.includes("agent-"+number);

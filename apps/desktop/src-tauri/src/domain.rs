@@ -59,6 +59,10 @@ pub struct Case {
 // A blocked attempt is visible after a restart but cannot serve as a Turn.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvestigationIssue {
+    // A delivered answer can still lack verified evidence. Do not offer
+    // recovery or a failed-request status just because adoption failed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub received: bool,
     pub summary: String,
     pub text: String,
     pub chat_message: Option<u64>,

@@ -1,4 +1,4 @@
-import {OpenCodeFinalReply} from "./OpenCodeFinalReply";
+import {AdoptionDetails, LocalFinalReply, OpenCodeFinalReply} from "./OpenCodeFinalReply";
 import {SafeDiagnostics} from "./SafeDiagnostics";
 import {
   Activity,
@@ -52,7 +52,7 @@ export type Turn = {
   evidence: string[];
 };
 type Session = {
-  issue?: {summary: string; text: string; chat_message: number | null};
+  issue?: {received?: boolean; summary: string; text: string; chat_message: number | null};
   agent_dispatch?: boolean;
   generation: number;
   model?: string;
@@ -139,6 +139,7 @@ export type Board = {
     executing?: [string, number];
     requested?: [string, number];
     answer_comments?: Record<number, string>;
+    final_keys?: string[];
     question_links?: {active?: number; queued: number[]; replies: [number, number][]; interrupted?:number; volatile?:string[]};
     progress?: {role: string; stale: boolean; readings: Record<string, string>};
     company: boolean; cloud_chat: boolean;
@@ -314,7 +315,7 @@ function Details({
   const historyOnly = b.model.company || (b.model.cloud_chat && !native.draft(c)?.text);
   const legacy = native.records[c.id];
   const resumeNative = native.draft(c)?.text || legacy?.state === "running" ||
-    legacy?.state === "interrupted" || (legacy?.state === "done" && !legacy.reviewed);
+    legacy?.state === "received" || legacy?.state === "interrupted" || (legacy?.state === "done" && !legacy.reviewed);
   const nativeTicket = b.model.enabled && !c.alert && (!historyOnly || !!legacy) &&
     (advanced || !!resumeNative || nativeEntry?.id === c.id);
   React.useLayoutEffect(() => {
@@ -415,7 +416,7 @@ function Details({
                   <small>
                     {s
                       ? b.model.enabled
-                        ? (s.runtime || "平台") + " · " + states[s.state]
+                        ? (s.runtime || "平台") + " · " + (s.issue?.received ? "回覆已收到" : states[s.state])
                         : s.id + " · " + s.skill + " · " + states[s.state]
                       : initialTicketLabel(b, c) ?? (investigation ? "待調查" : "尚未建立對話")}
                     　
@@ -427,10 +428,14 @@ function Details({
                 {round === "standard" && (advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
                 {round==="standard" && s?.agent_dispatch && !c.alert && b.model.analysis_engine==="opencode" &&
                   <OpenCodeFinalReply id={c.id} generation={s.generation} running={active}/>}
+                {round === "standard" && c.alert && s && b.model.final_keys?.includes(`alert-${c.id}-${s.generation}`) &&
+                  <LocalFinalReply key={`alert-${c.id}-${s.generation}`} replyKey={`alert-${c.id}-${s.generation}`}/>}
                 {s?.state === "blocked" && s.issue && (
                   <article aria-live="polite">
-                    <small>本次調查未完成　{s.question}</small>
-                    <AnswerText text={s.issue.text}/>
+                    <small>{s.issue.received ? "已收到回覆，證據待核對" : "本次調查未完成"}　{s.question}</small>
+                    <AdoptionDetails separate={!!s.issue.received}>
+                      <AnswerText text={s.issue.text}/>
+                    </AdoptionDetails>
                   </article>
                 )}
                 {s?.turns.map((t, i) => (
@@ -442,9 +447,13 @@ function Details({
                       {clock(t.time)}　{t.chat_message && "主 Agent 派工 · "}
                       {t.automatic ? "自動初查" : t.question === "首次唯讀查證" ? "首次調查" : t.question}
                     </small>
-                    {t.advice
-                      ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
-                      : <AnswerText text={s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer)}/>}
+                    <AdoptionDetails separate={round === "standard" && s.state === "done" &&
+                        (s.agent_dispatch || !!b.model.final_keys?.includes(`alert-${c.id}-${s.generation}`)) &&
+                        i === s.turns.length - 1}>
+                      {t.advice
+                        ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
+                        : <AnswerText text={s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer)}/>}
+                    </AdoptionDetails>
                     {b.model.enabled &&
                       s.draft && c.contact?.next == null && !c.review?.at &&
                       t === lastInvestigation(s.turns) &&
@@ -937,7 +946,7 @@ function Overview({
             <button key={c.id} onClick={() => open(c.id)}>
               <small>{c.alert ? "監控" : c.id}</small>
               <span>{c.title}</span>
-              <small>{states[c.sessions.standard?.state] || "待調查"}　›</small>
+              <small>{c.sessions.standard?.issue?.received ? "回覆已收到" : states[c.sessions.standard?.state] || "待調查"}　›</small>
             </button>
           ))}
         {!active.length && <p>目前沒有未結事件或待辦，請一併核對來源狀態。</p>}
@@ -1091,7 +1100,7 @@ function App() {
     critical = alerts.filter((c) => c.severity === 3),
     blocked = active.filter((c) =>
       Object.values(c.sessions).some((s) =>
-        ["timeout", "interrupted", "blocked"].includes(s.state),
+        ["timeout", "interrupted", "blocked"].includes(s.state) && !s.issue?.received,
       ),
     ),
     filtered = !!keyword.trim() || (advanced && (filter !== "全部" || env !== "全部")),
@@ -1161,7 +1170,7 @@ function App() {
           {!advanced && b.model.enabled ? shiftLabels[shiftCard(b,c,Math.floor(Date.now()/1000)).status] :
             initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
             : c.prompt?.kind === "review" && c.sessions.standard?.state === "done" ? "待人工覆核"
-            : states[c.sessions.standard?.state] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
+            : c.sessions.standard?.issue?.received ? "回覆已收到" : states[c.sessions.standard?.state] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
         </small>
         {c.alert && (
           <b>

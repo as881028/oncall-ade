@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 mod analysis;
+pub(crate) mod final_text;
 pub(crate) mod local_reply;
 pub(crate) mod local_analysis;
 pub(crate) mod local_comparison;
@@ -57,6 +58,11 @@ pub struct State {
     local_questions: std::collections::BTreeMap<u64, local_question::Input>,
     #[serde(skip)]
     local_replies: std::collections::BTreeMap<u64, local_reply::Entry>,
+    #[serde(skip)]
+    finals: std::collections::BTreeMap<String, final_text::Entry>,
+    // Only display keys, never the text, on copies returned to the WebView.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    final_keys: Vec<String>,
     #[serde(skip)]
     local_comparisons: std::collections::BTreeMap<u64, local_comparison::Input>,
     // One in-memory reservation for the active model question. Never replay on boot.
@@ -1052,7 +1058,7 @@ fn finish_with_issue(
     b.model.status = if ok {
         "上次調查成功"
     } else if let Some(problem) = &issue {
-        &problem.summary
+        if problem.received { "已收到 OpenCode 回覆，證據待核對" } else { &problem.summary }
     } else {
         "無法取得回覆"
     }
@@ -1067,7 +1073,8 @@ fn finish_with_issue(
     match &j.target {
         Target::Chat(id) => {
             let cloud = b.model.subscription && (j.manual.is_none() || ticket::native_mode(b));
-            let retry = (cloud && b.model.claimed && !ok).then(|| crate::agent::Retry {
+            let retry = (cloud && b.model.claimed && !ok && !issue.as_ref().is_some_and(|i| i.received))
+                .then(|| crate::agent::Retry {
                 scope: b.model.scope.clone(),
                 prefixed: b.model.scope_prefixed,
                 company: b.model.company,
@@ -1158,7 +1165,11 @@ fn finish_with_issue(
             } else {
                 s.state = "blocked".into();
                 let reason = issue.as_ref().map_or("請重試", |p| p.summary.as_str());
-                let notice = format!("{id} 調查受阻，{reason}");
+                let notice = if issue.as_ref().is_some_and(|i| i.received) {
+                    format!("{id} 已收到 OpenCode 回覆，證據待核對")
+                } else {
+                    format!("{id} 調查受阻，{reason}")
+                };
                 s.issue = issue;
                 b.notice(notice)
             }

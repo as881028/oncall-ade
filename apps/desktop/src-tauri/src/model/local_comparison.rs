@@ -23,6 +23,12 @@ impl Input {
                     || self.ids.iter().any(|id| id.eq_ignore_ascii_case(v))
             })
     }
+    pub(super) fn current_readings(&self, b: &Board, t: u64) -> Option<Vec<String>> {
+        if !visible(b, self, t) || incident_sources(b, self.ids.clone()).1 != self.readings {
+            return None;
+        }
+        self.readings.iter().map(|(name, v)| Some(format!("{name} · {}", v.as_str()?))).collect()
+    }
     pub(crate) fn matches(&self, input: &Value) -> bool {
         input["kind"] == "chat"
             && input["worker"] == "correlation"

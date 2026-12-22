@@ -122,16 +122,18 @@ async function model(req, res) {
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
   const analysis = analysisFixture && analysisFixture.analysis(messages, index, returned.length);
+  const entry = process.env.ADE_ENTRY_ACCEPTANCE && JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
+  const verbatim = entry?.gap?.kind === "verbatim" && require("../../apps/desktop/src/testVerbatimFinal.json");
   if (analysis?.entryFail) {
     res.writeHead(400,{"content-type":"application/json"});res.end(JSON.stringify({error:{message:"synthetic retry control",type:"invalid_request_error"}}));return;
   }
-  if (analysis && process.env.ADE_ENTRY_ACCEPTANCE && !process.env.ADE_RUN_ISOLATION) {
-    const entry=JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
+  if (analysis && entry && !process.env.ADE_RUN_ISOLATION) {
     if(entry.gap && entry.gap.route==='sop') {
       if(!returned.length)return stream(res,null,'skill',{name:skill});
       if(returned.length===1)return stream(res,null,'desk_manual',{keywords:'服務延遲'});
       assert.equal(returned.length,2);assert(JSON.stringify(returned[1]).includes(entry.gap.kind==='foreign'?'OTHER-999':entry.gap.kind.includes('trusted')?'維護作業狀態待核對':entry.term));
       analysisFixture.gapReferenceObserved=true;
+      if (verbatim) return stream(res, verbatim.structured);
       return stream(res,JSON.stringify(entry.gap.kind==='foreign'?{conclusion:'OTHER-999 合成他案內容',evidence:['OTHER-999 合成他案內容'],next:'核對部署時間'}:{...analysis,conclusion:analysis.conclusion+'；依手冊先核對變更時序',evidence:[],gaps:['手冊參考，非本案證據']}));
     }
     if(entry.gap?.route==='comparison' && entry.gap.kind==='foreign') {
@@ -147,6 +149,7 @@ async function model(req, res) {
     if (!returned.length) return stream(res, null, "skill", { name: skill });
     assert.equal(returned.length, 1);
     assert(JSON.stringify(returned[0]).includes("USE-BOTH-READS"), "Skill did not run");
+    if (verbatim) return stream(res, entry.route === "comparison" ? verbatim.structured : verbatim.markdown);
     if(process.env.ADE_RUN_ISOLATION)await sleep(1200);
     return stream(res, JSON.stringify(analysis));
   }
@@ -226,6 +229,10 @@ async function model(req, res) {
     if(entry.gap?.route==='forward') {
       const line=messages[index].content;assert(JSON.stringify(line).includes(entry.question),'forward question changed');
       if(entry.gap.kind==='foreign')return stream(res,JSON.stringify({conclusion:'OTHER-999 合成他案內容',evidence:[evidence[0]],next:'核對部署時間'}));
+    }
+    if (verbatim) {
+      completed.push(id);
+      return stream(res, verbatim.markdown);
     }
     if(entry.route==="feedback") {
       if(returned.length===3)return stream(res,null,"desk_search",{keywords:"服務延遲"});
@@ -367,6 +374,7 @@ async function execute(file, args, cwd, extra = {}) {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];
     assert(!output.includes(key) && !diagnostic.includes(key), "credential in output");
+    if(process.env.ADE_ENTRY_ACCEPTANCE)assert(!(output+diagnostic).includes("SYNTHETIC_FINAL_ONLY"),"Raw final entered process output");
     if(company?.preview) assert.doesNotMatch(output+diagnostic,
       /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");

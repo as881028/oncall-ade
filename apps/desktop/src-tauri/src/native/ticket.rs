@@ -164,6 +164,7 @@ fn stop(failure: protocol::Failure, binding: &protocol::Binding, rt: &Runtime) -
     }
 }
 
+#[cfg(test)]
 fn analysis_prompt(
     input: &Value,
     scoped: &dyn Fn(&str) -> bool,
@@ -245,29 +246,22 @@ fn analysis_prompt_with_text(input:&Value,scoped:&dyn Fn(&str)->bool,local:Optio
 pub(crate) fn analyze(
     hub: &Hub,
     input: &Value,
+    local: Option<&crate::model::local_analysis::Text>,
+    comparison: Option<&crate::model::local_comparison::Input>,
+    snapshot: Option<&crate::model::monitor_source::Snapshot>,
+    final_text: &OnceCell<FinalText>,
     active: &dyn Fn() -> bool,
     scoped: &dyn Fn(&str) -> bool,
 ) -> Result<Analysis, Failure> {
-    analyze_local(hub,input,None,active,scoped)
-}
-pub(crate) fn analyze_local(hub:&Hub,input:&Value,local:Option<&crate::model::local_analysis::Text>,active:&dyn Fn()->bool,scoped:&dyn Fn(&str)->bool)->Result<Analysis,Failure> {
-    analyze_bound(hub,input,local,None,None,active,scoped)
-}
-pub(crate) fn analyze_comparison(hub:&Hub,input:&Value,comparison:&crate::model::local_comparison::Input,active:&dyn Fn()->bool,scoped:&dyn Fn(&str)->bool)->Result<Analysis,Failure> {
-    analyze_bound(hub,input,None,Some(comparison),None,active,scoped)
-}
-pub(crate) fn analyze_monitor(hub:&Hub,input:&Value,snapshot:&crate::model::monitor_source::Snapshot,active:&dyn Fn()->bool,scoped:&dyn Fn(&str)->bool)->Result<Analysis,Failure> {
-    analyze_bound(hub,input,None,None,Some(snapshot),active,scoped)
-}
-fn analyze_bound(hub:&Hub,input:&Value,local:Option<&crate::model::local_analysis::Text>,comparison:Option<&crate::model::local_comparison::Input>,snapshot:Option<&crate::model::monitor_source::Snapshot>,active:&dyn Fn()->bool,scoped:&dyn Fn(&str)->bool)->Result<Analysis,Failure> {
     if !active() {return Err(CHANGED.into());}
-    let (prompt,sources)=if local.is_some() || comparison.is_some() || snapshot.is_some(){analysis_prompt_with_text(input,scoped,local,comparison,snapshot)?}else{analysis_prompt(input,scoped)?};
+    let (prompt, sources) = analysis_prompt_with_text(input, scoped, local, comparison, snapshot)?;
     crate::final_receipt::phase(crate::final_receipt::progress::Phase::Runtime);
     let rt = runtime(hub).map_err(Failure::unavailable)?;
     crate::final_receipt::phase(crate::final_receipt::progress::Phase::Preparing);
     let mut binding = protocol::Binding::new()?;
     let request = protocol::Request {
-        allow_transient: local.is_some() && input["worker"]=="investigation",
+        final_text: Some(final_text),
+        allow_transient: local.is_some() || comparison.is_some(),
         question: input["question"].as_str().ok_or(CHANGED)?,
         round: 1,
         prompt: Some(&prompt),
@@ -352,6 +346,7 @@ pub(crate) fn investigate(
         (continuation(&b, id, follow)?, generation, body, model::local_analysis::for_prompt(&b,id,chat_id)?.is_some())
     };
     let request = protocol::Request {
+        final_text: None,
         allow_transient,
         question,
         round: 1,
@@ -422,8 +417,8 @@ mod tests {
             "sources":{"Jira OPS-410":"更新 X","Jira OPS-411":"更新 Y"}});
         let hub = Hub::default();
         let active = || true;
-        assert!(analyze(&hub, &input, &active, &|s| !s.contains(ID)).is_err());
-        assert!(analyze(&hub, &input, &|| false, &|_| true).is_err());
+        assert!(analyze(&hub, &input, None, None, None, &OnceCell::new(), &active, &|s| !s.contains(ID)).is_err());
+        assert!(analyze(&hub, &input, None, None, None, &OnceCell::new(), &|| false, &|_| true).is_err());
         assert!(hub.link.lock().unwrap().current.is_none());
         let (_, lines) = analysis_prompt(&input, &|_| true).unwrap();
         assert_eq!(lines, ["Jira OPS-410 · 更新 X", "Jira OPS-411 · 更新 Y"]);

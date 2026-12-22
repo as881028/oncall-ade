@@ -4,6 +4,8 @@
 
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
+**[V2.97.21 顯示完整 OpenCode 原文](docs/validation/v2.97.21.md)**　在工單、問答、SOP、跨案比較或告警中，直接看「OpenCode 本輪原文」。敏感字串、Markdown 和 JSON 都照原文顯示。展開「查看 ADE 核對紀錄」可另看證據判定。原文只留本機記憶體，舊版未保留的回答需重新查詢。
+
 **V2.97 在值班對話選一張 Ticket**　精簡模式打開就是聊天室。點上方「待我處理 5」只看清單。選 OPS-102，ADE 就會問主 Agent「幫我看一下 OPS-102，我接下來要做什麼？」已有結果就接著看，還在查就顯示進度。只想看原案，點對話裡的三行初查即可。
 
 **V2.96 四種狀態與三行初查**　當時的精簡首頁只展開「待我處理」，嚴重告警排在最前面。每張卡片只列單號與報案大綱、「你要做」、「系統已做」。點進原案再看完整調查和證據。
