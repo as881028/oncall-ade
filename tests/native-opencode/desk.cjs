@@ -2,6 +2,9 @@
 // at startup to check for leaked OpenCode and MCP processes after shutdown.
 const assert = require("node:assert/strict");
 require("node:fs").appendFileSync(process.argv[2], process.ppid + " " + process.pid + "\n");
+if(require("node:fs").existsSync(process.argv[2]+".stubborn")) {
+  require("node:child_process").spawn(process.execPath,[require("node:path").join(__dirname,"cleanup-child.cjs"),process.argv[2]],{stdio:"ignore"});
+}
 const lines = require("node:readline").createInterface({ input: process.stdin });
 const fields = {ticket: "id", monitor: "id", search: "keywords", manual: "keywords"};
 const tools = Object.entries(fields).map(([name, field]) => ({

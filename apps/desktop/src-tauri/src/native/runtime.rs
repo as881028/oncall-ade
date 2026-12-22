@@ -358,12 +358,11 @@ impl Runtime {
                 unsafe {
                     libc::kill(group, libc::SIGTERM);
                 }
-                for _ in 0..20 {
-                    thread::sleep(Duration::from_millis(25));
-                    if let Ok(Some(_)) = child.try_wait() {
-                        return;
-                    }
-                }
+                // Keep the leader unreaped throughout the grace period: its
+                // exit does not prove that MCP descendants have exited, and
+                // reserving its PID prevents signalling a reused group ID.
+                // Always finish escalation for this owned group before reaping.
+                thread::sleep(Duration::from_millis(500));
                 unsafe {
                     libc::kill(group, libc::SIGKILL);
                 }

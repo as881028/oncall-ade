@@ -1,6 +1,6 @@
 [package]
 name = "oncall-ade"
-version = "2.97.17"
+version = "2.97.18"
 edition = "2021"
 
 [build-dependencies]

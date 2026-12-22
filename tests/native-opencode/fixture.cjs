@@ -33,6 +33,7 @@ function rustBinary() {
 const binary = mode === "--rust" ? rustBinary() : desktop && path.resolve(desktop);
 const home = fs.realpathSync(fs.mkdtempSync("/tmp/ade-native-"));
 const pids = home + "/workers";
+if(process.env.ADE_STUBBORN_WORKER === "1") fs.writeFileSync(pids+".stubborn", "synthetic cleanup control");
 const env = {
   HOME: home, PATH: home + "/bin:/usr/bin:/bin", TMPDIR: home,
   OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1",
@@ -431,7 +432,8 @@ async function cleanupAfterFailure() {
     for (const pid of matches.split("\n")) {
       const cmd = run("/bin/ps", ["-ww", "-p", pid, "-o", "args="]);
       if (!cmd.startsWith(home + "/bin/opencode serve ") &&
-          !cmd.endsWith(" " + path.join(__dirname, "desk.cjs") + " " + pids)) continue;
+          !cmd.endsWith(" " + path.join(__dirname, "desk.cjs") + " " + pids) &&
+          !cmd.endsWith(" " + path.join(__dirname, "cleanup-child.cjs") + " " + pids)) continue;
       try { process.kill(Number(pid), signal); }
       catch (err) { if (err.code !== "ESRCH") throw err; }
     }
