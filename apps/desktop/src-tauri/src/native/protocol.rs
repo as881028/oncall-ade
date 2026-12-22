@@ -11,6 +11,10 @@ mod sop_body_tests;
 mod source_audit_tests;
 use super::*;
 use crate::diagnostics::{reject, Field, Reason, Rule, Run, Stage, Status};
+use crate::final_receipt::{
+    self as receipt,
+    progress::{Category, Counts, Phase as ReceiptPhase, Reason as ReceiptReason},
+};
 use crate::privacy::answer_text;
 pub(crate) use observations::source_contains;
 use observations::{History, Reference};
@@ -118,6 +122,7 @@ impl Binding {
     pub fn verify(&self, rt: &Runtime) -> Result<()> {
         if !session_id(&self.session) || self.title.is_empty() {
             reject(Rule::S002);
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         let session = rt.get(&self.path("")).map_err(|_| Unknown)?;
@@ -129,6 +134,7 @@ impl Binding {
             || session["permission"] != deny_rules()
         {
             reject(Rule::S002);
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         Ok(())
@@ -137,8 +143,10 @@ impl Binding {
         rt.get(&self.path("/message")).map_err(|_| Unknown)
     }
     pub fn poll_messages(&self, rt: &Runtime) -> Result<Option<Value>> {
-        rt.poll_messages(&self.path("/message"))
-            .map_err(|_| Unknown)
+        rt.poll_messages(&self.path("/message")).map_err(|_| {
+            receipt::fail(ReceiptReason::ReceiptUnavailable);
+            Unknown
+        })
     }
     pub fn busy(&self, rt: &Runtime) -> Result<bool> {
         let status = rt.get("/session/status").map_err(|_| Unknown)?;
@@ -172,6 +180,7 @@ impl Binding {
                 || self.busy(rt)?
             {
                 reject(Rule::S002);
+                receipt::fail(ReceiptReason::BindingUnconfirmed);
                 return Err(Stop(UNBOUND.into()));
             }
         }
@@ -194,7 +203,10 @@ impl Binding {
     }
     pub fn send(&self, rt: &Runtime, prompt: &str) -> Result<()> {
         rt.post(&self.path("/prompt_async"), &self.prompt_body(prompt))
-            .map_err(|_| Unknown)?;
+            .map_err(|_| {
+                receipt::fail(ReceiptReason::DispatchUnconfirmed);
+                Unknown
+            })?;
         Ok(())
     }
     pub fn abort_if_owned(&self, rt: &Runtime) {
@@ -721,6 +733,7 @@ fn bound_final_parts(
         return Ok(None);
     };
     if rows[index]["info"]["sessionID"] != binding.session {
+        receipt::fail(ReceiptReason::BindingUnconfirmed);
         return Err(Stop(UNBOUND.into()));
     }
     let mut selected = None;
@@ -730,6 +743,7 @@ fn bound_final_parts(
             || m["parentID"] != binding.message
             || m["sessionID"] != binding.session
         {
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         let provider = m["providerID"]
@@ -748,6 +762,7 @@ fn bound_final_parts(
             || (model != env.model && !env.dynamic_models.contains(&model))
             || selected.as_ref().is_some_and(|p| p != &model)
         {
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         selected = Some(model);
@@ -756,6 +771,7 @@ fn bound_final_parts(
             .iter()
             .any(|p| p["sessionID"] != binding.session || p["messageID"] != m["id"])
         {
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         if m["time"]["completed"].is_number()
@@ -765,6 +781,7 @@ fn bound_final_parts(
             )
         {
             if row != rows.last().ok_or(Unknown)? {
+                receipt::fail(ReceiptReason::BindingUnconfirmed);
                 return Err(Stop(UNBOUND.into()));
             }
             return Ok(Some(
@@ -802,6 +819,7 @@ pub(super) fn inspect<'a>(
     let mut selected = None;
     if list[index]["info"]["sessionID"] != binding.session {
         reject(Rule::S002);
+        receipt::fail(ReceiptReason::BindingUnconfirmed);
         return Err(Stop(UNBOUND.into()));
     }
     for row in &list[index + 1..] {
@@ -811,9 +829,11 @@ pub(super) fn inspect<'a>(
             || m["parentID"] != binding.message
         {
             reject(Rule::S002);
+            receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
         if !m["error"].is_null() {
+            receipt::fail(ReceiptReason::UpstreamError);
             return Err(Unavailable(
                 "OpenCode 查案失敗，請核對授權、模型及工具狀態".into(),
             ));
@@ -839,6 +859,7 @@ pub(super) fn inspect<'a>(
         for part in row["parts"].as_array().ok_or(Unknown)? {
             if part["sessionID"] != binding.session || part["messageID"] != m["id"] {
                 reject(Rule::S002);
+                receipt::fail(ReceiptReason::BindingUnconfirmed);
                 return Err(Stop(UNBOUND.into()));
             }
             if part["type"] == "tool" {
@@ -914,6 +935,7 @@ pub(super) fn inspect<'a>(
             }
             if row != list.last().ok_or(Unknown)? {
                 reject(Rule::S002);
+                receipt::fail(ReceiptReason::BindingUnconfirmed);
                 return Err(Stop(UNBOUND.into()));
             }
             return Ok((
@@ -969,6 +991,49 @@ fn tool_failed(state: &Value) -> bool {
     };
     let _mute = crate::diagnostics::Mute::new();
     observations::failed_result(&raw).is_some()
+}
+fn observed_tools(
+    messages: &Value,
+    binding: &Binding,
+    env: &Environment,
+) -> Option<std::collections::BTreeMap<Category, Counts>> {
+    bound_final_parts(messages, binding, env).ok()?;
+    let rows = messages.as_array()?;
+    let start = rows.iter().position(|r| {
+        r["info"]["id"] == binding.message
+            && r["info"]["role"] == "user"
+            && r["info"]["sessionID"] == binding.session
+    })?;
+    let mut result = std::collections::BTreeMap::<Category, Counts>::new();
+    for part in rows[start + 1..]
+        .iter()
+        .flat_map(|r| r["parts"].as_array().into_iter().flatten())
+        .filter(|p| p["type"] == "tool")
+    {
+        let category = if part["tool"] == "skill" {
+            Category::Skill
+        } else {
+            match part["tool"]
+                .as_str()
+                .and_then(|n| env.reference_tools.get(n))
+                .map(String::as_str)
+            {
+                Some("history") => Category::History,
+                Some("sop") => Category::Sop,
+                _ => Category::ReadOnlyTool,
+            }
+        };
+        let c = result.entry(category).or_default();
+        match part["state"]["status"].as_str() {
+            Some("pending") => c.pending += 1,
+            Some("running") => c.running += 1,
+            Some("error") => c.failed += 1,
+            Some("completed") if tool_failed(&part["state"]) => c.failed += 1,
+            Some("completed") => c.transport_completed += 1,
+            _ => c.unknown += 1,
+        }
+    }
+    Some(result)
 }
 fn trace_tools(trace: &mut Run, messages: &Value, env: &Environment, binding: &Binding) {
     if !trace.recording() {
@@ -1031,6 +1096,7 @@ pub(super) struct Request<'a> {
 impl Request<'_> {
     fn current(&self) -> Result<()> {
         if !(self.active)() {
+            receipt::fail(ReceiptReason::StateChanged);
             return Err(Stop(CHANGED.into()));
         }
         Ok(())
@@ -1041,6 +1107,7 @@ impl Request<'_> {
         let _context = trace.context();
         let result = self.execute_observed(binding, rt, &mut trace);
         if let Err(error) = &result {
+            receipt::unconfirmed();
             match error {
                 Stop(s) if s == CHANGED => crate::final_receipt::interrupted("interrupted"),
                 _ => {}
@@ -1064,6 +1131,7 @@ impl Request<'_> {
         rt: &Runtime,
         trace: &mut Run,
     ) -> Result<Turn> {
+        receipt::phase(ReceiptPhase::Runtime);
         trace.begin(Stage::Runtime);
         // Use the live OpenCode selection for this request. No installation
         // or login state is persisted as part of a Ticket.
@@ -1074,10 +1142,12 @@ impl Request<'_> {
         trace.success(Stage::Runtime);
         trace.begin(Stage::Dispatch);
         if let Some(prompt) = self.prompt {
+            receipt::phase(ReceiptPhase::Session);
             binding.prepare(rt)?;
             self.current()?;
             (self.checkpoint)(binding).map_err(Stop)?;
             self.current()?;
+            receipt::phase(ReceiptPhase::Dispatch);
             binding.send(rt, prompt)?;
             crate::final_receipt::sent();
         } else {
@@ -1085,6 +1155,7 @@ impl Request<'_> {
         }
         trace.success(Stage::Dispatch);
         trace.begin(Stage::ModelWait);
+        receipt::phase(ReceiptPhase::Waiting);
         let start = std::time::Instant::now();
         let mut last = String::new();
         loop {
@@ -1092,6 +1163,7 @@ impl Request<'_> {
             if wait_expired(start.elapsed()) {
                 trace.fail(Reason::Timeout);
                 crate::final_receipt::interrupted("timeout");
+                receipt::fail(ReceiptReason::WaitTimeout);
                 return Err(Stop(WAIT_TIMEOUT.into()));
             }
             // A timed-out GET can be repeated on this binding only. Never
@@ -1102,7 +1174,12 @@ impl Request<'_> {
             self.current()?;
             let mut waiting_for_final = false;
             if crate::final_receipt::recording() {
-                if let Some(parts) = bound_final_parts(&messages, binding, &env)? {
+                let final_parts = bound_final_parts(&messages, binding, &env)?;
+                if let Some(counts) = observed_tools(&messages, binding, &env) {
+                    receipt::tools(counts);
+                }
+                if let Some(parts) = final_parts {
+                    receipt::phase(ReceiptPhase::Receipt);
                     rt.probe()
                         .map_err(Unavailable)?
                         .ready()
@@ -1124,6 +1201,7 @@ impl Request<'_> {
                         .flat_map(|r| r["parts"].as_array().into_iter().flatten())
                         .any(|p| p["type"] == "tool" && tool_failed(&p["state"]));
                     crate::final_receipt::receipt_details(completion, source_failed);
+                    receipt::phase(ReceiptPhase::Validation);
                 } else {
                     // Content/evidence checks must not stop reception halfway
                     // through an authorized request. Runtime errors and the
@@ -1157,9 +1235,11 @@ impl Request<'_> {
                     .map_err(Unavailable)?;
                 binding.verify(rt)?;
                 trace.success(Stage::Receipt);
+                receipt::phase(ReceiptPhase::Validation);
                 trace.begin(Stage::Validation);
                 answer.constrain_observed(self.scoped, self.ticket, Some(trace))?;
                 trace.success(Stage::Validation);
+                receipt::phase(ReceiptPhase::Evidence);
                 trace.begin(Stage::Evidence);
                 let turn = answer.scoped_turn(
                     self.question,
@@ -1202,6 +1282,7 @@ impl Request<'_> {
             if wait_expired(start.elapsed()) {
                 trace.fail(Reason::Timeout);
                 crate::final_receipt::interrupted("timeout");
+                receipt::fail(ReceiptReason::WaitTimeout);
                 return Err(Stop(WAIT_TIMEOUT.into()));
             }
             if self.prompt.is_none()
@@ -1214,6 +1295,7 @@ impl Request<'_> {
                 v.as_array()
                     .is_some_and(|arr| arr.iter().any(|v| v["sessionID"] == binding.session))
             }) {
+                receipt::fail(ReceiptReason::PermissionRequired);
                 return Err(Unavailable(
                     "OpenCode 要求額外權限，已停止本輪。請先核對工具權限。".into(),
                 ));
@@ -1227,6 +1309,38 @@ impl Request<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn tool_progress_is_bound_classified_and_payload_free() {
+        let binding = Binding {
+            session: "ses_1234".into(),
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        let env = Environment {
+            agent: "ops".into(),
+            model: "local/test".into(),
+            reference_tools: [("desk_manual".into(), "sop".into())].into(),
+            ..Default::default()
+        };
+        let mut rows = reference_tests::receipt(
+            "desk_manual",
+            json!({"query":"SYNTHETIC_SECRET"}),
+            json!({"isError":true,"content":"SYNTHETIC_SECRET"}),
+            true,
+            json!("safe text"),
+        );
+        let counts = observed_tools(&rows, &binding, &env).unwrap();
+        assert_eq!(counts[&Category::Sop].failed, 1);
+        let safe = serde_json::to_string(&counts).unwrap();
+        assert!(!safe.contains("SYNTHETIC_SECRET") && !safe.contains("desk_manual"));
+        rows[1]["parts"][0]["state"]["status"] = json!("running");
+        assert_eq!(
+            observed_tools(&rows, &binding, &env).unwrap()[&Category::Sop].running,
+            1
+        );
+        rows[1]["parts"][0]["messageID"] = json!("other");
+        assert!(observed_tools(&rows, &binding, &env).is_none());
+    }
     #[test]
     fn transport_completion_does_not_claim_application_success() {
         for output in [

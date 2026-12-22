@@ -799,3 +799,26 @@ fn authorized_operational_titles_are_data_not_a_batch_privacy_gate() {
         Failure::Denied
     );
 }
+
+#[test]
+fn assignment_failure_branches_are_distinct_without_claiming_connection_root_cause() {
+    for (failure, code) in [
+        (Failure::Unavailable, "SOURCE_UNAVAILABLE"),
+        (Failure::Transport, "SOURCE_TRANSPORT"),
+        (Failure::HttpRejected, "SOURCE_HTTP_STATUS"),
+        (Failure::Protocol, "SOURCE_PROTOCOL"),
+        (Failure::ToolFailed, "SOURCE_TOOL_FAILED"),
+        (Failure::Partial, "SOURCE_PARTIAL"),
+        (Failure::Denied, "SOURCE_DENIED"),
+        (Failure::Authentication, "SOURCE_AUTH"),
+    ] {
+        let mut b = board();
+        sync(&mut b, complete(vec![ticket("OPS-1")]), TIME);
+        apply(&mut b, Err(failure), TIME + 1);
+        assert!(b.jira_error.contains(code));
+        assert_eq!(
+            b.cases.contains_key("OPS-1"),
+            !matches!(failure, Failure::Denied | Failure::Authentication)
+        );
+    }
+}

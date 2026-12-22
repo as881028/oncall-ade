@@ -281,6 +281,10 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
     if result.is_err() && !trace.has_failure() {
         trace.fail(Reason::Rejected);
     }
+    if result.is_err() {
+        crate::final_receipt::unconfirmed();
+    }
+    crate::final_receipt::phase(crate::final_receipt::progress::Phase::Delivery);
     trace.begin(Stage::Delivery);
     // Retry only the SQLite commit. A retried commit cannot resend the prompt.
     let commit = |b: &mut Board| {
@@ -323,6 +327,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         Ok(())
     };
     while app.change(commit).is_err() {
+        crate::final_receipt::fail(crate::final_receipt::progress::Reason::DeliveryUnavailable);
         trace.fail(Reason::Unavailable);
         std::thread::sleep(Duration::from_secs(1));
     }

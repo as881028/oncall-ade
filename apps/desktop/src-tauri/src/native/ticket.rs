@@ -225,7 +225,9 @@ pub(crate) fn analyze(
         return Err(CHANGED.into());
     }
     let (prompt, sources) = analysis_prompt(input, scoped)?;
+    crate::final_receipt::phase(crate::final_receipt::progress::Phase::Runtime);
     let rt = runtime(hub).map_err(Failure::unavailable)?;
+    crate::final_receipt::phase(crate::final_receipt::progress::Phase::Preparing);
     let mut binding = protocol::Binding::new()?;
     let request = protocol::Request {
         question: input["question"].as_str().ok_or(CHANGED)?,
@@ -285,7 +287,9 @@ pub(crate) fn investigate(
     if !active() {
         return Err(CHANGED.into());
     }
+    crate::final_receipt::phase(crate::final_receipt::progress::Phase::Runtime);
     let rt = runtime(hub).map_err(Failure::unavailable)?;
+    crate::final_receipt::phase(crate::final_receipt::progress::Phase::Preparing);
     let (mut c, generation, prompt) = {
         let b = app.board.lock().map_err(|_| LOCK)?;
         if !owns(&b, id, question, chat_id) {

@@ -123,3 +123,7 @@
 ## V2.97.12 合成回歸交接
 
 已補來源應用層失敗與 transport completion 的區別，以及 length／content-filter 完整性提示；原文維持顯示。180 秒只表示 ADE 停止等待，不代表已確認 OpenCode 停止。沒有新增 prompt 或自動續問。Rust 433 通過、7 忽略，桌面專項通過；公司環境未驗證。見[回歸報告](../audits/v2.97.12-observed-receipt-status.md)。
+
+## V2.97.13 同輪進度交接
+
+正常工單原文區可查看同輪 OpenCode 階段、已觀察工具分類／狀態與 ADE 量測時間；收單與查案失敗用固定分支原因碼區分。原文路徑、權限與證據保護不變，沒有新增 prompt。Rust 437 通過、7 忽略；慢速工具、切案、失敗、重開以合成桌面流程驗證。公司資料未存取，細項限制見[驗收矩陣](../audits/v2.97.13-visible-opencode-progress.md)。

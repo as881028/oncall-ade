@@ -1,5 +1,6 @@
 import type {Board} from "./main";
 import {revealShiftHistory} from "./testDisplayMode";
+import type {Progress} from "./OpenCodeProgress";
 import {checkDirectAnswer} from "./testPersonalOpenCode";
 
 // Only entered by the isolated --company fixture. A fresh installation
@@ -57,11 +58,11 @@ export async function testCompanyOpenCode(
   const invoke=window.__TAURI__.core.invoke;
   if(initial.cases[first]?.title==="Azure token 更新失敗") {
     const settled=await observe("normal final initial",b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
-    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;completion?:string;source_failed?:boolean}>("opencode_final_text",{id,generation});
+    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
     if(settled.cases[first].sessions.standard.generation>settled.cases[second].sessions.standard.generation+3) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
-        if(v.parts!==null || v.state!=="not_retained")throw Error("Raw final persisted across restart");
+        if(v.parts!==null || v.state!=="not_retained" || v.progress!==null)throw Error("Raw final persisted across restart");
       }
       await replay(settled);return;
     }
@@ -76,6 +77,18 @@ export async function testCompanyOpenCode(
     for(let n=0;n<expected.length;n++) {
       const priorGeneration=(await read()).cases[first].sessions.standard.generation;
       await wait(()=>!!recheck());recheck()!.click();
+      if(n===0) {
+        await wait(()=>Array.from(document.querySelectorAll(selector+" [data-running]")).some(el=>Number(el.getAttribute("data-running"))>0));
+        const running=await read();
+        const active=await fetchText(first,running.cases[first].sessions.standard.generation);
+        const other=await fetchText(second,running.cases[second].sessions.standard.generation);
+        if(!active.progress || active.progress.finished || active.progress.elapsed_ms<=0 || !active.progress.tools.some(t=>t.running>0))throw Error("Slow tool progress not actually observed");
+        if(!other.progress?.finished || other.progress.tools.some(t=>t.running>0) || (await fetchText(first,priorGeneration)).progress!==null)throw Error("Progress crossed cases or generations");
+        await showDetails(second);
+        const otherPanel=document.querySelector('[data-opencode-final="'+second+'"] [data-opencode-progress]');
+        if(otherPanel?.getAttribute("data-progress-finished")!=="true")throw Error("Selected case shows another case's running state");
+        await showDetails(first);
+      }
       const done=await observe("normal final manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
       const generation=done.cases[first].sessions.standard.generation;
       if((await fetchText(first,priorGeneration)).parts!==null)throw Error("Old round exposed the new answer");
@@ -97,6 +110,9 @@ export async function testCompanyOpenCode(
       }
       if(n===2 && phase.state!=="no_text")throw Error("Empty final misreported as dispatch failure");
       if(n===5 && phase.state!=="after_send")throw Error("Sent model failure misreported as pre-send");
+      if(n===5 && phase.progress?.reason!=="UPSTREAM_ERROR")throw Error("Observed model error missing structured reason");
+      if(phase.progress && /SYNTHETIC_|desk_|OPS-|https?:|token|reasoning/.test(JSON.stringify(phase.progress)))throw Error("Progress contains raw data");
+      if(n===1 && !phase.progress?.tools.some(t=>t.failed>0))throw Error("Application failure missing from tool progress");
       if(document.querySelector(card(first))?.textContent?.match(/本次沒有可顯示的安全 AI 回覆|開啟安全診斷後/))throw Error("Obsolete blanket rejection advice remains");
       if(n===1) {
         const v=await fetchText(first,generation);
@@ -156,6 +172,11 @@ export async function testCompanyOpenCode(
           msg.text !== session.issue?.text || !msg.text.includes(id + (isolated ? " 工單延遲" : " 服務延遲")))
         throw Error("Unverified Ticket was lost or promoted");
       await showDetails(id);
+      if(unavailable) {
+        const observed=await invoke<{progress:Progress|null;state:string}>("opencode_final_text",{id,generation:session.generation});
+        if(observed.progress)await wait(()=>Array.from(document.querySelectorAll('[data-opencode-final="'+id+'"] [data-failed]')).some(el=>Number(el.getAttribute("data-failed"))>0));
+        else if(observed.state!=="not_retained")throw Error("Missing source-failure progress without restart");
+      }
       const code = restricted ? "REF_RESTRICTED" : unavailable ? "TOOL_RESULT_UNAVAILABLE" : id === first ? "REF_FORMAT_UNSUPPORTED/history" : "REF_FORMAT_UNCLASSIFIED/sop";
       if (isolated && (!msg.text.includes(code) || !msg.text.includes(id + " 監控 ") ||
           /回覆草稿（未送出）|可能引用他案|合成來源格式尚未支援|合成 SOP 尚未分類|合成來源暫停/.test(msg.text)))

@@ -107,20 +107,18 @@ impl<'a> Inventory<'a> {
             .header("Authorization", format!("Bearer {token}"))
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", VERSION);
-        let mut res = req.send_json(&body).map_err(|_| Unavailable)?;
+        let mut res = req.send_json(&body).map_err(|_| Transport)?;
         if matches!(res.status().as_u16(), 401 | 403) {
-            return Err(Denied);
+            return Err(Authentication);
         }
         if res.headers().contains_key("mcp-session-id") {
-            return Err(Unavailable);
+            return Err(Protocol);
         }
         if body.get("id").is_none() {
-            return (res.status() == 202)
-                .then_some(Value::Null)
-                .ok_or(Unavailable);
+            return (res.status() == 202).then_some(Value::Null).ok_or(Protocol);
         }
         if res.status() != 200 {
-            return Err(Unavailable);
+            return Err(HttpRejected);
         }
         let value: Value = res
             .body_mut()
@@ -129,7 +127,7 @@ impl<'a> Inventory<'a> {
             .read_json()
             .map_err(|_| Partial)?;
         if value["jsonrpc"] != "2.0" || value["id"] != body["id"] || value.get("error").is_some() {
-            return Err(Unavailable);
+            return Err(Protocol);
         }
         value.get("result").cloned().ok_or(Partial)
     }
@@ -137,7 +135,7 @@ impl<'a> Inventory<'a> {
         use Failure::*;
         let init=self.request(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":VERSION,"capabilities":{},"clientInfo":{"name":"oncall-ade","version":env!("CARGO_PKG_VERSION")}}}))?;
         if init["protocolVersion"] != VERSION || !init["capabilities"]["tools"].is_object() {
-            return Err(Unavailable);
+            return Err(Protocol);
         }
         self.request(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
         let list =

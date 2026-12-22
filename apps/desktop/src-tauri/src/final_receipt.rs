@@ -1,5 +1,6 @@
-//! Bound final assistant text for the normal local Ticket UI. Never serialized
-//! into Board, SQLite, diagnostics, notifications, exports or writeback.
+pub(crate) mod progress;
+// Bound final assistant text for the normal local Ticket UI. Never serialized
+// into Board, SQLite, diagnostics, notifications, exports or writeback.
 use crate::{domain::Board, model, now, App};
 use serde::Serialize;
 use std::{
@@ -29,6 +30,7 @@ struct Record {
     interruption: Option<&'static str>,
     completion: Option<Completion>,
     source_failed: bool,
+    progress: progress::Progress,
 }
 static STORE: Mutex<Store> = Mutex::new(Store {
     serial: 0,
@@ -42,6 +44,7 @@ pub struct View {
     state: &'static str,
     completion: Option<Completion>,
     source_failed: bool,
+    progress: Option<progress::View>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,6 +72,26 @@ pub(crate) fn receipt_details(completion: Option<Completion>, source_failed: boo
             r.source_failed = source_failed;
         }
     }
+}
+fn update_progress(f: impl FnOnce(&mut progress::Progress)) {
+    let serial = CONTEXT.with(|c| c.get());
+    if let Ok(mut s) = STORE.lock() {
+        if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
+            f(&mut r.progress);
+        }
+    }
+}
+pub(crate) fn unconfirmed() {
+    update_progress(|p| p.unconfirmed());
+}
+pub(crate) fn phase(phase: progress::Phase) {
+    update_progress(|p| p.phase(phase));
+}
+pub(crate) fn fail(reason: progress::Reason) {
+    update_progress(|p| p.fail(reason));
+}
+pub(crate) fn tools(counts: BTreeMap<progress::Category, progress::Counts>) {
+    update_progress(|p| p.tools(counts));
 }
 fn authorized(b: &Board, id: &str) -> bool {
     b.model.enabled
@@ -102,6 +125,7 @@ fn capture_record(s: &mut Store, serial: Option<u64>, id: Option<&str>, parts: V
 fn finish_record(s: &mut Store, serial: Option<u64>) {
     if let Some(r) = s.records.values_mut().find(|r| Some(r.serial) == serial) {
         r.finished = true;
+        r.progress.finish();
         if r.parts.is_none() {
             r.parts = Some(Vec::new());
         }
@@ -169,6 +193,7 @@ pub fn opencode_final_text(
             state: "unavailable",
             completion: None,
             source_failed: false,
+            progress: None,
         });
     }
     let cancelled = b
@@ -181,6 +206,7 @@ pub fn opencode_final_text(
         generation: r.map(|r| r.generation),
         completion: r.and_then(|r| r.completion),
         source_failed: r.is_some_and(|r| r.source_failed),
+        progress: r.map(|r| r.progress.view()),
         parts: r.and_then(|r| r.parts.clone()),
         state: if cancelled {
             "interrupted"
@@ -233,6 +259,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             interruption: None,
                             completion: None,
                             source_failed: false,
+                            progress: progress::Progress::new(),
                         },
                     );
                     CONTEXT.with(|c| c.set(Some(serial)));
@@ -272,6 +299,7 @@ mod tests {
             interruption: None,
             completion: None,
             source_failed: false,
+            progress: progress::Progress::new(),
         }
     }
     #[test]
@@ -392,6 +420,7 @@ mod phase_tests {
             interruption: None,
             completion: None,
             source_failed: false,
+            progress: progress::Progress::new(),
         };
         assert_eq!(receipt_state(&r), "waiting_before_send");
         r.finished = true;

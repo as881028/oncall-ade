@@ -157,7 +157,7 @@ pub(in crate::model) fn summary(b: &Board, t: u64) -> &'static str {
         Some(Phase::Ready) if fresh(b, t) => "公司工單清單已核對",
         Some(Phase::Ready) => "公司工單清單已過期",
         Some(Phase::Partial) => "公司工單清單不完整",
-        Some(Phase::Unavailable) => "公司工單來源無法連線",
+        Some(Phase::Unavailable) => "公司工單來源尚未完成，請查看收單原因",
         Some(Phase::Denied) => "公司工單存取已拒絕",
         _ => "尚未設定公司工單來源",
     }
@@ -165,6 +165,11 @@ pub(in crate::model) fn summary(b: &Board, t: u64) -> &'static str {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Failure {
+    Transport,
+    HttpRejected,
+    Protocol,
+    ToolFailed,
+    Authentication,
     Unavailable,
     Partial,
     Denied,
@@ -366,7 +371,7 @@ fn decode(result: Value, workspace: &str, t: u64) -> Result<List, Failure> {
     if result.get("isError").is_some_and(|v| v != false) {
         let _field = Field::child("isError");
         reject(Rule::F007);
-        return Err(Unavailable);
+        return Err(ToolFailed);
     }
     if !result["nextCursor"].is_null() {
         let _field = Field::child("nextCursor");
@@ -452,9 +457,12 @@ fn poll(g: &Inventory<'_>, cfg: &Config) -> Result<List, Failure> {
     let result = poll_inner(g, cfg);
     match &result {
         Ok(_) => run.success(Stage::JiraRead),
-        Err(Failure::Unavailable) => run.fail(Reason::Unavailable),
+        Err(
+            Failure::Unavailable | Failure::Transport | Failure::HttpRejected | Failure::Protocol,
+        ) => run.fail(Reason::Unavailable),
+        Err(Failure::ToolFailed) => run.fail(Reason::ToolFailed),
         Err(Failure::Partial) => run.fail(Reason::FormatUnsupported),
-        Err(Failure::Denied) => run.fail(Reason::Rejected),
+        Err(Failure::Denied | Failure::Authentication) => run.fail(Reason::Rejected),
     }
     result
 }
@@ -589,9 +597,31 @@ fn merge(b: &mut Board, rows: List, t: u64) -> Result<(), Failure> {
 fn apply(b: &mut Board, result: Result<List, Failure>, t: u64) {
     if let Err(reason) = result.and_then(|rows| merge(b, rows, t)) {
         let (state, message) = match reason {
-            Failure::Partial => (Phase::Partial, "公司工單清單不完整"),
-            Failure::Unavailable => (Phase::Unavailable, "公司工單來源無法連線"),
-            Failure::Denied => {
+            Failure::Partial => (
+                Phase::Partial,
+                "收單格式／完整性未確認 [SOURCE_PARTIAL]；請核對清單契約與分頁，未新增查案。",
+            ),
+            Failure::Unavailable => (
+                Phase::Unavailable,
+                "收單來源尚未可用 [SOURCE_UNAVAILABLE]；請核對本機來源設定，未確認連線根因。",
+            ),
+            Failure::Transport => (
+                Phase::Unavailable,
+                "收單未收到有效 HTTP 回應 [SOURCE_TRANSPORT]；請核對本機來源連線與等待狀態。",
+            ),
+            Failure::HttpRejected => (
+                Phase::Unavailable,
+                "收單來源回傳非預期 HTTP 狀態 [SOURCE_HTTP_STATUS]；請在來源端核對，未推測原因。",
+            ),
+            Failure::Protocol => (
+                Phase::Unavailable,
+                "收單協定回條未確認 [SOURCE_PROTOCOL]；請核對 MCP 版本與回應契約。",
+            ),
+            Failure::ToolFailed => (
+                Phase::Unavailable,
+                "收單工具回報應用層錯誤 [SOURCE_TOOL_FAILED]；未當作已取得清單，請核對來源工具。",
+            ),
+            Failure::Denied | Failure::Authentication => {
                 // A denial can be the first poll after a restart. Do not
                 // restore those cached Tickets or their conversations.
                 for c in b.unconfirmed.cases.values() {
@@ -600,7 +630,14 @@ fn apply(b: &mut Board, result: Result<List, Failure>, t: u64) {
                 b.unconfirmed = Cache::default();
                 withdraw(b, &List::new());
                 b.jira_at = 0;
-                (Phase::Denied, "無法確認公司工單讀取權限")
+                (
+                    Phase::Denied,
+                    if reason == Failure::Authentication {
+                        "收單來源回報 401／403 [SOURCE_AUTH]；已撤回未確認清單，請核對登入與讀取權限。"
+                    } else {
+                        "收單權限或來源資格未確認 [SOURCE_DENIED]；已撤回未確認清單，請核對分派範圍與唯讀工具設定。"
+                    },
+                )
             }
         };
         b.jira_error = message.into();

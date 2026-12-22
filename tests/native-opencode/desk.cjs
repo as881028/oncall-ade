@@ -9,7 +9,7 @@ const tools = Object.entries(fields).map(([name, field]) => ({
   annotations: { readOnlyHint: true, destructiveHint: false },
   inputSchema: { type: "object", properties: { [field]: { type: "string" } }, required: [field], additionalProperties: false },
 }));
-lines.on("line", line => {
+lines.on("line", async line => {
   const { id, method, params } = JSON.parse(line);
   if (id == null) return;
   let result;
@@ -20,6 +20,7 @@ lines.on("line", line => {
     };
   } else if (method === "tools/list") result = { tools };
   else if (method === "tools/call") {
+    if(params.name==="ticket" && require("node:fs").existsSync(process.argv[2]+".slow")) await new Promise(resolve=>setTimeout(resolve,2500));
     let text;
     if (params.name === "search" || params.name === "manual") {
       assert(!("ADE_OPENCODE_REFERENCE_TOOLS" in process.env), "ADE receipt classification leaked to MCP");

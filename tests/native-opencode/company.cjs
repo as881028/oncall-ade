@@ -147,6 +147,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   const originalTitles=issues.map(i=>i.title);
   issues[0].title="Azure token 更新失敗";
   issues[1].title="OAuth authorization %2F 與 ARCH-901 相關";
+  require("node:fs").writeFileSync(home+"/workers.slow","synthetic delay");
   exports.preview = true;
   exports.references = true;
   exports.restricted = true;
@@ -166,6 +167,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     console.log("PASS",phase,"normal Azure assignment → real OpenCode → exact multipart final text, evidence isolation retained, no persisted raw text or automatic dispatch");
   }
   issues.forEach((item,i)=>{item.title=originalTitles[i];});
+  require("node:fs").unlinkSync(home+"/workers.slow");
   exports.preview=false;exports.references=false;exports.restricted=false;
   }
   if(previewOnly) {await checkPreview();return;}
