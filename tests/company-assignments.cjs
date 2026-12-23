@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
-const {spawn} = require("node:child_process");
+const {spawn,spawnSync} = require("node:child_process");
 const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const {DatabaseSync} = require("node:sqlite");
 const binary = path.resolve(process.argv[2] || "apps/desktop/src-tauri/target/debug/oncall-ade");
-const home = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "ade assigned "));
+const inspect = process.argv.includes("--inspect");
+const home = fs.mkdtempSync(path.join(inspect ? "/tmp" : require("node:os").tmpdir(), "ade assigned "));
 const profile = path.join(home, "profile.json");
 const workspace = "assigned-lab", tool = "my_open_tickets", protocolVersion = "2025-06-18";
 const token = require("node:crypto").randomBytes(20).toString("hex");
@@ -31,7 +32,7 @@ const snapshots = [
   complete(),
 ];
 
-let child, deadline, hardStop, failure, transcript = "";
+let follower, child, deadline, hardStop, failure, transcript = "";
 let pending, released = 0, served = 0, modelCalls = 0;
 function fail(error) {
   failure ??= error;
@@ -102,7 +103,36 @@ async function run() {
   }}), {mode:0o600});
   const env = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !/^(ADE_|OPENAI_|OPENCODE_|ANTHROPIC_)/.test(name)));
-  child = spawn(binary, [], {stdio:["ignore","pipe","pipe"], env:{
+  const local = {HOME:home,ADE_TEST_HOME:home,PATH:process.env.PATH};
+  const updates=[];
+  function inspectStep(step) {
+    if(step===51) {
+      follower=spawn(binary,["diag","--follow"],{env:local});
+      createInterface({input:follower.stdout}).on("line",line=>updates.push(JSON.parse(line)));
+    }
+    const snapshot=spawnSync(binary,["diag"],{env:local,encoding:"utf8",timeout:6000});
+    assert.equal(snapshot.status,0,snapshot.stderr);
+    const diag=JSON.parse(snapshot.stdout);
+    assert.equal(diag.enabled,true);
+    assert(!snapshot.stdout.includes(token));
+    assert.doesNotMatch(snapshot.stdout,/OPS-|付款失敗|結帳重試/);
+    if(step===54)assert(diag.runs.some(r=>r.first_failure==="jira_read"));
+    for(const row of [first,second]) {
+      const card=spawnSync(binary,["card",row.id],{env:local,encoding:"utf8",timeout:6000});
+      const allowed=[52,53].includes(step)||([56,58].includes(step)&&row===second);
+      if(allowed){
+        assert.equal(card.status,0,card.stderr);
+        const actual=JSON.parse(card.stdout).card;
+        assert.equal(actual.title,row.title);
+        assert.equal(actual.id,row.id);
+        assert(!card.stdout.includes(row===first?second.title:first.title));
+      }else{
+        assert.equal(card.status,2);
+        assert.equal(card.stdout,"");
+      }
+    }
+  }
+  child = spawn(binary, inspect ? ["--inspect"] : [], {stdio:["ignore","pipe","pipe"], env:{
     ...env, HOME:home, XDG_DATA_HOME:home, XDG_CONFIG_HOME:home, XDG_CACHE_HOME:home,
     ADE_PROFILE:profile, ADE_TEST_HOME:home, ADE_PLATFORM_TEST:"1", ADE_PREVIEW_TEST:"1",
     ADE_COMPANY_TEST:"1", ADE_COMPANY_MCP_TOKEN:token,
@@ -115,6 +145,7 @@ async function run() {
     if (!m) return;
     if (Number(m[1]) !== 51 + released || released >= snapshots.length)
       return fail(Error("Unexpected desktop stage " + line));
+    if(inspect)try{inspectStep(Number(m[1]));}catch(e){return fail(e);}
     released++;
     flush();
   });
@@ -139,12 +170,19 @@ async function run() {
   } finally {
     db.close();
   }
+  if(inspect) {
+    assert(updates.length>=2,"missing live diagnostic changes");
+    assert(updates.some(s=>s.runs.some(r=>r.first_failure==="jira_read")));
+    assert.doesNotMatch(JSON.stringify(updates),/OPS-|付款失敗|結帳重試/);
+    console.log("PASS live CLI diagnostics changes, 16 card access checks including partial, 503, reassignment, 403 and recovery");
+  }
   console.log("PASS company duty overview, loading, 2 assigned, unchanged replay, partial and 503 preserve the last good list, reassignment, 403 withdraws, restored, confirmed empty, 0 model calls, 0 outbox");
 }
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => fail(Error(signal)));
 run().finally(async () => {
   clearTimeout(deadline);
   clearTimeout(hardStop);
+  follower?.kill();
   if (child?.pid && child.exitCode === null && !child.signalCode) {
     child.kill("SIGKILL");
     await once(child, "close");

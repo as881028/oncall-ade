@@ -5,6 +5,7 @@ mod evidence_boundary_probes;
 #[cfg(test)]
 mod history_concept_tests;
 mod observations;
+pub(crate) mod probe;
 mod reference_privacy;
 #[cfg(test)]
 mod reference_tests;
@@ -312,6 +313,27 @@ impl Summary {
             next: String::new(),
         })
     }
+}
+
+fn check_output(turn: &Turn, within: &dyn Fn(&str) -> bool) -> Result<()> {
+    for (field, text) in std::iter::once(("conclusion", &turn.conclusion))
+        .chain(turn.evidence.iter().map(|s| ("evidence", s)))
+        .chain(turn.gaps.iter().map(|s| ("gaps", s)))
+        .chain([("next", &turn.next)])
+    {
+        let _root = Field::root(Stage::Output, "output");
+        let _field = Field::child(field);
+        let _item = if matches!(field, "gaps" | "evidence") {
+            Some(Field::child("[*]"))
+        } else {
+            None
+        };
+        if !within(text) {
+            reject(Rule::S001);
+            return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
+        }
+    }
+    Ok(())
 }
 
 struct ToolOutput<'a> {
@@ -1212,23 +1234,7 @@ impl Request<'_> {
                     trace.success(Stage::Evidence);
                 }
                 trace.begin(Stage::Output);
-                for (field, text) in std::iter::once(("conclusion", &turn.conclusion))
-                    .chain(turn.evidence.iter().map(|s| ("evidence", s)))
-                    .chain(turn.gaps.iter().map(|s| ("gaps", s)))
-                    .chain([("next", &turn.next)])
-                {
-                    let _root = Field::root(Stage::Output, "output");
-                    let _field = Field::child(field);
-                    let _item = if matches!(field, "gaps" | "evidence") {
-                        Some(Field::child("[*]"))
-                    } else {
-                        None
-                    };
-                    if !(self.scoped)(text) {
-                        reject(Rule::S001);
-                        return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
-                    }
-                }
+                check_output(&turn, self.scoped)?;
                 self.current()?;
                 trace.success(Stage::Output);
                 return Ok(turn);

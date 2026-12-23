@@ -49,6 +49,7 @@ export async function runDesktopTests() {
     id: "",
     value: "",
   });
+  if (initial.config.scenario === "inspect") return;
   if (initial.model.enabled) {
     const done = async (predicate: () => boolean | Promise<boolean>) => {
       for (let i = 0; i < 360; i++) {
@@ -62,6 +63,27 @@ export async function runDesktopTests() {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario === "inspect-parity") {
+      const id = "OPS-401";
+      const settled = async (step:number) => {
+        const at = (await readWorkspace()).assignments!.at;
+        await call("rendered",{step});
+        // The parent handles the CLI comparison before serving the next poll.
+        await done(async () => (await readWorkspace()).assignments!.at > at);
+      };
+      await done(async () => !!(await readWorkspace()).cases[id]);
+      await settled(91);
+      const button = () => document.querySelector<HTMLButtonElement>('[data-investigate="OPS-401"]:enabled');
+      await wait(() => !!button());
+      button()!.click();
+      const raw = () => document.querySelector<HTMLElement>('[data-case="OPS-401"] [data-opencode-final-text]');
+      const sample = (await import("./testVerbatimFinal.json")).default;
+      await done(async () => ["done","blocked"].includes((await readWorkspace()).cases[id].sessions.standard?.state)
+        && !!raw()?.getClientRects().length && raw()?.textContent === JSON.stringify(sample.sopReply,null,2));
+      await settled(92);
+      await call("smoke_done");
+      return;
+    }
     if (await call<boolean>("native_ui_test")) {
       try {
         if (!initial.model.company && !initial.model.cloud_chat) {

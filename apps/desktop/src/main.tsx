@@ -25,6 +25,7 @@ import { OpenCodeCase, OpenCodeSettings, openCodeStatus, useOpenCode } from "./O
 import { sourceGap, unreadCase } from "./workPriority";
 import { assignmentComment } from "./dailyReplies";
 import { JiraTicket } from "./JiraTicket";
+import { caseStatus } from "./caseStatus";
 import { shiftCard, shiftLabels } from "./shiftStatus";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
@@ -1695,6 +1696,19 @@ function App() {
     </>
   );
 }
+// A pure projection for the local read-only inspector. No UI navigation,
+// persistent state or model dispatch. Only return the requested case.
+Object.defineProperty(window, "__adeCard", {value:(encoded:string) => {
+  const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+  const [board,id,at]: [Board,string,number] = JSON.parse(new TextDecoder().decode(bytes));
+  const status = caseStatus(board,id,at);
+  if (!status) return null;
+  const item = board.cases[id], session = item.sessions.standard;
+  const card = shiftCard(board,item,at);
+  return {id,title:item.title,...card,label:shiftLabels[card.status],
+    progress:status.main.progress, state:session?.state, generation:session?.generation,
+    issue:session?.issue?.summary, received:session?.issue?.received};
+}});
 createRoot(document.getElementById("root")!).render(<App />);
 
 // Load the acceptance entry only for a disposable ADE_TEST_HOME workspace.

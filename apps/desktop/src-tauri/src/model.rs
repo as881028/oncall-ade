@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 mod analysis;
+pub(crate) use analysis::preview_ticket;
 #[cfg(test)]
 mod assignment_tests;
 pub(crate) mod changes;

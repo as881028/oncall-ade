@@ -225,7 +225,7 @@ fn eligible(b: &Board, c: &Case, t: u64) -> bool {
         && dispatch::source_current(b, c, t)
 }
 
-pub(super) fn queued(b: &Board, c: &Case, t: u64) -> bool {
+pub(crate) fn queued(b: &Board, c: &Case, t: u64) -> bool {
     queue_enabled(b, t) && eligible(b, c, t)
 }
 

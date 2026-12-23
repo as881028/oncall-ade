@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.97.26 | [用指令查診斷、工具輸出與卡片](docs/reports/v2.97.26.html) | [操作手冊](docs/handoff/INSPECTION_CLI.md) · 逐筆比對 7 組合成預覽與實際調查，16 次權限檢查，保留原文與案件範圍規則。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.26.md) |
 | v2.97.25 | [追蹤通知與重查結果](docs/reports/v2.97.25.html) | 找回六種追蹤原因及手動重查結果，移除無效篩選與閒置查詢。原文卡合併讀取，逐案核對。含前後量測與回退。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.25.md) |
 | v2.97.24 | [移除敏感詞過濾](docs/reports/v2.97.24.html) | 提問、來源、引文與回答都依內容結構及案件範圍處理。完整原文先顯示，另列核對紀錄。已核對的結論及引文可能含敏感值。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.24.md) |
 | v2.97.23 | [原文顯示與未驗證回覆保存](docs/reports/v2.97.23.html) | OpenCode 原文逐字顯示。未驗證內容只在本機暫存。修正 SOP 文字誤判、排序欄位及重複鍵檢查。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.23.md) |

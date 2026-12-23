@@ -270,6 +270,42 @@ fn finish_response(
     detail.filter(|_| received)
 }
 
+// The same reservation, claim, evidence admission and delivery on a disposable
+// Board. No App, runtime, SQLite handle, notification or continuation is used.
+pub(crate) fn preview_ticket(
+    b: &mut Board,
+    id: &str,
+    response: Result<&native::Analysis, &str>,
+    t: u64,
+) -> Result<&'static str, String> {
+    ticket::investigate(b, id, "", t)?;
+    let j = next(b, t)
+        .filter(|j| j.topics == [id] && j.input["investigate"] == true)
+        .ok_or("目前無法建立本案查證")?;
+    if !claim(b, &j)? {
+        return Err("本案查證無法領取".into());
+    }
+    progress::accepted(b, &j);
+    if !matches!(Request::from_job(b,&j,t),Request::Ticket{id:target,..} if target==id)
+        || !active(b, &j, t)
+    {
+        return Err("本案來源或派工條件已變更".into());
+    }
+    let generation = b.cases[id].sessions["standard"].generation;
+    finish_response(b, &j, response, true, t);
+    let session = &b.cases[id].sessions["standard"];
+    match session.state.as_str() {
+        "done" => {
+            let info = response.map_err(|_| "無法確認本輪回覆")?;
+            info.attach_provenance(b, id, generation);
+            Ok("verified")
+        }
+        "blocked" if response.is_err() => Ok("rejected"),
+        "blocked" => Ok("unverified"),
+        _ => Err("未能產生本輪判定".into()),
+    }
+}
+
 enum Output {
     Ticket(native::Outcome),
     Separate(native::Analysis),

@@ -1,6 +1,7 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
+pub(crate) use protocol::probe;
 mod source_json;
 pub(crate) use protocol::source_contains;
 pub(crate) use protocol::verified_quote::{historical_records, HistoricalEvidence, VerifiedQuote};

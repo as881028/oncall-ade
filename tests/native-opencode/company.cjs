@@ -173,6 +173,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     db.exec("PRAGMA query_only = ON");
     return db;
   };
+  if (process.env.ADE_INSPECT_PARITY) {
+    return require("../operational-acceptance/inspect-parity.cjs").run({home,state,workspace,env,run,started,completed,company:exports});
+  }
   if (process.env.ADE_ENTRY_ACCEPTANCE) {
     return require("../operational-acceptance/entry-host.cjs").run({home,port,run,env,state,workspace,tool,exports,issues,setMonitoring:v=>{monitoring=v;},started,completed});
   }

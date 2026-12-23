@@ -20,6 +20,7 @@ node --test tests/phase0.test.cjs tests/feedback.test.mjs
 )
 # Host query replay is offline. Real OpenCode integration uses the isolated fixture.
 node tests/subscription-queries.cjs
+node tests/inspect.cjs apps/desktop/src-tauri/target/debug/oncall-ade --offline
 if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/profile-instance.cjs
  node tests/platform-smoke.cjs
@@ -54,7 +55,8 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
  node tests/return-list.cjs
  node tests/return-status.cjs
  node tests/work-overview.cjs
- node tests/company-assignments.cjs
+ node tests/company-assignments.cjs apps/desktop/src-tauri/target/debug/oncall-ade --inspect
+ node tests/inspect.cjs
  node tests/work-sequence.cjs
  node tests/case-status.cjs
  node tests/schedule-desk.cjs
@@ -64,6 +66,7 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
 fi
 if [ "${ADE_OPENCODE_TESTS:-0}" = 1 ]; then
  sh scripts/test-native-opencode.sh
+ node tests/operational-acceptance/inspect-parity.cjs apps/desktop/src-tauri/target/debug/oncall-ade
  for mode in --desktop --personal --company --shift --picker; do
   sh scripts/test-native-opencode.sh "$mode" apps/desktop/src-tauri/target/debug/oncall-ade
  done

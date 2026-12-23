@@ -245,6 +245,12 @@ async function model(req, res) {
       const line=messages[index].content;assert(JSON.stringify(line).includes(entry.question),'forward question changed');
       if(entry.gap.kind==='foreign')return stream(res,JSON.stringify({conclusion:'OTHER-999 合成他案內容',evidence:[evidence[0]],next:'核對部署時間'}));
     }
+    if (process.env.ADE_INSPECT_PARITY && !entry.sopBody) {
+      assert.equal(returned.length,3);
+      assert.deepEqual(evidence,verbatim.sopReply.evidence);
+      completed.push(id);
+      return stream(res,JSON.stringify(verbatim.sopReply,null,2));
+    }
     if (verbatim) {
       if (entry.sopBody) {
         if (returned.length === 3) return stream(res, null, "desk_manual", {keywords:"服務延遲"});
@@ -390,6 +396,12 @@ function stop() {
 }
 async function execute(file, args, cwd, extra = {}) {
   child = spawn(file, args, { cwd, env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  if (extra.ADE_INSPECT_PARITY) {
+    require("node:readline").createInterface({input: child.stdout}).on("line",line=>{
+      const m=line.match(/^ADE rendered (\d+)$/);
+      if(m)try{company.inspectStep(binary,Number(m[1]));}catch(error){errors.push(error);stop();}
+    });
+  }
   if (shift && extra.ADE_NATIVE_UI) {
     const lines = require("node:readline").createInterface({input: child.stdout});
     lines.on("line", line => {
@@ -564,7 +576,7 @@ async function single(cli) {
           expectedModel = "watcher-model";
           extra = {...extra, ADE_OPENCODE_DIR: projectProfile(), OPENCODE_DISABLE_PROJECT_CONFIG: undefined};
         }
-        return execute(binary, [], home + "/desktop", extra);
+        return execute(binary, extra.ADE_INSPECT_PARITY ? ["--inspect"] : [], home + "/desktop", extra);
       }, { started, completed, resumed, key, picker, previewOnly:mode === "--preview" });
     } else if (personal) {
       await testPersonal();

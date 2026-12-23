@@ -168,7 +168,8 @@ pub(crate) fn source_contains(source: &str, quote: &str) -> bool {
 
 // More restrictive results always win when several tools ran in a turn.
 // Only the two summary paths permit provisional analysis beside a current read.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum History {
     None,
     Summaries,

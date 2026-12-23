@@ -52,7 +52,7 @@ pub(crate) struct Analysis {
 }
 
 impl Analysis {
-    fn from_turn(turn: Turn) -> Result<Self, Failure> {
+    pub(super) fn from_turn(turn: Turn) -> Result<Self, Failure> {
         let gap = turn.gaps.join("\n");
         check_text(&gap)?;
         Ok(Self {
@@ -82,16 +82,16 @@ impl std::ops::Deref for Outcome {
     }
 }
 
-impl Outcome {
-    pub(crate) fn attach_provenance(&self, b: &mut Board) {
+impl Analysis {
+    pub(crate) fn attach_provenance(&self, b: &mut Board, id: &str, generation: u64) {
         let Some(s) = b
             .cases
-            .get_mut(&self.id)
+            .get_mut(id)
             .and_then(|c| c.sessions.get_mut("standard"))
         else {
             return;
         };
-        if s.generation != self.generation || !s.agent_dispatch || s.state != "done" {
+        if s.generation != generation || !s.agent_dispatch || s.state != "done" {
             return;
         }
         let Some(turn) = s.turns.last_mut() else {
@@ -101,16 +101,22 @@ impl Outcome {
             .proofs
             .iter()
             .filter(|p| {
-                self.evidence.iter().any(|q| p.covers(&self.id, q))
+                self.evidence.iter().any(|q| p.covers(id, q))
                     && turn.evidence.iter().any(|line| {
-                        self.evidence.iter().any(|q| {
-                            p.covers(&self.id, q) && line == &format!("MCP OpenCode · {q}")
-                        })
+                        self.evidence
+                            .iter()
+                            .any(|q| p.covers(id, q) && line == &format!("MCP OpenCode · {q}"))
                     })
             })
-            .map(|p| p.historical(self.generation, turn.time))
+            .map(|p| p.historical(generation, turn.time))
             .take(8)
             .collect();
+    }
+}
+impl Outcome {
+    pub(crate) fn attach_provenance(&self, b: &mut Board) {
+        self.analysis
+            .attach_provenance(b, &self.id, self.generation)
     }
     // Called in the transaction that actually admitted the standard turn.
     // A late, cancelled or unverified reply can never become follow-up context.

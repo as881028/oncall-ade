@@ -1,5 +1,9 @@
 # OpenCode 桌面驗收
 
+## v2.97.26 本機指令
+
+沿用下方隔離環境與 `app` 設定。執行 `node tests/operational-acceptance/inspect-parity.cjs "$app"`，先查預覽，再從真實 WebView 送出一次合成查證，比對本案卡片、規則、原文及採用狀態。完整步驟見[指令驗收](../../docs/validation/v2.97.26.md)。
+
 ## v2.97.25 與 v2.97.24 重跑方式
 
 請在有圖形登入工作階段的 macOS 上執行，使用 Node.js 22.22、已安裝的 OpenCode 1.19.6 和同一版前後端封裝的 ADE。從儲存庫根目錄執行，將 `app` 設為套件內可執行檔的絕對路徑。若 OpenCode 裝在其他位置，可設定 `ADE_OPENCODE_BIN` 指向該執行檔。

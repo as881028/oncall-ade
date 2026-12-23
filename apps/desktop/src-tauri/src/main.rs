@@ -6,6 +6,7 @@ mod diagnostics;
 mod domain;
 mod feedback;
 mod final_receipt;
+mod inspector;
 mod jira;
 mod kuma;
 mod model;
@@ -408,6 +409,7 @@ fn upload(state: Arc<App>) {
     });
 }
 fn main() {
+    inspector::cli();
     match profile::startup() {
         Ok(true) => return,
         Ok(false) => {}
@@ -458,6 +460,10 @@ fn main() {
             };
             std::fs::create_dir_all(&dir)?;
             let Some(lock) = profile::lock(&dir)? else {
+                if inspector::opted_in() {
+                    eprintln!("值班系統已在執行，未改動其設定。若 diag 無法連線，請在工作完成後完整退出並以 --inspect 重開。");
+                    std::process::exit(2)
+                }
                 eprintln!("值班系統已在執行，請開啟原視窗");
                 std::process::exit(0)
             };
@@ -526,6 +532,17 @@ fn main() {
                 board: Mutex::new(board),
                 path,
             });
+            if inspector::opted_in() {
+                match inspector::live::start(app, state.clone()) {
+                    Ok(guard) => {
+                        app.manage(guard);
+                    }
+                    Err(message) => {
+                        eprintln!("{message}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             if model::enabled() {
                 attention::start(state.clone());
                 if let Some(cfg) = profile::company().filter(|c| c.assigned.is_some()) {

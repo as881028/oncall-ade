@@ -261,6 +261,34 @@ impl Run {
 mod tests {
     use super::*;
     #[test]
+    fn follow_only_transfers_changes_and_clears_on_disable() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        safe_diagnostics(Some(false));
+        safe_diagnostics(Some(true));
+        let mut run = Run::new();
+        let id = run.id.clone().unwrap();
+        run.begin(Stage::Sop);
+        let (cursor, first) = changed_runs(&Cursor::new());
+        assert!(first.runs.iter().any(|r| r.run_id == id));
+        assert!(!changed_runs(&cursor).1.runs.iter().any(|r| r.run_id == id));
+        run.fail(Reason::ScopeRejected);
+        let (cursor, second) = changed_runs(&cursor);
+        assert!(second
+            .runs
+            .iter()
+            .any(|r| r.run_id == id && r.first_failure == Some(Stage::Sop)));
+        for _ in 0..22 {
+            Run::new();
+        }
+        let (latest, _) = changed_runs(&cursor);
+        assert_eq!(latest.len(), 20);
+        assert!(!latest.contains_key(&id));
+        safe_diagnostics(Some(false));
+        let (end, off) = changed_runs(&latest);
+        assert!(end.is_empty() && !off.enabled && off.runs.is_empty());
+    }
+
+    #[test]
     fn optional_bounded_allowlist_and_first_failure() {
         let _guard = TEST_LOCK.lock().unwrap();
         safe_diagnostics(Some(false));
@@ -377,6 +405,16 @@ impl Drop for Mute {
         MUTED.with(|m| m.set(self.0));
     }
 }
+// A local replay must not displace a real run from the 20-entry ring.
+thread_local! {
+    static PROBE: std::cell::RefCell<Option<Vec<serde_json::Value>>> = const { std::cell::RefCell::new(None) };
+}
+pub(crate) fn probe_rules<T>(check: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+    PROBE.with(|p| p.replace(Some(Vec::new())));
+    let result = check();
+    (result, PROBE.with(|p| p.take().unwrap_or_default()))
+}
+
 pub(crate) fn reject(rule: Rule) {
     if MUTED.with(|m| m.get()) {
         return;
@@ -384,9 +422,6 @@ pub(crate) fn reject(rule: Rule) {
     let Some((stage, path)) = FIELD.with(|f| f.borrow().clone()) else {
         return;
     };
-    if CONTEXT.with(|c| c.borrow().is_none()) {
-        return;
-    }
     let reason = match rule {
         Rule::P001 | Rule::P003 | Rule::P004 | Rule::P005 | Rule::P006 => Reason::FormatUnsupported,
         Rule::F007 => Reason::ToolFailed,
@@ -395,5 +430,41 @@ pub(crate) fn reject(rule: Rule) {
         Rule::E003 => Reason::ReferenceIsolated,
         _ => Reason::FormatUnsupported,
     };
+    if CONTEXT.with(|c| c.borrow().is_none()) {
+        PROBE.with(|p| {
+            if let Some(rows) = p.borrow_mut().as_mut().filter(|rows| rows.len() < 96) {
+                rows.push(serde_json::json!({"stage":stage,"reason":reason,"field_path":path,"rule_id":rule}));
+            }
+        });
+        return;
+    }
     Run::new().detail(stage, Status::Failed, reason, Some(path), Some(rule));
+}
+
+pub(crate) fn enabled_generation() -> Option<u64> {
+    let s = STORE.lock().ok()?;
+    s.enabled.then_some(s.generation)
+}
+
+// Runs are append-only until evicted. Compare the opaque ID and event count
+// before cloning anything. No counters or timers on the ordinary desktop.
+pub(crate) type Cursor = BTreeMap<String, usize>;
+pub(crate) fn changed_runs(seen: &Cursor) -> (Cursor, Snapshot) {
+    let store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut runs = Vec::new();
+    let mut cursor = Cursor::new();
+    for r in &store.runs {
+        let n = r.events.len();
+        if seen.get(&r.run_id) != Some(&n) {
+            runs.push(r.clone())
+        }
+        cursor.insert(r.run_id.clone(), n);
+    }
+    (
+        cursor,
+        Snapshot {
+            enabled: store.enabled,
+            runs,
+        },
+    )
 }

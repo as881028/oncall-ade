@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.26 · 用指令查診斷、工具輸出與卡片</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.65rem 0}aside{padding:1rem;background:#eaf6f1;border-left:4px solid #067e68}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.5rem;border-bottom:1px solid #cfdddf}
+td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+code{overflow-wrap:anywhere;background:#eff3f6;padding:.1rem .2rem}
+</style>
+<main>
+<small>Oncall ADE　v2.97.26　·　2026-12-23</small>
+<h1>用指令查診斷、工具輸出與卡片</h1>
+<aside>手冊裡出現像單號的文字時，先用 <code>oncall-ade probe OPS-401 sop &lt; sop.txt</code> 看是哪個欄位觸發規則。換樣本後直接再跑，不需要重新編譯或呼叫模型。</aside>
+<h2>看實際案件，也能預演一輪回答</h2>
+<p>用 <code>oncall-ade --inspect</code> 啟動桌面，另開終端機執行 <code>oncall-ade diag --follow</code>。不再需要每 90 秒按一次按鈕。匿名診斷只保留最近 20 輪。</p>
+<p><code>oncall-ade card OPS-401</code> 顯示目前的三行卡和進度。<code>oncall-ade preview OPS-401 &lt; turn.json</code> 使用指定工具回傳與回答，試算同一案件的卡片。兩者都核對來源與權限，預覽不會修改原案。</p>
+<h2>發行版合成驗收</h2>
+<table>
+<thead><tr><th scope="col">量測項目</th><th scope="col">結果</th></tr></thead>
+<tbody>
+<tr><td>30 次離線檢查，含啟動程序</td><td>中位數 3.68 ms</td></tr>
+<tr><td>卡片與採用判斷一致</td><td>7 / 7</td></tr>
+<tr><td>查詢權限判斷正確</td><td>16 / 16</td></tr>
+<tr><td>另測 OpenCode 逐字原文</td><td>7 / 7</td></tr>
+<tr><td>查詢額外派工</td><td>0</td></tr>
+<tr><td>相較 v2.97.25 的 ZIP 大小</td><td>+1.37%</td></tr>
+</tbody></table>
+<p>合成 SOP 中的 <code>ABC-123</code> 仍觸發 S001，停止採用但保留原文。驗收比對收到指定回答後的狀態，完成時間另驗。六張公司原單、Ubuntu 與正式服務仍待核對。</p>
+<p>按 Ctrl-C 停止追蹤。關閉安全診斷可清除紀錄並停用卡片查詢。重啟桌面時省略 <code>--inspect</code> 即可停用本機端點。</p>
+<p><a href="../handoff/INSPECTION_CLI.md">用法與 JSON 範例</a>　<a href="../validation/v2.97.26.md">重現方法及回退</a>　<a href="../specs/Oncall-ADE-Spec-v2.97.md">版本規格</a></p>
+</main>
+</html>
