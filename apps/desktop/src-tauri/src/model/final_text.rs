@@ -24,7 +24,7 @@ enum Owner {
 pub(super) struct Source {
     pub(super) id: String,
     stamp: String,
-    epoch: Option<u64>,
+    pub(super) epoch: Option<u64>,
     pub(super) generation: Option<u64>,
 }
 

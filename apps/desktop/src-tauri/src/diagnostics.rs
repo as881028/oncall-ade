@@ -9,6 +9,7 @@ pub(crate) enum Stage {
     Runtime,
     Dispatch,
     ModelWait,
+    HumanInput,
     CurrentRead,
     History,
     Sop,

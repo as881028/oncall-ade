@@ -271,7 +271,9 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
           : "自動調查尚未啟動，可手動查證。"
         : s.state === "running"
           ? b.model.enabled
-            ? executing(b,c) ? "查證執行中，完成後會在這裡回報。" : "已排入平台查證，等待執行。"
+            ? b.model.questions?.[c.id]
+              ? b.model.questions[c.id].queued ? "已補充，等待接續原案。" : "等待人工補充，請開啟上方的「待回覆」。"
+              : executing(b,c) ? "查證執行中，完成後會在這裡回報。" : "已排入平台查證，等待執行。"
             : s.partial ||
               "正在核對 " +
                 (s.events.slice(-1)[0]?.split(" · ")[0] || "監控與案件紀錄") +
@@ -1209,7 +1211,7 @@ export function AgentChat({
                   {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
                   {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
                   {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
-                    <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation} running={c.sessions.standard.state==="running"}/>}
+                    !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation} running={c.sessions.standard.state==="running"}/>}
                   {activity && <small className="reviewBlock" data-comment-at={activity.at}>
                     {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
                       ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}

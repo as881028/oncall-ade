@@ -19,6 +19,7 @@ pub(crate) mod control;
 pub(crate) mod daily;
 pub mod dispatch;
 pub(crate) mod final_text;
+pub(crate) mod human;
 #[cfg(test)]
 mod live_queries;
 pub(crate) mod local_analysis;
@@ -48,6 +49,16 @@ pub(crate) struct QueuedQuestion {
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct State {
+    #[serde(skip)]
+    waiting: std::collections::BTreeMap<String, human::Entry>,
+    #[serde(skip)]
+    retired: Vec<Arc<crate::native::Pending>>,
+    // Only project current cards onto authorized WebView snapshots.
+    #[serde(
+        skip_deserializing,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub(crate) questions: std::collections::BTreeMap<String, human::View>,
     // One bounded map for native questions. Only the fixed receipt is durable.
     #[serde(skip)]
     local_analysis: std::collections::BTreeMap<u64, Arc<local_analysis::Input>>,
@@ -1308,7 +1319,24 @@ pub fn start(app: Arc<App>, hub: Arc<crate::native::Hub>) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(300));
         let (pending, waiting) = {
-            let Ok(b) = app.board.lock() else { continue };
+            let Ok(mut b) = app.board.lock() else {
+                continue;
+            };
+            if !b.model.retired.is_empty() {
+                let retired = std::mem::take(&mut b.model.retired);
+                drop(b);
+                for pending in retired {
+                    pending.cancel(&hub);
+                }
+                continue;
+            }
+            if human::ready(&b) {
+                drop(b);
+                if let Some((job, request)) = human::take_ready(&app) {
+                    analysis::execute(&app, &hub, &job, request);
+                }
+                continue;
+            }
             let t = now();
             let pending = next(&b, t);
             let waiting = pending.is_none() && ticket::waiting(&b, t);

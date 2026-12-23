@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "oncall-ade"
-version = "2.97.26"
+version = "2.97.27"
 dependencies = [
  "base64 0.23.1",
  "cc",

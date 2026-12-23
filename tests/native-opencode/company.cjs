@@ -138,7 +138,7 @@ exports.assignments = async (req, res, list = () => monitoring ? [] : issues) =>
     case "tools/call":
       assert.deepEqual(params, {name: tool, arguments: {}});
       polls++;
-      const rows = list();
+      const rows = process.env.ADE_TEST_QUESTIONS ? require("./questions.cjs").assignments(list()) : list();
       result = {isError: false, structuredContent: {
         workspace, complete: true, total: rows.length, issues: rows,
       }};
@@ -173,6 +173,10 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     db.exec("PRAGMA query_only = ON");
     return db;
   };
+  if (process.env.ADE_TEST_QUESTIONS) {
+    issues[0].severity=3; issues[1].severity=2; // Ask on the higher priority ticket first.
+    return require("./questions.cjs").run({state,workspace,env,run,database});
+  }
   if (process.env.ADE_INSPECT_PARITY) {
     return require("../operational-acceptance/inspect-parity.cjs").run({home,state,workspace,env,run,started,completed,company:exports});
   }

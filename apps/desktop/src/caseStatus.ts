@@ -33,7 +33,7 @@ export function incident(b: Board, c: Item) {
 }
 
 type Summary = Pick<Item, "id" | "title" | "alert">;
-export type Investigation = Summary & {started:number; executing:boolean; shared:Summary[]};
+export type Investigation = Summary & {waiting?:boolean; resuming?:boolean; started:number; executing:boolean; shared:Summary[]};
 
 export function executing(b: Board, c: Item) {
   const s = c.sessions.standard;
@@ -51,7 +51,9 @@ export function investigations(b: Board) {
     if (id !== c.id || !visibleCase(c) || c.closed || c.unlisted) continue;
     const s = c.sessions.standard;
     if (s?.state === "running") {
-      groups.set(id, {...summary(c), started:s.started, shared:[], executing:executing(b,c)});
+      const pending = b.model.questions?.[id];
+      const state = pending ? (pending.queued ? {resuming:true} : {waiting:true}) : {};
+      groups.set(id, {...summary(c), ...state, started:s.started, shared:[], executing:executing(b,c)});
     } else if (!s && b.unified && c.signal?.owner) {
       members.push(c);
     }
@@ -109,7 +111,7 @@ export function caseStatus(b: Board, id: string, now: number) {
     // A queued investigation also has state "running". Use the same host
     // claim as the investigation list, keeping any source warning above it.
     if (progress && session?.state === "running" && session.generation > 0 && !item.closed && !item.unlisted) {
-      const phase = executing(b,item) ? "查證執行中" : "等待執行";
+      const phase = b.model.questions?.[item.id] ? (b.model.questions[item.id].queued ? "等待接續" : "等待人工補充") : executing(b,item) ? "查證執行中" : "等待執行";
       if (label === progress.label) label = phase;
       progress.label = phase;
     }

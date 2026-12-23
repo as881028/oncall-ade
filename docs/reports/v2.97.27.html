@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.27 · 等待人工補充時繼續查案</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.65rem 0}aside{padding:1rem;background:#eaf6f1;border-left:4px solid #067e68}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.5rem;border-bottom:1px solid #cfdddf}
+td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+code{overflow-wrap:anywhere;background:#eff3f6;padding:.1rem .2rem}
+</style>
+<main>
+<small>Oncall ADE　v2.97.27　·　2026-12-23</small>
+<h1>等人回答時，先查下一張單</h1>
+<p>A 單請你確認環境。還沒取得答案時，值班助手可以先查完 B 單。開啟「待回覆」核對單號，按「補充並接續原案」，回答會回到 A 單原本的 OpenCode 會話。若 B 單仍在執行，先讓它查完。</p>
+<aside>只有 OpenCode 實際呼叫 question 工具才進入待答。一般文字問句照原文顯示。需要授權時仍停止查案。</aside>
+<h2>切單的額外模型請求為零</h2>
+<p>使用 macOS 桌面、OpenCode 1.19.6 和本機合成服務。每組兩張單各派一次。依序對照先讓 A 接續，再派入 B。</p>
+<table>
+<thead><tr><th scope="col">實際流程</th><th scope="col">模型請求</th><th scope="col">請求本文 bytes</th></tr></thead>
+<tbody>
+<tr><td>A 接續後才派 B</td><td>5</td><td>32,455</td></tr>
+<tr><td>B 先查完再回答 A</td><td>5</td><td>32,455</td></tr>
+<tr><td>B 執行中先回答 A</td><td>5</td><td>32,455</td></tr>
+<tr><td>B 完成後再等 182 秒</td><td>5</td><td>32,455</td></tr>
+<tr><td>取消 A 或撤派 A，各一組</td><td>各 4</td><td>各 25,414</td></tr>
+</tbody>
+</table>
+<h2>為何預設關閉</h2>
+<p>舊版單案會話停用 question。新版本若開啟這項工具，即使沒有提問，測試中的四次模型請求也從 19,354 增為 25,414 bytes。實際回答還需模型讀取補充並完成回覆。這次只量到請求大小和次數，無法由此推算實際費用。</p>
+<p>若 OpenCode 已明確允許 <code>permission.question = "allow"</code>，並接受輸入成本，以 <code>ADE_TICKET_QUESTIONS=1 oncall-ade</code> 啟動。取消待答，完整退出再移除該變數，即可回復一般模式。</p>
+<h2>保留的邊界</h2>
+<p>回答前重新核對來源、案件、調查輪次、會話和工具呼叫。拒絕錯案、失效或重複回答。未完成的問答僅暫存於 ADE 記憶體，程式重開不會重播。人工補充不算工具證據。原文仍逐字顯示，維持人工覆核，不自動寫回 Jira。</p>
+<p><a href="../validation/v2.97.27.md">完整驗收及回退</a>　·　<a href="../specs/Oncall-ADE-Spec-v2.97.md">規格</a>　·　<a href="../handoff/INTERNAL_HANDOFF.md">公司複驗</a></p>
+</main>
+</html>

@@ -163,6 +163,7 @@ fn projection(b: &Board, id: &str, t: u64) -> Result<Board, String> {
     view.model.initial_paused = b.model.initial_paused;
     view.model.cloud_chat = b.model.cloud_chat;
     view.model.executing.clone_from(&b.model.executing);
+    view.model.questions = model::human::views(b, Some(id), t);
     if model::ticket::queued(b, c, t) {
         view.model.initial_queue.push(id.into());
     }

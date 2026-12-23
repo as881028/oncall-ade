@@ -7,7 +7,7 @@ pub fn select_model(b: &mut Board, value: &str) -> Result<(), String> {
     if !b.model.question.is_empty() || !b.model.queued.is_empty() {
         return Err("請等目前問題與佇列完成後再切換對話模式".into());
     }
-    if b.model.executing.is_some() && ticket::native_mode(b) {
+    if (b.model.executing.is_some() || human::waiting(b)) && ticket::native_mode(b) {
         return Err("請先完成或取消目前的分析".into());
     }
     let cloud_chat = match value {

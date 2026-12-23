@@ -63,6 +63,10 @@ export async function runDesktopTests() {
       el.dispatchEvent(new Event("input", {bubbles: true}));
     };
     const readWorkspace = () => call<Board>("action",{op:"read",id:"",value:""});
+    if (initial.config.scenario?.startsWith("human-")) {
+      const {testTicketQuestions} = await import("./testTicketQuestions");
+      return testTicketQuestions(initial, wait, find, enterText);
+    }
     if (initial.config.scenario === "inspect-parity") {
       const id = "OPS-401";
       const settled = async (step:number) => {

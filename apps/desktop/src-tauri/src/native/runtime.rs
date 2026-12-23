@@ -427,6 +427,8 @@ fn connected_models(providers: &Value) -> BTreeSet<String> {
 fn inspect(config: &Value, agents: &Value, providers: &Value) -> Result<Environment, String> {
     let agents = agents.as_array().ok_or(INVALID)?;
     let mut info = Environment::default();
+    // Never grant a tool. Only honor an explicit operator opt-in on Ticket sessions.
+    info.questions = config["permission"]["question"] == "allow";
     // /agent puts the effective default first. An explicitly configured
     // primary agent can override the installation-wide model.
     let primary = agents.iter().find(|a| {
@@ -669,6 +671,15 @@ mod tests {
         });
         let agents = json!([{"mode":"primary","name":"build"}]);
         let probe = |config: Value| inspect(&config, &agents, &providers).unwrap();
+        for config in [
+            json!({}),
+            json!({"permission":{"*":"allow"}}),
+            json!({"permission":{"question":"ask"}}),
+            json!({"permission":{"question":"deny"}}),
+        ] {
+            assert!(!probe(config).questions);
+        }
+        assert!(probe(json!({"permission":{"question":"allow"}})).questions);
         let dynamic = probe(json!({}));
         assert_eq!(
             *dynamic.dynamic_models,

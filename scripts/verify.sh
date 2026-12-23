@@ -66,6 +66,9 @@ if [ "${ADE_WINDOW_TESTS:-0}" = 1 ]; then
 fi
 if [ "${ADE_OPENCODE_TESTS:-0}" = 1 ]; then
  sh scripts/test-native-opencode.sh
+ for scenario in default denied noask 1 serial early cancel withdraw; do
+  ADE_TEST_QUESTIONS="$scenario" sh scripts/test-native-opencode.sh --company apps/desktop/src-tauri/target/debug/oncall-ade
+ done
  node tests/operational-acceptance/inspect-parity.cjs apps/desktop/src-tauri/target/debug/oncall-ade
  for mode in --desktop --personal --company --shift --picker; do
   sh scripts/test-native-opencode.sh "$mode" apps/desktop/src-tauri/target/debug/oncall-ade

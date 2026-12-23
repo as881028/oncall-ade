@@ -5,6 +5,8 @@ mod evidence_boundary_probes;
 #[cfg(test)]
 mod history_concept_tests;
 mod observations;
+mod questions;
+pub(super) use questions::Question;
 pub(crate) mod probe;
 mod reference_privacy;
 #[cfg(test)]
@@ -39,6 +41,8 @@ const INVALID_TOOL: &str = "工具名稱不符合格式，無法核對本輪來�
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Binding {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    interactive: bool,
     title: String,
     pub session: String,
     pub message: String,
@@ -137,6 +141,16 @@ impl Binding {
             ..Default::default()
         })
     }
+    fn permissions(&self) -> Value {
+        let mut rules = deny_rules();
+        if self.interactive {
+            rules
+                .as_array_mut()
+                .unwrap()
+                .retain(|rule| rule["permission"] != "question");
+        }
+        rules
+    }
     fn path(&self, suffix: &str) -> String {
         format!("/session/{}{suffix}", self.session)
     }
@@ -152,7 +166,7 @@ impl Binding {
             || session["directory"].as_str().map(std::path::Path::new)
                 != Some(rt.directory.as_path())
             || !session["parentID"].is_null()
-            || session["permission"] != deny_rules()
+            || session["permission"] != self.permissions()
         {
             reject(Rule::S002);
             receipt::fail(ReceiptReason::BindingUnconfirmed);
@@ -180,7 +194,7 @@ impl Binding {
             let reply = rt
                 .post(
                     "/session",
-                    &json!({"title":self.title,"permission":deny_rules()}),
+                    &json!({"title":self.title,"permission":self.permissions()}),
                 )
                 .map_err(|_| Unavailable("無法建立查案對話，請核對 OpenCode 版本與權限".into()))?;
             self.session = reply["id"]
@@ -808,6 +822,7 @@ impl<'a> Call<'a> {
 struct Poll<'a> {
     parts: Option<Vec<String>>,
     calls: Vec<Call<'a>>,
+    questions: Vec<&'a Value>,
     model: Option<String>,
     agent: &'a str,
     finish: Option<&'a str>,
@@ -872,6 +887,9 @@ impl<'a> Poll<'a> {
                     return Err(unbound());
                 }
                 if part["type"] == "tool" {
+                    if part["tool"] == "question" && part["state"]["status"] == "running" {
+                        poll.questions.push(part);
+                    }
                     poll.calls.push(Call::new(part, env));
                 }
             }
@@ -962,7 +980,7 @@ impl<'a> Poll<'a> {
             failed |= call.failed();
             match state["status"].as_str() {
                 Some("completed") => {
-                    if let Some(raw) = call.raw.filter(|_| name != "skill") {
+                    if let Some(raw) = call.raw.filter(|_| !matches!(name, "skill" | "question")) {
                         outputs.push(ToolOutput {
                             raw,
                             input: state.get("input"),
@@ -1066,6 +1084,10 @@ pub(super) struct Request<'a> {
     pub progress: &'a dyn Fn(&str) -> std::result::Result<(), String>,
 }
 
+pub(super) enum Step {
+    Complete(Turn),
+    Waiting(Question),
+}
 impl Request<'_> {
     fn current(&self) -> Result<()> {
         if !(self.active)() {
@@ -1076,9 +1098,21 @@ impl Request<'_> {
     }
 
     pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Turn> {
+        match self.run(binding, rt, false, None)? {
+            Step::Complete(turn) => Ok(turn),
+            Step::Waiting(_) => Err(Stop(UNBOUND.into())),
+        }
+    }
+    pub(super) fn run(
+        &self,
+        binding: &mut Binding,
+        rt: &Runtime,
+        ticket_job: bool,
+        resume: Option<&super::ticket::Answer>,
+    ) -> Result<Step> {
         let mut trace = Run::new();
         let _context = trace.context();
-        let result = self.execute_observed(binding, rt, &mut trace);
+        let result = self.execute_observed(binding, rt, &mut trace, ticket_job, resume);
         if let Err(error) = &result {
             receipt::unconfirmed();
             match error {
@@ -1103,7 +1137,9 @@ impl Request<'_> {
         binding: &mut Binding,
         rt: &Runtime,
         trace: &mut Run,
-    ) -> Result<Turn> {
+        ticket_job: bool,
+        resume: Option<&super::ticket::Answer>,
+    ) -> Result<Step> {
         receipt::phase(ReceiptPhase::Runtime);
         trace.begin(Stage::Runtime);
         // Use the live OpenCode selection for this request. No installation
@@ -1115,7 +1151,23 @@ impl Request<'_> {
         self.current()?;
         trace.success(Stage::Runtime);
         trace.begin(Stage::Dispatch);
-        if let Some(prompt) = self.prompt {
+        // Advertising the OpenCode question schema costs input tokens even
+        // when no question is asked. Preserve the existing tool list by default.
+        let interactive = ticket_job
+            && self.ticket.is_some()
+            && env.questions
+            && std::env::var("ADE_TICKET_QUESTIONS").as_deref() == Ok("1");
+        if binding.session.is_empty() {
+            binding.interactive = interactive;
+        }
+        if binding.interactive && !interactive {
+            return Err(Stop(DIFFERENT.into()));
+        }
+        if let Some(reply) = resume {
+            binding.verify(rt)?;
+            self.reply_question(binding, rt, &env, reply)?;
+            receipt::sent();
+        } else if let Some(prompt) = self.prompt {
             receipt::phase(ReceiptPhase::Session);
             binding.prepare(rt)?;
             self.current()?;
@@ -1131,10 +1183,11 @@ impl Request<'_> {
         trace.begin(Stage::ModelWait);
         receipt::phase(ReceiptPhase::Waiting);
         let start = std::time::Instant::now();
+        let spent = resume.map_or(Duration::ZERO, |a| a.pending.question.active_elapsed);
         let mut last = String::new();
         loop {
             self.current()?;
-            if wait_expired(start.elapsed()) {
+            if wait_expired(spent + start.elapsed()) {
                 trace.fail(Reason::Timeout);
                 crate::final_receipt::interrupted("timeout");
                 receipt::fail(ReceiptReason::WaitTimeout);
@@ -1147,6 +1200,27 @@ impl Request<'_> {
             };
             self.current()?;
             let mut poll = Poll::bind(&messages, binding, &env)?;
+            if binding.interactive
+                && !poll.questions.is_empty()
+                && !poll.upstream_error
+                && poll.parts.is_none()
+            {
+                if let Some(card) = self.current_question(binding, rt, &poll)? {
+                    binding.verify(rt)?;
+                    self.current()?;
+                    let lease = reply_lease
+                        .clone()
+                        .ok_or_else(|| Stop(DIFFERENT.into()))?
+                        .for_final();
+                    trace.success(Stage::ModelWait);
+                    trace.event(Stage::HumanInput, Status::Started, Reason::Begin);
+                    return Ok(Step::Waiting(Question {
+                        card,
+                        lease,
+                        active_elapsed: spent + start.elapsed(),
+                    }));
+                }
+            }
             let mut waiting_for_final = false;
             let mut final_text = None;
             if self.final_text.is_some() || receipt::recording() {
@@ -1237,33 +1311,26 @@ impl Request<'_> {
                 check_output(&turn, self.scoped)?;
                 self.current()?;
                 trace.success(Stage::Output);
-                return Ok(turn);
+                return Ok(Step::Complete(turn));
             }
             if note != last && !note.is_empty() {
                 (self.progress)(&note).map_err(Stop)?;
                 last = note;
             }
-            if wait_expired(start.elapsed()) {
+            if wait_expired(spent + start.elapsed()) {
                 trace.fail(Reason::Timeout);
                 crate::final_receipt::interrupted("timeout");
                 receipt::fail(ReceiptReason::WaitTimeout);
                 return Err(Stop(WAIT_TIMEOUT.into()));
             }
             if self.prompt.is_none()
+                && resume.is_none()
                 && start.elapsed() > Duration::from_secs(2)
                 && !binding.busy(rt)?
             {
                 return Err(Unknown);
             }
-            if rt.get("/permission").ok().is_some_and(|v| {
-                v.as_array()
-                    .is_some_and(|arr| arr.iter().any(|v| v["sessionID"] == binding.session))
-            }) {
-                receipt::fail(ReceiptReason::PermissionRequired);
-                return Err(Unavailable(
-                    "OpenCode 要求額外權限，已停止本輪。請先核對工具權限。".into(),
-                ));
-            }
+            self.check_permission(binding, rt, false)?;
             std::thread::sleep(Duration::from_millis(350));
         }
     }

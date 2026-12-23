@@ -62,6 +62,10 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   }
   if (due) return mine("查看 Jira 最新進度", "已記錄你在外部的回覆，提醒時間已到");
 
+  const question = b.model.questions?.[c.id];
+  if (question) return question.queued
+    ? {status:"ai",action:"暫時無需處理",system:"已補充，等待接續",urgent}
+    : mine("開啟待回覆","等待人工補充");
   const status = returnStatus(b, c, now)?.state;
   const session = c.sessions.standard;
   const owner = session ? undefined : incident(b, c);

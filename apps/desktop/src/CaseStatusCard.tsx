@@ -55,10 +55,12 @@ export function InvestigationList({rows, results, queue, gap, visit, sources, cl
 }) {
   const shared = rows.reduce((count, row) => count + row.shared.length, 0);
   const executing = rows.filter(row => row.executing).length;
+  const waiting = rows.filter(row => row.waiting).length;
+  const queued = rows.length-executing-waiting;
   return <section className="investigations" aria-label="目前案件調查" tabIndex={-1}>
     {gap && <button type="button" className="statusGap" onClick={sources}>來源待確認，查看來源狀態</button>}
     <div role="status">{rows.length
-      ? [executing && `執行中 ${executing} 件`, rows.length > executing && `等待執行 ${rows.length - executing} 件`,
+      ? [executing && `執行中 ${executing} 件`, queued && `等待執行 ${queued} 件`, waiting && `等待人工補充 ${waiting} 件`,
           shared && `另有 ${shared} 筆共用調查`].filter(Boolean).join(" · ")
       : "目前沒有進行中的案件調查"}</div>
     {rows.map(group =>
@@ -68,7 +70,7 @@ export function InvestigationList({rows, results, queue, gap, visit, sources, cl
             data-investigation-id={row.id} onClick={() => visit(row.id,group.id)}>
             <span className="statusObject"><small>{row.alert ? "告警" : "工單"}</small><b>{row.id}</b>{row.title}</span>
             <span className="statusWork">{row === group
-              ? <><strong>{group.executing ? "執行中" : "等待執行"}</strong>
+              ? <><strong>{group.waiting ? "等待人工補充" : group.resuming ? "等待接續" : group.executing ? "執行中" : "等待執行"}</strong>
                   {group.started > 0 && <span><Deadline at={group.started}/> 排入</span>}</>
               : <span>共用 {group.id} 的調查</span>}</span>
             <ChevronRight size={15} aria-hidden="true"/>

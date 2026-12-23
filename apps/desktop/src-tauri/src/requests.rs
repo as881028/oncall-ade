@@ -160,7 +160,7 @@ fn trace(
 }
 #[derive(Clone, Serialize, PartialEq)]
 pub struct Card {
-    key: String,
+    pub(crate) key: String,
     kind: String,
     case: String,
     path: Vec<String>,
@@ -168,7 +168,7 @@ pub struct Card {
     once: bool,
 }
 impl Card {
-    fn new(kind: &str, case: String, path: Vec<String>, raw: Value) -> Result<Self> {
+    pub(crate) fn new(kind: &str, case: String, path: Vec<String>, raw: Value) -> Result<Self> {
         use sha2::{Digest, Sha256};
         let key = format!(
             "{:x}",
@@ -228,7 +228,14 @@ impl Card {
             once,
         })
     }
-    fn payload(&self, d: &Decision) -> Result<(String, Value)> {
+    pub(crate) fn for_display(&self) -> Self {
+        let mut card = self.clone();
+        if let Some(data) = card.data.as_object_mut() {
+            data.remove("id");
+        }
+        card
+    }
+    pub(crate) fn payload(&self, d: &Decision) -> Result<(String, Value)> {
         let id = field(&self.data, "id")?;
         if self.kind == "permission" {
             if d.action != "reject" && !(self.once && d.action == "once") {
@@ -268,12 +275,12 @@ impl Card {
         Ok((format!("question/{id}/reply"), json!({"answers":d.answers})))
     }
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 pub struct Decision {
-    key: String,
-    action: String,
+    pub(crate) key: String,
+    pub(crate) action: String,
     #[serde(default)]
-    answers: Vec<Vec<String>>,
+    pub(crate) answers: Vec<Vec<String>>,
 }
 #[derive(Default, Serialize, Clone)]
 pub struct View {

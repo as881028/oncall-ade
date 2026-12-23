@@ -277,6 +277,7 @@ pub(super) fn delegated(b: &mut Board, t: u64) {
 // Cancellation, reassignment and expiry invalidate the chat receipt too.
 // A delayed answer cannot attach to a new request with an identical question.
 pub(crate) fn reconcile(b: &mut Board, t: u64) {
+    human::reconcile(b, t);
     let disabled = native_mode(b) && !b.config.auto;
     if disabled {
         for c in b.cases.values_mut().filter(|c| c.alert) {

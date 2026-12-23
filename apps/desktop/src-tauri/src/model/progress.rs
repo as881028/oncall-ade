@@ -92,6 +92,7 @@ pub(crate) fn with_question_links(mut b: Board, interrupted: Option<u64>) -> Boa
     };
     b.can_open_jira = crate::jira::available(&b, now());
     b.model.initial_queue = ticket::queue(&b, now());
+    b.model.questions = human::views(&b, None, now());
     let active = active_question(&b);
     let state = &mut b.model;
     let replies: Vec<_> = b

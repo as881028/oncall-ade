@@ -1,6 +1,8 @@
+import type { Action, Board } from "./main";
 import React, { useState, useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, ShieldCheck } from "lucide-react";
 type Question = {
+  header?: string;
   question: string;
   multiple?: boolean;
   custom?: boolean;
@@ -25,7 +27,7 @@ export async function previewQuestion() {
   previewInbox.dispatchEvent(new CustomEvent("change", {detail:view}));
 }
 
-export function useRequests() {
+export function useRequests(tickets:Board["model"]["questions"], act:Action) {
   const [view, set] = useState<View>(),
     [busy, lock] = useState(false),
     [error, warn] = useState(""),
@@ -83,7 +85,20 @@ export function useRequests() {
       lock(false);
     }
   }
-  const count = view?.cards.length ?? 0;
+  const current = Object.entries(tickets ?? {}).filter(([, item]) => !item.queued);
+  async function answer(key:string, action:string, answers?:string[][]) {
+    const item = current.find(([, v]) => v.key === key);
+    if (!item || sending.current) return;
+    sending.current = true;
+    lock(true);
+    try {
+      await act("answer_question", item[0], JSON.stringify({key, action, answers}));
+    } finally {
+      sending.current = false;
+      lock(false);
+    }
+  }
+  const count = (view?.cards.length ?? 0) + current.length;
   const button = count ? (
     <button
       aria-expanded={expanded}
@@ -124,11 +139,14 @@ export function useRequests() {
         >
           <div className="requestHead">
             <b>
-              {view?.live ? "OpenCode · 即時請求" : "本機提問 · 不會執行指令"}
+              {current.length ? "OpenCode · 等待人工補充" : view?.live ? "OpenCode · 即時請求" : "本機提問 · 不會執行指令"}
             </b>
             <button onClick={() => toggle(false)}>稍後處理</button>
           </div>
-          {view!.cards.map((c) => (
+          {current.map(([id, {key}]) => (
+            <TicketQuestion key={key} id={id} requestKey={key} expanded={expanded} busy={busy} send={answer} />
+          ))}
+          {view?.cards.map((c) => (
             <Request key={c.key} c={c} busy={busy} send={send} />
           ))}
         </section>
@@ -137,7 +155,22 @@ export function useRequests() {
   );
   return { button, panel, count };
 }
-function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
+function TicketQuestion({id, requestKey, expanded, busy, send}: {
+  id: string; requestKey: string; expanded: boolean; busy: boolean; send: Send;
+}) {
+  const [card, show] = useState<Card | null>();
+  useEffect(() => {
+    if (!expanded || card) return;
+    let active = true;
+    call<Card | null>("ticket_question", {id, key:requestKey})
+      .catch(() => null)
+      .then(value => { if (active) show(value); });
+    return () => { active = false; };
+  }, [expanded, id, requestKey, card]);
+  if (!card) return <small>{id} · {card === null ? "無法核對問題，請重新開啟待回覆" : "正在讀取問題…"}</small>;
+  return <Request c={card} busy={busy} send={send} ticket />;
+}
+function Request({ c, busy, send, ticket }: { c: Card; busy: boolean; send: Send; ticket?:boolean }) {
   const [confirm, ask] = useState(false);
   const qs = c.data.questions ?? [];
   const [answers, set] = useState<string[][]>(() => qs.map(() => []));
@@ -152,14 +185,14 @@ function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
     write(custom.map((v, j) => (i === j ? text : v)));
   }
   return (
-    <article className="request">
+    <article className="request" data-human-ticket={ticket ? c.case : undefined}>
       <small>
         {c.case}　·　
         {c.path.length === 1
           ? "主調查"
           : "子代理 第 " + (c.path.length - 1) + " 層"}
       </small>
-      <div className="source">{c.path.join("　›　")}</div>
+      <div className="source">{ticket ? "補充內容會交給 OpenCode 接續原案。其他案件照常調查。" : c.path.join("　›　")}</div>
       {c.kind === "permission" ? (
         <>
           <b>
@@ -173,7 +206,8 @@ function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
       ) : (
         qs.map((q, i) => (
           <div key={i}>
-            <b>{q.question}</b> <small>{q.multiple ? "可複選" : "單選"}</small>
+            {ticket && q.header && <small style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{q.header}</small>}
+            <b style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{q.question}</b> <small>{q.multiple ? "可複選" : "單選"}</small>
             <div className="options">
               {q.options.map((o) => {
                 const on = answers[i].includes(o.label);
@@ -236,7 +270,7 @@ function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
             disabled={busy || selected.some((a) => !a.length)}
             onClick={() => send(c.key, "answer", selected)}
           >
-            送出回答
+            {ticket ? "補充並接續原案" : "送出回答"}
           </button>
         ) : (
           c.once && (
@@ -250,7 +284,7 @@ function Request({ c, busy, send }: { c: Card; busy: boolean; send: Send }) {
           )
         )}
         <button disabled={busy} onClick={() => send(c.key, "reject")}>
-          {qs.length ? "略過此題組" : "拒絕授權"}
+          {ticket ? "取消本輪調查" : qs.length ? "略過此題組" : "拒絕授權"}
         </button>
       </div>
     </article>

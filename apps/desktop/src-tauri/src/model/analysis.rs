@@ -8,6 +8,7 @@ pub(super) enum Request {
         id: String,
         chat_id: u64,
         follow: bool,
+        resume: Option<native::Answer>,
     },
     Separate,
 }
@@ -21,6 +22,7 @@ impl Request {
                     id: link.id.clone(),
                     chat_id,
                     follow: link.follow,
+                    resume: None,
                 };
             }
         }
@@ -338,15 +340,20 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             id,
             chat_id,
             follow,
-        } => native::investigate(
+            resume,
+        } => match native::investigate(
             hub,
             app,
             id,
             j.input["question"].as_str().unwrap_or_default(),
             *chat_id,
             *follow,
-        )
-        .map(Output::Ticket),
+            resume.as_ref(),
+        ) {
+            Ok(None) => return,
+            Ok(Some(outcome)) => Ok(Output::Ticket(outcome)),
+            Err(error) => Err(error),
+        },
         Request::Separate => {
             let input = app
                 .board

@@ -11,7 +11,7 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 mod ticket;
-pub(crate) use ticket::{analyze, investigate, Analysis, Outcome};
+pub(crate) use ticket::{analyze, investigate, Analysis, Answer, Outcome, Pending};
 
 use crate::{
     domain::{Board, Case},
@@ -54,6 +54,8 @@ pub(super) struct Environment {
     dynamic_models: Arc<std::collections::BTreeSet<String>>,
     #[serde(skip)]
     reference_tools: BTreeMap<String, String>,
+    #[serde(skip)]
+    questions: bool,
     skills: Vec<String>,
     mcp: Vec<String>,
     connected: bool,
@@ -205,7 +207,9 @@ pub(super) fn busy(b: &Board) -> bool {
         .any(|e| e.record.state == "running")
         || (b.model.analysis_engine == "opencode"
             && b.model.cloud_chat
-            && (!b.model.question.is_empty() || b.model.executing.is_some()))
+            && (!b.model.question.is_empty()
+                || b.model.executing.is_some()
+                || model::human::waiting(b)))
 }
 
 pub(super) fn active_ticket(b: &Board, id: &str) -> bool {

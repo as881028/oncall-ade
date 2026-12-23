@@ -320,6 +320,54 @@ fn continuation(b: &Board, id: &str, follow: bool) -> Result<Continuation, Strin
     })
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) struct Pending {
+    continuation: Continuation,
+    pub(super) question: protocol::Question,
+}
+impl Pending {
+    #[cfg(test)]
+    pub(crate) fn fixture(b: &Board, id: &str) -> Self {
+        Self {
+            continuation: continuation(b, id, false).unwrap(),
+            question: protocol::Question {
+                card: crate::requests::Card::new(
+                    "question",
+                    id.into(),
+                    vec!["OpenCode".into()],
+                    json!({
+                        "id":"que_test", "questions":[{"question":"SYNTHETIC_Q？","options":[]}]
+                    }),
+                )
+                .unwrap(),
+                lease: reply_lifetime::Lease::fixture(),
+                active_elapsed: Duration::ZERO,
+            },
+        }
+    }
+    pub(crate) fn card(&self) -> &crate::requests::Card {
+        &self.question.card
+    }
+    pub(crate) fn current(&self) -> bool {
+        self.question.lease.current()
+    }
+    pub(crate) fn cancel(&self, hub: &Hub) {
+        let rt = hub
+            .link
+            .lock()
+            .ok()
+            .and_then(|link| link.current.as_ref().map(|(rt, _)| rt.clone()));
+        if let Some(rt) = rt {
+            self.continuation.binding.abort_if_owned(&rt);
+        }
+    }
+}
+pub(crate) struct Answer {
+    pub pending: Arc<Pending>,
+    pub decision: Arc<crate::requests::Decision>,
+    pub epoch: Option<u64>,
+}
+
 pub(crate) fn investigate(
     hub: &Hub,
     app: &Arc<App>,
@@ -327,11 +375,16 @@ pub(crate) fn investigate(
     question: &str,
     chat_id: u64,
     follow: bool,
-) -> Result<Outcome, Failure> {
+    resume: Option<&Answer>,
+) -> Result<Option<Outcome>, Failure> {
     let active = || {
-        app.board
-            .lock()
-            .is_ok_and(|b| owns(&b, id, question, chat_id))
+        app.board.lock().is_ok_and(|b| {
+            owns(&b, id, question, chat_id)
+                && resume.is_none_or(|a| {
+                    b.cases.get(id).is_some_and(|c| c.comment_epoch == a.epoch)
+                        && !b.unconfirmed.cases.contains_key(id)
+                })
+        })
     };
     if !active() {
         return Err(CHANGED.into());
@@ -344,28 +397,36 @@ pub(crate) fn investigate(
         if !owns(&b, id, question, chat_id) {
             return Err(CHANGED.into());
         }
-        let (_, q) = model::dispatch::native_target(&b, id, question, None, now())?;
-        let scoped = |text: &str| model::dispatch::within_ticket(&b, id, text, now());
-        let body = match model::local_analysis::for_prompt(&b, id, chat_id)? {
-            Some(text) => protocol::local_analysis_prompt(&b.cases[id], text, &scoped)?,
-            None => protocol::prompt(&b.cases[id], &q, &scoped)?,
-        };
-        if !model::dispatch::within_ticket(&b, id, &body, now()) {
-            return Err("內容涉及其他 Ticket，未送出調查".into());
-        }
         let generation = b.cases[id]
             .sessions
             .get("standard")
             .filter(|s| s.agent_dispatch && s.state == "running")
             .ok_or(CHANGED)?
             .generation;
-        (continuation(&b, id, follow)?, generation, body)
+        if let Some(reply) = resume {
+            let c = &reply.pending.continuation;
+            if !reply.pending.current() || source(&b, id, now()).as_ref() != Some(&c.source) {
+                return Err(CHANGED.into());
+            }
+            (c.clone(), generation, None)
+        } else {
+            let (_, q) = model::dispatch::native_target(&b, id, question, None, now())?;
+            let scoped = |text: &str| model::dispatch::within_ticket(&b, id, text, now());
+            let body = match model::local_analysis::for_prompt(&b, id, chat_id)? {
+                Some(text) => protocol::local_analysis_prompt(&b.cases[id], text, &scoped)?,
+                None => protocol::prompt(&b.cases[id], &q, &scoped)?,
+            };
+            if !model::dispatch::within_ticket(&b, id, &body, now()) {
+                return Err("內容涉及其他 Ticket，未送出調查".into());
+            }
+            (continuation(&b, id, follow)?, generation, Some(body))
+        }
     };
     let request = protocol::Request {
         final_text: None,
         question,
         round: 1,
-        prompt: Some(&prompt),
+        prompt: prompt.as_deref(),
         sources: None,
         ticket: Some(id),
         active: &active,
@@ -388,16 +449,37 @@ pub(crate) fn investigate(
         },
         progress: &|_| Ok(()),
     };
-    let turn = request
-        .execute(&mut c.binding, &rt)
+    let step = request
+        .run(&mut c.binding, &rt, true, resume)
         .map_err(|failure| stop(failure, &c.binding, &rt))?;
+    let turn = match step {
+        protocol::Step::Complete(turn) => turn,
+        protocol::Step::Waiting(ask) => {
+            let pending = Arc::new(Pending {
+                continuation: c,
+                question: ask,
+            });
+            let parked = app.change(|b| {
+                if !owns(b, id, question, chat_id) {
+                    return Err(CHANGED.into());
+                }
+                model::human::park(b, id, pending.clone(), now())
+            });
+            if let Err(e) = parked {
+                pending.cancel(hub);
+                return Err(e.into());
+            }
+            crate::final_receipt::interrupted("human_input");
+            return Ok(None);
+        }
+    };
     c.turns += 1;
-    Ok(Outcome {
+    Ok(Some(Outcome {
         analysis: Analysis::from_turn(turn)?,
         id: id.into(),
         generation,
         continuation: c,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -516,7 +598,7 @@ mod tests {
             path: Default::default(),
         });
         let hub = Hub::default();
-        let result = investigate(&hub, &app, ID, &q, chat_id, false);
+        let result = investigate(&hub, &app, ID, &q, chat_id, false, None);
         assert!(matches!(result, Err(Failure { pause: false, .. })));
         assert!(hub.link.lock().unwrap().current.is_none());
     }

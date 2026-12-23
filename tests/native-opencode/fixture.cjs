@@ -8,6 +8,7 @@ const fs = require("node:fs"), http = require("node:http"), path = require("node
 const { setTimeout: sleep } = require("node:timers/promises");
 
 const [mode = "--rust", desktop] = process.argv.slice(2);
+const human = process.env.ADE_TEST_QUESTIONS && require("./questions.cjs");
 const personal = mode === "--personal";
 const picker = mode === "--picker";
 const shift = mode === "--shift" && require("./shift.cjs");
@@ -69,7 +70,7 @@ function setup(port) {
     ...(analysisFixture || mode === "--cli" ? {} : {model: "fixture/analyst", small_model: "fixture/analyst"}),
     share: "disabled",
     default_agent: "watcher", agent: { watcher, title: { disable: true }, summary: { disable: true } },
-    mcp: { desk }, permission: { "*": "deny", skill: "allow", desk_ticket: "allow", desk_monitor: "allow",
+    mcp: { desk }, permission: { "*": "deny", ...(human && process.env.ADE_TEST_QUESTIONS!=="denied" ? {question:"allow"} : {}), skill: "allow", desk_ticket: "allow", desk_monitor: "allow",
       ...(company ? {desk_search: "allow", desk_manual: "allow"} : {}) },
   };
   seed(".config/opencode/opencode.json", JSON.stringify(config));
@@ -121,6 +122,9 @@ async function model(req, res) {
   const index = messages.findLastIndex(m => m.role === "user");
   const returned = messages.slice(index + 1).filter(m => m.role === "tool");
   const names = tools?.map(t => t.function.name) || [];
+  if (human && human.active) {
+    return human.respond({messages,index,returned,names,bytes:Buffer.byteLength(body),emit:(...args)=>stream(res,...args)});
+  }
   const analysis = analysisFixture && analysisFixture.analysis(messages, index, returned.length);
   const entry = process.env.ADE_ENTRY_ACCEPTANCE && JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE);
   const verbatim = entry?.gap?.kind === "verbatim" && require("../../apps/desktop/src/testVerbatimFinal.json");
@@ -414,7 +418,7 @@ async function execute(file, args, cwd, extra = {}) {
   let output = "", diagnostic = "";
   child.stdout.on("data", chunk => { output += chunk; });
   child.stderr.on("data", chunk => { diagnostic += chunk; });
-  const timeout = setTimeout(stop, ui ? 180000 : 90000);
+  const timeout = setTimeout(stop, process.env.ADE_TEST_QUESTIONS==="long" ? 245000 : ui ? 180000 : 90000);
   try {
     const [code, signal] = await once(child, "close");
     if (errors.length) throw errors[0];

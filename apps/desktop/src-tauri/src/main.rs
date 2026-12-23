@@ -198,6 +198,7 @@ fn action(
                 "set_follow" => return model::follow::update(b, &id, &value, now()),
                 "track_reply" => return review::track_reply(b, &id, &value, now()),
                 "confirm_review" => return review::confirm(b, &id, &value, now()),
+                "answer_question" => return model::human::decide(b, &id, &value, now()),
                 "chat_model" => return model::dispatch::select_model(b, &value),
                 "local_command" => return model::control::local_command(b, &value, now()),
                 "cancel_standard" => return model::control::cancel_standard(b, &id, &value, now()),
@@ -205,7 +206,7 @@ fn action(
                 "agent" => return model::dispatch::submit(b, &value, now()),
                 "ask_analysis" => return model::dispatch::submit_analysis(b, &value, now()),
                 "agent_reset" => {
-                    if !b.model.question.is_empty() {
+                    if !b.model.question.is_empty() || model::human::waiting(b) {
                         return Err("請等待提問完成再清除接續".into());
                     }
                     b.model.reset_at = b.agent.serial;
@@ -590,6 +591,7 @@ fn main() {
             sources::rendered,
             sources::comments::preview_reply,
             requests::inbox,
+            model::human::ticket_question,
             history_page,
             jira::open_jira_ticket,
             testing,

@@ -147,6 +147,7 @@ export type Board = {
     analysis_engine?: "opencode" | "";
     initial_paused?: boolean;
     initial_queue?: string[];
+    questions?: Record<string,{key:string;queued:boolean}>;
     queued: {question: string; sent: QuestionPosition}[];
     follows: Record<string, Follow>;
     question: string;
@@ -417,7 +418,7 @@ function Details({
                   <small>
                     {s
                       ? b.model.enabled
-                        ? (s.runtime || "平台") + " · " + (s.issue?.received ? "回覆已收到" : states[s.state])
+                        ? (s.runtime || "平台") + " · " + (s.issue?.received ? "回覆已收到" : round==="standard" && b.model.questions?.[c.id] ? b.model.questions[c.id].queued ? "等待接續" : "等待人工補充 · 請開啟值班對話的待回覆" : states[s.state])
                         : s.id + " · " + s.skill + " · " + states[s.state]
                       : initialTicketLabel(b, c) ?? (investigation ? "待調查" : "尚未建立對話")}
                     　
@@ -427,7 +428,7 @@ function Details({
                   </small>
                 </p>
                 {round === "standard" && (advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
-                {round==="standard" && s?.agent_dispatch && !c.alert && b.model.analysis_engine==="opencode" &&
+                {round==="standard" && !b.model.questions?.[c.id] && s?.agent_dispatch && !c.alert && b.model.analysis_engine==="opencode" &&
                   <OpenCodeFinalReply id={c.id} generation={s.generation} running={active}/>}
                 {round === "standard" && c.alert && s && b.model.final_keys?.includes(`alert-${c.id}-${s.generation}`) &&
                   <LocalFinalReply key={`alert-${c.id}-${s.generation}`} replyKey={`alert-${c.id}-${s.generation}`}/>}
@@ -969,7 +970,6 @@ function filterOptions(items: readonly Item[], field: "team" | "env") {
 }
 
 function App() {
-  const requests = useRequests();
   const updates = useUpdates();
   const chatSearch = React.useRef<HTMLButtonElement>(null);
   const [changingDisplay, setChangingDisplay] = useState(false);
@@ -1037,6 +1037,7 @@ function App() {
       if (dispatch) dispatchLock.current = false;
     }
   };
+  const requests = useRequests(b?.model.questions, act);
   useEffect(() => {
     void act("read");
     const h = setInterval(() => act("read"), 400);
