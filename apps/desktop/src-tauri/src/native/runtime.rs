@@ -424,12 +424,7 @@ fn connected_models(providers: &Value) -> BTreeSet<String> {
     models
 }
 
-fn inspect(
-    config: &Value,
-    agents: &Value,
-    providers: &Value,
-    skills: &Value,
-) -> Result<Environment, String> {
+fn inspect(config: &Value, agents: &Value, providers: &Value) -> Result<Environment, String> {
     let agents = agents.as_array().ok_or(INVALID)?;
     let mut info = Environment::default();
     // /agent puts the effective default first. An explicitly configured
@@ -493,6 +488,10 @@ fn inspect(
         info.warnings
             .push("供應商已連線，實際模型及工具使用情況可在調查完成後核對".into());
     }
+    Ok(info)
+}
+
+fn inspect_skills(info: &mut Environment, skills: &Value) {
     if let Some(rows) = skills.as_array() {
         info.skills = rows
             .iter()
@@ -505,7 +504,6 @@ fn inspect(
     } else {
         info.warnings.push("Skill 清單待確認".into());
     }
-    Ok(info)
 }
 
 fn inspect_mcp(info: &mut Environment, mcp: &Value) {
@@ -540,6 +538,7 @@ impl Runtime {
     // A cold start must finish before the first session can be created.
     pub(super) fn inspect_installation(&self) -> Result<Environment, String> {
         let mut info = self.probe()?;
+        inspect_skills(&mut info, &self.get("skill").unwrap_or(Value::Null));
         inspect_mcp(&mut info, &self.get("mcp")?);
         Ok(info)
     }
@@ -562,10 +561,9 @@ impl Runtime {
         let config = self.get("config")?;
         let agents = self.get("agent")?;
         let providers = self.get("provider")?;
-        let skills = self.get("skill").unwrap_or(Value::Null);
         self.reply_context
             .observe(&serde_json::json!([location, config, agents, providers]));
-        let mut info = inspect(&config, &agents, &providers, &skills)?;
+        let mut info = inspect(&config, &agents, &providers)?;
         info.reference_tools = super::references::configured()?.clone();
         info.version = version;
         info.path = self.path.to_string_lossy().into_owned();
@@ -626,9 +624,12 @@ mod tests {
                 "model":{"providerID":"internal","modelID":"analyst"}}]),
             &json!({"all":[{"id":"internal","key":"private-value","models":{"analyst":{}}}],
                 "connected":["internal"]}),
-            &json!([{"name":"read-case","content":"private-value"},{"name":"secret"}]),
         )
         .unwrap();
+        inspect_skills(
+            &mut info,
+            &json!([{"name":"read-case","content":"private-value"},{"name":"secret"}]),
+        );
         inspect_mcp(
             &mut info,
             &json!({"docs":{"status":"connected"},"jira":{"status":"needs_auth","error":"private-value"}}),
@@ -653,7 +654,7 @@ mod tests {
             json!({"model":"internal/analyst","share":"auto"}),
             json!({"model":"internal/analyst","autoshare":true}),
         ] {
-            let env = inspect(&config, &agents, &providers, &json!([])).unwrap();
+            let env = inspect(&config, &agents, &providers).unwrap();
             assert!(!env.connected);
             assert!(env.warnings.iter().any(|s| s.contains("自動分享")));
         }
@@ -667,7 +668,7 @@ mod tests {
                 {"id":"other","models":{"not-connected":{}}}]
         });
         let agents = json!([{"mode":"primary","name":"build"}]);
-        let probe = |config: Value| inspect(&config, &agents, &providers, &json!([])).unwrap();
+        let probe = |config: Value| inspect(&config, &agents, &providers).unwrap();
         let dynamic = probe(json!({}));
         assert_eq!(
             *dynamic.dynamic_models,
@@ -700,7 +701,7 @@ mod tests {
             json!({"model":"bad"}),
             json!({"default_agent":"worker"}),
         ] {
-            let info = inspect(&config, &agents, &providers, &Value::Null).unwrap();
+            let info = inspect(&config, &agents, &providers).unwrap();
             assert!(!info.connected);
             assert!(!info.warnings.is_empty());
         }

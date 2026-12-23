@@ -739,3 +739,89 @@ fn incomplete_kuma_poll_defers_first_claim_until_a_complete_snapshot() {
     assert!(claim(&mut b, &j).unwrap());
     assert!(!claim(&mut b, &j).unwrap());
 }
+
+#[test]
+fn failed_initial_save_does_not_consume_a_ticket_or_dispatch_twice() {
+    let mut b = opencode_board();
+    // App::change revalidates the assignment at wall-clock commit time.
+    let t = crate::now();
+    b.jira_at = t;
+    b.assignments =
+        Some(serde_json::from_value(json!({"state":"ready","at":t,"count":1})).unwrap());
+    assert!(company::assigned::fresh(&b, crate::now()));
+    b.cases.retain(|id, _| id == ID);
+    let path = std::env::temp_dir().join(format!(
+        "ade-first-{}-{}.sqlite",
+        std::process::id(),
+        crate::now()
+    ));
+    crate::storage::load(&path).unwrap();
+    crate::storage::save(&path, &mut b, None).unwrap();
+    let app = crate::App {
+        path,
+        board: std::sync::Mutex::new(b),
+    };
+    let db = rusqlite::Connection::open(&app.path).unwrap();
+    db.execute_batch("CREATE TRIGGER abort_first BEFORE UPDATE ON workspace BEGIN SELECT RAISE(ABORT,'blocked first'); END;").unwrap();
+    let start = |b: &mut Board| ticket::initial(b, t);
+    assert!(app.change(start).unwrap_err().contains("blocked first"));
+    {
+        let live = app.board.lock().unwrap();
+        assert!(live.model.sent.is_none() && ticket::waiting(&live, t));
+        assert!(next(&live, t).is_none());
+    }
+    // Login and engine selection are deliberately not restored from SQLite.
+    let saved = crate::storage::load(&app.path).unwrap();
+    assert!(!saved.cases[ID].sessions.contains_key("standard"));
+    assert!(!saved.investigations.has_record(ID));
+    db.execute_batch("DROP TRIGGER abort_first").unwrap();
+    drop(db);
+    app.change(start).unwrap();
+    assert!(app.change(start).is_err());
+    let mut committed = app.board.lock().unwrap();
+    let job = next(&committed, t).unwrap();
+    assert!(claim(&mut committed, &job).unwrap());
+    assert!(claim(&mut committed, &job).is_err());
+    std::fs::remove_file(&app.path).unwrap();
+}
+
+#[test]
+fn automatic_batch_preserves_severity_age_and_id_order_without_duplicates() {
+    for size in [45, 250] {
+        let mut b = opencode_board();
+        let source = b.cases[ID].clone();
+        b.cases.clear();
+        for n in 1..=size {
+            let mut c = source.clone();
+            c.id = format!("QUEUE-{n}");
+            c.signal.as_mut().unwrap().owner = c.id.clone();
+            c.severity = (1 + n % 3) as _;
+            c.opened = (n % 7) as u64;
+            b.cases.insert(c.id.clone(), c);
+        }
+        let mut expected: Vec<_> = b
+            .cases
+            .values()
+            .map(|c| (std::cmp::Reverse(c.severity), c.opened, c.id.clone()))
+            .collect();
+        expected.sort();
+        let mut selection = std::time::Duration::ZERO;
+        for (_, _, id) in expected {
+            let start = std::time::Instant::now();
+            assert!(ticket::waiting(&b, T));
+            ticket::initial(&mut b, T).unwrap();
+            selection += start.elapsed();
+            assert_eq!(b.model.sent.as_ref().unwrap().cases, [id]);
+            let job = next(&b, T).unwrap();
+            assert!(claim(&mut b, &job).unwrap());
+            analysis::Request::from_job(&mut b, &job, T);
+            finish(&mut b, &job, platform::local(&job), T);
+        }
+        assert!(!ticket::waiting(&b, T));
+        assert!(b
+            .cases
+            .values()
+            .all(|c| c.sessions["standard"].turns.len() == 1));
+        eprintln!("initial selection, {size} tickets: {selection:?}");
+    }
+}

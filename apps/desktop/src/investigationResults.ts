@@ -71,7 +71,8 @@ export type Workspace = {board:Board; view:ViewedInvestigations; running:Investi
 // replace it. React can batch both responses into a single visible frame.
 export function receiveWorkspace(previous: Workspace | undefined, b: Board, op: string, atClick?:number): Workspace {
   const running = investigations(b);
-  const requested = op === "standard" || op === "agent" || op === "local_command" || op === "investigate" || op === "ask_shift"
+  // An idle chat submission uses ask_analysis, even for a local recheck.
+  const requested = ["standard", "investigate", "ask_shift", "agent", "ask_analysis", "local_command"].includes(op)
     ? b.model.requested : undefined;
   const view = op === "agent_reset" ? initialView(b)
     : updateView(b, previous?.view ?? initialView(b), running, false, undefined, requested);

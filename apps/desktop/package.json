@@ -2,7 +2,7 @@
   "name": "oncall-ade",
   "private": true,
   "scripts": {
-    "build": "tsc --noEmit && esbuild src/main.tsx --bundle --minify --outfile=dist/app.js && cp index.html dist/ && cp src-tauri/icons/32x32.png dist/icon.png"
+    "build": "tsc --noEmit && node build.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.577.0",

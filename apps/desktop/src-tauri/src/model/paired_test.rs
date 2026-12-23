@@ -57,22 +57,21 @@ fn opencode_ticket_comparison() {
         "id":id,"title":case.title,"service":case.service,"severity":3,"opened":t,"updated":t,
         "assigned_to_me":true,"open":true
     }]}});
-    let board = app
-        .change(|b| {
-            b.config.onboarded = true;
-            b.config.auto = false;
-            b.config.native = false;
-            b.config.jira = "company".into();
-            b.model.enabled = true;
-            b.model.company = true;
-            b.model.analysis_engine = "opencode".into();
-            dispatch::select_model(b, "opencode")?;
-            company::assigned::fixture_poll(b, page.clone(), "lab", t);
-            b.cases.get_mut(id).expect("valid fixture").description = case.description;
-            ticket::investigate(b, id, &case.question, t)
-        })
-        .unwrap();
-    let job = next(&board, now()).expect("Ticket was not dispatched");
+    app.change(|b| {
+        b.config.onboarded = true;
+        b.config.auto = false;
+        b.config.native = false;
+        b.config.jira = "company".into();
+        b.model.enabled = true;
+        b.model.company = true;
+        b.model.analysis_engine = "opencode".into();
+        dispatch::select_model(b, "opencode")?;
+        company::assigned::fixture_poll(b, page.clone(), "lab", t);
+        b.cases.get_mut(id).expect("valid fixture").description = case.description;
+        ticket::investigate(b, id, &case.question, t)
+    })
+    .unwrap();
+    let job = next(&app.board.lock().unwrap(), now()).expect("Ticket was not dispatched");
     assert_eq!(job.input["question"], case.question);
     assert_eq!(job.topics, [id]);
     let mut request = None;

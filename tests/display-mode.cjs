@@ -21,11 +21,15 @@ try {
   const seed = new DatabaseSync(file);
   try {
     seed.exec("CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
+    const notices = ["追蹤到期 · 仍有查證進行中","追蹤到期 · 請核對查證缺口",
+      "追蹤到期 · 最後一次比對未變","追蹤到期 · 已有重查結果",
+      "追蹤間隔無效，已停止追蹤","排程失敗，已停止追蹤"].map((s,i) => (i%2 ? "OPS-102" : id)+" "+s);
     seed.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
       config:{ai:true, logs:true, auto:false, scenario:"display-mode", jira:"preview",
         skill:"oncall", onboarded:true, team:"平台", feedback:false},
+      notices, notice_times:notices.map((_,i)=>t-120*i),
       cases:{[id]:ticket, "OPS-102":{...ticket, id:"OPS-102", opened:t-360, updated:t-240,
-        service:"delivery", title:"發送通知延遲", sessions:{}, prompt:undefined, review:undefined}}, model:{restored:true}, agent:{recent:[id]},
+        team:"交付", service:"delivery", title:"發送通知延遲", sessions:{}, prompt:undefined, review:undefined}}, model:{restored:true}, agent:{recent:[id]},
     }));
   } finally {seed.close();}
   for (const expected of [true,false]) {

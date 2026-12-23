@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { previewQuestion } from "./Requests";
 import type { Board } from "./main";
 
 export function PreviewTools({
@@ -19,7 +20,7 @@ export function PreviewTools({
     try {
       const call = window.__TAURI__.core.invoke;
       if (event === "question")
-        await call("inbox", { decision: { key: "", action: "demo" } });
+        await previewQuestion();
       else await call("send_preview", { event });
       go(event === "queue" ? "主動巡檢" : "值班對話");
     } catch (e) {

@@ -285,7 +285,7 @@ test("clearing completed rows preserves pending work and never discards a newer 
 });
 
 test("a rapid result can arrive in the same render batch as a manual request without opening a list", () => {
-  for (const op of ["standard","agent","local_command","investigate"]) {
+  for (const op of ["standard","agent","ask_analysis","local_command","investigate","ask_shift"]) {
     const {b,x,a} = setup();
     b.agent.messages = [];
     const first = receiveWorkspace(undefined, structuredClone(b), "read");
@@ -312,7 +312,7 @@ test("a stale or mismatched receipt cannot mark an unrelated operator, shared me
   b.agent.messages = [];
   const initial = receiveWorkspace(undefined,b,"read");
   for (const [op,requested] of [["standard",["T",1]], ["agent",["X",1]], ["agent",["MISSING",1]],
-      ["agent",undefined], ["read",["X",2]], ["personal",["A",1]], ["auto",["X",2]], ["ask_case",["X",2]]]) {
+      ["agent",undefined], ["ask_analysis",["X",1]], ["ask_analysis",undefined], ["read",["X",2]], ["personal",["A",1]], ["auto",["X",2]], ["ask_case",["X",2]]]) {
     b.model.requested = requested;
     assert.deepEqual(receiveWorkspace(initial,b,op).view.seen,[]);
   }

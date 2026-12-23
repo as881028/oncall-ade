@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE v2.97.25 · 追蹤通知與重查結果</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.65rem 0}aside{padding:1rem;background:#eaf6f1;border-left:4px solid #067e68}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.5rem;border-bottom:1px solid #cfdddf}
+td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+<main>
+<small>Oncall ADE　v2.97.25　·　2026-12-23</small>
+<h1>追蹤通知與重查結果</h1>
+<aside>最近通知會列出到期或停止追蹤的原因。從一般輸入框送出的重查，也能在結果清單找到，讓工程師回到原案覆核。</aside>
+<h2>回到待辦</h2>
+<p>合成班次有 250 張 Jira 與一筆 Kuma 告警。篩選告警後，當最後一筆告警結束，原版仍套用失效的條件，清單顯示零筆。新版會恢復顯示 250 張 Jira。若使用者的搜尋文字確實沒有命中，則保留空結果。</p>
+<h2>和 v2.97.24 比較</h2>
+<table>
+<thead><tr><th scope="col">量測項目</th><th scope="col">原版</th><th scope="col">新版</th></tr></thead>
+<tbody>
+<tr><td>追蹤原因顯示正確</td><td>0 / 6</td><td>6 / 6</td></tr>
+<tr><td>清單列出手動重查</td><td>1 / 2</td><td>2 / 2</td></tr>
+<tr><td>待答與診斷停用後每分鐘空查詢</td><td>110</td><td>0</td></tr>
+<tr><td>10 張原文卡，150 輪讀取</td><td>1,500</td><td>150</td></tr>
+<tr><td>40 張原文卡，150 輪讀取</td><td>6,000</td><td>150</td></tr>
+<tr><td>啟動載入的 JS，未壓縮 bytes</td><td>3,121,013</td><td>1,565,536</td></tr>
+<tr><td>macOS arm64 ZIP，bytes</td><td>5,713,251</td><td>5,631,536</td></tr>
+</tbody></table>
+<p>操作與讀取次數來自升版前的合成測試，空查詢用模擬時鐘並扣除初讀。啟動程式與壓縮包大小已在 v2.97.25 重測。共用更新仍逐案核對讀取資格，OpenCode 回答以純文字完整呈現。</p>
+<h2>還要確認的事</h2>
+<p>隱藏視窗的 10 卡更新時間第 95 百分位由 815 增至 826 毫秒，最慢一次撤權花了 1,698 毫秒。仍須在目標桌面分開複驗前景與背景，並由值班工程師比較實際接續時間。</p>
+<p><a href="../validation/v2.97.25.md">封裝驗收</a>　<a href="../validation/optimization-f975491.md">分項數據與回退</a>　<a href="../specs/Oncall-ADE-Spec-v2.97.md">規格</a></p>
+</main>
+</html>

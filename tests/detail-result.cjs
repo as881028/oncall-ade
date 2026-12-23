@@ -9,8 +9,9 @@ const {setTimeout:delay} = require("node:timers/promises");
 
 const binary = process.argv[2] || path.resolve(__dirname,"../apps/desktop/src-tauri/target/debug/oncall-ade");
 const now = Math.floor(Date.now()/1000);
-const cases = ["ASK-101","ASK-102"].map((id,i) => ({
-  id,title:"測試工單 " + id, service:"GitLab",env:"stage",team:"平台",assignee:"demo",
+// Two platform environments plus a second team make both filters meaningful.
+const cases = ["ASK-101","ASK-102","ASK-103"].map((id,i) => ({
+  id,title:"測試工單 " + id, service:"GitLab",env:i === 0 ? "prod" : "stage",team:i === 2 ? "交付" : "平台",assignee:"demo",
   opened:now-120+i,updated:now-60+i,severity:2,update:{seq:i+1,at:now-60+i,events:["Assigned"]},
 }));
 cases[1].sessions = {standard:{state:"done",turns:[{
@@ -27,7 +28,7 @@ async function run(home,scenario) {
   db.exec("PRAGMA busy_timeout=2000; CREATE TABLE workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL)");
   db.prepare("INSERT INTO workspace VALUES(1,?)").run(JSON.stringify({
     config:{ai:true,logs:true,auto:false,scenario,jira:"preview",skill:"oncall",onboarded:true,team:"平台",feedback:false},
-    cases:Object.fromEntries(cases.map(c => [c.id,c])),model:{restored:true,update_seq:2},
+    cases:Object.fromEntries(cases.map(c => [c.id,c])),model:{restored:true,update_seq:cases.length},
   }));
   const snapshot = () => {
     const b = JSON.parse(db.prepare("SELECT data FROM workspace WHERE id=1").get().data);
@@ -37,7 +38,8 @@ async function run(home,scenario) {
     assert.deepEqual(Object.keys(rows[1].sessions),["standard"]);
     assert.equal(rows[1].sessions.standard.state,"done");
     assert.deepEqual(rows[1].sessions.standard.turns,cases[1].sessions.standard.turns);
-    assert.equal(b.model.update_seq,2);
+    assert.deepEqual(rows[2].sessions,{});
+    assert.equal(b.model.update_seq,cases.length);
     assert.equal(b.model.generation,0);
     assert.deepEqual(b.model.queued,[]);
     assert.deepEqual(b.pending,[]);

@@ -17,6 +17,14 @@ type Card = {
 type View = { live: boolean; cards: Card[]; error: string; receipt: string };
 type Send = (key: string, action: string, answers?: string[][]) => void;
 const call = window.__TAURI__.core.invoke;
+// The host chooses live mode once at startup. Offline cards change only
+// through a local decision, including the preview and desktop fixture.
+const previewInbox = new EventTarget();
+export async function previewQuestion() {
+  const view = await call<View>("inbox", {decision: {key:"", action:"demo"}});
+  previewInbox.dispatchEvent(new CustomEvent("change", {detail:view}));
+}
+
 export function useRequests() {
   const [view, set] = useState<View>(),
     [busy, lock] = useState(false),
@@ -25,6 +33,16 @@ export function useRequests() {
   const sending = useRef(false),
     epoch = useRef(0);
   useEffect(() => {
+    function onPreview(event: Event) {
+      epoch.current++;
+      set((event as CustomEvent<View>).detail);
+    }
+    previewInbox.addEventListener("change", onPreview);
+    return () => previewInbox.removeEventListener("change", onPreview);
+  }, []);
+  const disabled = view?.live === false;
+  useEffect(() => {
+    if (disabled) return;
     let alive = true,
       reading = false;
     async function poll() {
@@ -46,7 +64,7 @@ export function useRequests() {
       alive = false;
       clearInterval(h);
     };
-  }, []);
+  }, [disabled]);
   async function send(key: string, action: string, answers?: string[][]) {
     if (sending.current) return;
     sending.current = true;

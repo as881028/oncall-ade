@@ -353,7 +353,7 @@ fn needs_investigation(b: &Board, c: &Case, t: u64) -> bool {
         });
     }
     // A finished worker can only cover a peer with the same source snapshot.
-    !ticket::queue(b, t).contains(&c.id)
+    !ticket::queued(b, c, t)
         && !(b.unified && b.kuma.is_some() && follow::compare(b, c, t) == follow::Check::Same)
 }
 

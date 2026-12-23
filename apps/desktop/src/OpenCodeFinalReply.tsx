@@ -1,7 +1,8 @@
 import React, {useEffect, useState} from "react";
-import {OpenCodeProgress, type Progress} from "./OpenCodeProgress";
+import {OpenCodeProgress} from "./OpenCodeProgress";
+import {replyUpdates, type ReplyView as View} from "./replyUpdates";
 const invoke=window.__TAURI__.core.invoke;
-type View={revision?:number|null;verified_quotes?:{source_order:number;text:string}[];history_labels?:string[];caseId?:string;parts:string[]|null;generation:number|null;state:string;completion?:"complete"|"length"|"content_filter"|null;source_failed?:boolean;progress?:Progress|null};
+const subscribe = replyUpdates(invoke);
 type FinalView = {text:string; completion?:View["completion"]; source_failed?:boolean};
 
 export function AdoptionDetails({separate, children}: {separate:boolean; children:React.ReactNode}) {
@@ -48,30 +49,10 @@ export function LocalFinalReply(props: {replyKey:string} | {id:string; revision:
 
 export function OpenCodeFinalReply({id,generation,running}:{id:string;generation:number;running:boolean}) {
   const [view,setView]=useState<View>({parts:null,generation:null,state:"waiting",caseId:id});
-  useEffect(()=>{
-    let live=true;
-    setView({parts:null,generation:null,state:"waiting",caseId:id});
-    let cached: View | undefined;
-    let pending = false;
-    const read = async () => {
-      if (pending) return;
-      pending = true;
-      try {
-        const value = await invoke<View>("opencode_final_text", {id,generation,knownRevision:cached?.revision});
-        if (!live) return;
-        const reuse = value.generation === generation && value.revision != null && value.revision === cached?.revision;
-        cached = {...value, caseId:id, parts:reuse ? cached!.parts : value.parts};
-        setView(cached);
-      } catch {
-        cached = undefined;
-        if (live) setView({parts:null,generation:null,state:"read_unconfirmed",caseId:id});
-      } finally {
-        pending = false;
-      }
-    };
-    void read();const timer=setInterval(()=>void read(),400);
-    return ()=>{live=false;clearInterval(timer);};
-  },[id,generation]);
+  useEffect(() => {
+    setView({parts:null, generation:null, state:"waiting", caseId:id});
+    return subscribe(id, generation, setView);
+  }, [id, generation]);
   const current=view.caseId===id && view.generation===generation;
   const status=view.caseId===id ? view.state : "waiting";
   const parts=current ? view.parts : null;

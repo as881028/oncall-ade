@@ -255,7 +255,8 @@ fn failed_commit_preserves_the_schedule_and_retry_reports_once() {
     }
     db.execute_batch("DROP TRIGGER abort_expiry").unwrap();
     drop(db);
-    let committed = app.change(process).unwrap();
+    app.change(process).unwrap();
+    let committed = app.board.lock().unwrap();
     let mut restored = crate::storage::load(&app.path).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
     tick(&mut restored, t + 600);

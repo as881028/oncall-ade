@@ -206,30 +206,43 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
 
 // The standard session is the durable receipt. It is stored before OpenCode
 // starts, even if the call later fails, is cancelled or the process exits.
+fn queue_enabled(b: &Board, t: u64) -> bool {
+    native_mode(b)
+        && b.model.enabled
+        && b.config.onboarded
+        && b.config.auto
+        && !b.model.initial_paused
+        && company::assigned::fresh(b, t)
+        && b.jira_error.is_empty()
+}
+
+fn eligible(b: &Board, c: &Case, t: u64) -> bool {
+    !c.alert
+        && c.contact.is_none()
+        && !c.sessions.contains_key("standard")
+        && !b.investigations.has_record(&c.id)
+        && !b.investigations.attempted(c)
+        && dispatch::source_current(b, c, t)
+}
+
+pub(super) fn queued(b: &Board, c: &Case, t: u64) -> bool {
+    queue_enabled(b, t) && eligible(b, c, t)
+}
+
+fn candidates(b: &Board, t: u64) -> Option<impl Iterator<Item = &Case>> {
+    queue_enabled(b, t).then(|| b.cases.values().filter(move |c| eligible(b, c, t)))
+}
+
+fn priority(c: &Case) -> (std::cmp::Reverse<u8>, u64, &str) {
+    (std::cmp::Reverse(c.severity), c.opened, &c.id)
+}
+
 pub(super) fn queue(b: &Board, t: u64) -> Vec<String> {
-    if !native_mode(b)
-        || !b.model.enabled
-        || !b.config.onboarded
-        || !b.config.auto
-        || b.model.initial_paused
-        || !company::assigned::fresh(b, t)
-        || !b.jira_error.is_empty()
-    {
-        return vec![];
-    }
-    let mut rows: Vec<_> = b
-        .cases
-        .values()
-        .filter(|c| {
-            !c.alert
-                && c.contact.is_none()
-                && !c.sessions.contains_key("standard")
-                && !b.investigations.has_record(&c.id)
-                && !b.investigations.attempted(c)
-                && dispatch::source_current(b, c, t)
-        })
-        .collect();
-    rows.sort_unstable_by_key(|c| (std::cmp::Reverse(c.severity), c.opened, &c.id));
+    let Some(items) = candidates(b, t) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<_> = items.collect();
+    rows.sort_unstable_by_key(|c| priority(c));
     rows.into_iter().map(|c| c.id.clone()).collect()
 }
 
@@ -239,9 +252,9 @@ pub(super) fn initial(b: &mut Board, t: u64) -> Result<(), String> {
     if next(b, t).is_some() {
         return Err("工作區尚有任務".into());
     }
-    let id = queue(b, t)
-        .into_iter()
-        .next()
+    let id = candidates(b, t)
+        .and_then(|items| items.min_by_key(|c| priority(c)))
+        .map(|c| c.id.clone())
         .ok_or("目前沒有待初查的 Ticket")?;
     investigate(b, &id, "", t)?;
     b.model.sent.as_mut().ok_or("缺少初查紀錄")?.automatic = true;
@@ -249,7 +262,7 @@ pub(super) fn initial(b: &mut Board, t: u64) -> Result<(), String> {
 }
 
 pub(super) fn waiting(b: &Board, t: u64) -> bool {
-    !queue(b, t).is_empty()
+    queue_enabled(b, t) && b.cases.values().any(|c| eligible(b, c, t))
 }
 
 pub(super) fn delegated(b: &mut Board, t: u64) {

@@ -87,12 +87,32 @@ export async function testDisplayMode(initial: Board, wait: Wait, read: Read,
   await setDisplay(true,wait);
   if (!by(".moreTools") || !by(".scheduleToggle") || !by(".contextActions .trackCase") ||
       sidebar().length !== 10 || composer().value !== chat) throw Error("Advanced actions or draft missing");
-  nav("全部待辦");
+  for (const [i, text] of initial.notices.entries()) {
+    nav("通知與來源");
+    await wait(() => !!by(".activityItem"));
+    const item = document.querySelectorAll<HTMLButtonElement>(".activityItem")[i];
+    const time = new Date(initial.notice_times[i] * 1000).toLocaleString("zh-TW", {
+      month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false,
+    });
+    if (item?.querySelector("strong")?.textContent !== text ||
+        item.querySelector(":scope > small")?.textContent !== time)
+      throw Error("Lost notice text, order or time at " + i);
+    item.click();
+    await wait(() => !!row(text.split(" ")[0])?.matches('[aria-current="true"]'));
+  }
+  if (initial.notices.length !== 6) throw Error("Incomplete tracking fixture");
+  row("OPS-101")!.click();
   await wait(() => !!by(".filters") && field()?.value === detail);
+  if (by('.filters select[aria-label="環境"]')) throw Error("Single-valued filter");
   const team = by<HTMLSelectElement>('.filters select[aria-label="團隊"]')!;
   team.value = "交付";
   team.dispatchEvent(new Event("change",{bubbles:true}));
-  await wait(() => !by(".queue .ticket"));
+  await wait(() => !row("OPS-101") && !!row("OPS-102") && other()?.value === "確認通知何時送達");
+  const search = by<HTMLInputElement>(".queue input[type=search]")!;
+  enter(search,"OPS-101");
+  await wait(() => !by(".queue .ticket") && team.value === "交付");
+  enter(search,"");
+  await wait(() => !!row("OPS-102") && team.value === "交付");
   await setDisplay(false,wait);
   nav("全部待辦");
   await wait(() => !!by(".queue .ticket") && field()?.value === detail);

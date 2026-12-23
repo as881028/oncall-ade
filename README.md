@@ -4,6 +4,8 @@
 
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
+**[V2.97.25 追蹤通知與重查結果](docs/validation/v2.97.25.md)**　最近通知會顯示到期或停止追蹤的原因。從一般輸入框要求重查，也能在結果清單找到該案。選定的來源消失時，待辦會清除失效條件。多張 OpenCode 原文卡共用一次更新，仍逐案核對權限，逐字顯示回答。
+
 **[V2.97.24 移除敏感詞過濾](docs/validation/v2.97.24.md)**　ADE 不再按用詞、網址、數字字串或疑似憑證的寫法拒絕提問、來源和回答。「OpenCode 本輪原文」逐字呈現本輪收到的最終文字。ADE 核對紀錄另列。請先確認內容適合送到所設定的模型。實際敏感值也可能顯示，已採用的正式結論和證據會隨案件保存。這項變更不會改動模型供應商或 OpenCode 的限制及紀錄。
 
 **[V2.97.23 原文顯示與回覆保存](docs/validation/v2.97.23.md)**　「OpenCode 本輪原文」保留收到的全部最終文字，即使工具回傳有問題也能讀取。未驗證的分析只在本機暫存，重開後不重播。已登錄 SOP 可使用方括號標題與純數字文字。舊版已存資料保持原狀。

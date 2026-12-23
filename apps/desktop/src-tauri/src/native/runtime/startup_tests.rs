@@ -84,6 +84,8 @@ fn slow_mcp_ready_before_session_and_not_loaded_twice() {
     let (listener, rt) = fixture();
     let server = thread::spawn(move || {
         let mut starts = 0;
+        let mut skills = 0;
+        let mut probes = 0;
         for conn in listener.incoming() {
             let mut stream = conn.unwrap();
             let mut reader = BufReader::new(&stream);
@@ -96,14 +98,20 @@ fn slow_mcp_ready_before_session_and_not_loaded_twice() {
                 }
             }
             let response = match path {
-                "/global/health" => json!({"healthy":true,"version":"1.19.6"}),
+                "/global/health" => {
+                    probes += 1;
+                    json!({"healthy":true,"version":"1.19.6"})
+                }
                 "/path" => json!({"directory":"/tmp"}),
                 "/config" => json!({"model":"fixture/local"}),
                 "/agent" => json!([{"name":"watcher","mode":"primary"}]),
                 "/provider" => {
                     json!({"connected":["fixture"],"all":[{"id":"fixture","models":{"local":{}}}]})
                 }
-                "/skill" => json!([]),
+                "/skill" => {
+                    skills += 1;
+                    json!([{"name":"read-case"}])
+                }
                 "/mcp" => {
                     starts += 1;
                     thread::sleep(Duration::from_millis(300));
@@ -121,18 +129,21 @@ fn slow_mcp_ready_before_session_and_not_loaded_twice() {
                 break;
             }
         }
-        starts
+        (starts, skills, probes)
     });
     let hub = Hub::default();
     let (_, first) = hub.inspect_startup(rt.clone()).unwrap();
     assert!(matches!(*hub.startup.lock().unwrap(), Startup::Idle));
-    let second = rt.probe();
+    assert_eq!(first.skills, ["read-case"]);
+    // Dispatch, receipt and adoption must each check the environment.
+    for _ in 0..3 {
+        rt.probe().unwrap().ready().unwrap();
+    }
     let ordinary = rt.get("session");
     rt.shutdown();
     assert_eq!(first.mcp, ["desk (connected)"]);
-    assert!(second.unwrap().ready().is_ok());
     assert!(ordinary.is_err());
-    assert_eq!(server.join().unwrap(), 1);
+    assert_eq!(server.join().unwrap(), (1, 1, 4));
 }
 
 #[test]

@@ -259,11 +259,13 @@ fn withdrawal_removes_only_matching_notices_and_timestamps() {
         TIME,
     );
     b.notices = vec![
+        "OPS-1 追蹤到期 · 請核對查證缺口".into(),
+        "OPS-1 排程失敗，已停止追蹤".into(),
         "提醒到期 · OPS-1".into(),
         "提醒到期 · OPS-10".into(),
         "新告警 KUMA-8".into(),
     ];
-    b.notice_times = vec![3, 2, 1];
+    b.notice_times = vec![5, 4, 3, 2, 1];
     sync(&mut b, complete(vec![ticket("OPS-10")]), TIME + 1);
     assert_eq!(b.notices, ["提醒到期 · OPS-10", "新告警 KUMA-8"]);
     assert_eq!(b.notice_times, [2, 1]);

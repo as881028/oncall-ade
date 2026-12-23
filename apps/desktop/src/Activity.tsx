@@ -1,6 +1,6 @@
 import React from "react";
 import { AnswerText } from "./AnswerText";
-import { Converter } from "opencc-js";
+import { Converter } from "opencc-js/cn2t";
 import type { Advice, Board } from "./main";
 import { ChevronRight, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
 const convert = Converter({ from: "cn", to: "tw" });
@@ -75,32 +75,12 @@ export function ActivityFeed({
   open: (s: string) => void;
 }) {
   const items = b.notices.map((msg, i) => {
-    const item = Object.values(b.cases).find((c) =>
-      msg.split(" ").includes(c.id),
-    );
+    const id = msg.split(" ").find(token => Object.hasOwn(b.cases, token));
+    const item = id ? b.cases[id] : undefined;
     const runner = msg.includes("Runner"),
       error = msg.includes("受阻"),
       done = msg.includes("完成"),
       recovered = msg.includes("已恢復");
-    const title = msg.startsWith("觀察有變 · ") || msg.startsWith("提醒到期 · ") ? msg : runner
-      ? recovered
-        ? "GitLab 排隊量已回落"
-        : error
-          ? "無法查詢 GitLab Runner"
-          : "GitLab 排隊量超過門檻"
-      : item
-        ? (msg.includes("已收到 OpenCode 回覆") ? "已收到回覆，證據待核對" : recovered
-            ? "告警已解除"
-            : error
-              ? "調查未完成"
-              : done
-                ? "調查完成"
-                : "收到新事件") +
-          " · " +
-          item.id
-        : msg.startsWith("本輪")
-          ? "收到 " + msg.split(" ")[1] + " 則監控告警"
-          : msg;
     const detail =
       item?.title || (runner ? "查看排隊量和可用的 Runner" : "前往值班對話");
     const Icon = error
@@ -121,7 +101,7 @@ export function ActivityFeed({
           color={error ? "#b74721" : done || recovered ? "#087960" : "#3973bd"}
         />
         <span>
-          <strong>{title}</strong>
+          <strong>{msg}</strong>
           <small>{detail}</small>
         </span>
         {!!b.notice_times?.[i] && (

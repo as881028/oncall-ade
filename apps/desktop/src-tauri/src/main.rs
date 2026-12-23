@@ -65,7 +65,16 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     brief
 }
 impl App {
-    fn change(&self, f: impl FnOnce(&mut Board) -> Result<(), String>) -> Result<Board, String> {
+    fn change(&self, f: impl FnOnce(&mut Board) -> Result<(), String>) -> Result<(), String> {
+        self.commit(f, |_| ())
+    }
+
+    // Only operator actions need a snapshot of the exact committed revision.
+    fn commit<T>(
+        &self,
+        f: impl FnOnce(&mut Board) -> Result<(), String>,
+        read: impl FnOnce(&Board) -> T,
+    ) -> Result<T, String> {
         let mut current = self.board.lock().map_err(|_| "狀態鎖定")?;
         let mut next = current.clone();
         f(&mut next)?;
@@ -74,7 +83,8 @@ impl App {
         let messages = notify::take(&mut next, brief);
         let enabled = next.config.native;
         let opt_in = enabled && !current.config.native;
-        *current = next.clone();
+        *current = next;
+        let result = read(&current);
         drop(current);
         if opt_in && !testing() {
             notify::authorize(true)
@@ -82,7 +92,7 @@ impl App {
         if enabled {
             notify::send(messages)
         }
-        Ok(next)
+        Ok(result)
     }
 
     // Match the command to work it created under the same lock. A poll or an
@@ -95,14 +105,17 @@ impl App {
     ) -> Result<Board, String> {
         let mut requested = None;
         let mut interrupted = None;
-        let mut result = self.change(|b| {
-            let before = (b.model.generation, b.agent.serial);
-            let active = model::progress::active_question(b);
-            apply(b)?;
-            requested = model::progress::requested(b, op, id, before);
-            interrupted = active.filter(|_| model::progress::interrupts(b, op, id, before.1));
-            Ok(())
-        })?;
+        let mut result = self.commit(
+            |b| {
+                let before = (b.model.generation, b.agent.serial);
+                let active = model::progress::active_question(b);
+                apply(b)?;
+                requested = model::progress::requested(b, op, id, before);
+                interrupted = active.filter(|_| model::progress::interrupts(b, op, id, before.1));
+                Ok(())
+            },
+            Board::clone,
+        )?;
         // Both receipts are private to the successful caller. Recheck the
         // question after reconciliation, which can revoke it or promote a queue entry.
         result.model.requested = requested;
@@ -543,6 +556,7 @@ fn main() {
             action,
             diagnostics::safe_diagnostics,
             final_receipt::opencode_final_text,
+            final_receipt::opencode_final_texts,
             native::native_route,
             native::native_status,
             native::native_final_text,

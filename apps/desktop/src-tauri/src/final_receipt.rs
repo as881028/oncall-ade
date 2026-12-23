@@ -8,7 +8,7 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-// Only retained in memory. The WebView reads one authorized reply at a time.
+// Only retained in memory. Every read is authorized against the current board.
 #[derive(Clone, PartialEq)]
 pub(crate) struct FinalText {
     text: Arc<str>,
@@ -262,14 +262,46 @@ pub fn opencode_final_text(
     generation: u64,
     known_revision: Option<u64>,
 ) -> Result<View, String> {
-    if !main_window(&window) {
+    with_records(&window, &state, |b, s| {
+        view(b, s, &id, generation, known_revision)
+    })
+}
+
+// One cleanup per refresh. Never carry a permission decision into the next one.
+#[tauri::command]
+pub fn opencode_final_texts(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<App>>,
+    queries: Vec<(String, u64, Option<u64>)>,
+) -> Result<Vec<(String, View)>, String> {
+    with_records(&window, &state, |b, s| {
+        queries
+            .into_iter()
+            .map(|(id, generation, known_revision)| {
+                let answer = view(b, s, &id, generation, known_revision);
+                (id, answer)
+            })
+            .collect()
+    })
+}
+
+fn with_records<T>(
+    window: &tauri::WebviewWindow,
+    state: &App,
+    read: impl FnOnce(&Board, &Store) -> T,
+) -> Result<T, String> {
+    if !main_window(window) {
         return Err("本案回覆不可用".into());
     }
     let b = state.board.lock().map_err(|_| "本案回覆不可用")?;
     let mut s = STORE.lock().map_err(|_| "本案回覆不可用")?;
     s.records.retain(|_, r| current_record(&b, r));
-    if !authorized(&b, &id) {
-        return Ok(View {
+    Ok(read(&b, &s))
+}
+
+fn view(b: &Board, s: &Store, id: &str, generation: u64, known_revision: Option<u64>) -> View {
+    if !authorized(b, id) {
+        return View {
             revision: None,
             parts: None,
             history_labels: Vec::new(),
@@ -279,16 +311,16 @@ pub fn opencode_final_text(
             completion: None,
             source_failed: false,
             progress: None,
-        });
+        };
     }
     let cancelled = b
         .cases
-        .get(&id)
+        .get(id)
         .and_then(|c| c.sessions.get("standard"))
         .is_some_and(|v| v.generation == generation && v.state == "cancelled");
-    let r = s.records.get(&id).filter(|r| r.generation == generation);
+    let r = s.records.get(id).filter(|r| r.generation == generation);
     let (revision, parts) = read_parts(r, known_revision);
-    Ok(View {
+    View {
         generation: r.map(|r| r.generation),
         completion: r.and_then(|r| r.completion),
         source_failed: r.is_some_and(|r| r.source_failed),
@@ -302,7 +334,7 @@ pub fn opencode_final_text(
         } else {
             r.map(receipt_state).unwrap_or("not_retained")
         },
-    })
+    }
 }
 pub struct Context;
 impl Drop for Context {
@@ -533,8 +565,7 @@ mod tests {
         finish_record(&mut s, Some(7));
         assert_eq!(s.records.get("CASE-1").unwrap().parts, Some(Vec::new()));
     }
-    #[test]
-    fn preview_is_revoked_on_authorization_revision_or_session_change() {
+    fn active_record() -> (Board, Record) {
         let mut r = record();
         let mut b = Board::default();
         b.model.enabled = true;
@@ -560,6 +591,39 @@ mod tests {
             },
         );
         r.fingerprint = crate::native::source(&b, &r.id, now()).unwrap();
+        (b, r)
+    }
+
+    #[test]
+    fn revoking_one_case_clears_only_its_text_and_restoring_access_does_not_replay_it() {
+        let (mut b, r) = active_record();
+        let (_, mut other) = active_record();
+        other.id = "CASE-10".into();
+        other.serial += 1;
+        let mut case = b.cases[&r.id].clone();
+        case.id = other.id.clone();
+        b.cases.insert(case.id.clone(), case);
+        other.fingerprint = crate::native::source(&b, &other.id, now()).unwrap();
+        let mut s = Store::default();
+        for rec in [r, other] {
+            let (key, serial) = (rec.id.clone(), rec.serial);
+            s.records.insert(key.clone(), rec);
+            capture_record(&mut s, Some(serial), Some(&key), vec![key.clone()]);
+        }
+        let read = |id, store: &Store, board: &Board| view(board, store, id, 3, None).parts;
+        assert_eq!(read("CASE-1", &s, &b).unwrap(), ["CASE-1"]);
+        b.cases.get_mut("CASE-1").unwrap().unlisted = true;
+        s.records.retain(|_, r| current_record(&b, r));
+        assert!(read("CASE-1", &s, &b).is_none());
+        assert_eq!(read("CASE-10", &s, &b).unwrap(), ["CASE-10"]);
+        assert!(view(&b, &s, "CASE-10", 4, None).parts.is_none());
+        b.cases.get_mut("CASE-1").unwrap().unlisted = false;
+        assert!(read("CASE-1", &s, &b).is_none());
+    }
+
+    #[test]
+    fn preview_is_revoked_on_authorization_revision_or_session_change() {
+        let (b, r) = active_record();
         assert!(current_record(&b, &r));
         for change in 0..14 {
             let mut other = b.clone();
