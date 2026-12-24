@@ -1,5 +1,5 @@
-//! Representation tolerance only for explicitly registered reference sources.
-//! Never used for model output, current evidence, tool inputs or authorization.
+//! Bounded decoding for registered references and explicit tool identifiers.
+//! The original values remain unchanged for display and evidence matching.
 use crate::diagnostics::{reject, Field, Rule};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;

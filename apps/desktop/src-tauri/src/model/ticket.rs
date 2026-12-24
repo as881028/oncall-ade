@@ -74,12 +74,7 @@ pub(super) fn capture(
         }
         return Ok(None);
     }
-    if !dispatch::within_ticket(b, id, question, t)
-        || (b.model.company
-            && dispatch::tokens(question)
-                .iter()
-                .any(|token| company::assigned::valid_id(token) && !token.eq_ignore_ascii_case(id)))
-    {
+    if !dispatch::within_ticket(b, id, question, t) {
         return Err("請核對問題中的 Ticket 編號與目前查證對象".into());
     }
     let c = &b.cases[id];

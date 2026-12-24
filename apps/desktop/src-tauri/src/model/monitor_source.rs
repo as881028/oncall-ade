@@ -137,7 +137,11 @@ mod tests {
                 .values()
                 .any(|v| v.as_str().unwrap().contains(name)));
         }
-        let b = board("OPS-499 token 更新失敗");
-        assert!(validate_job(&b, &next(&b, now()).unwrap(), now()).is_err());
+        let name = "OPS-499 token 更新失敗";
+        let b = board(name);
+        let job = next(&b, now()).unwrap();
+        validate_job(&b, &job, now()).unwrap();
+        assert!(job.input["sources"].to_string().contains(name));
+        assert_eq!(job.topics, ["KUMA-1"]);
     }
 }

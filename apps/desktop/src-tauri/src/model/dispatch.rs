@@ -86,8 +86,6 @@ fn case_input(
     }
     check_text(text)?;
     let text = text.trim();
-    // Resolve a single explicit lookup before check_scope folds every token
-    // to uppercase. Two sources may have distinct IDs such as Ab-1 and AB-1.
     if allow_lookup
         && b.model.enabled
         && text.chars().count() <= 900
@@ -95,7 +93,7 @@ fn case_input(
     {
         return Ok(());
     }
-    let ids = checked_scope(b, text, t, true)?;
+    let ids = check_scope(b, text, t)?;
     if ids.iter().any(|other| other != id) {
         return Err("問題包含其他單號。要比對多件，請回一般對話並指定單號。".into());
     }
@@ -231,86 +229,33 @@ pub(super) fn tokens(q: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>, String> {
-    checked_scope(b, q, t, false)
-}
-
-pub(super) fn checked_scope(
-    b: &Board,
-    q: &str,
-    t: u64,
-    bound: bool,
-) -> Result<BTreeSet<String>, String> {
-    resolve_scope(b, q, t, ScopeUse::Request { bound })
-}
-
-// A statement cannot select a destination. Resolve only references to the
-// workspace's actual cases or project keys. A word shaped like an unknown
-// project key carries no authority over the current investigation.
-pub(crate) fn within_statement(b: &Board, id: &str, text: &str, t: u64) -> bool {
-    resolve_scope(b, text, t, ScopeUse::Statement)
-        .is_ok_and(|ids| ids.iter().all(|case| case == id))
-}
-
-enum ScopeUse {
-    Request { bound: bool },
-    Statement,
-}
-
-fn resolve_scope(
-    b: &Board,
-    q: &str,
-    t: u64,
-    purpose: ScopeUse,
-) -> Result<BTreeSet<String>, String> {
-    let mut ids = BTreeSet::new();
-    let mut unknown_ticket = false;
-    for key in tokens(q) {
-        if let Some(c) = b
-            .cases
-            .get(&key)
-            .or_else(|| b.cases.values().find(|c| c.id.eq_ignore_ascii_case(&key)))
-        {
-            if !control::visible(c) {
-                return Err("找不到可見的案件".into());
-            }
-            if !source_current(b, c, t) {
-                return Err(ASSIGNMENT_GAP.into());
-            }
-            ids.insert(c.id.clone());
-        } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
-            if matches!(purpose, ScopeUse::Request { .. }) {
-                unknown_ticket |= company::assigned::valid_id(&key)
-                    || (prefix == "KUMA"
-                        && !suffix.is_empty()
-                        && suffix.bytes().all(|c| c.is_ascii_digit()));
-            }
-            if !suffix.is_empty()
-                && suffix.bytes().all(|v| v.is_ascii_digit())
-                && b.cases.keys().any(|id| {
-                    id.rsplit_once('-')
-                        .is_some_and(|(p, _)| p.eq_ignore_ascii_case(prefix))
-                })
-            {
-                return Err("找不到指定單號，請核對後再提問".into());
+// Only complete keys already in this workspace can select cases. Preserve
+// spelling for case-distinct keys and order for the local coordinator.
+pub(crate) fn mentioned_cases(b: &Board, text: &str) -> Result<Vec<String>, String> {
+    let normalized = text.nfkc().collect::<String>();
+    let mut ids = Vec::new();
+    for word in normalized
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+        .filter(|s| !s.is_empty())
+    {
+        if let Some(id) = control::known_case(b, word)? {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
     }
-    // In personal chat an unrelated version or status can look like a
-    // Ticket. It never selects a source. Once a case is involved, check
-    // every candidate ID, including those preceding the first known case.
-    if unknown_ticket
-        && b.model.analysis_engine == "opencode"
-        && (b.model.company
-            || (b.model.cloud_chat
-                && (matches!(purpose, ScopeUse::Request { bound: true }) || !ids.is_empty())))
-    {
-        return Err("找不到指定 Ticket，請核對後再提問".into());
-    }
+    Ok(ids)
+}
+
+pub(super) fn check_scope(b: &Board, q: &str, t: u64) -> Result<BTreeSet<String>, String> {
+    let ids = mentioned_cases(b, q)?;
     if ids.len() > 3 {
         return Err("一次最多比較三件，請縮小範圍".into());
     }
-    Ok(ids)
+    if source_gap(b, &ids, t) {
+        return Err(ASSIGNMENT_GAP.into());
+    }
+    Ok(ids.into_iter().collect())
 }
 
 // Explicit OpenCode hand-off uses the same page and scope parser as chat.
@@ -334,11 +279,7 @@ pub(crate) fn native_draft_target(
         return Err("請由已授權的本案草稿入口操作，未轉送".into());
     }
     let (id, q) = native_target(b, scope, text, page, t)?;
-    if workspace::has_row_reference(&q)
-        || tokens(&q)
-            .iter()
-            .any(|key| company::assigned::valid_id(key) && !key.eq_ignore_ascii_case(&id))
-    {
+    if workspace::has_row_reference(&q) {
         return Err("請核對工作總覽編號或輸入完整單號".into());
     }
     Ok((id, q))
@@ -384,35 +325,10 @@ pub(crate) fn native_target(
     Ok((id, q))
 }
 
-// Do not collapse case-distinct keys. An exact key is authoritative and an
-// ambiguous case-insensitive reference must fail instead of selecting a row.
 fn ticket_scope(b: &Board, text: &str, t: u64) -> Result<BTreeSet<String>, String> {
-    let normalized = text.nfkc().collect::<String>();
-    let mut ids = BTreeSet::new();
-    for token in normalized
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .filter(|s| !s.is_empty())
-    {
-        let id = if b.cases.contains_key(token) {
-            token.to_string()
-        } else if b.cases.keys().any(|id| id.eq_ignore_ascii_case(token)) {
-            control::case_id(b, token)?
-        } else {
-            if token.contains('-') {
-                if b.model.company && company::assigned::valid_id(&token.to_ascii_uppercase()) {
-                    return Err("包含未確認的 Ticket 編號，請核對範圍".into());
-                }
-                checked_scope(b, token, t, true)?;
-            }
-            continue;
-        };
-        if !available(b, &id) || !source_current(b, &b.cases[&id], t) {
-            return Err("引用的案件目前無法查證".into());
-        }
-        ids.insert(id);
-        if ids.len() > 1 {
-            return Err("請指定一張工單，或從工單直接查案".into());
-        }
+    let ids = check_scope(b, text, t)?;
+    if ids.len() > 1 || ids.iter().any(|id| !available(b, id)) {
+        return Err("請指定一張可查證的工單，或從工單直接查案".into());
     }
     Ok(ids)
 }
@@ -677,9 +593,16 @@ mod tests {
         let mut b = setup();
         select_model(&mut b, "subscription").unwrap();
         let t = now();
-        for text in [" ", "比較 rel-4827", "CI-999", &"問".repeat(900)] {
+        for text in [" ", "比較 rel-4827", &"問".repeat(900)] {
             assert!(submit_case(&mut b, "CI-3142", text, t).is_err());
         }
+        let mut scoped = b.clone();
+        submit_case(&mut scoped, "CI-3142", "CI-999", t).unwrap();
+        let job = next(&scoped, t).unwrap();
+        assert_eq!(job.topics, ["CI-3142"]);
+        assert_eq!(job.input["question"], "CI-3142 CI-999");
+        assert_eq!(job.input["required"], json!(["GitLab"]));
+        assert!(scoped.model.queued.is_empty());
         for change in ["closed", "unlisted", "other", "missing"] {
             let mut copy = b.clone();
             let c = copy.cases.get_mut("CI-3142").unwrap();
@@ -856,7 +779,11 @@ mod tests {
             }
             b.cases.insert(id.into(), c);
         }
-        for q in ["ABC-9", "ABC-101", "ABC-1 ABC-10 ABC-100 ABC-11"] {
+        let mut plain = b.clone();
+        submit(&mut plain, "ABC-101", t).unwrap();
+        assert!(plain.model.sent.as_ref().unwrap().cases.is_empty());
+        assert!(plain.model.ticket.is_none());
+        for q in ["ABC-9", "ABC-1 ABC-10 ABC-100 ABC-11"] {
             assert!(submit(&mut b, q, t).is_err());
         }
         assert_eq!(recall(&b, "查abc-100"), ["ABC-100"]);

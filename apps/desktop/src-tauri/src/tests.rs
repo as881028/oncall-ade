@@ -567,7 +567,16 @@ fn agent_explicit_comparison_is_read_only() {
     assert_eq!(m.topics, ["DEMO-101", "DEMO-102"]);
     assert!(m.text.contains("不能判定") && m.text.contains("stage"));
     assert!(b.cases[ID].related.is_empty());
-    assert!(b.apply("agent", "", "DEMO-999 跟 DEMO-101", T + 3).is_err());
+    let mut single = b.clone();
+    single
+        .apply("agent", "", "DEMO-999 跟 DEMO-101", T + 3)
+        .unwrap();
+    assert!(!single.agent.comparing);
+    assert_eq!(single.agent.recent[0], ID);
+    assert_eq!(session(&single, ID).question, "DEMO-999 跟 DEMO-101");
+    assert!(single.cases["DEMO-102"] == b.cases["DEMO-102"]);
+    assert!(!single.cases.contains_key("DEMO-999"));
+    assert!(single.cases[ID].related.is_empty());
     assert!(b.apply("agent", "", "bad\0field", T + 3).is_err());
     b.clone().apply("agent", "", "password=BAD", T + 3).unwrap();
     b.agent.forget(ID);

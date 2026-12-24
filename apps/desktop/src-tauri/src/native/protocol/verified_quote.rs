@@ -3,7 +3,6 @@ use super::{observations, ToolOutput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct VerifiedQuote {
@@ -95,7 +94,6 @@ pub(crate) fn historical_records<'de, D: serde::Deserializer<'de>>(
                 && v.source_hash.bytes().all(|b| b.is_ascii_hexdigit())
                 && crate::model::company::assigned::valid_id(&v.case_id)
                 && safe(&v.quote)
-                && same_case_mentions(&v.quote, &v.case_id)
         })
         .collect())
 }
@@ -109,23 +107,13 @@ fn safe(text: &str) -> bool {
         })
 }
 
-pub(crate) fn same_case_mentions(text: &str, id: &str) -> bool {
-    text.nfkc()
-        .collect::<String>()
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-        .all(|v| {
-            !crate::model::company::assigned::valid_id(&v.to_ascii_uppercase())
-                || v.eq_ignore_ascii_case(id)
-        })
-}
 // Local proofs have a narrower source contract than display matching.
 // IDs establish scope and never supply a quote. The matched text must be
 // both literal and a valid contiguous observation (including digit bounds).
 fn literal_source(raw: &str, id: &str, quote: &str) -> bool {
-    if raw.len() > 8192 || !same_case_mentions(quote, id) {
+    if raw.len() > 8192 {
         return false;
     }
-    let valid = |s: &str| safe(s) && same_case_mentions(s, id);
     match crate::native::source_json::parse(raw) {
         Ok(Some(Value::Object(o))) => {
             let mut matched = false;
@@ -135,7 +123,7 @@ fn literal_source(raw: &str, id: &str, quote: &str) -> bool {
                 };
                 match key.as_str() {
                     "key" | "ticketId" | "ticket_id" | "issueKey" | "id" if text == id => (),
-                    "status" | "summary" | "description" if valid(text) => {
+                    "status" | "summary" | "description" if safe(text) => {
                         matched |=
                             text.contains(quote) && observations::source_contains(text, quote);
                     }
@@ -146,7 +134,7 @@ fn literal_source(raw: &str, id: &str, quote: &str) -> bool {
         }
         Ok(None) => {
             !raw.trim_start().starts_with(['{', '[', '"'])
-                && valid(raw)
+                && safe(raw)
                 && raw.contains(quote)
                 && observations::source_contains(raw, quote)
         }
@@ -181,9 +169,11 @@ pub(super) fn collect(
                 || !literal_source(&output.raw, id, quote)
                 || !observations::ticket_reading(&output.raw, output.input, id).bound
                 || !observations::in_scope(&output.raw, within)
-                || output
-                    .input
-                    .is_some_and(|v| !observations::in_scope(&v.to_string(), within))
+                || output.input.is_some_and(|v| {
+                    !observations::targets_allowed(v, &|key| {
+                        key.eq_ignore_ascii_case(id) && within(key)
+                    }) || !observations::in_scope(&v.to_string(), within)
+                })
             {
                 continue;
             }
@@ -239,6 +229,7 @@ mod tests {
             "API key 輪替",
             "authorization 設定錯誤",
             "Kubernetes Secret 已過期",
+            "OTHER-999 Azure token 更新失敗",
         ] {
             let proof = verify(text, text, false, false, &input).remove(0);
             let record = proof.historical(7, 123);
@@ -250,12 +241,7 @@ mod tests {
                 serde_json::from_value(serde_json::json!({"rows":[value.clone()]})).unwrap();
             assert_eq!(parsed.rows.len(), 1);
             assert!(crate::privacy::validate(&value).is_ok());
-            for bad in [
-                "",
-                "bad\u{0001}",
-                "bad\u{200b}",
-                "OTHER-999 Azure token 更新失敗",
-            ] {
+            for bad in ["", "bad\u{0001}", "bad\u{200b}"] {
                 let mut v = value.clone();
                 v["quote"] = serde_json::json!(bad);
                 let parsed: Stored =
@@ -265,7 +251,7 @@ mod tests {
         }
     }
     #[test]
-    fn unknown_foreign_source_does_not_fall_back_to_durable_evidence() {
+    fn bound_description_uses_actual_source_for_whole_and_partial_quotes() {
         for quote in ["OTHER-999 Azure token 更新失敗", "正常"] {
             let rows = super::super::reference_tests::receipt(
                 "desk_ticket",
@@ -274,17 +260,22 @@ mod tests {
                 false,
                 serde_json::json!({"conclusion":"需要核對來源","evidence":[quote],"next":"請核對資料"}),
             );
-            let result = super::super::reference_tests::check(&rows, Some("OPS-401"));
-            assert!(result.map_or(true, |t| t.evidence.is_empty() && t.proofs.is_empty()));
+            let result = super::super::reference_tests::check(&rows, Some("OPS-401")).unwrap();
+            assert_eq!(result.evidence, [quote]);
+            assert_eq!(result.proofs.len(), 1);
+            assert!(result.proofs[0].covers("OPS-401", quote));
         }
     }
     #[test]
-    fn unknown_foreign_identifier_cannot_become_current_quote() {
+    fn unknown_words_do_not_change_the_bound_quote_owner() {
         let input = serde_json::json!({"id":"OPS-401"});
         let raw = "OTHER-999 Azure token 更新失敗";
-        assert!(verify(raw, raw, false, false, &input).is_empty());
+        assert!(verify(raw, raw, false, false, &input)[0].covers("OPS-401", raw));
         let raw = serde_json::json!({"id":"OPS-401","description":raw}).to_string();
-        assert!(verify(&raw, "Azure token 更新失敗", false, false, &input).is_empty());
+        assert!(
+            verify(&raw, "Azure token 更新失敗", false, false, &input)[0]
+                .covers("OPS-401", "Azure token 更新失敗")
+        );
     }
     #[test]
     fn retained_evidence_accepts_literal_text_but_rejects_untrusted_sources() {
@@ -456,7 +447,8 @@ mod tests {
                     .covers(id, &exact));
             }
             for tail in ["，OPS-402 狀態", "\u{200b}"] {
-                assert!(VerifiedQuote::fixture_quote(id, &(quote.clone() + tail)).is_none());
+                let text = format!("{quote}{tail}");
+                assert!(verify(&text, &text, false, false, &input).is_empty());
             }
         }
     }

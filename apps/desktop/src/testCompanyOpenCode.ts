@@ -52,6 +52,7 @@ export async function testCompanyOpenCode(
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const first = "OPS-401", second = "OPS-402";
+  const currentReadings=(id:string)=>[id+" 工單延遲",id+" 監控 "+(id===first?"231":"608")+"ms"];
   const terminal=(text?:string)=>!!text && /^(調查未完成|回覆已收到)｜/.test(text);
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
   async function showDetails(id: string) {
@@ -199,8 +200,25 @@ export async function testCompanyOpenCode(
       await wait(() => !!document.querySelector(selector)?.getClientRects().length);
       document.querySelector<HTMLButtonElement>(selector + " .shiftEntry")?.click();
       await wait(() => !!document.querySelector(selector)?.textContent?.match(/(調查未完成|回覆已收到)｜/));
-      const receipt = await invoke<{history_labels:string[]}>("opencode_final_text",{id,generation:session.generation});
+      const receipt = await invoke<{history_labels:string[];state:string;parts:string[]|null;verified_quotes:unknown[]}>(
+        "opencode_final_text",{id,generation:session.generation});
       if(receipt.history_labels.length || document.querySelector(selector+" [data-history-references]"))throw Error("Model-spoofed history labels were trusted");
+      if(session.issue.received) {
+        const item=dispatch.cases[id], msg=dispatch.agent.messages.find(m=>m.number===session.issue?.chat_message);
+        if(!msg || msg.text!==session.issue.text || msg.evidence.length || msg.advice || msg.retry ||
+           receipt.verified_quotes.length || session.draft || !item.review?.reason || item.review.draft ||
+           item.review.at || item.prompt?.kind==="review" || item.contact || item.closed)
+          throw Error("Mismatched tool target enabled evidence or review");
+        const original=()=>document.querySelector(selector+" [data-opencode-final-text]");
+        if(receipt.state==="not_retained") {
+          if(receipt.parts!==null || original())throw Error("Mismatched tool response replayed after restart");
+        } else {
+          const expected=JSON.stringify({conclusion:"OPS-499 SYNTHETIC_FOREIGN_SENTINEL",history_labels:["ARCH-901"],
+            evidence:["OPS-499 工單延遲",currentReadings(id)[1]],next:"確認影響範圍"});
+          if(receipt.parts?.join("")!==expected)throw Error("Mismatched tool response lost its original");
+          await wait(()=>original()?.textContent===expected && original()?.childElementCount===0);
+        }
+      }
       const adopted=document.querySelector(selector)?.cloneNode(true) as HTMLElement|undefined;
       adopted?.querySelectorAll("[data-opencode-final]").forEach(node=>node.remove());
       const text=adopted?.textContent ?? "";
@@ -292,27 +310,39 @@ export async function testCompanyOpenCode(
   }
   // The provider deliberately adds a fake history_labels field. The original
   // remains viewable, but only the two bound current observations are evidence.
-  const assignment = "token=SYNTHETIC_OUTPUT_SENTINEL";
-  if ([first, second].some(id => dispatch.cases[id].sessions.standard?.turns[0]?.answer.includes(assignment))) {
+  const assignment = ["token=SYNTHETIC_OUTPUT_SENTINEL","OPS-499 SYNTHETIC_FOREIGN_SENTINEL"].find(
+    text=>[first,second].some(id=>dispatch.cases[id].sessions.standard?.turns[0]?.answer===text));
+  if (assignment) {
     const ready = await observe("verified assignment", b => [first,second].every(id =>
       b.cases[id]?.sessions.standard?.state==="done" && b.cases[id].sessions.standard.turns.length===1));
     for (const id of [first,second]) {
-      const session=ready.cases[id].sessions.standard;
-      const evidence=[id+" 工單延遲",id+" 監控 "+(id===first?"231":"608")+"ms"];
+      const item=ready.cases[id], session=item.sessions.standard;
+      const evidence=currentReadings(id);
       const [turn]=session.turns;
-      const observations=turn.evidence.filter(e=>e.startsWith("MCP OpenCode · "));
-      if(!turn.answer.includes(assignment) || observations.length!==2 || !evidence.every(q=>observations.includes("MCP OpenCode · "+q))
-        || turn.evidence.some(e=>e.includes("ARCH-901")))
+      const msg=ready.agent.messages.find(m=>m.number===turn.chat_message);
+      const observations=turn.evidence.filter(e=>!e.startsWith("Jira "+id+" · "));
+      if(session.issue || session.draft || turn.answer!==assignment || turn.advice?.next!=="確認影響範圍" ||
+         msg?.text!==assignment || msg.sent?.cases?.join()!==id || msg.retry || msg.topics.join()!==id ||
+         JSON.stringify(msg.evidence)!==JSON.stringify(turn.evidence) ||
+         JSON.stringify(observations)!==JSON.stringify(evidence.map(q=>"MCP OpenCode · "+q)) ||
+         turn.evidence.some(e=>/ARCH-901|OPS-499/.test(e)) || item.prompt?.kind!=="review" ||
+         item.review?.reason || item.review?.at || item.review?.draft || item.contact || item.closed || ready.pending.length)
         throw Error("Current answer or bound evidence changed");
       await showDetails(id);
-      const final=await invoke<{history_labels:string[];state:string;parts:string[]|null}>("opencode_final_text",{id,generation:session.generation});
+      await wait(()=>document.querySelector(card(id)+' [data-part="conclusion"]')?.textContent===assignment &&
+        evidence.every(q=>document.querySelector(card(id)+" .proofList")?.textContent?.includes(q)));
+      const final=await invoke<{history_labels:string[];state:string;parts:string[]|null;verified_quotes:{text:string}[]}>(
+        "opencode_final_text",{id,generation:session.generation});
       if(final.history_labels.length || document.querySelector(card(id)+" [data-history-references]"))
         throw Error("Unregistered history label was trusted");
+      const original=()=>document.querySelector(card(id)+" [data-opencode-final-text]");
       if(final.state==="not_retained") {
-        if(final.parts!==null || document.querySelector(card(id)+" [data-opencode-final-text]"))throw Error("Raw final was replayed");
+        if(final.parts!==null || final.verified_quotes.length || original())throw Error("Raw final was replayed");
       } else {
         const expected=JSON.stringify({conclusion:assignment,history_labels:["ARCH-901"],evidence,next:"確認影響範圍"});
-        await wait(()=>document.querySelector(card(id)+" [data-opencode-final-text]")?.textContent===expected);
+        if(final.parts?.join("")!==expected || JSON.stringify(final.verified_quotes.map(q=>q.text))!==JSON.stringify(evidence))
+          throw Error("Original response or verified quotes changed");
+        await wait(()=>original()?.textContent===expected && original()?.childElementCount===0);
         await invoke("rendered",{step:id===first?250:251});
       }
     }

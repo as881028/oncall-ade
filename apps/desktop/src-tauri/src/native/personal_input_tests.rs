@@ -284,21 +284,30 @@ fn legacy_book_keeps_fixed_receipts_for_all_operator_text() {
 }
 #[test]
 fn personal_pane_rejects_foreign_ids_malformed_text_and_row_indirection() {
-    for q in [
-        "",
-        "token=abc\u{0001}",
-        "OPS-402 token 更新失敗",
-        "OPS-499 token 更新失敗",
-        "OTHER-999 token 更新失敗",
-        "請查第一張 token 更新失敗",
+    for (q, accepted) in [
+        ("", false),
+        ("token=abc\u{0001}", false),
+        ("OPS-402 token 更新失敗", false),
+        ("OPS-499 token 更新失敗", true),
+        ("OTHER-999 token 更新失敗", true),
+        ("請查第一張 token 更新失敗", false),
     ] {
         let mut b = board();
         let old = b.clone();
-        assert!(
-            reserve(&mut b, "start", "OPS-401", q, 0, &env(), now()).is_err(),
-            "synthetic negative rejected"
-        );
-        assert!(b == old);
+        let result = reserve(&mut b, "start", "OPS-401", q, 0, &env(), now());
+        if accepted {
+            let job = result.unwrap();
+            assert_eq!(job.id, "OPS-401");
+            assert!(job.owns(&b));
+            assert_eq!(b.investigations.records.len(), 1);
+            assert!(job.prompt.as_ref().unwrap().contains(q));
+            assert!(!serde_json::to_string(&b.investigations)
+                .unwrap()
+                .contains(q));
+        } else {
+            assert!(result.is_err(), "{q}");
+            assert!(b == old);
+        }
     }
 }
 
@@ -386,8 +395,14 @@ fn advanced_draft_transfer_is_local_scoped_and_revalidated() {
         assert!(b == old);
         assert!(b.investigations.records.is_empty());
     }
+    let q = "OPS-401 OTHER-999 token 更新失敗";
+    let old = b.clone();
+    assert_eq!(
+        model::dispatch::native_draft_target(&b, "", q, None, now()).unwrap(),
+        ("OPS-401".into(), q.into())
+    );
+    assert!(b == old);
     for q in [
-        "OPS-401 OTHER-999 token 更新失敗",
         "OPS-401 OPS-402 token 更新失敗",
         "請查第一張 token 更新失敗",
         "OPS-401\u{0001}",

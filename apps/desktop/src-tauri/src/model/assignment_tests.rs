@@ -329,10 +329,24 @@ fn failure_no_proof_changed_source_and_restart_never_finish_a_ticket() {
 #[test]
 fn button_rejects_unavailable_model_unauthorized_or_mismatched_scope() {
     let mut b = board();
-    assert!(ticket::investigate(&mut b, ID, "請調查 PAY-999", T).is_err());
+    let only_current = |trial: &Board| {
+        assert_eq!(trial.model.sent.as_ref().unwrap().cases, [ID]);
+        assert!(ticket::reserved(trial, ID));
+        let job = next(trial, T).unwrap();
+        assert_eq!(job.topics, [ID]);
+        assert_eq!(job.input["required"], json!(["Jira APP-42"]));
+        assert!(trial.cases["APP-83"].sessions.is_empty());
+    };
+    let mut button = b.clone();
+    ticket::investigate(&mut button, ID, "請調查 PAY-999", T).unwrap();
+    only_current(&button);
     assert!(ticket::investigate(&mut b, ID, "請調查第二張", T).is_err());
-    assert!(dispatch::submit_case(&mut b, ID, "請調查 OTHER_KEY-428", T).is_err());
-    assert!(dispatch::submit(&mut b, "請比對 APP-42 與 PAY-999", T).is_err());
+    let mut scoped = b.clone();
+    dispatch::submit_case(&mut scoped, ID, "請調查 OTHER_KEY-428", T).unwrap();
+    only_current(&scoped);
+    let mut chat = b.clone();
+    dispatch::submit(&mut chat, "請比對 APP-42 與 PAY-999", T).unwrap();
+    only_current(&chat);
     assert!(ticket::investigate(&mut b, ID, "請查 APP-83", T).is_err());
     assert!(ticket::investigate(&mut b, ID, "", T + 91).is_err());
     assert!(ticket::investigate(&mut b, "APP-500", "", T).is_err());
@@ -569,8 +583,26 @@ fn first_pass_checks_freshness_and_scope_before_any_reservation() {
     b.model.cloud_chat = false;
     assert!(ticket::initial(&mut b, T).is_err());
     b.model.cloud_chat = true;
-    for q in ["查 OTHER-42", "查 KUMA-99", "APP-42 和 OTHER-42"] {
-        assert!(dispatch::submit(&mut b, q, T).is_err());
+    for (q, expected) in [
+        ("查 OTHER-42", vec![]),
+        ("查 KUMA-99", vec![]),
+        ("APP-42 和 OTHER-42", vec![ID]),
+    ] {
+        let mut trial = b.clone();
+        dispatch::submit(&mut trial, q, T).unwrap();
+        let job = next(&trial, T).unwrap();
+        assert_eq!(trial.model.sent.as_ref().unwrap().cases, expected);
+        assert_eq!(job.topics, expected);
+        assert_eq!(local_analysis::current_text(&trial), Some(q));
+        if expected.is_empty() {
+            assert_eq!(job.input["sources"], json!({}));
+            assert!(trial.model.ticket.is_none());
+            assert!(trial.cases.values().all(|c| c.sessions.is_empty()));
+        } else {
+            assert_eq!(job.input["required"], json!(["Jira APP-42"]));
+            assert!(ticket::reserved(&trial, ID));
+            assert!(trial.cases["APP-83"].sessions.is_empty());
+        }
     }
     assert!(b.cases.values().all(|c| c.sessions.is_empty()));
 }

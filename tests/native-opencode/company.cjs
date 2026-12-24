@@ -257,7 +257,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   issues[0].title="Azure token 更新失敗";
   issues[1].title="OAuth authorization %2F 與 ARCH-901 相關";
   require("node:fs").writeFileSync(home+"/workers.slow","synthetic delay");
-  exports.preview = true;
+  exports.preview = new Map(issues.map(({id,title})=>[id,title]));
   exports.references = true;
   exports.unsupported = true;
   const previewHome=home+"/local-preview";
@@ -500,22 +500,68 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       const db = database(target);
       try {
         const rows = db.prepare("SELECT body FROM cases").all();
-        const stored = rows.map(r=>r.body).join(" ") + db.prepare("SELECT data FROM investigations").get().data + db.prepare("SELECT data FROM workspace").get().data;
-        assert.doesNotMatch(stored, /SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_ERROR_SENTINEL|OPS-499|未取得的量測|ARCH-901/);
-        if (variant === "sensitive") {
-          assert.equal(rows.length, 2);
-          for (const {body} of rows) {
-            const {id,sessions:{standard:session}} = JSON.parse(body);
+        const items = rows.map(r => JSON.parse(r.body));
+        const book = JSON.parse(db.prepare("SELECT data FROM investigations").get().data);
+        const workspace = JSON.parse(db.prepare("SELECT data FROM workspace").get().data);
+        const stored = JSON.stringify([items,book,workspace]);
+        assert.doesNotMatch(stored, /SYNTHETIC_ERROR_SENTINEL|未取得的量測|ARCH-901|history_labels/);
+        const expected = {sensitive:"token=SYNTHETIC_OUTPUT_SENTINEL", foreign:"OPS-499 SYNTHETIC_FOREIGN_SENTINEL"}[variant];
+        const authorizedFields = new Map();
+        if (expected) {
+          assert.deepEqual(started.slice(before).sort(), ["OPS-401","OPS-402"]);
+          assert.deepEqual(items.map(item=>item.id).sort(), ["OPS-401","OPS-402"]);
+          for (const item of items) {
+            const {id,sessions:{standard:session}} = item;
             assert.equal(session.state, "done");
             assert.equal(session.turns.length, 1);
-            assert(session.turns[0].answer.includes("token=SYNTHETIC_OUTPUT_SENTINEL"));
+            assert(!session.issue && !session.draft && !item.contact && !item.closed);
+            assert.equal(item.prompt?.kind, "review");
+            assert(!item.review.reason && !item.review.at && !item.review.draft);
+            const [turn] = session.turns;
+            const msg = workspace.agent.messages.find(m=>m.number===turn.chat_message);
+            assert.equal(turn.answer, expected);
+            assert.equal(msg.text, expected);
+            assert.deepEqual(msg.sent.cases,[id]);
+            assert.deepEqual(msg.topics,[id]);
+            assert(!msg.retry && msg.sent.automatic && turn.automatic);
+            assert.equal(turn.advice.next,"確認影響範圍");
+            assert.deepEqual(msg.advice,turn.advice);
+            assert.deepEqual(msg.evidence,turn.evidence);
+            const quotes = [id+" 工單延遲",id+" 監控 "+(id==="OPS-401"?"231":"608")+"ms"];
+            assert.deepEqual(turn.evidence.filter(q=>!q.startsWith("Jira "+id+" · ")),quotes.map(q=>"MCP OpenCode · "+q));
+            assert.deepEqual(turn.provenance.map(p=>p.quote),quotes);
+            for (const p of turn.provenance) assert(p.case_id===id && p.generation===session.generation &&
+              p.observed_at===turn.time && /^[a-f0-9]{64}$/.test(p.source_hash));
+            authorizedFields.set(turn, "answer");
+            authorizedFields.set(msg, "text");
             assert.equal(output.includes("ADE rendered " + (id==="OPS-401" ? 250 : 251)), phase===variant,
               "Original final missing or replayed after restart");
           }
-        } else assert(!stored.includes("SYNTHETIC_OUTPUT_SENTINEL"));
-        const issues = rows.map(r=>JSON.parse(r.body).sessions.standard?.issue).filter(Boolean);
-        if (variant === "sensitive") assert.equal(issues.length, 0);
+        }
+        // The model's conclusion belongs only in the linked answer and message.
+        // Neither it nor its unregistered labels may create a source or target.
+        const remainder = JSON.stringify([items,book,workspace], function(field,value) {
+          return authorizedFields.get(this) === field ? undefined : value;
+        });
+        assert.doesNotMatch(remainder, /SYNTHETIC_FOREIGN_SENTINEL|SYNTHETIC_OUTPUT_SENTINEL|OPS-499/);
+        const issues = items.map(item=>item.sessions.standard?.issue).filter(Boolean);
+        if (expected) assert.equal(issues.length, 0);
         else assert(issues.length > 0);
+        if (variant === "foreign-tool") {
+          assert.deepEqual(started.slice(before).sort(), ["OPS-401","OPS-402"]);
+          assert.equal(issues.length, 2);
+          assert.deepEqual(Object.keys(book.continuations ?? {}), []);
+          for (const item of items) {
+            const session = item.sessions.standard;
+            assert.equal(session.state,"received");
+            assert(session.issue.received && !session.draft && !session.turns.length);
+            const msg = workspace.agent.messages.find(m=>m.number===session.issue.chat_message);
+            assert.equal(msg.text,session.issue.text);
+            assert(!msg.advice && !msg.retry && !msg.evidence.length && !msg.topics.length);
+            assert(item.review.reason && !item.review.at && !item.review.draft && !item.contact && !item.closed);
+            assert.notEqual(item.prompt?.kind,"review");
+          }
+        }
         if (variant === "empty") {
           const {data} = db.prepare("SELECT data FROM workspace").get();
           assert.equal(rows.length, 2);
@@ -527,7 +573,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert(!stored.includes("服務延遲，請人工確認"), "Unverified answer persisted");
         } else for (const issue of issues) {
           assert(issue.text.includes(variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
-          const code = {foreign:"來源待核對", "foreign-tool":"來源待核對", "model-failure":"UNAVAILABLE"}[variant];
+          const code = {"foreign-tool":"來源待核對", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);

@@ -76,15 +76,7 @@ struct Monitor {
 pub(super) type Rows = BTreeMap<u64, (String, Option<bool>)>;
 
 fn valid_monitor_name(value: &str) -> bool {
-    use unicode_normalization::UnicodeNormalization;
-    !value.is_empty()
-        && value.chars().count() <= 80
-        && !value.chars().any(char::is_control)
-        && !value
-            .nfkc()
-            .collect::<String>()
-            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
-            .any(|v| crate::model::company::assigned::valid_id(&v.to_ascii_uppercase()))
+    !value.is_empty() && value.chars().count() <= 80 && !value.chars().any(char::is_control)
 }
 
 fn parse(text: &str) -> Option<Rows> {
@@ -334,7 +326,7 @@ mod tests {
         ))
     }
     #[test]
-    fn operational_labels_preserve_source_text_but_exclude_foreign_cases() {
+    fn operational_labels_preserve_source_text_within_size_and_format_limits() {
         for name in [
             "OAuth access token 自動更新失敗",
             "database password 輪替作業需要核對",
@@ -358,6 +350,7 @@ mod tests {
             "Secret 注入設定 synthetic",
             "token 自動更新失敗; glpat-syntheticValue",
             "https://example.invalid/status",
+            "OPS-499 自動更新失敗",
         ] {
             let metric = format!(r#"monitor_status{{monitor_id="7",monitor_name="{name}"}} 0"#);
             assert_eq!(
@@ -366,7 +359,7 @@ mod tests {
                 "{name}"
             );
         }
-        for name in ["OPS-499 自動更新失敗", "", "foo\tbar", &"a".repeat(81)] {
+        for name in ["", "foo\tbar", &"a".repeat(81)] {
             let metric = format!(r#"monitor_status{{monitor_id="7",monitor_name="{name}"}} 0"#);
             assert_eq!(
                 parse(&metric).unwrap()[&7],

@@ -167,8 +167,9 @@ async function model(req, res) {
   const [id] = ids;
   if(company?.preview) {
     const current=JSON.stringify(messages[index]);
-    assert.equal(current.includes("Azure token 更新失敗"),id==="OPS-401","Expected only the assigned current title");
-    assert(!current.includes("ARCH-901") && !current.includes("OAuth authorization"),"Cross-ticket title entered OpenCode");
+    for (const [owner,title] of company.preview) {
+      assert.equal(current.includes(title), owner===id, "Only the assigned case's original title belongs in its prompt");
+    }
   }
   const reference = company?.ticketSop ? "desk_manual" :
     company && company.references && (id === issue ? "desk_search" : "desk_manual");

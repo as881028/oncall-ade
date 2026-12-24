@@ -197,7 +197,15 @@ fn sop_envelope_budget_remains_below_global_tool_receipt_limit() {
     let envelope = value.to_string();
     assert!(envelope.len() > 48 * 1024 && envelope.len() < 65536);
     assert!(matches!(
-        sop_body::classify(&value, &envelope, &|_| true, &mut Vec::new()),
+        sop_body::classify(
+            &value,
+            &envelope,
+            Scope {
+                text: &|_| true,
+                target: &|_| true
+            },
+            &mut Vec::new()
+        ),
         Some(History::Restricted)
     ));
 }
@@ -257,7 +265,10 @@ fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
                 observations::Reference::Sop,
                 raw,
                 Some(&json!({"document":"release"})),
-                &|s| !s.contains("OPS-402"),
+                Scope {
+                    text: &|s| !s.contains("OPS-402"),
+                    target: &|id| id == "OPS-401"
+                },
                 &mut Vec::new(),
                 &mut Vec::new()
             ),

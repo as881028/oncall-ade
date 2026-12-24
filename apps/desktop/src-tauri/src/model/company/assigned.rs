@@ -338,12 +338,17 @@ impl AssignmentComment {
 }
 
 pub(crate) fn valid_id(value: &str) -> bool {
+    !value.starts_with("KUMA-") && valid_case_id(value)
+}
+
+// Reserved monitoring IDs are valid case targets, but never Jira assignments.
+// This syntax is only for identifier fields, not for words in a question.
+pub(crate) fn valid_case_id(value: &str) -> bool {
     let Some((project, n)) = value.split_once('-') else {
         return false;
     };
     value.len() <= 64
         && project.starts_with(|c: char| c.is_ascii_uppercase())
-        && project != "KUMA"
         && project
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')

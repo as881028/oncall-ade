@@ -205,16 +205,23 @@ fn explicit_analysis_action_only_binds_one_authorized_case() {
         );
         assert!(!serde_json::to_string(&b).unwrap().contains(term));
     }
-    for q in [
-        "APP-99 token 更新失敗",
-        "APP-42 APP-99 token 更新失敗",
-        "APP-42 token=a\u{0001}",
+    for (q, expected) in [
+        ("APP-99 token 更新失敗", vec![]),
+        ("APP-42 APP-99 token 更新失敗", vec![ID]),
     ] {
         let mut b = board();
-        let old = b.clone();
-        assert!(dispatch::submit_analysis(&mut b, q, now()).is_err());
-        assert!(b == old);
+        dispatch::submit_analysis(&mut b, q, now()).unwrap();
+        assert_eq!(b.model.sent.as_ref().unwrap().cases, expected);
+        assert_eq!(
+            b.model.ticket.as_ref().map(|link| link.id.as_str()),
+            expected.first().copied()
+        );
+        assert_eq!(progress::with_question_links(b, None).model.question, q);
     }
+    let mut b = board();
+    let old = b.clone();
+    assert!(dispatch::submit_analysis(&mut b, "APP-42 token=a\u{0001}", now()).is_err());
+    assert!(b == old);
     let mut b = board();
     let mut old = b.clone();
     dispatch::submit_analysis(&mut b, "工作總覽", now()).unwrap();
@@ -223,11 +230,20 @@ fn explicit_analysis_action_only_binds_one_authorized_case() {
 }
 #[test]
 fn invalid_structure_and_cross_case_questions_reject_atomically() {
+    let mut b = board();
+    dispatch::submit_case(&mut b, ID, "OPS-499", now()).unwrap();
+    assert_eq!(next(&b, now()).unwrap().topics, [ID]);
+    assert_eq!(
+        for_prompt(&b, ID, b.model.chat_id)
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        "OPS-499"
+    );
     for raw in [
         "",
         "token 更新失敗\u{0001}",
         "APP-83 token 更新失敗",
-        "OPS-499",
         &"字".repeat(901),
     ] {
         let mut b = board();
@@ -287,7 +303,9 @@ fn comparison_is_exact_scoped_volatile_and_stale_safe() {
         let v = for_job(&b, &j, now()).unwrap().unwrap();
         assert_eq!(v.as_str(), q);
         assert_eq!(j.topics, ["APP-42", "APP-83"]);
-        assert!(dispatch::check_scope(&b, "OTHER-999", now()).is_err());
+        assert!(dispatch::check_scope(&b, "OTHER-999", now())
+            .unwrap()
+            .is_empty());
         assert!(!serde_json::to_string(&b).unwrap().contains(term));
         assert_eq!(
             progress::with_question_links(b.clone(), None)
@@ -567,25 +585,32 @@ fn personal_unbound_versions_do_not_select_any_source() {
         assert!(job.topics.is_empty());
         assert_eq!(job.input["sources"], json!({}));
         assert_eq!(for_job(&b, &job, t).unwrap().unwrap().as_str(), question);
-        assert!(dispatch::checked_scope(&b, question, t, false)
-            .unwrap()
-            .is_empty());
+        assert!(dispatch::check_scope(&b, question, t).unwrap().is_empty());
     }
 }
 
 #[test]
-fn personal_bound_questions_still_check_all_candidate_ids() {
+fn personal_bound_questions_use_only_workspace_ids() {
     let t = now();
     let mut b = board();
     b.model.company = false;
-    let original = b.clone();
-    for q in ["APP-42 與 FOREIGN-99", "FOREIGN-99 和 APP-42", "APP-99"] {
-        assert!(dispatch::submit(&mut b, q, t).is_err());
-        assert!(b == original);
+    for (q, expected) in [
+        ("APP-42 與 FOREIGN-99", vec![ID]),
+        ("FOREIGN-99 和 APP-42", vec![ID]),
+        ("APP-99", vec![]),
+    ] {
+        let mut copy = b.clone();
+        dispatch::submit(&mut copy, q, t).unwrap();
+        let j = next(&copy, t).unwrap();
+        assert_eq!(j.topics, expected);
+        assert_eq!(for_job(&copy, &j, t).unwrap().unwrap().as_str(), q);
     }
-    assert!(dispatch::submit_case(&mut b, ID, "也查 FOREIGN-99", t).is_err());
-    assert!(dispatch::checked_scope(&b, "FOREIGN-99", t, true).is_err());
-    assert!(b == original);
+    let mut copy = b.clone();
+    dispatch::submit_case(&mut copy, ID, "也查 FOREIGN-99", t).unwrap();
+    assert_eq!(next(&copy, t).unwrap().topics, [ID]);
+    assert!(dispatch::check_scope(&b, "FOREIGN-99", t)
+        .unwrap()
+        .is_empty());
     dispatch::submit_case(&mut b, ID, "請核對部署狀態", t).unwrap();
     assert_eq!(next(&b, t).unwrap().topics, [ID]);
 }

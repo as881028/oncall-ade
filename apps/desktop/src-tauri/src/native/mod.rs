@@ -555,12 +555,9 @@ fn reserve(
     let prompt = if recovering {
         None
     } else {
-        let scoped = |text: &str| {
-            model::dispatch::within_ticket(b, id, text, t)
-                && protocol::verified_quote::same_case_mentions(text, id)
-        };
+        let scoped = |text: &str| model::dispatch::within_ticket(b, id, text, t);
         model::dispatch::native_target(b, id, question, None, t)?;
-        if model::workspace::has_row_reference(question) || !scoped(question) {
+        if model::workspace::has_row_reference(question) {
             return Err("請保留本案分析範圍，未送出".into());
         }
         let text = model::local_analysis::Text::parse(question)?;
@@ -704,16 +701,15 @@ impl Job {
             ticket: Some(&self.id),
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
             scope: protocol::Scope {
-                source: &|text| {
-                    app.board.lock().is_ok_and(|b| {
-                        model::dispatch::within_ticket(&b, &self.id, text, now())
-                            && protocol::verified_quote::same_case_mentions(text, &self.id)
-                    })
-                },
-                statement: &|text| {
+                text: &|text| {
                     app.board
                         .lock()
-                        .is_ok_and(|b| model::dispatch::within_statement(&b, &self.id, text, now()))
+                        .is_ok_and(|b| model::dispatch::within_ticket(&b, &self.id, text, now()))
+                },
+                target: &|key| {
+                    app.board.lock().is_ok_and(|b| {
+                        model::control::case_id(&b, key).is_ok_and(|actual| actual == self.id)
+                    })
                 },
             },
             checkpoint: &|binding| {

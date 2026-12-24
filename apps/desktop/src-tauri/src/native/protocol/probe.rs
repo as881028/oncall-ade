@@ -130,17 +130,17 @@ pub(crate) fn replay(
             .inspect(Some(answer.unwrap_or_else(|| "probe".into())))?
             .0
             .ok_or(Unknown)?;
+        let scope = Scope {
+            text: &within,
+            target: &|key| model::control::case_id(b, key).is_ok_and(|actual| actual == id),
+        };
         if !full {
-            let eligible = received.constrain_observed(&within, Some(id), None);
+            let eligible = received.constrain_observed(scope, Some(id), None);
             report["reference"] = json!(received.history);
             return eligible
                 .map(|_| None)
                 .map_err(|_| Stop("工具來源無法核對".into()));
         }
-        let scope = Scope {
-            source: &within,
-            statement: &|text| model::dispatch::within_statement(b, id, text, t),
-        };
         let assessment = received.assessment("", 1, None, Some(id), scope, None);
         report["reference"] = json!(assessment.history);
         report["source_eligible"] = json!(assessment.source_eligible);

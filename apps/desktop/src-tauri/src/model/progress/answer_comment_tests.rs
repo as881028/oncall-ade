@@ -86,18 +86,22 @@ fn a_shared_investigation_only_links_the_explicit_ticket() {
     });
     assert_eq!(links(&b), expected);
 
-    for (q, cases) in [
-        ("KUMA-1 查證現況", vec![ALERT]),
-        ("LAB-101 和 KUMA-1", vec![TICKET, ALERT]),
-        ("付款異常", vec![]),
-        ("LAB-101 和 UNKNOWN-55", vec![TICKET]),
-        ("LAB-101 第二張呢？", vec![TICKET]),
-        ("LAB-1010 影響範圍", vec![TICKET]),
+    for (q, cases, linked) in [
+        ("KUMA-1 查證現況", vec![ALERT], false),
+        ("LAB-101 和 KUMA-1", vec![TICKET, ALERT], false),
+        ("付款異常", vec![], false),
+        ("LAB-101 和 UNKNOWN-55", vec![TICKET], true),
+        ("LAB-101 第二張呢？", vec![TICKET], false),
+        ("LAB-1010 影響範圍", vec![TICKET], false),
     ] {
         let m = &mut b.agent.messages[0];
         m.question = q.into();
         m.sent.as_mut().unwrap().cases = cases.into_iter().map(String::from).collect();
-        assert!(links(&b).is_empty(), "{q}");
+        if linked {
+            assert_eq!(links(&b), expected, "{q}");
+        } else {
+            assert!(links(&b).is_empty(), "{q}");
+        }
     }
 }
 

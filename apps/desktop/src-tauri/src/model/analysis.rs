@@ -70,8 +70,7 @@ fn active(b: &Board, j: &Job, t: u64) -> bool {
 }
 
 fn within(b: &Board, j: &Job, text: &str, t: u64) -> bool {
-    dispatch::checked_scope(b, text, t, !j.topics.is_empty())
-        .is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
+    dispatch::check_scope(b, text, t).is_ok_and(|ids| ids.iter().all(|id| j.topics.contains(id)))
 }
 
 // A Jira summary by itself never proves an investigation. The adapter
@@ -380,6 +379,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
                     &final_text,
                     &|| app.board.lock().is_ok_and(|b| active(&b, j, now())),
                     &|s| app.board.lock().is_ok_and(|b| within(&b, j, s, now())),
+                    &j.topics,
                 )
                 .map(Output::Separate),
                 Err(error) => Err(error.into()),

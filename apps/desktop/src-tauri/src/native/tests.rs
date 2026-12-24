@@ -77,9 +77,16 @@ fn reservation_is_scoped_and_source_changes_revoke_outstanding_work() {
     let env = environment();
     let t = now();
     let id = "OPS-401";
-    for bad in ["", "也查 OPS-402", "token=secret\u{0001}", "OPS-490"] {
+    for bad in ["", "也查 OPS-402", "token=secret\u{0001}"] {
         assert!(reserve(&mut b, "start", id, bad, 0, &env, t).is_err());
     }
+    let mut scoped = b.clone();
+    let question = "OPS-490";
+    let job = reserve(&mut scoped, "start", id, question, 0, &env, t).unwrap();
+    assert_eq!(job.id, id);
+    assert!(job.owns(&scoped));
+    assert_eq!(scoped.investigations.records.len(), 1);
+    assert!(job.prompt.as_ref().unwrap().contains(question));
     let job = reserve(&mut b, "start", id, "token=secret", 0, &env, t).unwrap();
     assert!(job.prompt.as_ref().unwrap().contains("token=secret"));
     assert!(!job.prompt.as_ref().unwrap().contains("OPS-402"));

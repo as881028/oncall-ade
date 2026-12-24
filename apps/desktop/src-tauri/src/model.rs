@@ -971,8 +971,7 @@ fn finish_with_issue(
                 let (q, sent) = b.model.end_chat(t, false);
                 // A single-ticket lookup can only use the operator's binding.
                 // A broader workspace view must never expand that scope.
-                let named = sent.as_ref().is_some_and(|s| !s.cases.is_empty())
-                    || crate::agent::mentions_ticket(&q);
+                let named = sent.as_ref().is_some_and(|s| !s.cases.is_empty());
                 match query {
                     ReadQuery::CaseStatus => control::model_case_status(b, &q, sent.as_ref(), t),
                     _ if scoped || named => {

@@ -83,7 +83,10 @@ export async function testTicketQuestions(
     if (!failed) throw Error("invalid or duplicate answer accepted");
   };
   await denied("OPS-402", "測試");
-  await denied("OPS-401", "OPS-402 的資料");
+  const otherAssigned = !!board.cases["OPS-402"];
+  const mention = "OPS-402 的資料";
+  const answer = "SYNTHETIC_ANSWER";
+  if (otherAssigned) await denied("OPS-401", mention);
   if (mode === "withdraw" || mode === "cancel") {
     if (mode === "cancel") find("取消本輪調查")!.click();
     await until((b) => secondDone(b) && !b.model.questions?.["OPS-401"], "stale question");
@@ -100,7 +103,7 @@ export async function testTicketQuestions(
       throw Error("expired while parked");
   }
   const submit = () => article()?.querySelector<HTMLButtonElement>("button.primary");
-  enterText(article()!.querySelector("input")!, "SYNTHETIC_ANSWER");
+  enterText(article()!.querySelector("input")!, otherAssigned ? answer : mention);
   await wait(() => !!submit() && !submit()!.disabled);
   submit()!.click();
   const submitted = await until(
@@ -112,6 +115,7 @@ export async function testTicketQuestions(
     (!submitted.model.questions?.["OPS-401"]?.queued || submitted.model.executing?.[0] !== "OPS-402")
   )
     throw Error("answer interrupted running ticket");
+  if (!otherAssigned) await denied("OPS-401", answer);
   await denied("OPS-401", "重送");
   const after = await until(
     (b) => secondDone(b) && b.cases["OPS-401"].sessions.standard.state === "done",

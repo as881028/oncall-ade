@@ -47,7 +47,7 @@ pub(super) fn output(raw: &str) -> Result<Option<Value>, ()> {
 }
 
 // Use normal serde_json decoding for all fields outside the tool path.
-// Only a duplicate in a tool's state or output invalidates that tool.
+// Duplicate input or output fields invalidate only that tool.
 #[derive(Clone, Copy, PartialEq)]
 enum Layer {
     Messages,
@@ -98,7 +98,7 @@ impl<'de> Visitor<'de> for Layer {
             let layer = match (self, key.as_str()) {
                 (Self::Message, "parts") => Self::Parts,
                 (Self::Part, "state") => Self::State,
-                (Self::State, "output") | (Self::Output, _) => Self::Output,
+                (Self::State, "input" | "output") | (Self::Output, _) => Self::Output,
                 _ => Self::Other,
             };
             let child = map.next_value_seed(layer)?;

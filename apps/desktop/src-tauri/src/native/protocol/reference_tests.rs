@@ -958,7 +958,10 @@ fn safe_diagnostics_identify_reference_failures_without_values() {
             trace.begin(Stage::Validation);
             answer
                 .constrain_observed(
-                    &|s| !s.contains("OPS-402"),
+                    Scope {
+                        text: &|s| !s.contains("OPS-402"),
+                        target: &|id| id == "OPS-401",
+                    },
                     Some("OPS-401"),
                     Some(&mut trace),
                 )

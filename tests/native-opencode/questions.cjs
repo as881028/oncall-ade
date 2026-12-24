@@ -46,11 +46,13 @@ exports.respond = async ({ messages, index, returned, names, bytes, emit }) => {
   if (!ordinary && id === first) {
     replied = Date.now();
     assert.equal(returned.length, 2);
-    assert.match(JSON.stringify(returned[1]), /SYNTHETIC_ANSWER/);
+    // Before the second assignment its number is just part of the human's answer.
+    const expected = mode === "serial" ? "OPS-402 的資料" : "SYNTHETIC_ANSWER";
+    assert(JSON.stringify(returned[1]).includes(expected));
   } else {
     if (mode === "early") await new Promise((r) => setTimeout(r, 2800));
     assert.equal(returned.length, 1);
-    assert.doesNotMatch(JSON.stringify(messages), /SYNTHETIC_ASK|SYNTHETIC_ANSWER/);
+    assert.doesNotMatch(JSON.stringify(messages), /SYNTHETIC_ASK|SYNTHETIC_ANSWER|OPS-402 的資料/);
   }
   return emit(
     JSON.stringify({
@@ -125,7 +127,7 @@ exports.run = async ({ state, workspace, env, run, database }) => {
   for (const table of ["workspace", "cases", "investigations"])
     assert.doesNotMatch(
       JSON.stringify(db.prepare("SELECT * FROM " + table).all()),
-      /SYNTHETIC_ASK|SYNTHETIC_ANSWER/,
+      /SYNTHETIC_ASK|SYNTHETIC_ANSWER|OPS-402 的資料/,
     );
   assert.equal(db.prepare("SELECT COUNT(*) n FROM outbox").get().n, 0);
   db.close();

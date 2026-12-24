@@ -101,7 +101,7 @@ impl Request<'_> {
             binding,
             poll,
             self.ticket.ok_or_else(changed)?,
-            self.scope.source,
+            self.scope.text,
         )
     }
 
@@ -126,7 +126,7 @@ impl Request<'_> {
                 .answers
                 .iter()
                 .flatten()
-                .any(|value| !(self.scope.source)(value))
+                .any(|value| !(self.scope.text)(value))
         {
             return Err(changed());
         }

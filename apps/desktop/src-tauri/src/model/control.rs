@@ -64,6 +64,12 @@ pub(crate) fn visible(c: &Case) -> bool {
 
 // Case IDs can originate from different sources and differ only in case.
 pub(crate) fn case_id(b: &Board, token: &str) -> Result<String, String> {
+    known_case(b, token)?.ok_or_else(|| "找不到可操作的案件".into())
+}
+
+// An unknown word carries no authority. A hidden or ambiguous match must
+// still fail, even if the caller would otherwise treat it as ordinary prose.
+pub(crate) fn known_case(b: &Board, token: &str) -> Result<Option<String>, String> {
     let key = if let Some((key, _)) = b.cases.get_key_value(token) {
         Some(key)
     } else {
@@ -74,9 +80,10 @@ pub(crate) fn case_id(b: &Board, token: &str) -> Result<String, String> {
         }
         first
     };
-    key.filter(|id| visible(&b.cases[*id]))
-        .cloned()
-        .ok_or_else(|| "找不到可操作的案件".into())
+    match key {
+        Some(id) if !visible(&b.cases[id]) => Err("找不到可操作的案件".into()),
+        _ => Ok(key.cloned()),
+    }
 }
 
 // A command submitted from a busy webview can arrive after the reply. It is
@@ -370,18 +377,8 @@ fn status_target(b: &Board, q: &str, sent: Option<&Sent>) -> Option<String> {
     if workspace::has_row_reference(&normalized) {
         return None;
     }
-    let mut matched = false;
-    for token in normalized.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_') {
-        if token.eq_ignore_ascii_case(id) {
-            if case_id(b, token).ok()? != *id {
-                return None;
-            }
-            matched = true;
-        } else if crate::agent::mentions_ticket(token) {
-            return None;
-        }
-    }
-    matched.then(|| id.clone())
+    let matches = dispatch::mentioned_cases(b, &normalized).ok()?;
+    (matches == [id.as_str()]).then(|| id.clone())
 }
 
 // A worker can cite a whole incident. Only the ticket selected by the
@@ -475,8 +472,10 @@ pub(super) fn return_status(
     // A bare service name in a technical question is not a ticket number.
     if let Some(token) = captures.get(2) {
         let key = token.as_str();
-        if key.bytes().all(|ch| ch.is_ascii_alphabetic())
-            && !b.cases.keys().any(|id| id.eq_ignore_ascii_case(key))
+        if key
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+            && known_case(b, key)?.is_none()
         {
             return Ok(false);
         }
@@ -811,10 +810,10 @@ mod tests {
 
     #[test]
     fn case_progress_never_falls_back_to_recall_or_a_different_case() {
-        for q in [
-            "目前辦得怎樣？",
-            "JOB-1 跟 JOB-2 的處理進度",
-            "JOB-1 和 UNKNOWN-55 的進度",
+        for (q, target) in [
+            ("目前辦得怎樣？", None),
+            ("JOB-1 跟 JOB-2 的處理進度", None),
+            ("JOB-1 和 UNKNOWN-55 的進度", Some("JOB-1")),
         ] {
             let mut b = reminder_board();
             b.model.cloud_chat = true;
@@ -823,8 +822,14 @@ mod tests {
             assert!(claim(&mut b, &j).unwrap());
             finish(&mut b, &j, Some(live_query("case_status")), 101);
             let m = b.agent.messages.last().unwrap();
-            assert!(!m.case_status && m.topics.is_empty() && m.page.is_none());
-            assert!(m.text.contains("完整單號") && m.evidence.is_empty() && m.advice.is_none());
+            assert_eq!(m.case_status, target.is_some());
+            assert_eq!(m.topics, target.into_iter().collect::<Vec<_>>());
+            assert!(m.page.is_none() && m.evidence.is_empty() && m.advice.is_none());
+            assert!(if target.is_some() {
+                m.text == STATUS_TEXT
+            } else {
+                m.text.contains("完整單號")
+            });
             assert!(b.pending.is_empty() && next(&b, 102).is_none());
         }
     }
@@ -992,11 +997,25 @@ mod tests {
                 assert!(b.model == active);
                 finish(&mut b, &job, Some(live_query(query)), 104);
                 let m = b.agent.messages.last().unwrap();
-                assert!(
-                    !m.investigations && !m.unfinished_edits && !m.return_view && m.page.is_none(),
-                    "{q} redirected to {query}"
-                );
-                assert!(m.text.contains("一般對話") && !json!(m).to_string().contains("fake"));
+                if !scoped && active.sent.as_ref().unwrap().cases.is_empty() {
+                    assert_eq!(m.investigations, query == "investigations");
+                    assert_eq!(m.unfinished_edits, query == "unfinished_edits");
+                    assert_eq!(m.return_view, query == "return_view");
+                    assert_eq!(
+                        m.page.is_some(),
+                        matches!(query, "attention" | "review" | "open")
+                    );
+                } else {
+                    assert!(
+                        !m.investigations
+                            && !m.unfinished_edits
+                            && !m.return_view
+                            && m.page.is_none(),
+                        "{q} redirected to {query}"
+                    );
+                    assert!(m.text.contains("一般對話"));
+                }
+                assert!(!json!(m).to_string().contains("fake"));
                 assert!(next(&b, 104).is_none() && b.pending.is_empty());
             }
         }
@@ -1548,7 +1567,6 @@ mod tests {
             "查轉回狀態 HIDDEN-3",
             "查轉回狀態 two-1",
             "查轉回狀態 KUMA-1",
-            "MISSING-6 可以轉回嗎？",
         ] {
             assert!(dispatch::submit(&mut b, q, 101).is_err(), "{q}");
         }
@@ -1557,6 +1575,7 @@ mod tests {
             "JOB-1 可以轉回嗎？那就送出",
             "JOB-1 的資料庫可以轉回嗎？",
             "GitLab 可以轉回嗎？",
+            "MISSING-6 可以轉回嗎？",
             "查證 JOB-1 為何不能轉回",
             "JOB-1 和 JOB-2 可以轉回嗎？",
             "查轉回狀態 JOB-1 JOB-2",

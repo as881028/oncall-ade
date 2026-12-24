@@ -1,19 +1,9 @@
 // A local coordinator. Cross-topic questions never enter a case session or the outbox.
 use crate::domain::{Board, Case};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
 const RUNNER: &str = "Runner Queue";
-static KEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i-u)\b(?:[a-z][a-z0-9]*-[0-9]+|api-(?:down|latency)|gap-(?:api|pipeline))(?:-[0-9]+)?\b").unwrap()
-});
-
-// An explicit ticket can be outside the currently loaded workspace.
-pub(crate) fn mentions_ticket(text: &str) -> bool {
-    KEY.is_match(&text.nfkc().collect::<String>())
-}
 
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -438,14 +428,7 @@ impl Board {
             .filter(|c| visible(c) && !c.closed)
             .collect();
         active.sort_by_key(|c| std::cmp::Reverse(c.opened));
-        let mut ids = Vec::new();
-        for m in KEY.find_iter(&text) {
-            let id = m.as_str().to_uppercase();
-            if !self.cases.get(&id).is_some_and(visible) {
-                return Err("單號不存在或不在你的值班範圍。請核對後再試。".into());
-            }
-            add(&mut ids, &id)
-        }
+        let mut ids = crate::model::dispatch::mentioned_cases(self, q)?;
         if has(&["runner", "queue", "佇列", "排隊"]) {
             add(&mut ids, RUNNER)
         }

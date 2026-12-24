@@ -4,7 +4,7 @@
 
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
-**[開發版回覆收件與工單證據](docs/validation/receipt-admission.md)**　一般提問只有完整符合追蹤指令才會交給排程。OpenCode 已回覆、但本案證據不足時，桌面顯示「已收到回覆，證據待核對」。手冊和歷史摘要只供參考。同一輪查到的獨立本案引文仍可供人工覆核。未查證的原文只在本機暫存。
+**[開發版回覆收件與工單證據](docs/validation/receipt-admission.md)**　一般文字只會對照工作區已有的完整單號。連字號、數字或專案前綴不會讓問題、回覆或引文被當成另一張工單。明確指定的工具查詢對象仍須符合本次派工。一般提問只有完整符合追蹤指令才會交給排程。OpenCode 已回覆、但本案證據不足時，桌面顯示「已收到回覆，證據待核對」。手冊和歷史摘要只供參考。同一輪查到的獨立本案引文仍可供人工覆核。未查證的原文只在本機暫存。
 
 **[V2.97.27 等待人工補充時繼續查案](docs/validation/v2.97.27.md)**　若 OpenCode 已明確允許 `question`，可用 `ADE_TICKET_QUESTIONS=1 oncall-ade` 啟動。單案提問時繼續查下一張，在「待回覆」選擇「補充並接續原案」。切單不重送提示。開放工具會增加輸入，預設關閉。
 

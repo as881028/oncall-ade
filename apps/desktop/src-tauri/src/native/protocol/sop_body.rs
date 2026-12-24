@@ -69,7 +69,7 @@ fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
 pub(super) fn classify(
     value: &Value,
     envelope: &str,
-    within: &dyn Fn(&str) -> bool,
+    scope: super::Scope<'_>,
     copies: &mut Vec<String>,
 ) -> Option<History> {
     if envelope.len() > 48 * 1024 {
@@ -98,7 +98,9 @@ pub(super) fn classify(
         if reference_privacy::validate(kb).is_err() {
             return Some(History::Restricted);
         }
-        if !reference_privacy::in_scope(kb, within) {
+        if !observations::targets_allowed(kb, scope.target)
+            || !reference_privacy::in_scope(kb, scope.text)
+        {
             reject(Rule::S001);
             return None;
         }

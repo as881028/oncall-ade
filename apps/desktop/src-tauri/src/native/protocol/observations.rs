@@ -201,10 +201,11 @@ pub(super) fn reference(
     role: Reference,
     raw: &str,
     input: Option<&Value>,
-    within: &dyn Fn(&str) -> bool,
+    scope: super::Scope<'_>,
     summaries: &mut Vec<String>,
     labels: &mut Vec<String>,
 ) -> Option<History> {
+    let within = scope.text;
     let has_query = {
         let _field = Field::root(super::reference_stage(Some(role)), "input");
         let args = input.and_then(Value::as_object).or_else(|| {
@@ -236,11 +237,13 @@ pub(super) fn reference(
             };
             for k in IDENTIFIERS {
                 let _field = Field::child(k);
-                if obj
-                    .get(k)
-                    .is_some_and(|id| !super::reference_privacy::in_scope(id, within))
-                {
-                    return None;
+                if let Some(value) = obj.get(k) {
+                    if !identifier_allowed(k, value, scope.target)
+                        || !super::reference_privacy::in_scope(value, within)
+                    {
+                        reject(Rule::S001);
+                        return None;
+                    }
                 }
             }
         }
@@ -252,7 +255,7 @@ pub(super) fn reference(
     }
     if matches!(role, Reference::Sop) && raw.trim_start().starts_with('{') {
         if let Some(value) = value.as_ref().filter(|v| super::sop_body::matches(v)) {
-            return super::sop_body::classify(value, raw, within, summaries);
+            return super::sop_body::classify(value, raw, scope, summaries);
         }
     }
     if matches!(role, Reference::Sop) {
@@ -317,6 +320,7 @@ pub(super) fn reference(
                 })
             };
             allowed
+                && targets_allowed(&v, scope.target)
                 && super::reference_privacy::in_scope(&v, within)
                 && super::reference_privacy::validate(&v).is_ok()
         }
@@ -422,6 +426,60 @@ fn related_field(key: &str, value: &Value) -> bool {
     RELATED_FIELDS.contains(&key)
         && !value.is_null()
         && !value.as_array().is_some_and(Vec::is_empty)
+}
+
+// Only identifier fields designate a target. Generic id/key fields may
+// also hold non-ticket resource IDs. Never scan a description for their shape.
+fn identifier_allowed(key: &str, value: &Value, allowed: &dyn Fn(&str) -> bool) -> bool {
+    let generic = matches!(key, "id" | "key");
+    let Some(raw) = value.as_str() else {
+        return generic && value.is_number();
+    };
+    let Ok(decoded) = super::reference_privacy::decoded(raw) else {
+        return false;
+    };
+    let id = decoded.trim();
+    allowed(id)
+        || (generic && !crate::model::company::assigned::valid_case_id(&id.to_ascii_uppercase()))
+}
+
+pub(super) fn targets_allowed(value: &Value, allowed: &dyn Fn(&str) -> bool) -> bool {
+    check_targets(value, allowed, false, 1)
+}
+
+// Related rows in a response are isolated by Observations. They are never
+// the target of the read. Request parameters have no such reference rows.
+fn check_targets(v: &Value, allowed: &dyn Fn(&str) -> bool, output: bool, depth: usize) -> bool {
+    match v {
+        Value::Object(o) => o.iter().all(|(key, value)| {
+            if output && related_field(key, value) {
+                true
+            } else if IDENTIFIERS.contains(&key.as_str()) {
+                identifier_allowed(key, value, allowed)
+            } else {
+                check_targets(value, allowed, output, depth)
+            }
+        }),
+        Value::Array(a) => a
+            .iter()
+            .all(|item| check_targets(item, allowed, output, depth)),
+        Value::String(s) => match source_json::parse(s) {
+            Ok(Some(inner)) => depth < 3 && check_targets(&inner, allowed, output, depth + 1),
+            Ok(None) => true,
+            Err(()) => false,
+        },
+        _ => true,
+    }
+}
+
+pub(super) fn source_in_scope(raw: &str, scope: super::Scope<'_>) -> bool {
+    in_scope(raw, scope.text)
+        && match source_json::parse(raw) {
+            Ok(Some(value)) => check_targets(&value, scope.target, true, 1),
+            // failed_result already quarantines duplicate fields. A malformed
+            // tool contributes no observations and cannot name a new target.
+            Ok(None) | Err(()) => true,
+        }
 }
 
 fn targets(obj: &serde_json::Map<String, Value>, id: &str) -> bool {
@@ -614,7 +672,10 @@ pub(super) fn history_labels(
             Reference::History,
             raw,
             input,
-            within,
+            super::Scope {
+                text: within,
+                target: within,
+            },
             &mut Vec::new(),
             &mut labels,
         );
@@ -706,9 +767,10 @@ pub(super) fn current_only(
     raw: &str,
     input: Option<&Value>,
     id: &str,
-    within: &dyn Fn(&str) -> bool,
+    scope: super::Scope<'_>,
     reference_summaries: &mut Vec<String>,
 ) -> Option<(String, History)> {
+    let within = scope.text;
     let mut value = parse(raw)?;
     let root = value.as_object_mut()?;
     if !targets(root, id) {
@@ -750,7 +812,7 @@ pub(super) fn current_only(
         strip(fields);
     }
     let current = value.to_string();
-    (stripped && in_scope(&current, within)).then_some((
+    (stripped && targets_allowed(&value, scope.target) && in_scope(&current, within)).then_some((
         current,
         if summaries {
             History::Summaries

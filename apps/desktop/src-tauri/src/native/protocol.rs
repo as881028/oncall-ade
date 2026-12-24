@@ -344,20 +344,12 @@ impl Summary {
 pub(super) struct Ineligible;
 type Candidate<T> = std::result::Result<T, Ineligible>;
 
-// Tool calls select a data source. A model statement can only describe
-// an already selected source and cannot redirect the investigation.
+// Prose can mention an existing workspace case. A tool's explicit target
+// must belong to the job even when the case is absent from the workspace.
 #[derive(Clone, Copy)]
 pub(super) struct Scope<'a> {
-    pub source: &'a dyn Fn(&str) -> bool,
-    pub statement: &'a dyn Fn(&str) -> bool,
-}
-impl<'a> Scope<'a> {
-    pub fn uniform(check: &'a dyn Fn(&str) -> bool) -> Self {
-        Self {
-            source: check,
-            statement: check,
-        }
-    }
+    pub text: &'a dyn Fn(&str) -> bool,
+    pub target: &'a dyn Fn(&str) -> bool,
 }
 
 struct Assessment {
@@ -397,14 +389,22 @@ impl Answer<'_> {
         within: &dyn Fn(&str) -> bool,
         ticket: Option<&str>,
     ) -> Candidate<()> {
-        self.constrain_observed(within, ticket, None)
+        self.constrain_observed(
+            Scope {
+                text: within,
+                target: &|id| ticket.map_or_else(|| within(id), |key| key == id),
+            },
+            ticket,
+            None,
+        )
     }
     fn constrain_observed(
         &mut self,
-        within: &dyn Fn(&str) -> bool,
+        scope: Scope<'_>,
         ticket: Option<&str>,
         mut trace: Option<&mut Run>,
     ) -> Candidate<()> {
+        let within = scope.text;
         let mut history_labels = Vec::new();
         for input in &self.inputs {
             let _field = Field::root(Stage::Validation, "input");
@@ -413,7 +413,9 @@ impl Answer<'_> {
                 reject(Rule::P001);
                 return Err(Ineligible);
             }
-            if !observations::in_scope(&raw, within) {
+            if !observations::targets_allowed(input, scope.target)
+                || !observations::in_scope(&raw, within)
+            {
                 reject(Rule::S001);
                 return Err(Ineligible);
             }
@@ -436,7 +438,7 @@ impl Answer<'_> {
             if let Some(failure) = *failure {
                 failure.report();
                 let restricted = matches!(failure, observations::SourceFailure::Malformed);
-                if !observations::in_scope(output, within) {
+                if !observations::source_in_scope(output, scope) {
                     reject(Rule::S001);
                     return Err(Ineligible);
                 }
@@ -465,7 +467,7 @@ impl Answer<'_> {
                     role,
                     output,
                     *input,
-                    within,
+                    scope,
                     &mut self.reference_summaries,
                     &mut history_labels,
                 )
@@ -491,14 +493,14 @@ impl Answer<'_> {
                 self.history = self.history.max(disposition);
                 continue;
             }
-            if !observations::in_scope(output, within) {
+            if !observations::source_in_scope(output, scope) {
                 let (current, history) = ticket
                     .and_then(|id| {
                         observations::current_only(
                             output,
                             *input,
                             id,
-                            within,
+                            scope,
                             &mut self.reference_summaries,
                         )
                     })
@@ -525,7 +527,7 @@ impl Answer<'_> {
         scope: Scope<'_>,
         mut trace: Option<&mut Run>,
     ) -> Assessment {
-        let eligible = self.constrain_observed(scope.source, ticket, trace.as_deref_mut());
+        let eligible = self.constrain_observed(scope, ticket, trace.as_deref_mut());
         if let Some(trace) = trace {
             if eligible.is_ok() {
                 trace.success(Stage::Validation);
@@ -537,7 +539,7 @@ impl Answer<'_> {
             history: self.history,
             source_eligible: eligible.is_ok(),
             turn: eligible
-                .and_then(|()| self.project(question, round, sources, ticket, scope))
+                .and_then(|()| self.project(question, round, sources, ticket, scope.text))
                 .ok(),
         }
     }
@@ -556,7 +558,7 @@ impl Answer<'_> {
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
     ) -> Candidate<Turn> {
-        self.project(question, round, sources, ticket, Scope::uniform(within))
+        self.project(question, round, sources, ticket, within)
     }
 
     fn project(
@@ -565,9 +567,8 @@ impl Answer<'_> {
         round: u64,
         sources: Option<&[String]>,
         ticket: Option<&str>,
-        scope: Scope<'_>,
+        within: &dyn Fn(&str) -> bool,
     ) -> Candidate<Turn> {
-        let within = scope.source;
         let mut answer = Summary::parse(&self.text);
         // Only actual observations can support citations. A safe single-Ticket
         // draft without observations remains provisional; a Skill proves nothing.
@@ -617,14 +618,6 @@ impl Answer<'_> {
                 if related {
                     self.history = History::Mixed;
                 }
-                if !observations::in_scope(&output.raw, &|text| {
-                    verified_quote::same_case_mentions(text, id)
-                }) {
-                    let _field = Field::root(Stage::CurrentRead, "source");
-                    reject(Rule::S001);
-                    self.history = History::Mixed;
-                    continue;
-                }
                 if !reading.usable {
                     let _field = Field::root(Stage::CurrentRead, "source");
                     reject(Rule::E002);
@@ -659,9 +652,7 @@ impl Answer<'_> {
                 reject(Rule::P001);
                 return false;
             }
-            if !within(quote)
-                || ticket.is_some_and(|id| !verified_quote::same_case_mentions(quote, id))
-            {
+            if !within(quote) {
                 reject(Rule::S001);
                 return false;
             }
@@ -700,7 +691,7 @@ impl Answer<'_> {
                 let _root = Field::root(Stage::Output, "output");
                 let _field = Field::child(field);
                 let _item = (field == "gaps").then(|| Field::child("[*]"));
-                if !(scope.statement)(text) {
+                if !within(text) {
                     reject(Rule::S001);
                     return Err(Ineligible);
                 }
@@ -718,7 +709,7 @@ impl Answer<'_> {
                 if !storable {
                     return true;
                 }
-                if !observations::in_scope(field, scope.statement) {
+                if !observations::in_scope(field, within) {
                     reject(Rule::S001);
                     return true;
                 }
