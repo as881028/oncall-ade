@@ -1498,7 +1498,6 @@ function App() {
               kumaPanel ?? (assignments ? status : <Overview board={b} act={act} open={open} />)
             ) : page === "設定" ? (
               <div className="preferences">
-                <SafeDiagnostics/>
                 <section className="displaySettings">
                   <h2>工作區設定</h2>
                   <label>
@@ -1568,6 +1567,7 @@ function App() {
                 {b.model.enabled && <OpenCodeSettings client={native} board={b}/>}
                 <UpdateCenter updates={updates} board={b} nativeRunning={native.running}/>
                 {(advanced || b.jira_error || b.monitor_error || uncertain || b.unknown) && status}
+                <SafeDiagnostics advanced={advanced}/>
               </div>
             ) : page === "歷史與評估" ? (
               <>
