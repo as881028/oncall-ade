@@ -36,6 +36,7 @@ impl VerifiedQuote {
         let input = serde_json::json!({"id":id});
         collect(
             &[ToolOutput {
+                projected: false,
                 raw: text.into(),
                 input: Some(&input),
                 reference: None,
@@ -53,6 +54,7 @@ impl VerifiedQuote {
         let input = serde_json::json!({"id":id});
         collect(
             &[ToolOutput {
+                projected: false,
                 raw: "正常".into(),
                 input: Some(&input),
                 reference: None,
@@ -173,7 +175,8 @@ pub(super) fn collect(
             continue;
         }
         for (index, output) in outputs.iter().enumerate() {
-            if output.reference.is_some()
+            if output.projected
+                || output.reference.is_some()
                 || output.failure.is_some()
                 || !literal_source(&output.raw, id, quote)
                 || !observations::ticket_reading(&output.raw, output.input, id).bound
@@ -212,6 +215,7 @@ mod tests {
     ) -> Vec<VerifiedQuote> {
         collect(
             &[ToolOutput {
+                projected: false,
                 raw: Cow::Owned(text.into()),
                 input: Some(input),
                 reference: reference.then_some(super::super::Reference::History),

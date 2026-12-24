@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
 import {revealShiftHistory} from "./testDisplayMode";
 
 // Test-only WebView actions. Configuration is seeded in an isolated fixture DB.
@@ -25,9 +26,8 @@ export async function testLocalInput(
   }
   if(scenario.startsWith("local-input-restart:") || scenario.startsWith("local-question-restart:")) {
     if(route==="feedback") {
-      const saved=initial.cases[id]?.sessions.standard;
-      if(initial.agent.messages.some(m=>m.text.includes("ENTRY分析")) || saved?.issue?.text.includes("ENTRY分析") || saved?.turns.length)throw Error("reference-narrative-restored");
-      if(!saved?.issue?.text.includes("本輪分析回覆僅本機暫存"))throw Error("reference-receipt-missing");
+      checkReferenceEvidence(initial,id);
+      if(initial.agent.messages.some(m=>m.text.includes("ENTRY分析")))throw Error("reference-narrative-restored");
     }
     if(initial.model.question || initial.model.question_links?.volatile?.length)throw Error("transient input survived restart");
     if(Number(index)>0 && initial.agent.messages.some(m=>m.question.includes(term)))throw Error("original transient question persisted");
@@ -82,18 +82,24 @@ export async function testLocalInput(
       await details();
       const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
       await wait(()=>!!button());stage="dispatch";button()!.click();clicked=true;
-      const b=await until(b=>b.cases[id]?.sessions.standard?.state===(route==="feedback"?"received":"done"));
+      const b=await until(b=>b.cases[id]?.sessions.standard?.state==="done");
       stage="reply";
       const session=b.cases[id].sessions.standard;
       const turn=session.turns.at(-1);
       const text=(turn?.answer || session.issue?.text || "")+(turn?.advice?.next||"");
-      const evidenceReady=route==="feedback" ? text.includes(id+" 工單延遲") && text.includes(id+" 監控 231ms") && !/REF_RESTRICTED|REF_FORMAT/.test(text) : !!turn?.evidence.length;
-      if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !evidenceReady)throw Error("source-or-answer-rejected");
       if(route==="feedback") {
         stage="reference";
-        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"]')?.textContent?.includes("ARCH-901"));
-        if(turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
-      }
+        checkReferenceEvidence(b,id);
+        await checkReferenceCard(wait,id);
+        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-history-references]')?.textContent?.includes("ARCH-901"));
+        if(!text.includes("歷史搜尋或 SOP 只供參考") || /REF_RESTRICTED|REF_FORMAT/.test(text) ||
+           turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
+        const expected=JSON.stringify({conclusion:id+" ENTRY分析："+action,evidence:[id+" 工單延遲",id+" 監控 231ms"],next:"核對部署時間"});
+        const raw=()=>document.querySelector('[data-opencode-final="'+id+'"] [data-opencode-final-text]');
+        await wait(()=>!!raw()?.getClientRects().length && raw()?.textContent===expected);
+        if(raw()!.childElementCount)throw Error("original-answer-changed");
+      } else if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !turn?.evidence.length)
+        throw Error("source-or-answer-rejected");
       stage="evidence";
       if(route!=="feedback" && !turn?.evidence.some(e=>e.includes(route==="manual"?id+" "+term:term)))throw Error("tested-source-not-adopted");
       await wait(()=>!!document.querySelector('.msg[data-current][data-case="'+id+'"]')?.textContent?.includes("ENTRY分析"));

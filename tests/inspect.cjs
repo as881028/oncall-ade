@@ -46,9 +46,11 @@ function offline() {
   assert.equal(bad.evidence_count,0);
   assert.equal(bad.rules[0].rule_id,"S001");
   assert.equal(bad.rules[0].field_path,"input");
-  assert.equal(read(["probe",id],replay([current,monitor])).adoption,"verified");
-  assert.equal(read(["probe",id],replay([current,monitor,sop("ABC123")])).adoption,"unverified");
-  assert.equal(read(["probe",id],replay([current,monitor,sop("ABC-123")])).adoption,"unverified");
+  for(const tools of [[current,monitor],[current,monitor,sop("ABC123")],[current,monitor,sop("ABC-123")]]) {
+    const r=read(["probe",id],replay(tools));
+    assert.equal(r.adoption,"verified");
+    assert.equal(r.evidence_count,2);
+  }
   assert.equal(read(["probe",id],replay([current],{conclusion:"查證",evidence:["PRIVATE_PROBE"]})).adoption,"unverified");
   for(const input of ["PRIVATE_PROBE",'{"tools":[],"answer":"a","answer":"b"}',"x".repeat(1024*1024+1)]) {
     assert.equal(run(["probe",id],input).status,2);
@@ -100,12 +102,12 @@ async function main() {
     const before=new DatabaseSync(file,{readOnly:true});
     const stored=()=>before.prepare("SELECT body FROM cases WHERE id=?").get(id).body;
     const original=stored();
-    for(const [tools,adoption] of [[[current,monitor],"verified"],[[current,monitor,sop("ABC123")],"unverified"],[[current,monitor,sop("ABC-123")],"unverified"]]){
+    for(const tools of [[current,monitor],[current,monitor,sop("ABC123")],[current,monitor,sop("ABC-123")]]) {
       const r=read(["preview",id],replay(tools));
-      assert.equal(r.adoption,adoption);
+      assert.equal(r.adoption,"verified");
       assert.equal(r.card.id,id);
-      assert.equal(r.card.state,adoption==="verified"?"done":"received");
-      if(adoption==="unverified")assert.equal(r.evidence_count,0);
+      assert.equal(r.card.state,"done");
+      assert.equal(r.evidence_count,2);
       assert.equal(stored(),original);
       assert.deepEqual(read(["card",id]).card,currentCard.card);
     }

@@ -74,6 +74,12 @@ impl Observations {
         self.text(raw, 0);
     }
 
+    pub fn extend(&mut self, other: Self) {
+        self.fields.extend(other.fields);
+        self.pairs.extend(other.pairs);
+        self.has_related |= other.has_related;
+    }
+
     fn text(&mut self, raw: &str, depth: usize) {
         match source_json::parse(raw) {
             Ok(Some(value)) if depth < 3 => self.collect(&value, depth + 1),
@@ -127,6 +133,7 @@ fn parse(raw: &str) -> Option<Value> {
 // Some runtimes serialize the result once more. Preserve the existing decode bound.
 #[derive(Clone, Copy)]
 pub(super) enum SourceFailure {
+    Transport,
     Duplicate,
     Unavailable,
     Malformed,
@@ -135,6 +142,7 @@ pub(super) enum SourceFailure {
 impl SourceFailure {
     pub fn report(self) {
         match self {
+            Self::Transport => (), // reported at the call, no MCP result to inspect
             Self::Duplicate => reject(Rule::F003),
             _ => {
                 let _field = Field::child("isError");
@@ -197,21 +205,20 @@ pub(super) fn reference(
     summaries: &mut Vec<String>,
     labels: &mut Vec<String>,
 ) -> Option<History> {
-    let _args = {
+    let has_query = {
         let _field = Field::root(super::reference_stage(Some(role)), "input");
         let args = input.and_then(Value::as_object).or_else(|| {
             reject(Rule::F003);
             None
         })?;
         let term = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
-        if !args
+        let present = args
             .values()
-            .any(|v| term(v) || v.as_array().is_some_and(|a| a.iter().any(term)))
-        {
+            .any(|v| term(v) || v.as_array().is_some_and(|a| a.iter().any(term)));
+        if !present {
             reject(Rule::F003);
-            return None;
         }
-        args
+        present
     };
     let value = match source_json::output(raw) {
         Ok(value) => value,
@@ -220,22 +227,6 @@ pub(super) fn reference(
             return Some(History::Quarantined);
         }
     };
-    if matches!(role, Reference::Sop) && raw.trim_start().starts_with('{') {
-        if let Some(value) = value.as_ref().filter(|v| super::sop_body::matches(v)) {
-            return super::sop_body::classify(value, raw, within, summaries);
-        }
-    }
-    if matches!(role, Reference::Sop) {
-        let plain = match &value {
-            None => Some(raw),
-            Some(Value::String(text)) => Some(text.as_str()),
-            _ => None,
-        };
-        if let Some(text) = plain.filter(|s| super::sop_body::short_text(s, 4096)) {
-            reference_copy(summaries, text);
-            return Some(History::References);
-        }
-    }
     if let Some(v) = &value {
         for (i, obj) in [v, &v["result"]].into_iter().enumerate() {
             let _parent = if i == 1 {
@@ -252,6 +243,27 @@ pub(super) fn reference(
                     return None;
                 }
             }
+        }
+    }
+    // Even a malformed query must pass explicit case checks. Quarantine
+    // the reference itself without invalidating other successful reads.
+    if !has_query {
+        return Some(History::Quarantined);
+    }
+    if matches!(role, Reference::Sop) && raw.trim_start().starts_with('{') {
+        if let Some(value) = value.as_ref().filter(|v| super::sop_body::matches(v)) {
+            return super::sop_body::classify(value, raw, within, summaries);
+        }
+    }
+    if matches!(role, Reference::Sop) {
+        let plain = match &value {
+            None => Some(raw),
+            Some(Value::String(text)) => Some(text.as_str()),
+            _ => None,
+        };
+        if let Some(text) = plain.filter(|s| super::sop_body::short_text(s, 4096)) {
+            reference_copy(summaries, text);
+            return Some(History::References);
         }
     }
     let previous_labels = labels.len();

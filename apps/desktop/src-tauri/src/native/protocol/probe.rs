@@ -137,7 +137,11 @@ pub(crate) fn replay(
                 .map(|_| None)
                 .map_err(|_| Stop("工具來源無法核對".into()));
         }
-        let assessment = received.assessment("", 1, None, Some(id), &within, None);
+        let scope = Scope {
+            source: &within,
+            statement: &|text| model::dispatch::within_statement(b, id, text, t),
+        };
+        let assessment = received.assessment("", 1, None, Some(id), scope, None);
         report["reference"] = json!(assessment.history);
         report["source_eligible"] = json!(assessment.source_eligible);
         let turn = assessment.turn;

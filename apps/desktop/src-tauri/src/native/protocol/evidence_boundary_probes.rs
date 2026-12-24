@@ -53,7 +53,11 @@ fn unverified_replies_keep_original_fields_without_forging_proofs() {
             false,
             json!({"conclusion":text,"evidence":["正常"]}),
         );
-        assert!(reference_tests::check(&rows, Some("OPS-401")).is_err());
+        let turn = reference_tests::check(&rows, Some("OPS-401")).unwrap();
+        assert!(turn.evidence_only && turn.next.is_empty());
+        assert_eq!(turn.evidence, ["正常"]);
+        assert!(turn.proofs.iter().any(|p| p.covers("OPS-401", "正常")));
+        assert!(!turn.conclusion.contains(&text));
     }
 }
 

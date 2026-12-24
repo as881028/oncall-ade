@@ -39,6 +39,8 @@ exports.run = async ({home,state,workspace,env,run,started,completed,company})=>
       assert(!predicted);
       predicted=query("preview");
       const offline=query("probe");
+      assert.equal(offline.evidence_count,2);
+      assert.equal(predicted.evidence_count,2);
       assert.equal(offline.adoption,expect);
       assert.equal(predicted.adoption,expect);
       assert.deepEqual(predicted.rules,offline.rules);
@@ -67,6 +69,7 @@ exports.run = async ({home,state,workspace,env,run,started,completed,company})=>
   assert.equal(completed.at(-1),id);
   const stored=new DatabaseSync(dbfile);
   const session=JSON.parse(stored.prepare("SELECT body FROM cases WHERE id=?").get(id).body).sessions.standard;
+  if (sopBody) require("./entry-host.cjs").assertReferenceEvidence(stored);
   assert.equal(session.state,observed.card.state);
   assert.equal(session.issue?.summary,observed.card.issue);
   assert.equal(session.turns.length,expect==="verified"?1:0);
@@ -77,8 +80,8 @@ exports.run = async ({home,state,workspace,env,run,started,completed,company})=>
 
 if(require.main===module){
   const app=resolve(process.argv[2]);
-  for(const [sopBody,expect] of [[null,"verified"],["ABC123","unverified"],["OPS-401","unverified"],["ABC-123","unverified"],
-      ["ops-402","unverified"],["ＡＢＣ－１２３","unverified"],["%41BC-123","unverified"]]){
+  for(const [sopBody,expect] of [[null,"verified"],["ABC123","verified"],["OPS-401","verified"],["ABC-123","verified"],
+      ["ops-402","verified"],["ＡＢＣ－１２３","verified"],["%41BC-123","verified"]]){
     const entry={route:"manual",gap:{kind:"verbatim",route:"manual"},question:sample.questions.manual,
       index:0,term:"工單延遲",sopBody,expect};
     const result=spawnSync(process.execPath,["tests/native-opencode/fixture.cjs","--company",app],{

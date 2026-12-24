@@ -71,7 +71,7 @@ pub(crate) struct Outcome {
     pub(crate) analysis: Option<Analysis>,
     id: String,
     generation: u64,
-    continuation: Continuation,
+    continuation: Option<Continuation>,
 }
 
 impl Analysis {
@@ -114,6 +114,9 @@ impl Outcome {
     // Called in the transaction that actually admitted the standard turn.
     // A late, cancelled or unverified reply can never become follow-up context.
     pub(crate) fn adopt(&self, b: &mut Board) {
+        let Some(continuation) = &self.continuation else {
+            return;
+        };
         let Some(s) = b
             .cases
             .get(&self.id)
@@ -125,12 +128,12 @@ impl Outcome {
             || s.generation != self.generation
             || s.state != "done"
             || self.analysis.as_ref().is_none_or(|a| a.evidence.is_empty())
-            || source(b, &self.id, now()).as_deref() != Some(&self.continuation.source)
+            || source(b, &self.id, now()).as_deref() != Some(&continuation.source)
         {
             return;
         }
         if let Some(reply) = s.turns.last().and_then(|turn| turn.chat_message) {
-            let mut c = self.continuation.clone();
+            let mut c = continuation.clone();
             c.reply = reply;
             b.investigations.continuations.insert(self.id.clone(), c);
         }
@@ -278,7 +281,7 @@ pub(crate) fn analyze(
         sources: Some(&sources),
         ticket: None,
         active,
-        scoped,
+        scope: protocol::Scope::uniform(scoped),
         checkpoint: &|_| Ok(()),
         progress: &|_| Ok(()),
     };
@@ -423,10 +426,17 @@ pub(crate) fn investigate(
         sources: None,
         ticket: Some(id),
         active: &active,
-        scoped: &|text| {
-            app.board
-                .lock()
-                .is_ok_and(|b| model::dispatch::within_ticket(&b, id, text, now()))
+        scope: protocol::Scope {
+            source: &|text| {
+                app.board
+                    .lock()
+                    .is_ok_and(|b| model::dispatch::within_ticket(&b, id, text, now()))
+            },
+            statement: &|text| {
+                app.board
+                    .lock()
+                    .is_ok_and(|b| model::dispatch::within_statement(&b, id, text, now()))
+            },
         },
         checkpoint: &|_| {
             // Consume the previous handle before touching its history,
@@ -468,10 +478,10 @@ pub(crate) fn investigate(
     };
     c.turns += 1;
     Ok(Some(Outcome {
+        continuation: turn.as_ref().is_some_and(|v| !v.evidence_only).then_some(c),
         analysis: turn.map(Analysis::from_turn),
         id: id.into(),
         generation,
-        continuation: c,
     }))
 }
 
@@ -606,7 +616,7 @@ mod tests {
         let mut outcome = Outcome {
             id: ID.into(),
             generation: 2,
-            continuation: c,
+            continuation: Some(c),
             analysis: Some(Analysis {
                 proofs: Vec::new(),
                 answer: "延遲".into(),
@@ -671,7 +681,7 @@ mod tests {
         personal.model.company = false;
         assert!(session(&personal, true).is_empty());
         let personal_source = source(&personal, ID, now()).unwrap();
-        outcome.continuation.source = personal_source;
+        outcome.continuation.as_mut().unwrap().source = personal_source;
         outcome.adopt(&mut personal);
         reconcile(&mut personal, now(), false);
         assert_eq!(session(&personal, true), "ses_private");

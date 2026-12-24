@@ -52,8 +52,8 @@ for (const group of process.argv[3] ? [process.argv[3]] : Object.keys(groups)) {
     const pass = child.status === 0 && output.includes("PASS profile unchanged, OpenCode and MCP workers stopped")
       && row?.status === "PASS" && row.route === entry.route && row.modelTurnsObserved === 1
       && row.exact && row.inert && (entry.gap ? row.stage === "verbatim" && row.noPromotion && row.noPersistence
-        : row.stage === "visible-answer" && (entry.route === "manual" ? row.verified : row.receiptOnly))
-      && (!entry.sopBody || (row.referenceObserved && row.sopAccepted && row.receiptOnly && row.restartCleared));
+        : row.stage === "visible-answer" && (entry.route === "manual" ? row.verified : entry.route === "feedback" ? row.currentEvidenceOnly : row.receiptOnly))
+      && (!entry.sopBody || (row.referenceObserved && row.sopAccepted && row.currentEvidenceOnly && row.restartCleared));
     console.log(JSON.stringify({group, termIndex, exit: child.status, ...row, status: pass ? "PASS" : "FAIL"}));
     if (!pass) {
       if (!match) console.error(child.error?.code || output.slice(-1800));

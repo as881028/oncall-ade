@@ -2,7 +2,7 @@ import type {Board} from "./main";
 import {revealShiftHistory} from "./testDisplayMode";
 import type {Progress} from "./OpenCodeProgress";
 import {checkDirectAnswer} from "./testPersonalOpenCode";
-import {memoryReference, testReferenceRetention} from "./testReferenceRetention";
+import {memoryReference, testReferenceRetention, checkReferenceEvidence, referenceAnswer, testReferenceEvidence} from "./testReferenceRetention";
 import sample from "./testVerbatimFinal.json";
 
 // The host cannot read a transient answer from SQLite. Check it while
@@ -102,9 +102,10 @@ export async function testCompanyOpenCode(
     // on the first Ticket when the fixture reopens this workspace.
     const restarted = (b: Board) => b.cases[first].sessions.standard.generation > b.cases[second].sessions.standard.generation + 3;
     const settled = await observe("normal final initial", b =>
-      b.cases[second]?.sessions.standard?.state === "received" && !!b.cases[first]?.sessions.standard &&
-      b.cases[first].sessions.standard.state === (restarted(b) ? "blocked" : "received"));
+      b.cases[second]?.sessions.standard?.state === "done" && !!b.cases[first]?.sessions.standard &&
+      b.cases[first].sessions.standard.state === (restarted(b) ? "blocked" : "done"));
     const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;history_labels:string[];completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
+    checkReferenceEvidence(settled,second);
     if (restarted(settled)) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
@@ -112,6 +113,7 @@ export async function testCompanyOpenCode(
       }
       await replay(settled);return;
     }
+    checkReferenceEvidence(settled,first);
     if((await fetchText(first,settled.cases[first].sessions.standard.generation)).state==="no_text")throw Error("Synthetic initial attempt returned no text");
     for(const id of [first,second]) {
       await showDetails(id);
@@ -136,11 +138,15 @@ export async function testCompanyOpenCode(
         await showDetails(first);
       }
       const done = await observe("normal final manual", b =>
-        b.cases[first].sessions.standard?.state === (expected[n] ? "received" : "blocked") &&
+        b.cases[first].sessions.standard?.state === (n===0 ? "done" : expected[n] ? "received" : "blocked") &&
         b.cases[first].sessions.standard.generation > priorGeneration && !b.model.question);
       const generation=done.cases[first].sessions.standard.generation;
       if((await fetchText(first,priorGeneration)).parts!==null)throw Error("Old round exposed the new answer");
-      if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_FORMAT_UNSUPPORTED/history"))throw Error("Reference evidence isolation lost");
+      if(n===0) {
+        checkReferenceEvidence(done,first,2);
+        if(!done.cases[first].sessions.standard.turns.at(-1)!.answer.includes("REF_FORMAT_UNSUPPORTED/history"))
+          throw Error("Reference evidence isolation lost");
+      }
       if(n===3 && !done.cases[first].sessions.standard.issue?.text.startsWith("回覆已收到｜"))throw Error("Received text mislabeled as whole-run failure");
       if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched evidence was falsely verified");
       await showDetails(first);
@@ -211,6 +217,13 @@ export async function testCompanyOpenCode(
     if (!again.model.initial_paused || again.model.question || reserved.length !== 1 ||
         reserved[0].state !== "blocked" || reserved[0].turns.length)
       throw Error("Disconnected OpenCode did not pause subsequent investigations");
+    return;
+  }
+  if ([first,second].some(id=>dispatch.cases[id]?.sessions.standard?.turns.at(-1)?.answer.startsWith(referenceAnswer))) {
+    const mixed=await observe("mixed reference",b=>!b.model.question &&
+      [first,second].every(id=>b.cases[id]?.sessions.standard?.state==="done"));
+    for(const id of [second,first])await testReferenceEvidence(wait,read,showDetails,id);
+    await replay(mixed);
     return;
   }
   if (provisional(dispatch)) {

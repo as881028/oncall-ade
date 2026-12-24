@@ -1,5 +1,5 @@
 //! Synthetic defensive checks through the same receipt/evidence gate as a Ticket.
-use super::reference_tests::{check, draft, receipt};
+use super::reference_tests::{assert_current_quote, check, draft, receipt};
 use super::*;
 
 fn clean_receipt(name: &str, input: Value, output: Value, current: bool, answer: Value) -> Value {
@@ -208,9 +208,10 @@ fn failed_output_never_bypasses_scope_or_supplies_evidence() {
             .iter()
             .any(|e| e == "synthetic_private_fixture"));
         if matches!(name, "desk_search" | "desk_manual") {
-            assert!(turn.conclusion.contains("待確認版本"));
-            assert!(!turn.conclusion.contains("需再確認部署條件"));
-            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            assert_current_quote(&turn);
+            assert!(!serde_json::to_string(&turn)
+                .unwrap()
+                .contains("synthetic_private_fixture"));
         } else {
             assert_eq!(turn.next, "synthetic_private_fixture");
             assert_eq!(turn.evidence, ["待確認版本"]);
@@ -237,8 +238,7 @@ fn successful_reference_and_failed_monitor_keep_the_reference_gate() {
             .clone();
         rows[1]["parts"].as_array_mut().unwrap().insert(0, failed);
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.conclusion.contains("待確認版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
         assert!(turn.gaps.iter().any(|g| g.contains("只供參考")));
         assert!(turn
             .gaps
@@ -286,8 +286,7 @@ fn failed_registered_reference_preserves_quotes_but_never_model_draft() {
                 answer,
             );
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            assert!(turn.evidence.is_empty());
-            assert!(turn.conclusion.contains("待確認版本"));
+            assert_current_quote(&turn);
             let stored = serde_json::to_string(&turn).unwrap();
             assert!(stored.contains("TOOL_RESULT_UNAVAILABLE"));
             assert!(!stored.contains("合成來源暫停"));

@@ -241,6 +241,28 @@ pub(super) fn checked_scope(
     t: u64,
     bound: bool,
 ) -> Result<BTreeSet<String>, String> {
+    resolve_scope(b, q, t, ScopeUse::Request { bound })
+}
+
+// A statement cannot select a destination. Resolve only references to the
+// workspace's actual cases or project keys. A word shaped like an unknown
+// project key carries no authority over the current investigation.
+pub(crate) fn within_statement(b: &Board, id: &str, text: &str, t: u64) -> bool {
+    resolve_scope(b, text, t, ScopeUse::Statement)
+        .is_ok_and(|ids| ids.iter().all(|case| case == id))
+}
+
+enum ScopeUse {
+    Request { bound: bool },
+    Statement,
+}
+
+fn resolve_scope(
+    b: &Board,
+    q: &str,
+    t: u64,
+    purpose: ScopeUse,
+) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
     let mut unknown_ticket = false;
     for key in tokens(q) {
@@ -257,10 +279,12 @@ pub(super) fn checked_scope(
             }
             ids.insert(c.id.clone());
         } else if let Some((prefix, suffix)) = key.rsplit_once('-') {
-            unknown_ticket |= company::assigned::valid_id(&key)
-                || (prefix == "KUMA"
-                    && !suffix.is_empty()
-                    && suffix.bytes().all(|c| c.is_ascii_digit()));
+            if matches!(purpose, ScopeUse::Request { .. }) {
+                unknown_ticket |= company::assigned::valid_id(&key)
+                    || (prefix == "KUMA"
+                        && !suffix.is_empty()
+                        && suffix.bytes().all(|c| c.is_ascii_digit()));
+            }
             if !suffix.is_empty()
                 && suffix.bytes().all(|v| v.is_ascii_digit())
                 && b.cases.keys().any(|id| {
@@ -277,7 +301,9 @@ pub(super) fn checked_scope(
     // every candidate ID, including those preceding the first known case.
     if unknown_ticket
         && b.model.analysis_engine == "opencode"
-        && (b.model.company || (b.model.cloud_chat && (bound || !ids.is_empty())))
+        && (b.model.company
+            || (b.model.cloud_chat
+                && (matches!(purpose, ScopeUse::Request { bound: true }) || !ids.is_empty())))
     {
         return Err("找不到指定 Ticket，請核對後再提問".into());
     }

@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
 import {revealShiftHistory} from "./testDisplayMode";
 
 // Test-only WebView actions. Configuration is seeded in an isolated fixture DB.
@@ -68,22 +69,22 @@ export async function testEntryAcceptance(
       await details();
       const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
       await wait(()=>!!button());stage="dispatch";button()!.click();clicked=true;
-      const b=await until(b=>b.cases[id]?.sessions.standard?.state===(route==="feedback"?"received":"done"));
+      const b=await until(b=>b.cases[id]?.sessions.standard?.state==="done");
       stage="reply";
       const session=b.cases[id].sessions.standard;
       const turn=session.turns.at(-1);
       const text=(turn?.answer || session.issue?.text || "")+(turn?.advice?.next||"");
-      const evidenceReady=route==="feedback" ? text.includes(id+" 工單延遲") && text.includes(id+" 監控 231ms") && !/REF_RESTRICTED|REF_FORMAT/.test(text) : !!turn?.evidence.length;
-      if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !evidenceReady)throw Error("source-or-answer-rejected");
       if(route==="feedback") {
         stage="reference";
-        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"]')?.textContent?.includes("ARCH-901"));
-        if(turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
-      }
-      if(audit) {
+        checkReferenceEvidence(b,id);
+        await checkReferenceCard(wait,id);
+        await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-history-references]')?.textContent?.includes("ARCH-901"));
+        if(!text.includes("歷史搜尋或 SOP 只供參考") || /REF_RESTRICTED|REF_FORMAT/.test(text) ||
+           turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
+      } else if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !turn?.evidence.length)
+        throw Error("source-or-answer-rejected");
+      if(audit || route==="feedback") {
         const evidence=[id+" "+(route==="manual"?term:"工單延遲"),id+" 監控 231ms"];
-        if(route==="feedback" && (session.turns.length || session.draft || session.state!=="received"))
-          throw Error("reference-promoted-to-case");
         if(route==="manual" && !evidence.every(q=>turn?.evidence.some(e=>e.includes(q))))
           throw Error("current-evidence-not-adopted");
         await checkRaw('[data-opencode-final="'+id+'"]', {

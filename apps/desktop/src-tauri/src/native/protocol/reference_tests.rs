@@ -60,6 +60,30 @@ pub(super) fn draft() -> Value {
     json!({"conclusion":"需再確認部署條件","evidence":["待確認版本","舊環境已豁免"],"next":"回覆草稿：請提供版本"})
 }
 
+// The optional desk_ticket in receipt() is the only independent current
+// reading in these turns. Neither the reference nor the model's interpretation
+// belongs in the adopted record, even when the reference could not be parsed.
+#[track_caller]
+pub(super) fn assert_current_quote(turn: &Turn) {
+    assert!(turn.evidence_only);
+    assert_eq!(turn.conclusion, "已核對本案引文，請人工確認調查結論。");
+    assert!(turn.next.is_empty());
+    assert_eq!(turn.evidence, ["待確認版本"]);
+    assert_eq!(turn.proofs.len(), 1);
+    assert!(turn.proofs[0].covers("OPS-401", "待確認版本"));
+}
+
+#[track_caller]
+fn assert_current_if_present(turn: &Turn, current: bool) {
+    if current {
+        assert_current_quote(turn);
+    } else {
+        assert!(!turn.evidence_only);
+        assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+        assert!(!turn.conclusion.contains("待確認版本"));
+    }
+}
+
 #[test]
 fn keyword_history_does_not_erase_the_current_answer() {
     let rows = receipt(
@@ -70,11 +94,9 @@ fn keyword_history_does_not_erase_the_current_answer() {
         draft(),
     );
     let turn = check(&rows, Some("OPS-401")).unwrap();
-    assert!(turn.conclusion.contains("需再確認部署條件"));
-    assert!(turn.conclusion.contains("待確認版本"));
-    assert!(turn.next.contains("請提供版本"));
+    assert_current_quote(&turn);
+    assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
     assert!(turn.gaps.iter().any(|g| g.contains("部分工具")));
-    assert!(turn.evidence.is_empty());
     let stored = serde_json::to_string(&turn).unwrap();
     assert!(!stored.contains("OPS-402") && !stored.contains("舊環境已豁免"));
 }
@@ -259,9 +281,8 @@ fn a_valid_long_answer_is_not_lost_when_current_quotes_do_not_fit() {
         reply,
     );
     let turn = check(&rows, Some("OPS-401")).unwrap();
-    assert_eq!(turn.conclusion, text);
-    assert!(turn.gaps.iter().any(|g| g.contains("待確認版本")));
-    assert!(turn.evidence.is_empty());
+    assert_current_quote(&turn);
+    assert!(!serde_json::to_string(&turn).unwrap().contains(&text));
 }
 
 #[test]
@@ -352,8 +373,7 @@ fn reference_only_or_unknown_details_never_support_model_text() {
             suggestion,
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.evidence.is_empty());
-        assert_eq!(turn.conclusion.contains("待確認版本"), current);
+        assert_current_if_present(&turn, current);
         let stored = serde_json::to_string(&turn).unwrap();
         for forbidden in [
             "需再確認部署條件",
@@ -377,9 +397,7 @@ fn manual_is_never_proof_even_without_ticket_ids() {
             draft(),
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.evidence.is_empty());
-        assert!(turn.conclusion.contains("需再確認部署條件"));
-        assert!(turn.proofs.is_empty());
+        assert_current_quote(&turn);
         assert!(!serde_json::to_string(&turn).unwrap().contains(text));
         assert!(!turn.conclusion.contains("舊環境已豁免"));
         assert!(turn
@@ -401,8 +419,7 @@ fn unrecognized_output_cannot_hide_a_completed_reference() {
         );
         rows[1]["parts"][0]["state"]["output"] = invalid;
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.evidence.is_empty());
-        assert!(turn.conclusion.contains("待確認版本"));
+        assert_current_quote(&turn);
         assert!(!turn.conclusion.contains("需再確認部署條件"));
     }
 }
@@ -425,7 +442,7 @@ fn copied_search_summary_keeps_only_current_quotes() {
             reply,
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.evidence.is_empty() && turn.conclusion.contains("待確認版本"));
+        assert_current_quote(&turn);
         assert!(!serde_json::to_string(&turn).unwrap().contains(copy));
     }
 }
@@ -442,8 +459,7 @@ fn foreign_ids_in_free_text_do_not_erase_safe_current_readings() {
         reply,
     );
     let turn = check(&rows, Some("OPS-401")).unwrap();
-    assert!(turn.evidence.is_empty());
-    assert!(turn.conclusion.contains("待確認版本"));
+    assert_current_quote(&turn);
     assert!(!serde_json::to_string(&turn).unwrap().contains("OPS-402"));
 }
 
@@ -463,8 +479,8 @@ fn short_ranked_hits_do_not_require_changing_the_search_service() {
             draft(),
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.conclusion.contains("需再確認部署條件"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
+        assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
     }
 }
 
@@ -474,12 +490,12 @@ fn registered_history_accepts_aliases_and_ignores_flat_metadata() {
         {"ticket_id":"OPS-402","title":"舊環境已豁免","updated":"2026-12-01","status":"封存"},
         {"key":"OPS-405","ticket_id":"OPS-406","summary":"別名衝突的資料"}
     ]}});
-    for (current, claim, visible) in [
-        (true, "需再確認部署條件", true),
-        (false, "需再確認部署條件", false),
-        (true, "舊環境已豁免", false),
-        (true, "前案狀態是封存", false),
-        (true, "可採信別名衝突的資料", false),
+    for (current, claim) in [
+        (true, "需再確認部署條件"),
+        (false, "需再確認部署條件"),
+        (true, "舊環境已豁免"),
+        (true, "前案狀態是封存"),
+        (true, "可採信別名衝突的資料"),
     ] {
         let mut answer = draft();
         answer["conclusion"] = json!(claim);
@@ -491,9 +507,8 @@ fn registered_history_accepts_aliases_and_ignores_flat_metadata() {
             answer,
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert_eq!(turn.conclusion.contains(claim), visible, "{claim}");
-        assert!(turn.evidence.is_empty());
-        assert_eq!(turn.conclusion.contains("待確認版本"), current);
+        assert!(!turn.conclusion.contains(claim), "{claim}");
+        assert_current_if_present(&turn, current);
         let stored = serde_json::to_string(&turn).unwrap();
         for hidden in [
             "OPS-402",
@@ -526,9 +541,14 @@ fn history_aliases_do_not_relax_sop_inline_history_or_other_tickets() {
     ] {
         let rows = receipt(name, input, output, true, draft());
         if let Ok(turn) = check(&rows, Some("OPS-401")) {
-            assert!(turn.conclusion.contains("待確認版本"));
             assert!(!turn.conclusion.contains("需再確認部署條件"));
-            assert!(turn.evidence.is_empty());
+            if name == "desk_manual" {
+                assert_current_quote(&turn);
+            } else {
+                assert_eq!(name, "desk_ticket");
+                assert!(turn.conclusion.contains("待確認版本"));
+                assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            }
         } else {
             assert_eq!(name, "desk_search");
         }
@@ -555,7 +575,7 @@ fn alias_history_with_nested_or_detailed_fields_remains_blocked() {
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
         assert!(!turn.conclusion.contains("需再確認部署條件"));
-        assert!(turn.conclusion.contains("待確認版本"));
+        assert_current_quote(&turn);
     }
 }
 
@@ -575,15 +595,13 @@ fn unsupported_reference_formats_have_precise_isolation_status() {
     ] {
         let rows = receipt(name, json!({"query":"release"}), output, true, draft());
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.conclusion.contains("待確認版本"));
-        assert!(!turn.next.contains("請提供版本"));
+        assert_current_quote(&turn);
         assert!(
             turn.gaps.iter().any(|s| s.contains(code)),
             "{:?}",
             turn.gaps
         );
         assert!(!turn.gaps.iter().any(|s| s.contains("可能引用他案")));
-        assert!(turn.evidence.is_empty());
     }
 }
 
@@ -602,9 +620,9 @@ fn both_reference_roles_keep_their_normal_contract_but_never_supply_proof() {
                 draft(),
             );
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            assert_eq!(turn.conclusion.contains("需再確認部署條件"), current);
-            assert_eq!(turn.next.contains("請提供版本"), current);
-            assert!(turn.evidence.is_empty());
+            assert_current_if_present(&turn, current);
+            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert!(!turn.next.contains("請提供版本"));
             assert!(!turn.gaps.iter().any(|s| s.contains("REF_FORMAT")));
         }
     }
@@ -645,8 +663,7 @@ fn unsupported_flat_and_nested_results_never_authorize_a_draft_for_either_role()
                 )
                 .unwrap();
                 let stored = serde_json::to_string(&turn).unwrap();
-                assert_eq!(turn.conclusion.contains("待確認版本"), current);
-                assert!(turn.evidence.is_empty());
+                assert_current_if_present(&turn, current);
                 assert!(stored.contains(code), "{name}: {stored}");
                 for hidden in [
                     "來源暫未提供摘要",
@@ -678,7 +695,7 @@ fn malformed_reference_text_is_not_reported_as_an_unknown_schema() {
             .unwrap();
             let stored = serde_json::to_string(&turn).unwrap();
             assert!(stored.contains("REF_RESTRICTED"));
-            assert!(turn.conclusion.contains("待確認版本"));
+            assert_current_quote(&turn);
             assert!(!stored.contains("synthetic_hidden_secret"));
             assert!(!stored.contains("需再確認部署條件"));
             assert!(!stored.contains("REF_FORMAT_UNSUPPORTED"));
@@ -712,9 +729,8 @@ fn copying_or_explicit_foreign_citation_remains_distinct_from_format_failure() {
             .unwrap();
             let stored = serde_json::to_string(&turn).unwrap();
             assert!(stored.contains("REF_MODEL_REFERENCE"));
-            assert!(turn.conclusion.contains("待確認版本"));
+            assert_current_quote(&turn);
             assert!(!stored.contains(text));
-            assert!(turn.evidence.is_empty());
         }
     }
 }
@@ -760,11 +776,8 @@ fn mixed_reference_order_cannot_restore_a_quarantined_draft() {
                 rows[1]["parts"].as_array_mut().unwrap().swap(0, 1);
             }
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            assert!(turn.conclusion.contains("待確認版本"));
-            assert!(!turn.next.contains("請提供版本"));
-            assert!(!turn.conclusion.contains("需再確認部署條件"));
+            assert_current_quote(&turn);
             assert!(turn.gaps.iter().any(|s| s.contains(code)));
-            assert!(turn.evidence.is_empty());
         }
     }
 }
@@ -817,14 +830,8 @@ fn registered_reference_representations_keep_analysis_readings_and_next() {
         ] {
             let rows = receipt(name, json!({"keywords":"release"}), output, true, draft());
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            assert!(
-                turn.conclusion.contains("需再確認部署條件"),
-                "{name}: {}",
-                turn.conclusion
-            );
-            assert!(turn.conclusion.contains("待確認版本"));
-            assert!(turn.next.contains("請提供版本"));
-            assert!(turn.evidence.is_empty());
+            assert_current_quote(&turn);
+            assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
             let display = serde_json::to_string(&turn).unwrap();
             assert!(!display.contains("https://") && !display.contains("%76"));
         }
@@ -848,10 +855,8 @@ fn reference_representations_retain_encoding_and_scope_checks() {
             };
             let rows = receipt(name, json!({"keywords":"release"}), output, true, draft());
             let turn = check(&rows, Some("OPS-401")).unwrap();
-            let sop_text = text != "%FF";
-            assert_eq!(turn.conclusion.contains("需再確認部署條件"), sop_text);
-            assert_eq!(turn.next.contains("請提供版本"), sop_text);
-            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            assert_current_quote(&turn);
+            assert_eq!(turn.gaps.iter().any(|g| g.contains("REF_")), text == "%FF");
             assert!(!serde_json::to_string(&turn).unwrap().contains(text));
         }
     }
@@ -872,10 +877,11 @@ fn reference_representations_retain_encoding_and_scope_checks() {
         true,
         answer,
     );
-    assert_eq!(
-        check(&rows, Some("OPS-401")).unwrap().next,
-        "https://example.com/docs"
-    );
+    let turn = check(&rows, Some("OPS-401")).unwrap();
+    assert_current_quote(&turn);
+    assert!(!serde_json::to_string(&turn)
+        .unwrap()
+        .contains("https://example.com/docs"));
     assert!(crate::privacy::check_text("https://example.com").is_ok());
     assert!(crate::privacy::check_text("%76%32").is_ok());
 }
@@ -893,7 +899,7 @@ fn decoded_reference_copy_is_still_not_a_model_conclusion() {
         answer["conclusion"] = json!("參考版本 v2");
         let rows = receipt(name, json!({"keywords":"release"}), output, true, answer);
         let turn = check(&rows, Some("OPS-401")).unwrap();
-        assert!(turn.conclusion.contains("待確認版本"));
+        assert_current_quote(&turn);
         assert!(!turn.conclusion.contains("參考版本 v2"));
         assert!(!turn.next.contains("請提供版本"));
     }
@@ -1052,7 +1058,7 @@ fn actual_structure_scope_and_output_branches_have_field_rules() {
         true,
         draft(),
     );
-    check(&bad_shape, Some("OPS-401")).unwrap();
+    assert_current_quote(&check(&bad_shape, Some("OPS-401")).unwrap());
     let foreign = receipt(
         "desk_ticket",
         json!({"id":"OPS-402"}),
@@ -1070,7 +1076,9 @@ fn actual_structure_scope_and_output_branches_have_field_rules() {
         true,
         answer,
     );
-    assert!(check(&output, Some("OPS-401")).is_err());
+    let turn = check(&output, Some("OPS-401")).unwrap();
+    assert_current_quote(&turn);
+    assert!(!serde_json::to_string(&turn).unwrap().contains("SENTINEL"));
     let record = trace.test_record();
     let events = record["events"].as_array().unwrap();
     for (path, rule) in [
@@ -1112,13 +1120,8 @@ fn registered_operational_status_prose_preserves_complete_safe_draft() {
             Some("OPS-401"),
         )
         .unwrap();
-        assert!(
-            turn.conclusion.contains("需再確認部署條件"),
-            "safe prose isolated"
-        );
-        assert!(turn.conclusion.contains("待確認版本"));
-        assert!(turn.next.contains("請提供版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
+        assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
         assert!(!serde_json::to_string(&turn).unwrap().contains(prose));
     }
 }
@@ -1148,9 +1151,8 @@ fn operational_prose_keeps_scope_and_copy_guards_independent_of_wording() {
                 Some("OPS-401"),
             )
             .unwrap();
-            assert!(turn.conclusion.contains("需再確認部署條件"));
-            assert!(turn.next.contains("請提供版本"));
-            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+            assert_current_quote(&turn);
+            assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
             assert!(!serde_json::to_string(&turn).unwrap().contains(text));
             assert!(!serde_json::to_string(&turn)
                 .unwrap()
@@ -1174,6 +1176,7 @@ fn operational_prose_keeps_scope_and_copy_guards_independent_of_wording() {
         Some("OPS-401"),
     )
     .unwrap();
+    assert_current_quote(&turn);
     assert!(!turn.conclusion.contains(prose));
     assert!(!turn.next.contains("請提供版本"));
     assert!(check(
@@ -1202,7 +1205,8 @@ fn operational_prose_keeps_scope_and_copy_guards_independent_of_wording() {
         Some("OPS-401"),
     )
     .unwrap();
-    assert!(turn.next.contains("請提供版本"));
+    assert_current_quote(&turn);
+    assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
 }
 
 #[test]
@@ -1249,10 +1253,8 @@ fn history_marker_does_not_authorize_model_scope_or_evidence() {
         draft(),
     );
     let turn = check(&rows, Some("OPS-401")).unwrap();
-    assert!(turn.conclusion.contains("需再確認部署條件"));
-    assert!(turn.conclusion.contains("待確認版本"));
+    assert_current_quote(&turn);
     assert!(!serde_json::to_string(&turn).unwrap().contains("OPS-402"));
-    assert!(turn.evidence.is_empty());
     let mut claim = draft();
     claim["conclusion"] = json!("OPS-402 should establish this case");
     let turn = check(
@@ -1266,6 +1268,7 @@ fn history_marker_does_not_authorize_model_scope_or_evidence() {
         Some("OPS-401"),
     )
     .unwrap();
+    assert_current_quote(&turn);
     assert!(!turn.conclusion.contains("should establish"));
     assert!(check(
         &receipt(
@@ -1349,11 +1352,17 @@ fn operational_acceptance_reference_and_evidence() {
             let result = check(&rows, Some("OPS-401"));
             let accepted = result.as_ref().is_ok_and(|turn| {
                 let text = serde_json::to_string(turn).unwrap();
-                turn.conclusion.contains("本輪初判需要核對服務版本")
-                    && turn.next.contains("請提供部署時間")
-                    && !text.contains("REF_")
-                    && (!role.ends_with("evidence") || turn.evidence.iter().any(|e| e == term))
-                    && !turn.evidence.iter().any(|e| e.contains("ARCH-901"))
+                let expected = if role.ends_with("evidence") {
+                    turn.conclusion.contains("本輪初判需要核對服務版本")
+                        && turn.next.contains("請提供部署時間")
+                        && turn.evidence == [term]
+                        && !turn.evidence_only
+                        && turn.proofs.iter().any(|q| q.covers("OPS-401", term))
+                } else {
+                    assert_current_quote(turn);
+                    !text.contains(term)
+                };
+                expected && !text.contains("REF_") && !text.contains("ARCH-901")
             });
             println!(
                 "{} protocol/{role} [{term}]",

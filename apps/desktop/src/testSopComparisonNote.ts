@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
 import {revealShiftHistory} from "./testDisplayMode";
 import sample from "./testVerbatimFinal.json";
 
@@ -39,18 +40,16 @@ export async function testVerbatimFinal(
     if (scenario.endsWith(":restart:sop-source")) {
       stage = "restart-cleared";
       const session = before.cases["OPS-401"].sessions.standard;
-      const message = before.agent.messages.find(m => m.number === session.issue?.chat_message);
+      checkReferenceEvidence(before,"OPS-401");
       const preview = await invoke<{state:string;parts:string[]|null;history_labels:string[];verified_quotes:unknown[]}>(
         "opencode_final_text", {id, generation: session.generation});
       await revealShiftHistory(wait);
       const card = '.msg[data-current][data-case="OPS-401"]';
       await wait(() => !!document.querySelector(card)?.getClientRects().length);
       document.querySelector<HTMLButtonElement>(card + " .shiftEntry")?.click();
-      await wait(() => !!document.querySelector(card)?.textContent?.includes("重開後不重播"));
+      await checkReferenceCard(wait,"OPS-401");
       const visible = JSON.stringify(before) + document.body.textContent;
-      const cleared = session.state === "received" && !session.turns.length && !session.draft
-        && session.issue?.text === sample.receipt && message?.text === sample.receipt
-        && !message.evidence.length && !message.advice && !message.retry && !before.pending.length
+      const cleared = !before.pending.length
         && preview.state === "not_retained" && preview.parts === null && !preview.history_labels.length && !preview.verified_quotes.length
         && !document.querySelector("[data-opencode-final-text], [data-local-analysis-reply]")
         && privateValues.every(value => !visible.includes(value));
@@ -87,20 +86,22 @@ export async function testVerbatimFinal(
       unverified: /尚未驗證|未經查證|尚未查證|未驗證|非本案證據/.test(shown),
       received: !/調查未完成|這次調查沒有完成|無法取得回覆/.test(shown) && !m?.retry,
       noPromotion: !b.agent.messages.some(msg => msg.evidence.some(e => e.includes(marker))) &&
-        Object.values(b.cases).every(c => !c.sessions.standard?.turns.length && !c.sessions.standard?.draft),
+        Object.values(b.cases).every(c => (c.sessions.standard?.turns.length ?? 0) === (ticketSop && c.id === id ? 1 : 0)
+          && !c.sessions.standard?.draft),
       diagnosticsClean: privateValues.every(value => !JSON.stringify(diagnostics).includes(value)),
     };
     if (ticketSop) {
       const events = diagnostics.runs.flatMap(r => r.events).filter(e => e.stage === "sop");
-      const issue = b.cases["OPS-401"].sessions.standard.issue;
-      const issueText = issue?.text ?? "";
-      // Transport success by itself does not prove that ADE accepted a manual.
+      checkReferenceEvidence(b,"OPS-401");
+      await checkReferenceCard(wait,"OPS-401");
+      const turn = b.cases["OPS-401"].sessions.standard.turns[0];
+      // A successful tool call alone does not establish reference isolation.
       facts.sopAccepted = events.some(e => e.status === "success") && !events.some(e => e.status === "failed")
-        && issueText.startsWith("AI 初版回覆｜尚未驗證") && issueText.includes("SOP 只供參考")
-        && issueText.includes(sopReply.conclusion) && issueText.includes(sopReply.next)
+        && turn.answer.includes("SOP 只供參考") && raw()!.textContent === expected
         && !/REF_RESTRICTED|REF_FORMAT|REF_MODEL_REFERENCE/.test(shown);
-      facts.referenceOnly = !!m && m.number === issue?.chat_message && m.text === issueText && !m.evidence.length && !m.advice
-        && sample.sopReply.evidence.every(quote => issueText.includes(quote))
+      facts.referenceOnly = !!m && m.number === turn.chat_message && m.text === turn.answer && !m.advice
+        && sample.sopReply.evidence.every(quote => m.evidence.includes("MCP OpenCode · " + quote))
+        && privateValues.every(value => !JSON.stringify(b).includes(value))
         && !/SYNTHETIC_SOP_ONLY|SYNTHETIC_TOKEN|shift@example\.invalid|1700000000000|operations\/runbook\//.test(
           shown + JSON.stringify(diagnostics) + JSON.stringify(b));
     }

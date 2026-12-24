@@ -1,5 +1,4 @@
-// Existing authorized history/feedback journey. Original entry assertions are
-// unchanged; add receipt-only SQLite, actual restart and no outbound dispatch.
+// Check durable current evidence and transient history on a real restart.
 const assert=require('node:assert/strict'),path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
 if(process.env.ADE_REFERENCE_RETENTION_AUDIT) {
@@ -15,19 +14,14 @@ if(process.env.ADE_REFERENCE_RETENTION_AUDIT) {
   assert(!serialized.includes(entry.term),'reference narrative persisted');
   assert(!serialized.includes('ENTRY分析'),'model narrative persisted');
   assert(!serialized.includes('local_replies'),'transient capability serialized');
-  assert(serialized.includes('本輪分析回覆僅本機暫存'),'fixed receipt missing');
-  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+  host.assertReferenceEvidence(db);
   const state=JSON.parse(db.prepare('SELECT data FROM workspace WHERE id=1').get().data);
-  const m=state.agent.messages.at(-1);
-  assert.equal(m.retry??null,null);assert.equal(m.advice??null,null);assert.deepEqual(m.evidence,[]);
-  const c=JSON.parse(db.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401').body);
-  assert.equal(c.sessions.standard.state,'received');assert.equal(c.sessions.standard.turns.length,0);
   state.config.scenario='local-input-restart:feedback:1';
   db.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));db.close();
   const calls=ctx.started.length+(ctx.exports.entryGenerations||0),reopened=await run(launch);
   assert(reopened.includes('"stage":"restart-cleared"')&&reopened.includes('"status":"PASS"'),'fresh desktop restart failed');
   assert.equal(ctx.started.length+(ctx.exports.entryGenerations||0),calls,'restart generated model request');
-  console.log('REFERENCE_RETENTION=PASS visible; receipt-only conversation/SQLite; no evidence/outbox/restart replay');
+  console.log('REFERENCE_RETENTION=PASS visible; only current observations in conversation/SQLite; no outbox or restart replay');
  };
 } else {
  const {spawnSync}=require('node:child_process'),binary=path.resolve(process.argv[2]);

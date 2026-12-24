@@ -1,5 +1,42 @@
 const assert=require('node:assert/strict'),fs=require('node:fs');
 const {DatabaseSync}=require('node:sqlite');
+// A registered reference cannot author a conclusion, draft, continuation or
+// evidence. Only the two independently bound observations survive a restart.
+const assertReferenceEvidence = exports.assertReferenceEvidence = function(db, id = "OPS-401", count = 1) {
+  const item = JSON.parse(db.prepare("SELECT body FROM cases WHERE id=?").get(id).body);
+  const session = item.sessions.standard;
+  const state = JSON.parse(db.prepare("SELECT data FROM workspace").get().data);
+  const messages = state.agent.messages.filter(m => m.sent?.cases?.includes(id));
+  assert.equal(session.state, "done");
+  assert.equal(session.turns.length, count);
+  assert.equal(messages.length, count);
+  assert(!session.issue && !session.draft && !item.contact && !item.closed);
+  assert.equal(item.review.reason, "");
+  assert.equal(item.review.at, 0);
+  assert.equal(item.review.draft, "");
+  assert.equal(item.prompt?.kind, "review");
+  const expected = [id + " 工單延遲", id + " 監控 " + (id === "OPS-401" ? "231" : "608") + "ms"];
+  const prefix = "MCP OpenCode · ";
+  for (const [i, turn] of session.turns.entries()) {
+    const m = messages[i];
+    assert.equal(m.number, turn.chat_message);
+    assert(turn.answer.startsWith("已核對本案引文，請人工確認調查結論。\n\n待確認事項\n"));
+    assert.doesNotMatch(turn.answer, /建議下一步|回覆草稿（未送出）|ENTRY分析|核對部署時間|REWRITTEN_MEASUREMENT/);
+    assert.equal(m.text, turn.answer);
+    assert(!m.advice && !turn.advice && !m.retry);
+    assert.deepEqual(m.evidence, turn.evidence);
+    const quotes = turn.evidence.filter(e => !e.startsWith("Jira " + id + " · "));
+    assert.deepEqual(quotes.map(q => q.normalize("NFKC").replace(/\s+/g," ").trim()),
+      expected.map(q => prefix + q));
+    for (const record of turn.provenance ?? []) {
+      assert(expected.includes(record.quote) && record.case_id === id &&
+        record.observed_at === turn.time && /^[a-f0-9]{64}$/.test(record.source_hash));
+    }
+  }
+  const book = JSON.parse(db.prepare("SELECT data FROM investigations").get()?.data ?? "{}");
+  assert.deepEqual(Object.keys(book.continuations ?? {}), []);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
+};
 // Even ASCII controls such as component-latest must not occur verbatim in
 // the seeded config.scenario. Keep every SQLite field in the leakage checks.
 function scenarioTerm(term) {
@@ -68,22 +105,27 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
        "the complete original quote needs current source provenance");
      result.verified = true;
    } else {
-     assert(last.text === receipt && !last.retry && !last.advice && !last.evidence.length,
-       "expected fixed receipt with no evidence");
-     if (session) assert(session.state === "received" && !session.draft && !session.turns.length
-       && session.issue?.text === receipt && session.issue.chat_message === last.number);
+     if (entry.route === "feedback") {
+       assertReferenceEvidence(stored);
+       result.currentEvidenceOnly = true;
+     } else {
+       assert(last.text === receipt && !last.retry && !last.advice && !last.evidence.length,
+         "expected fixed receipt with no evidence");
+       if (session) assert(session.state === "received" && !session.draft && !session.turns.length
+         && session.issue?.text === receipt && session.issue.chat_message === last.number);
+       result.receiptOnly = true;
+     }
      for (const table of ["workspace", "investigations", "cases", "history", "audit", "outbox"]) {
        const data = JSON.stringify(stored.prepare("SELECT * FROM " + table).all());
        for (const value of [entry.term, "ENTRY分析：", "核對部署時間", "前例回饋記錄", "ARCH-901"]) {
          assert(!data.includes(value), "unverified input or answer persisted in " + table);
        }
      }
-     result.receiptOnly = true;
    }
  }
  if(entry.gap?.kind==="verbatim") {
    assert.equal(result.modelTurnsObserved,1,"expected exactly one model turn");
-   const {receipt,sopEcho,sopReply} = require("../../apps/desktop/src/testVerbatimFinal.json");
+   const {sopEcho,sopReply} = require("../../apps/desktop/src/testVerbatimFinal.json");
    const fields={conclusion:sopReply.conclusion,next:sopReply.next,password:sopEcho.password,token:sopEcho.token};
    const leaked = [];
    for(const table of ["workspace","investigations","cases","history","audit","outbox"]) {
@@ -99,15 +141,11 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
        "unverified answer or individual field persisted in "+table);
    }
    if(entry.sopBody) {
+     assertReferenceEvidence(stored);
+     result.currentEvidenceOnly=true;
      const item=JSON.parse(stored.prepare("SELECT body FROM cases WHERE id=?").get("OPS-401").body);
-     const session=item.sessions.standard;
-     result.sourceRestricted=/REF_RESTRICTED/.test(session.issue?.text || "");
-     assert.equal(session.turns.length,0,"reference turned into verified Ticket evidence");
+     result.sourceRestricted=/REF_RESTRICTED/.test(item.sessions.standard.turns[0].answer);
      const state=JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
-     const message=state.agent.messages.find(m=>m.number===session.issue?.chat_message);
-     result.receiptOnly=session.state==="received" && !session.draft && session.issue?.text===receipt
-       && message?.text===receipt && !message.retry && !message.advice && !message.evidence.length;
-     if(!result.receiptOnly)result.status="FAIL";
      if(result.status==="PASS" && !leaked.length) {
        state.config.scenario="gap-entry:manual:verbatim:0:restart:sop-source";
        stored.prepare("UPDATE workspace SET data=? WHERE id=1").run(JSON.stringify(state));

@@ -1,4 +1,4 @@
-use super::reference_tests::{check, receipt};
+use super::reference_tests::{assert_current_quote, check, receipt};
 use super::*;
 fn answer() -> Value {
     json!({"conclusion":"本輪需要核對部署版本","evidence":["待確認版本"],"next":"請核對部署時間"})
@@ -15,9 +15,8 @@ fn accepted(output: Value) -> bool {
         Some("OPS-401"),
     )
     .is_ok_and(|t| {
-        t.conclusion.contains("本輪需要核對部署版本")
-            && t.next.contains("核對部署時間")
-            && !serde_json::to_string(&t).unwrap().contains("REF_")
+        assert_current_quote(&t);
+        !serde_json::to_string(&t).unwrap().contains("REF_")
     })
 }
 #[test]
@@ -101,10 +100,7 @@ fn history_concepts_do_not_grant_unknown_tool_or_direct_read_permission() {
             &receipt(tool, input, output.clone(), true, answer()),
             Some("OPS-401"),
         );
-        assert!(
-            !result.is_ok_and(|t| t.conclusion.contains("本輪需要核對部署版本")
-                && !serde_json::to_string(&t).unwrap().contains("REF_"))
-        );
+        assert!(result.is_err());
     }
 }
 
@@ -125,10 +121,10 @@ fn admitted_history_concept_still_cannot_be_copied_or_cited_as_current_evidence(
         ),
         Some("OPS-401"),
     );
-    if let Ok(turn) = result {
-        assert!(!turn.conclusion.contains(summary));
-        assert!(!turn.evidence.iter().any(|e| e == summary));
-    }
+    let turn = result.unwrap();
+    assert_current_quote(&turn);
+    assert!(turn.gaps.iter().any(|s| s.contains("REF_MODEL_REFERENCE")));
+    assert!(!serde_json::to_string(&turn).unwrap().contains(summary));
     let mut rows = receipt(
         "desk_search",
         json!({"keywords":"release"}),
@@ -293,9 +289,8 @@ fn maintenance_prose_is_equivalent_across_registered_references() {
                 Some("OPS-401"),
             );
             if !turn.is_ok_and(|t| {
-                t.conclusion.contains("本輪需要核對部署版本")
-                    && t.next.contains("核對部署時間")
-                    && !serde_json::to_string(&t).unwrap().contains("REF_")
+                assert_current_quote(&t);
+                !serde_json::to_string(&t).unwrap().contains("REF_")
             }) {
                 rejected.push(format!("{name}: {text}"));
             }
@@ -324,19 +319,16 @@ fn check_reference_boundary(name: &str, output: Value, text: &str) {
         || (name == "desk_manual" && text.starts_with('"'));
     if !malformed_or_foreign {
         let turn = result.unwrap();
-        assert!(turn.conclusion.contains("本輪需要核對部署版本"));
-        assert!(turn.next.contains("核對部署時間"));
+        assert_current_quote(&turn);
         assert!(turn.gaps.iter().any(|s| s.contains("SOP 只供參考")));
-        assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
         let stored = serde_json::to_string(&turn).unwrap();
         assert!(!stored.contains("REF_") && !stored.contains(text));
     } else if let Ok(turn) = result {
+        assert_current_quote(&turn);
         assert!(
-            !turn.conclusion.contains("本輪需要核對部署版本"),
+            turn.gaps.iter().any(|s| s.contains("REF_")),
             "{name}: {text}"
         );
-        assert!(!turn.next.contains("核對部署時間"));
-        assert!(turn.evidence.is_empty());
     }
 }
 
@@ -496,9 +488,9 @@ fn composed_operational_descriptions_qualify_as_registered_references() {
                 Some("OPS-401"),
             )
             .unwrap();
+            assert_current_quote(&t);
             assert!(
-                t.conclusion.contains("本輪需要核對部署版本")
-                    && !serde_json::to_string(&t).unwrap().contains("REF_"),
+                !serde_json::to_string(&t).unwrap().contains("REF_"),
                 "{tool}: {text}"
             );
         }
@@ -570,11 +562,12 @@ fn typed_reference_narrative_remains_visible_but_unverified() {
             println!("REFERENCE_DIAGNOSTIC={}", trace.test_record());
         }
         let turn = result.unwrap();
-        assert!(turn.conclusion.contains(term));
-        assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+        assert_current_quote(&turn);
+        assert!(!serde_json::to_string(&turn).unwrap().contains(term));
         assert!(turn.gaps.iter().any(|g| g.contains("只供參考")));
         let restored: Turn = serde_json::from_str(&serde_json::to_string(&turn).unwrap()).unwrap();
-        assert!(restored.evidence.is_empty() && restored.proofs.is_empty());
+        assert_eq!(restored.evidence, turn.evidence);
+        assert!(restored.proofs.is_empty());
     }
     crate::diagnostics::safe_diagnostics(Some(false));
 }
@@ -603,9 +596,8 @@ fn reference_reply_keeps_literal_text_without_certifying_the_source() {
             Some("OPS-401"),
         );
         let turn = result.unwrap();
-        assert!(
-            turn.conclusion.contains(text) && turn.proofs.is_empty() && turn.evidence.is_empty()
-        );
+        assert_current_quote(&turn);
+        assert!(!serde_json::to_string(&turn).unwrap().contains(text));
     }
     for (tool, source, current, narrative) in [
         (
@@ -649,11 +641,17 @@ fn reference_reply_keeps_literal_text_without_certifying_the_source() {
             ),
             Some("OPS-401"),
         );
-        if let Ok(t) = result {
+        if tool == "desk_search" && current {
+            let turn = result.unwrap();
+            assert_current_quote(&turn);
+            assert!(turn.gaps.iter().any(|g| g.contains("REF_")));
+            assert!(!serde_json::to_string(&turn).unwrap().contains(narrative));
+        } else if let Ok(turn) = result {
             assert!(
-                t.evidence.is_empty() && t.proofs.is_empty() && !t.conclusion.contains(narrative),
+                !turn.conclusion.contains(narrative),
                 "{tool} {current} {narrative}"
             );
+            assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
         }
     }
 }

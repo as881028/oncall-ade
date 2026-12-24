@@ -1,4 +1,4 @@
-use super::reference_tests::{check, draft, receipt};
+use super::reference_tests::{assert_current_quote, check, draft, receipt};
 use super::*;
 fn body(n: usize) -> String {
     let mut s = "Review current service status. ".repeat(n / 30 + 1);
@@ -17,11 +17,18 @@ fn run(output: Value, answer: Value) -> Candidate<Turn> {
         Some("OPS-401"),
     )
 }
+#[track_caller]
 fn isolated(result: Candidate<Turn>) {
+    // An explicit foreign case can still reject the whole turn.
     if let Ok(turn) = result {
-        assert!(!turn.conclusion.contains("需再確認部署條件"));
-        assert!(!turn.next.contains("請提供版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
+        assert!(
+            turn.gaps
+                .iter()
+                .any(|s| s.contains("REF_") || s.contains("參考來源查詢失敗")),
+            "{:?}",
+            turn.gaps
+        );
     }
 }
 #[test]
@@ -32,10 +39,7 @@ fn registered_sop_body_budget_keeps_analysis_current_quote_and_next() {
             draft(),
         )
         .unwrap();
-        assert!(turn.conclusion.contains("需再確認部署條件"));
-        assert!(turn.conclusion.contains("待確認版本"));
-        assert!(turn.next.contains("請提供版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
         assert!(!serde_json::to_string(&turn)
             .unwrap()
             .contains("synthetic-manual-label"));
@@ -50,9 +54,7 @@ fn registered_sop_body_budget_keeps_analysis_current_quote_and_next() {
 fn context_only(document: Value) {
     let control = run(json!({"result":"請核對版本"}), draft()).unwrap();
     let mut turn = run(document, draft()).unwrap();
-    assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
-    assert!(turn.conclusion.contains("需再確認部署條件"));
-    assert!(turn.next.contains("請提供版本"));
+    assert_current_quote(&turn);
     assert!(turn.gaps.iter().any(|s| s.contains("SOP 只供參考")));
     turn.at = control.at;
     assert_eq!(
@@ -74,10 +76,9 @@ fn sop_examples_are_context_only_and_cannot_select_a_ticket() {
     }
     isolated(run(json!({"result":body(24*1024)+"%FF"}), draft()));
     for tail in [" version %76%32", r" version \u0076\u0032"] {
-        assert!(run(json!({"result":body(24*1024)+tail}), draft())
-            .unwrap()
-            .conclusion
-            .contains("需再確認部署條件"));
+        let turn = run(json!({"result":body(24*1024)+tail}), draft()).unwrap();
+        assert_current_quote(&turn);
+        assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
     }
     assert!(check(
         &receipt(
@@ -184,8 +185,10 @@ fn sop_body_and_metadata_cannot_be_copied_or_be_evidence() {
     let mut answer = draft();
     answer["next"] = json!("token=SYNTHETIC_VALUE");
     let turn = run(json!({"result":body(14*1024)}), answer).unwrap();
-    assert_eq!(turn.next, "token=SYNTHETIC_VALUE");
-    assert!(turn.evidence.is_empty() && turn.proofs.is_empty());
+    assert_current_quote(&turn);
+    assert!(!serde_json::to_string(&turn)
+        .unwrap()
+        .contains("token=SYNTHETIC_VALUE"));
 }
 
 #[test]
@@ -208,9 +211,7 @@ fn sop_concept_phrases_keep_reference_analysis_but_never_become_evidence() {
         "Kubernetes Secret 已過期",
     ] {
         let turn = run(json!({"result":text,"kb":"synthetic"}), draft()).unwrap();
-        assert!(turn.conclusion.contains("需再確認部署條件"));
-        assert!(turn.next.contains("請提供版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
         assert!(!turn.gaps.iter().any(|g| g.contains("REF_RESTRICTED")));
     }
     for value in [
@@ -238,9 +239,8 @@ fn registered_plain_sop_is_reference_only_with_existing_small_budget() {
         "Kubernetes Secret 已過期",
     ] {
         let turn = run(json!(text), draft()).unwrap();
-        assert!(turn.conclusion.contains("需再確認部署條件"), "{text}");
-        assert!(turn.next.contains("請提供版本"));
-        assert!(turn.evidence.is_empty());
+        assert_current_quote(&turn);
+        assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
     }
 }
 
@@ -298,10 +298,9 @@ fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
     }
     let prefix = "Azure token 更新失敗。";
     let exact = format!("{prefix}{}", " ".repeat(4096 - prefix.len()));
-    assert!(run(json!(exact), draft())
-        .unwrap()
-        .conclusion
-        .contains("需再確認部署條件"));
+    let turn = run(json!(exact), draft()).unwrap();
+    assert_current_quote(&turn);
+    assert!(!turn.gaps.iter().any(|s| s.contains("REF_")));
     isolated(run(json!(format!("{exact} ")), draft()));
     for name in ["desk_spoof", "desk_search"] {
         let result = check(
@@ -354,10 +353,8 @@ fn registered_sop_wording_keeps_current_analysis() {
             ("nested", json!({"result":{"results":list}})),
         ] {
             let kept = run(output, draft()).is_ok_and(|turn| {
-                turn.conclusion.contains("需再確認部署條件")
-                    && turn.next.contains("請提供版本")
-                    && turn.evidence.is_empty()
-                    && !turn.gaps.iter().any(|s| s.contains("REF_RESTRICTED"))
+                assert_current_quote(&turn);
+                !turn.gaps.iter().any(|s| s.contains("REF_"))
                     && !serde_json::to_string(&turn).unwrap().contains(text)
             });
             if !kept {
@@ -405,7 +402,10 @@ fn registered_sop_examples_never_supply_current_evidence_or_a_copied_conclusion(
         assert!(turn.proofs.is_empty() && turn.evidence.is_empty());
         assert!(!serde_json::to_string(&turn).unwrap().contains(wording));
         reply["conclusion"] = json!(wording);
-        isolated(run(output, reply));
+        let turn = run(output, reply).unwrap();
+        assert!(turn.proofs.is_empty() && turn.evidence.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(wording));
+        assert!(!turn.next.contains("請提供版本"));
     }
 }
 

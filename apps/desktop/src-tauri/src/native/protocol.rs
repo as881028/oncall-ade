@@ -273,6 +273,21 @@ struct Summary {
 }
 
 impl Summary {
+    fn retain_readings(&mut self) {
+        self.conclusion = "已核對本案引文，請人工確認調查結論。".into();
+        self.next.clear();
+        self.gaps.clear();
+    }
+
+    fn statements(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("conclusion", self.conclusion.as_str()),
+            ("next", self.next.as_str()),
+        ]
+        .into_iter()
+        .chain(self.gaps.iter().map(|s| ("gaps", s.as_str())))
+    }
+
     // A structured summary is optional. Any other final, including JSON
     // from a tool or an incomplete code fence, is literal text, never proof.
     fn parse(text: &str) -> Self {
@@ -293,7 +308,7 @@ impl Summary {
         .trim();
         if json.starts_with('{') {
             if let Ok(summary) = serde_json::from_str::<Self>(json) {
-                if !summary.conclusion.trim().is_empty() {
+                if !summary.conclusion.trim().is_empty() || !summary.evidence.is_empty() {
                     return summary;
                 }
             }
@@ -329,6 +344,22 @@ impl Summary {
 pub(super) struct Ineligible;
 type Candidate<T> = std::result::Result<T, Ineligible>;
 
+// Tool calls select a data source. A model statement can only describe
+// an already selected source and cannot redirect the investigation.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub source: &'a dyn Fn(&str) -> bool,
+    pub statement: &'a dyn Fn(&str) -> bool,
+}
+impl<'a> Scope<'a> {
+    pub fn uniform(check: &'a dyn Fn(&str) -> bool) -> Self {
+        Self {
+            source: check,
+            statement: check,
+        }
+    }
+}
+
 struct Assessment {
     history: History,
     source_eligible: bool,
@@ -336,6 +367,9 @@ struct Assessment {
 }
 
 struct ToolOutput<'a> {
+    // A filtered portion of a mixed response is display context, never an
+    // independent raw read or the input to a historical source hash.
+    projected: bool,
     raw: Cow<'a, str>,
     input: Option<&'a Value>,
     reference: Option<Reference>,
@@ -385,6 +419,7 @@ impl Answer<'_> {
             }
         }
         for ToolOutput {
+            projected,
             raw: output,
             input,
             reference,
@@ -472,6 +507,7 @@ impl Answer<'_> {
                         Ineligible
                     })?;
                 self.history = self.history.max(history);
+                *projected = true;
                 *output = Cow::Owned(current);
             }
         }
@@ -486,10 +522,10 @@ impl Answer<'_> {
         round: u64,
         sources: Option<&[String]>,
         ticket: Option<&str>,
-        within: &dyn Fn(&str) -> bool,
+        scope: Scope<'_>,
         mut trace: Option<&mut Run>,
     ) -> Assessment {
-        let eligible = self.constrain_observed(within, ticket, trace.as_deref_mut());
+        let eligible = self.constrain_observed(scope.source, ticket, trace.as_deref_mut());
         if let Some(trace) = trace {
             if eligible.is_ok() {
                 trace.success(Stage::Validation);
@@ -501,7 +537,7 @@ impl Answer<'_> {
             history: self.history,
             source_eligible: eligible.is_ok(),
             turn: eligible
-                .and_then(|()| self.scoped_turn(question, round, sources, ticket, within))
+                .and_then(|()| self.project(question, round, sources, ticket, scope))
                 .ok(),
         }
     }
@@ -511,20 +547,32 @@ impl Answer<'_> {
         self.scoped_turn(question, round, sources, None, &|_| true)
     }
 
+    #[cfg(test)]
     fn scoped_turn(
-        mut self,
+        self,
         question: &str,
         round: u64,
         sources: Option<&[String]>,
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
     ) -> Candidate<Turn> {
+        self.project(question, round, sources, ticket, Scope::uniform(within))
+    }
+
+    fn project(
+        mut self,
+        question: &str,
+        round: u64,
+        sources: Option<&[String]>,
+        ticket: Option<&str>,
+        scope: Scope<'_>,
+    ) -> Candidate<Turn> {
+        let within = scope.source;
         let mut answer = Summary::parse(&self.text);
         // Only actual observations can support citations. A safe single-Ticket
         // draft without observations remains provisional; a Skill proves nothing.
         let direct = sources.is_some_and(<[String]>::is_empty);
-        let claimed = answer.evidence.len();
-        if claimed > 64 || answer.gaps.len() > 16 || self.tools.len() > 32 {
+        if answer.evidence.len() > 64 || answer.gaps.len() > 16 || self.tools.len() > 32 {
             let _root = Field::root(Stage::Output, "output");
             let _field = Field::child(if answer.evidence.len() > 16 {
                 "evidence"
@@ -534,48 +582,62 @@ impl Answer<'_> {
             reject(Rule::F004);
             return Err(Ineligible);
         }
+        // Apply the storage budget to distinct quotes, preserving their order.
+        let mut seen = std::collections::HashSet::new();
+        answer.evidence.retain(|q| seen.insert(q.clone()));
+        let claimed = answer.evidence.len();
         let mut observations = observations::Observations::default();
         let mut has_current = false;
         let mut bound_reading = false;
-        let mut has_reference = false;
-        let unavailable = self.outputs.iter().any(|output| output.failure.is_some());
+        let has_reference = self.outputs.iter().any(|o| o.reference.is_some());
+        let unavailable = self.outputs.iter().any(|o| o.failure.is_some());
         let failed_reference = self
             .outputs
             .iter()
-            .any(|output| output.failure.is_some() && output.reference.is_some());
+            .any(|o| o.failure.is_some() && o.reference.is_some());
+        let storable = !answer.conclusion.trim().is_empty()
+            && answer.statements().all(|(field, text)| {
+                let _root = Field::root(Stage::Output, "output");
+                let _field = Field::child(field);
+                let _item = (field == "gaps").then(|| Field::child("[*]"));
+                check_text(text).is_ok()
+            });
+        // A reference or an unusable narrative can never authorize a draft
+        // or follow-up. Only independent reads bound to this ticket remain.
+        let readings_only = ticket.is_some() && (has_reference || !storable);
         for output in &self.outputs {
-            if output.failure.is_some() {
+            if output.failure.is_some() || output.reference.is_some() {
                 continue;
             }
-            if output.reference.is_some() {
-                has_reference = true;
-            } else {
-                if let Some(id) = ticket {
-                    let reading = observations::ticket_reading(&output.raw, output.input, id);
-                    if reading.related {
-                        self.history = History::Mixed;
-                    }
-                    if !observations::in_scope(&output.raw, &|text| {
-                        verified_quote::same_case_mentions(text, id)
-                    }) {
-                        let _field = Field::root(Stage::CurrentRead, "source");
-                        reject(Rule::S001);
-                        self.history = History::Mixed;
-                        continue;
-                    }
-                    if !reading.usable {
-                        let _field = Field::root(Stage::CurrentRead, "source");
-                        reject(Rule::E002);
-                        continue;
-                    }
-                    bound_reading |= reading.bound;
+            let mut current = observations::Observations::default();
+            current.add(&output.raw);
+            if let Some(id) = ticket {
+                let reading = observations::ticket_reading(&output.raw, output.input, id);
+                let related = reading.related || current.has_related;
+                if related {
+                    self.history = History::Mixed;
                 }
-                has_current |= !output.raw.trim().is_empty();
-                observations.add(&output.raw);
+                if !observations::in_scope(&output.raw, &|text| {
+                    verified_quote::same_case_mentions(text, id)
+                }) {
+                    let _field = Field::root(Stage::CurrentRead, "source");
+                    reject(Rule::S001);
+                    self.history = History::Mixed;
+                    continue;
+                }
+                if !reading.usable {
+                    let _field = Field::root(Stage::CurrentRead, "source");
+                    reject(Rule::E002);
+                    continue;
+                }
+                if readings_only && (!reading.bound || output.projected || related) {
+                    continue;
+                }
+                bound_reading |= reading.bound;
             }
+            has_current |= !output.raw.trim().is_empty();
+            observations.extend(current);
         }
-        // The model already saw related rows. Even if no foreign ticket ID
-        // appeared in those rows, the resulting interpretation is provisional.
         if observations.has_related {
             self.history = History::Mixed;
         }
@@ -631,35 +693,44 @@ impl Answer<'_> {
         } else {
             None
         };
-        // The model saw the original history before projection. A safe
-        // narrative can be read independently of quotes. Neither establishes
-        // a verified turn or a resumable session when history was consulted.
+        // Only a statement about the assigned case can become part of a
+        // standard result. Reference-assisted prose stays in the receipt.
+        if self.history == History::None && !answer.evidence.is_empty() {
+            for (field, text) in answer.statements() {
+                let _root = Field::root(Stage::Output, "output");
+                let _field = Field::child(field);
+                let _item = (field == "gaps").then(|| Field::child("[*]"));
+                if !(scope.statement)(text) {
+                    reject(Rule::S001);
+                    return Err(Ineligible);
+                }
+            }
+        }
+        // Only the bound readings may be filed after a reference lookup.
+        // Keep the model's original analysis in the volatile receipt.
+        let evidence_only = readings_only && !answer.evidence.is_empty();
         let unsafe_reference = self.history != History::None
-            && [("conclusion", &answer.conclusion), ("next", &answer.next)]
-                .into_iter()
-                .chain(answer.gaps.iter().map(|s| ("gaps", s)))
-                .any(|(name, field)| {
-                    let _root = Field::root(Stage::Output, "output");
-                    let _field = Field::child(name);
-                    // A reference in any narrative field taints the model's
-                    // interpretation. Keep the independent current quotes.
-                    if field.len() > 4096 {
-                        reject(Rule::P001);
-                        return true;
+            && answer.statements().any(|(name, field)| {
+                let _root = Field::root(Stage::Output, "output");
+                let _field = Field::child(name);
+                // A reference in any narrative field taints the model's
+                // interpretation. Keep the independent current quotes.
+                if !storable {
+                    return true;
+                }
+                if !observations::in_scope(field, scope.statement) {
+                    reject(Rule::S001);
+                    return true;
+                }
+                let text = observations::normalize(field);
+                self.reference_summaries.iter().any(|s| {
+                    let copied = text.contains(s) && !observations.matches(s);
+                    if copied {
+                        reject(Rule::E003);
                     }
-                    if !observations::in_scope(field, within) {
-                        reject(Rule::S001);
-                        return true;
-                    }
-                    let text = observations::normalize(field);
-                    self.reference_summaries.iter().any(|s| {
-                        let copied = text.contains(s) && !observations.matches(s);
-                        if copied {
-                            reject(Rule::E003);
-                        }
-                        copied
-                    })
-                });
+                    copied
+                })
+            });
         let failed_note = if unavailable {
             "[TOOL_RESULT_UNAVAILABLE] 部分工具回傳失敗或無效的 MCP 狀態，已排除該來源，請覆核其餘本案資料"
         } else {
@@ -668,6 +739,9 @@ impl Answer<'_> {
         // A standalone manual question has no Ticket to cite. Its response
         // stays provisional and is delivered only through the local receipt.
         let standalone = direct && ticket.is_none();
+        if evidence_only {
+            answer.retain_readings();
+        }
         if (matches!(self.history, History::Summaries | History::References)
             && !unsafe_reference
             && (standalone || bound_reading || !answer.evidence.is_empty()))
@@ -681,7 +755,7 @@ impl Answer<'_> {
                 "歷史摘要只供參考，須人工確認是否適用本案"
             };
             answer.gaps.insert(0, reason.into());
-            if !answer.evidence.is_empty() {
+            if !evidence_only && !answer.evidence.is_empty() {
                 let readings = format!("本案可核對的引文\n{}", answer.evidence.join("\n"));
                 // A display attachment must not turn a valid answer into
                 // an oversized field. Never truncate a quote mid-measurement.
@@ -702,17 +776,21 @@ impl Answer<'_> {
                     }
                 }
             }
-            answer.evidence.clear();
+            if !evidence_only {
+                answer.evidence.clear();
+            }
         } else if self.history != History::None {
-            answer.conclusion = if answer.evidence.is_empty() {
-                "已排除參考或關聯資料，未找到能單獨核對的本案引文".into()
-            } else {
-                format!(
-                    "參考來源已隔離，僅列出可單獨核對的本案引文\n{}",
-                    answer.evidence.join("\n")
-                )
-            };
-            answer.evidence.clear();
+            if !evidence_only {
+                answer.conclusion = if answer.evidence.is_empty() {
+                    "已排除參考或關聯資料，未找到能單獨核對的本案引文".into()
+                } else {
+                    format!(
+                        "參考來源已隔離，僅列出可單獨核對的本案引文\n{}",
+                        answer.evidence.join("\n")
+                    )
+                };
+                answer.evidence.clear();
+            }
             let reason = if self.history == History::Restricted {
                 "[REF_RESTRICTED] 參考資料超出大小、編碼或結構限制，已排除模型推論與草稿"
             } else if failed_reference && self.history == History::Quarantined {
@@ -727,7 +805,9 @@ impl Answer<'_> {
                 "已排除歷史與關聯資料，未採用可能混入其他案件的模型結論"
             };
             answer.gaps = vec![reason.into()];
-            answer.next = if failed_reference && self.history == History::Quarantined {
+            answer.next = if evidence_only {
+                ""
+            } else if failed_reference && self.history == History::Quarantined {
                 "請核對參考來源是否可用，或停用該來源後重查本案"
             } else if matches!(self.history, History::Quarantined | History::Unclassified) {
                 "請核對已設定參考工具的回傳欄位形狀（不含值），或停用該來源後重查本案"
@@ -739,19 +819,13 @@ impl Answer<'_> {
         if !self.reference_notes.is_empty() {
             answer.gaps.push(self.reference_notes.join("；"));
         }
-        for (field, text) in [("conclusion", &answer.conclusion), ("next", &answer.next)]
-            .into_iter()
-            .chain(answer.gaps.iter().map(|s| ("gaps", s)))
-        {
-            let _root = Field::root(Stage::Output, "output");
-            let _field = Field::child(field);
-            let _item = (field == "gaps").then(|| Field::child("[*]"));
-            check_text(text).map_err(|_| Ineligible)?;
-            // Only a durable result can bind model text to this case.
-            if !answer.evidence.is_empty() && !within(text) {
-                reject(Rule::S001);
-                return Err(Ineligible);
+        // A provisional projection may have added a reference excerpt.
+        if !evidence_only && self.history != History::None {
+            for (_, text) in answer.statements() {
+                check_text(text).map_err(|_| Ineligible)?;
             }
+        } else if !evidence_only && !storable {
+            return Err(Ineligible);
         }
         if let Some(issue) = issue {
             answer.gaps.insert(0, issue);
@@ -759,7 +833,7 @@ impl Answer<'_> {
         if self.failed {
             answer.gaps.push(failed_note.into());
         }
-        if !direct && answer.next.trim().is_empty() {
+        if !direct && !evidence_only && answer.next.trim().is_empty() {
             answer.next = if answer.evidence.is_empty() {
                 "請核對原始來源後再處理".into()
             } else {
@@ -779,6 +853,7 @@ impl Answer<'_> {
         check_text(&answer.gaps.join("\n")).map_err(|_| Ineligible)?;
         proofs.retain(|p| ticket.is_some_and(|id| answer.evidence.iter().any(|q| p.covers(id, q))));
         Ok(Turn {
+            evidence_only,
             proofs,
             question: question.into(),
             conclusion: answer.conclusion,
@@ -1002,6 +1077,7 @@ impl<'a> Poll<'a> {
                 Some("completed") => {
                     if let Some(raw) = call.raw.filter(|_| !matches!(name, "skill" | "question")) {
                         outputs.push(ToolOutput {
+                            projected: false,
                             raw,
                             input: state.get("input"),
                             reference: call.reference,
@@ -1014,6 +1090,15 @@ impl<'a> Poll<'a> {
                     note = "工具傳輸完成，來源內容仍待核對".into();
                 }
                 Some("error") => {
+                    if call.reference.is_some() {
+                        outputs.push(ToolOutput {
+                            projected: false,
+                            raw: Cow::Borrowed(""),
+                            input: state.get("input"),
+                            reference: call.reference,
+                            failure: Some(observations::SourceFailure::Transport),
+                        });
+                    }
                     if let Some(error) = state.get("error") {
                         inputs.push(error);
                     }
@@ -1099,7 +1184,7 @@ pub(super) struct Request<'a> {
     pub sources: Option<&'a [String]>,
     pub ticket: Option<&'a str>,
     pub active: &'a dyn Fn() -> bool,
-    pub scoped: &'a dyn Fn(&str) -> bool,
+    pub scope: Scope<'a>,
     pub checkpoint: &'a dyn Fn(&Binding) -> std::result::Result<(), String>,
     pub progress: &'a dyn Fn(&str) -> std::result::Result<(), String>,
 }
@@ -1316,7 +1401,7 @@ impl Request<'_> {
                     self.round,
                     self.sources,
                     self.ticket,
-                    self.scoped,
+                    self.scope,
                     Some(trace),
                 );
                 let turn = assessment.turn;
@@ -1584,6 +1669,7 @@ mod tests {
             agent: "ops".into(),
             inputs: vec![],
             outputs: vec![ToolOutput {
+                projected: false,
                 raw: output.into(),
                 input: None,
                 reference: None,
@@ -1853,6 +1939,7 @@ mod tests {
         assert!(empty.gaps[0].contains("未回傳"));
         let mut unmatched = response("延遲", &["延遲 231ms"], "可能變慢");
         unmatched.outputs.push(ToolOutput {
+            projected: false,
             raw: "231ms".into(),
             input: None,
             reference: None,
@@ -1882,6 +1969,7 @@ mod tests {
             agent: "ops".into(),
             inputs: vec![],
             outputs: vec![ToolOutput {
+                projected: false,
                 raw: "608ms".into(),
                 input: None,
                 reference: None,
@@ -1926,6 +2014,7 @@ mod tests {
             agent: "ops".into(),
             inputs: vec![],
             outputs: vec![ToolOutput {
+                projected: false,
                 raw: observed.into(),
                 input: None,
                 reference: None,

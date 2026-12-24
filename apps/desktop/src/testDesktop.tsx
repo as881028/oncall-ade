@@ -82,7 +82,7 @@ export async function runDesktopTests() {
       button()!.click();
       const raw = () => document.querySelector<HTMLElement>('[data-case="OPS-401"] [data-opencode-final-text]');
       const sample = (await import("./testVerbatimFinal.json")).default;
-      await done(async () => ["done","received"].includes((await readWorkspace()).cases[id].sessions.standard?.state)
+      await done(async () => (await readWorkspace()).cases[id].sessions.standard?.state==="done"
         && !!raw()?.getClientRects().length && raw()?.textContent === JSON.stringify(sample.sopReply,null,2));
       await settled(92);
       await call("smoke_done");

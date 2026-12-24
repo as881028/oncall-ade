@@ -186,6 +186,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
 
   const sample = require("../../apps/desktop/src/testVerbatimFinal.json");
 
+  const {assertReferenceEvidence} = require("../operational-acceptance/entry-host.cjs");
   // Check the independent, durable side of the live WebView assertions.
   function expectReceipt(item, data) {
     const session = item.sessions.standard;
@@ -236,7 +237,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         const memoryHistory = item.id==="OPS-401";
         const actionIndex=sample.actions.indexOf(action);
         const {data}=db.prepare("SELECT data FROM workspace").get();
-        expectReceipt(item, data);
+        assertReferenceEvidence(db, item.id, memoryHistory ? 2 : 1);
         assert(![body,data].some(row => row.includes(action) || row.includes("回覆草稿（未送出）請提供影響時段")), "Reference analysis persisted");
         const rendered = step => uiOutput.includes("ADE rendered " + step);
         const offset = item.id==="OPS-402" ? 10 : 0;
@@ -244,7 +245,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           && (memoryHistory ? rendered(220) && rendered(230+actionIndex)
             : rendered(sample.companySteps.references+offset) && rendered(240+actionIndex));
         console.log((pass?"PASS":"FAIL")+" desktop/assigned-initial/"+role+" ["+term+"] "
-          +(memoryHistory ? "automatic receipt + explicit current analysis/reference/next; receipt-only persistence" : "analysis + adopted reference + next step"));
+          +(memoryHistory ? "automatic and explicit checks; only current observations persisted" : "original analysis and next step visible; only current observations persisted"));
         if(!pass) failed++;
       }
     } finally {db.close();}
@@ -448,14 +449,18 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         assert.equal(rows.length, 2);
         for (const {body} of rows) {
           const item = JSON.parse(body), session = item.sessions.standard;
-          assert.equal(session.state, "received");
-          assert.equal(session.turns.length, 0);
-          // Every case has review state, including the reason approval is blocked.
-          assert(item.review.reason && !item.contact && !item.closed);
-          assert.equal(item.review.at, 0);
-          assert.equal(item.review.draft, "");
-          assert.notEqual(item.prompt?.kind, "review");
-          expectReceipt(item, data);
+          if (variant === "natural") {
+            assert.equal(session.state, "received");
+            assert.equal(session.turns.length, 0);
+            // Every case has review state, including the reason approval is blocked.
+            assert(item.review.reason && !item.contact && !item.closed);
+            assert.equal(item.review.at, 0);
+            assert.equal(item.review.draft, "");
+            assert.notEqual(item.prompt?.kind, "review");
+            expectReceipt(item, data);
+          } else {
+            assertReferenceEvidence(db, item.id, variant === "references" && item.id === "OPS-401" ? 2 : 1);
+          }
           if (phase.endsWith("-restart")) expectRendered(output, item.id, "restart");
           else if (item.id === "OPS-401" && (variant === "references" || variant === "natural"))
             assert(output.includes("ADE rendered 220"), "Missing explicit history recheck");
@@ -464,12 +469,12 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
             "Reference text, provisional answer or draft persisted");
         }
       } finally { db.close(); }
-      console.log("PASS", phase, phase.endsWith("-restart") ? "fixed receipts, no raw text, evidence promotion or dispatch"
+      console.log("PASS", phase, phase.endsWith("-restart") ? "no raw text, reference evidence or dispatch"
         : exports.unsupported ? "unknown flat reference rejected on format only; current quotes visible, no draft" : exports.mcpError
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
         ? "history/SOP format isolation keeps current readings and precise status; no draft, reference leak, retry or continuation"
-        : "keyword history and bounded SOP result body preserve analysis, current quote and next; no reference proof or retry");
+        : "original analysis and next step visible; no reference proof or retry");
     }
   }
   exports.unsupported = false;

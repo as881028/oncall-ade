@@ -159,6 +159,8 @@ struct Record {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Turn {
     #[serde(skip)]
+    evidence_only: bool,
+    #[serde(skip)]
     proofs: Vec<VerifiedQuote>,
     question: String,
     conclusion: String,
@@ -537,12 +539,15 @@ fn reserve(
             if r.state != "interrupted" || e.binding.session.is_empty() {
                 return Err("找不到可核對的原任務，請另開一輪".into());
             }
-        } else if op != "follow" || r.state != "done" || e.binding.session.is_empty() {
+        } else if op != "follow" || r.state != "done" {
             return Err(CHANGED.into());
         } else if r.turns.iter().filter(|turn| turn.round == r.round).count() >= MAX_TURNS {
             return Err("本輪已查證六次，請另開一輪".into());
         }
-    } else {
+    }
+    // A manual follow-up to an evidence-only turn starts a clean session
+    // after the same ownership, revision and source checks as any follow-up.
+    if op == "start" || (op == "follow" && e.binding.session.is_empty()) {
         r.round += 1;
         e.source = current;
         e.binding = protocol::Binding::new()?;
@@ -649,6 +654,9 @@ impl Job {
         match result {
             Ok(candidate) => {
                 if let Some(turn) = candidate.filter(|v| !v.evidence.is_empty()) {
+                    if turn.evidence_only {
+                        e.binding = Default::default();
+                    }
                     r.turns.push(turn);
                     if r.turns.len() > 24 {
                         r.turns.remove(0);
@@ -695,11 +703,18 @@ impl Job {
             sources: None,
             ticket: Some(&self.id),
             active: &|| app.board.lock().is_ok_and(|b| self.owns(&b)),
-            scoped: &|text| {
-                app.board.lock().is_ok_and(|b| {
-                    model::dispatch::within_ticket(&b, &self.id, text, now())
-                        && protocol::verified_quote::same_case_mentions(text, &self.id)
-                })
+            scope: protocol::Scope {
+                source: &|text| {
+                    app.board.lock().is_ok_and(|b| {
+                        model::dispatch::within_ticket(&b, &self.id, text, now())
+                            && protocol::verified_quote::same_case_mentions(text, &self.id)
+                    })
+                },
+                statement: &|text| {
+                    app.board
+                        .lock()
+                        .is_ok_and(|b| model::dispatch::within_statement(&b, &self.id, text, now()))
+                },
             },
             checkpoint: &|binding| {
                 self.publish(app, |e| {
