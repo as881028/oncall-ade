@@ -48,7 +48,7 @@ export async function testVerbatimFinal(
       document.querySelector<HTMLButtonElement>(card + " .shiftEntry")?.click();
       await wait(() => !!document.querySelector(card)?.textContent?.includes("重開後不重播"));
       const visible = JSON.stringify(before) + document.body.textContent;
-      const cleared = session.state === "blocked" && !session.turns.length && !session.draft
+      const cleared = session.state === "received" && !session.turns.length && !session.draft
         && session.issue?.text === sample.receipt && message?.text === sample.receipt
         && !message.evidence.length && !message.advice && !message.retry && !before.pending.length
         && preview.state === "not_retained" && preview.parts === null && !preview.history_labels.length && !preview.verified_quotes.length
@@ -70,7 +70,7 @@ export async function testVerbatimFinal(
     }
     stage = "receipt";
     const b = await until(b => !b.model.question && (id
-      ? ["done", "blocked"].includes(b.cases[id]?.sessions.standard?.state)
+      ? ["done", "received"].includes(b.cases[id]?.sessions.standard?.state)
       : b.agent.messages.at(-1)?.number !== before.agent.messages.at(-1)?.number));
     const m = b.agent.messages.at(-1);
     const selector = id ? '.msg[data-current][data-case="' + id + '"]' : '.msg[data-line="agent-' + m?.number + '"]';

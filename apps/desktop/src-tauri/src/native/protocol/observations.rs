@@ -231,7 +231,7 @@ pub(super) fn reference(
             Some(Value::String(text)) => Some(text.as_str()),
             _ => None,
         };
-        if let Some(text) = plain.filter(|s| super::sop_body::short_text(s, 4096, within)) {
+        if let Some(text) = plain.filter(|s| super::sop_body::short_text(s, 4096)) {
             reference_copy(summaries, text);
             return Some(History::References);
         }
@@ -684,7 +684,7 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
         return false;
     };
     if ranked {
-        super::sop_body::short_text(text, 1024, within)
+        super::sop_body::short_text(text, 1024)
     } else {
         summary_text(text, within, false)
     }

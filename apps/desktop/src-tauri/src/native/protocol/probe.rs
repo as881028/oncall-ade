@@ -130,17 +130,19 @@ pub(crate) fn replay(
             .inspect(Some(answer.unwrap_or_else(|| "probe".into())))?
             .0
             .ok_or(Unknown)?;
-        received.constrain_observed(&within, Some(id), None)?;
-        report["reference"] = json!(received.history);
         if !full {
-            return Ok(None);
+            let eligible = received.constrain_observed(&within, Some(id), None);
+            report["reference"] = json!(received.history);
+            return eligible
+                .map(|_| None)
+                .map_err(|_| Stop("工具來源無法核對".into()));
         }
-        let turn = received.scoped_turn("", 1, None, Some(id), &within)?;
-        check_output(&turn, &within)?;
-        report["evidence_count"] = json!(turn.evidence.len());
-        Analysis::from_turn(turn)
-            .map(Some)
-            .map_err(|err| Stop(err.reason))
+        let assessment = received.assessment("", 1, None, Some(id), &within, None);
+        report["reference"] = json!(assessment.history);
+        report["source_eligible"] = json!(assessment.source_eligible);
+        let turn = assessment.turn;
+        report["evidence_count"] = json!(turn.as_ref().map_or(0, |t| t.evidence.len()));
+        Ok(turn.map(Analysis::from_turn))
     });
     report["rules"] = json!(rules);
     if let Err(error) = &result {
@@ -152,7 +154,7 @@ pub(crate) fn replay(
     }
     if full {
         let response = match &result {
-            Ok(Some(v)) => Ok(v),
+            Ok(v) => Ok(v.as_ref()),
             Err(Stop(s) | Unavailable(s)) => Err(s.as_str()),
             _ => return Err("缺少可核對的模型回覆".into()),
         };

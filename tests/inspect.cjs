@@ -27,12 +27,12 @@ const monitor = {tool:"desk_monitor",input:{id}, output:"OPS-401 監控 231ms"};
 const sop = text => ({tool:"desk_manual",input:{keywords:"服務延遲"},output:{result:text}});
 const replay = (tools,answer=sample.sopReply) => JSON.stringify({tools,answer});
 function offline() {
-  for(const [body,stop] of [["ABC123",false],["OPS-401",false],["ABC-123",true],["ops-402",true],["ＡＢＣ－１２３",true],["%41BC-123",true]]) {
-    const r = read(["probe",id,"sop"], JSON.stringify({result:body}),stop?1:0);
-    assert.equal(r.validation,stop?"stopped":"passed");
+  for(const body of ["ABC123","OPS-401","ABC-123","ops-402","ＡＢＣ－１２３","%41BC-123"]) {
+    const r = read(["probe",id,"sop"], JSON.stringify({result:body}));
+    assert.equal(r.validation,"passed");
     assert.equal(r.scope,"isolated_company");
-    if(stop) assert(r.rules.some(e=>e.stage==="sop" && e.rule_id==="S001" && e.field_path==="source.result"));
-    else assert.equal(r.reference,"references");
+    assert.equal(r.reference,"references");
+    assert.deepEqual(r.rules,[]);
     assert.equal(r.adoption,undefined);
   }
   const hidden=read(["probe",id,"sop"],'{"result":"PRIVATE_PROBE","result":"duplicate"}');
@@ -40,11 +40,15 @@ function offline() {
   assert.equal(hidden.rules[0].rule_id,"F003");
   const error=read(["probe",id,"current"],'{"isError":true,"text":"PRIVATE_PROBE"}');
   assert.equal(error.tool_failed,true);
-  const bad=read(["probe",id],replay([{...current,input:{id:"OPS-499"}}]),1);
+  const bad=read(["probe",id],replay([{...current,input:{id:"OPS-499"}}]));
+  assert.equal(bad.source_eligible,false);
+  assert.equal(bad.adoption,"unverified");
+  assert.equal(bad.evidence_count,0);
+  assert.equal(bad.rules[0].rule_id,"S001");
   assert.equal(bad.rules[0].field_path,"input");
   assert.equal(read(["probe",id],replay([current,monitor])).adoption,"verified");
   assert.equal(read(["probe",id],replay([current,monitor,sop("ABC123")])).adoption,"unverified");
-  assert.equal(read(["probe",id],replay([current,monitor,sop("ABC-123")]),1).adoption,"rejected");
+  assert.equal(read(["probe",id],replay([current,monitor,sop("ABC-123")])).adoption,"unverified");
   assert.equal(read(["probe",id],replay([current],{conclusion:"查證",evidence:["PRIVATE_PROBE"]})).adoption,"unverified");
   for(const input of ["PRIVATE_PROBE",'{"tools":[],"answer":"a","answer":"b"}',"x".repeat(1024*1024+1)]) {
     assert.equal(run(["probe",id],input).status,2);
@@ -96,12 +100,12 @@ async function main() {
     const before=new DatabaseSync(file,{readOnly:true});
     const stored=()=>before.prepare("SELECT body FROM cases WHERE id=?").get(id).body;
     const original=stored();
-    for(const [tools,adoption] of [[[current,monitor],"verified"],[[current,monitor,sop("ABC123")],"unverified"],[[current,monitor,sop("ABC-123")],"rejected"]]){
-      const r=read(["preview",id],replay(tools),adoption==="rejected"?1:0);
+    for(const [tools,adoption] of [[[current,monitor],"verified"],[[current,monitor,sop("ABC123")],"unverified"],[[current,monitor,sop("ABC-123")],"unverified"]]){
+      const r=read(["preview",id],replay(tools));
       assert.equal(r.adoption,adoption);
       assert.equal(r.card.id,id);
-      assert.equal(r.card.state,adoption==="verified"?"done":"blocked");
-      if(adoption==="rejected")assert.match(r.card.issue,/REJECTED/);
+      assert.equal(r.card.state,adoption==="verified"?"done":"received");
+      if(adoption==="unverified")assert.equal(r.evidence_count,0);
       assert.equal(stored(),original);
       assert.deepEqual(read(["card",id]).card,currentCard.card);
     }

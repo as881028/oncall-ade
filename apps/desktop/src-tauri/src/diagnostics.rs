@@ -335,7 +335,6 @@ pub(crate) enum Rule {
     F002,
     F003,
     F004,
-    F005,
     F006,
     F007,
     S001,

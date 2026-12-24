@@ -222,35 +222,22 @@ fn stop(b: &mut Board, id: &str, serial: Option<u64>) -> Result<String, String> 
 }
 
 pub(super) fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
+    // Only complete commands belong to the scheduler. All other prose
+    // follows the normal question route without rewriting the input.
     static TRACK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-        r"(?i)^(?:請)?(?:幫我)?(追蹤|停止追蹤|取消追蹤)\s*([a-z][a-z0-9_-]*)(?:\s*每\s*([0-9]{1,4})\s*分鐘\s*(?:共|持續)\s*([0-9]{1,4})\s*分鐘)?$"
-    ).unwrap()
+            r"(?i)^(?:請)?(?:幫我)?(?:追蹤\s*([a-z][a-z0-9_-]*)\s*每\s*([0-9]{1,4})\s*分鐘\s*(?:共|持續)\s*([0-9]{1,4})\s*分鐘|(?:停止追蹤|取消追蹤)\s*([a-z][a-z0-9_-]*))$"
+        ).unwrap()
     });
-    let syntax = "請輸入「追蹤 單號 每 10 分鐘 共 60 分鐘」或「停止追蹤 單號」";
     let Some(cap) = TRACK.captures(q) else {
-        let verb = q.trim_start_matches("請").trim_start_matches("幫我");
-        return if ["追蹤", "停止追蹤", "取消追蹤"]
-            .iter()
-            .any(|v| verb.starts_with(v))
-        {
-            Err(syntax.into())
-        } else {
-            Ok(false)
-        };
+        return Ok(false);
     };
-    let id = control::case_id(b, &cap[2])?;
-    let message = if &cap[1] == "追蹤" {
-        let minutes = |i: usize| {
-            cap.get(i)
-                .and_then(|m| m.as_str().parse::<u64>().ok())
-                .ok_or(syntax)
-        };
-        start(b, &id, minutes(3)?, minutes(4)?, t)?
+    let token = cap.get(1).or(cap.get(4)).unwrap().as_str();
+    let id = control::case_id(b, token)?;
+    let message = if cap.get(1).is_some() {
+        // Both numbers are bounded to four decimal digits by TRACK.
+        start(b, &id, cap[2].parse().unwrap(), cap[3].parse().unwrap(), t)?
     } else {
-        if cap.get(3).is_some() {
-            return Err(syntax.into());
-        }
         stop(b, &id, None)?
     };
     b.agent.say(t, q, "追蹤排程", message, vec![id]);

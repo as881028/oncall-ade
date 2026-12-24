@@ -68,7 +68,7 @@ export async function testEntryAcceptance(
       await details();
       const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
       await wait(()=>!!button());stage="dispatch";button()!.click();clicked=true;
-      const b=await until(b=>["done","blocked"].includes(b.cases[id]?.sessions.standard?.state));
+      const b=await until(b=>b.cases[id]?.sessions.standard?.state===(route==="feedback"?"received":"done"));
       stage="reply";
       const session=b.cases[id].sessions.standard;
       const turn=session.turns.at(-1);
@@ -82,7 +82,7 @@ export async function testEntryAcceptance(
       }
       if(audit) {
         const evidence=[id+" "+(route==="manual"?term:"工單延遲"),id+" 監控 231ms"];
-        if(route==="feedback" && (session.turns.length || session.draft || session.state!=="blocked"))
+        if(route==="feedback" && (session.turns.length || session.draft || session.state!=="received"))
           throw Error("reference-promoted-to-case");
         if(route==="manual" && !evidence.every(q=>turn?.evidence.some(e=>e.includes(q))))
           throw Error("current-evidence-not-adopted");

@@ -82,7 +82,7 @@ export async function testLocalInput(
       await details();
       const button=()=>document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled');
       await wait(()=>!!button());stage="dispatch";button()!.click();clicked=true;
-      const b=await until(b=>["done","blocked"].includes(b.cases[id]?.sessions.standard?.state));
+      const b=await until(b=>b.cases[id]?.sessions.standard?.state===(route==="feedback"?"received":"done"));
       stage="reply";
       const session=b.cases[id].sessions.standard;
       const turn=session.turns.at(-1);

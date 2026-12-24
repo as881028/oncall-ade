@@ -29,7 +29,7 @@ export async function testLocalQuotes(wait:(f:()=>boolean)=>Promise<void>,read:(
   await wait(()=>!!document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled'));
   document.querySelector<HTMLButtonElement>('[data-investigate="'+id+'"]:enabled')!.click();
   let generation=0;
-  for(let i=0;i<450;i++) {b=await read();const s=b.cases[id]?.sessions.standard;if(s && ["done","blocked"].includes(s.state)){generation=s.generation;break;}await new Promise(r=>setTimeout(r,100));}
+  for(let i=0;i<450;i++) {b=await read();const s=b.cases[id]?.sessions.standard;if(s && ["done","received"].includes(s.state)){generation=s.generation;break;}await new Promise(r=>setTimeout(r,100));}
   if(!generation)throw Error("missing terminal investigation");
   const r=await invoke<Receipt>("opencode_final_text",{id,generation});
   if(!r.parts?.length)throw Error("no real model answer");

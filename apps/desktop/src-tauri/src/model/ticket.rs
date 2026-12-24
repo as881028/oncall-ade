@@ -338,8 +338,9 @@ pub(super) fn settle(
     b.model.executing = None;
     let m = b.agent.messages.last().unwrap();
     if !valid || m.evidence.is_empty() || m.text.trim().is_empty() {
-        s.state = "blocked".into();
-        if let Some(mut issue) = issue.filter(|_| valid) {
+        let issue = issue.filter(|_| valid);
+        s.state = receipt_state(issue.as_ref()).into();
+        if let Some(mut issue) = issue {
             issue.chat_message = Some(m.number);
             let notice = if issue.received {
                 let detail = if issue.summary.starts_with("AI 初版回覆") {

@@ -273,81 +273,66 @@ struct Summary {
 }
 
 impl Summary {
-    fn parse(text: &str) -> Result<Self> {
-        let text = text.trim();
-        let invalid = || {
-            reject(Rule::F005);
-            Stop("OpenCode 回覆格式不完整，無法辨識結論".into())
-        };
-        let fence = text.strip_prefix("```");
-        let json_fence = fence
-            .and_then(|body| body.get(..4))
-            .is_some_and(|lang| lang.eq_ignore_ascii_case("json"));
-        let plain = match fence.and_then(|body| body.strip_suffix("```")) {
-            Some(body) if json_fence => body.get(4..).ok_or_else(invalid)?.trim(),
-            None if json_fence => return Err(invalid()),
-            Some(body) if body.trim_start().starts_with(['{', '[']) => body.trim(),
-            Some(body) => body
-                .split_once('\n')
-                .filter(|(lang, _)| matches!(lang.trim(), "md" | "markdown" | "text"))
-                .map_or(text, |(_, content)| content.trim()),
-            None => text,
-        };
-        if plain.starts_with('{') {
-            if let Ok(summary) = serde_json::from_str::<Self>(plain) {
-                return Ok(summary);
+    // A structured summary is optional. Any other final, including JSON
+    // from a tool or an incomplete code fence, is literal text, never proof.
+    fn parse(text: &str) -> Self {
+        let trimmed = text.trim();
+        let fence = trimmed
+            .strip_prefix("```")
+            .and_then(|s| s.strip_suffix("```"));
+        let body = fence.unwrap_or(trimmed);
+        let json = if fence.is_some()
+            && body
+                .get(..4)
+                .is_some_and(|tag| tag.eq_ignore_ascii_case("json"))
+        {
+            &body[4..]
+        } else {
+            body
+        }
+        .trim();
+        if json.starts_with('{') {
+            if let Ok(summary) = serde_json::from_str::<Self>(json) {
+                if !summary.conclusion.trim().is_empty() {
+                    return summary;
+                }
             }
         }
-        // A Markdown link or a heading like [初判] is not a JSON array.
-        // Never show a malformed structured response or its unmatched fields.
-        let label = plain
-            .strip_prefix('[')
-            .and_then(|s| s.split_once(']'))
-            .is_some_and(|(head, rest)| {
-                !head.contains(['[', '{', '}', '"', '\\', '\n', '\r'])
-                    && !rest.trim().is_empty()
-                    && !rest.trim_start().starts_with(['{', '['])
+        // Keep the existing readable projection for Markdown and for a
+        // usable conclusion with malformed auxiliary fields. Neither can
+        // contribute a citation. The separate original is always verbatim.
+        let conclusion = json
+            .starts_with('{')
+            .then(|| serde_json::from_str::<Value>(json).ok())
+            .flatten()
+            .and_then(|v| v["conclusion"].as_str().map(str::to_owned))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                fence
+                    .and_then(|s| s.split_once('\n'))
+                    .filter(|(tag, _)| matches!(tag.trim(), "markdown" | "md" | "text"))
+                    .map_or(text, |(_, s)| s.trim())
+                    .to_owned()
             });
-        let conclusion = if plain.starts_with('{') {
-            serde_json::from_str::<Value>(plain)
-                .ok()
-                .and_then(|v| v["conclusion"].as_str().map(str::to_owned))
-                .ok_or_else(invalid)?
-        } else if json_fence || (plain.starts_with('[') && !label) {
-            return Err(invalid());
-        } else {
-            plain.into()
-        };
-        // Natural text belongs to the analyst. Never infer a quote, review
-        // decision, or a sent reply from its markup or section headings.
-        Ok(Self {
+        Self {
             conclusion,
             evidence: vec![],
             gaps: vec![],
             next: String::new(),
-        })
+        }
     }
 }
 
-fn check_output(turn: &Turn, within: &dyn Fn(&str) -> bool) -> Result<()> {
-    for (field, text) in std::iter::once(("conclusion", &turn.conclusion))
-        .chain(turn.evidence.iter().map(|s| ("evidence", s)))
-        .chain(turn.gaps.iter().map(|s| ("gaps", s)))
-        .chain([("next", &turn.next)])
-    {
-        let _root = Field::root(Stage::Output, "output");
-        let _field = Field::child(field);
-        let _item = if matches!(field, "gaps" | "evidence") {
-            Some(Field::child("[*]"))
-        } else {
-            None
-        };
-        if !within(text) {
-            reject(Rule::S001);
-            return Err(Stop("查案結果超出已核對範圍，已捨棄結果".into()));
-        }
-    }
-    Ok(())
+// This result describes only whether ADE can build an independent
+// investigation record. It cannot stop delivery of a bound OpenCode final.
+#[derive(Debug)]
+pub(super) struct Ineligible;
+type Candidate<T> = std::result::Result<T, Ineligible>;
+
+struct Assessment {
+    history: History,
+    source_eligible: bool,
+    turn: Option<Turn>,
 }
 
 struct ToolOutput<'a> {
@@ -373,7 +358,11 @@ pub(super) struct Answer<'a> {
 }
 impl Answer<'_> {
     #[cfg(test)]
-    pub fn constrain(&mut self, within: &dyn Fn(&str) -> bool, ticket: Option<&str>) -> Result<()> {
+    pub fn constrain(
+        &mut self,
+        within: &dyn Fn(&str) -> bool,
+        ticket: Option<&str>,
+    ) -> Candidate<()> {
         self.constrain_observed(within, ticket, None)
     }
     fn constrain_observed(
@@ -381,20 +370,18 @@ impl Answer<'_> {
         within: &dyn Fn(&str) -> bool,
         ticket: Option<&str>,
         mut trace: Option<&mut Run>,
-    ) -> Result<()> {
+    ) -> Candidate<()> {
         let mut history_labels = Vec::new();
         for input in &self.inputs {
             let _field = Field::root(Stage::Validation, "input");
             let raw = input.to_string();
             if raw.len() > 16384 {
                 reject(Rule::P001);
-                return Err(Stop("工具參數或錯誤訊息過長，無法核對查詢範圍".into()));
+                return Err(Ineligible);
             }
             if !observations::in_scope(&raw, within) {
                 reject(Rule::S001);
-                return Err(Stop(
-                    "工具參數或錯誤訊息涉及範圍外的 Ticket，已停止本輪".into(),
-                ));
+                return Err(Ineligible);
             }
         }
         for ToolOutput {
@@ -407,7 +394,7 @@ impl Answer<'_> {
             let _field = Field::root(reference_stage(*reference), "source");
             if output.len() > 65536 {
                 reject(Rule::P001);
-                return Err(Stop("工具回傳資料過長，請縮小查詢範圍".into()));
+                return Err(Ineligible);
             }
             // A completed transport can still carry a failed MCP result.
             // Its text is never an observation, but must remain in scope.
@@ -416,7 +403,7 @@ impl Answer<'_> {
                 let restricted = matches!(failure, observations::SourceFailure::Malformed);
                 if !observations::in_scope(output, within) {
                     reject(Rule::S001);
-                    return Err(Stop("工具錯誤回傳涉及範圍外的 Ticket，已停止本輪".into()));
+                    return Err(Ineligible);
                 }
                 self.failed = true;
                 if let Some(trace) = trace.as_deref_mut() {
@@ -447,9 +434,7 @@ impl Answer<'_> {
                     &mut self.reference_summaries,
                     &mut history_labels,
                 )
-                .ok_or_else(|| {
-                    Stop("參考工具未提供有效查詢條件或指向其他 Ticket，已停止本輪".into())
-                })?;
+                .ok_or(Ineligible)?;
                 if let Some(trace) = trace.as_deref_mut() {
                     let reason = match disposition {
                         History::Restricted | History::Quarantined => {
@@ -473,10 +458,18 @@ impl Answer<'_> {
             }
             if !observations::in_scope(output, within) {
                 let (current, history) = ticket
-                    .and_then(|id| observations::current_only(output, *input, id, within, &mut self.reference_summaries))
+                    .and_then(|id| {
+                        observations::current_only(
+                            output,
+                            *input,
+                            id,
+                            within,
+                            &mut self.reference_summaries,
+                        )
+                    })
                     .ok_or_else(|| {
                         reject(Rule::S001);
-                        Stop("無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定".into())
+                        Ineligible
                     })?;
                 self.history = self.history.max(history);
                 *output = Cow::Owned(current);
@@ -485,8 +478,36 @@ impl Answer<'_> {
         receipt::history_labels(history_labels);
         Ok(())
     }
+    // Live runs and offline replay both arrive here after the final has
+    // been received. The only optional part is ADE's evidence projection.
+    fn assessment(
+        mut self,
+        question: &str,
+        round: u64,
+        sources: Option<&[String]>,
+        ticket: Option<&str>,
+        within: &dyn Fn(&str) -> bool,
+        mut trace: Option<&mut Run>,
+    ) -> Assessment {
+        let eligible = self.constrain_observed(within, ticket, trace.as_deref_mut());
+        if let Some(trace) = trace {
+            if eligible.is_ok() {
+                trace.success(Stage::Validation);
+            }
+            receipt::phase(ReceiptPhase::Evidence);
+            trace.begin(Stage::Evidence);
+        }
+        Assessment {
+            history: self.history,
+            source_eligible: eligible.is_ok(),
+            turn: eligible
+                .and_then(|()| self.scoped_turn(question, round, sources, ticket, within))
+                .ok(),
+        }
+    }
+
     #[cfg(test)]
-    fn turn(self, question: &str, round: u64, sources: Option<&[String]>) -> Result<Turn> {
+    fn turn(self, question: &str, round: u64, sources: Option<&[String]>) -> Candidate<Turn> {
         self.scoped_turn(question, round, sources, None, &|_| true)
     }
 
@@ -497,17 +518,8 @@ impl Answer<'_> {
         sources: Option<&[String]>,
         ticket: Option<&str>,
         within: &dyn Fn(&str) -> bool,
-    ) -> Result<Turn> {
-        let mut answer = {
-            let _field = Field::root(Stage::Evidence, "output");
-            Summary::parse(&self.text)?
-        };
-        if answer.conclusion.trim().is_empty() {
-            let _root = Field::root(Stage::Output, "output");
-            let _field = Field::child("conclusion");
-            reject(Rule::F003);
-            return Err(Stop("OpenCode 沒有回傳可核對的結論".into()));
-        }
+    ) -> Candidate<Turn> {
+        let mut answer = Summary::parse(&self.text);
         // Only actual observations can support citations. A safe single-Ticket
         // draft without observations remains provisional; a Skill proves nothing.
         let direct = sources.is_some_and(<[String]>::is_empty);
@@ -520,7 +532,7 @@ impl Answer<'_> {
                 "gaps"
             });
             reject(Rule::F004);
-            return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
+            return Err(Ineligible);
         }
         let mut observations = observations::Observations::default();
         let mut has_current = false;
@@ -585,7 +597,9 @@ impl Answer<'_> {
                 reject(Rule::P001);
                 return false;
             }
-            if ticket.is_some_and(|id| !verified_quote::same_case_mentions(quote, id)) {
+            if !within(quote)
+                || ticket.is_some_and(|id| !verified_quote::same_case_mentions(quote, id))
+            {
                 reject(Rule::S001);
                 return false;
             }
@@ -732,7 +746,12 @@ impl Answer<'_> {
             let _root = Field::root(Stage::Output, "output");
             let _field = Field::child(field);
             let _item = (field == "gaps").then(|| Field::child("[*]"));
-            check_text(text).map_err(Stop)?;
+            check_text(text).map_err(|_| Ineligible)?;
+            // Only a durable result can bind model text to this case.
+            if !answer.evidence.is_empty() && !within(text) {
+                reject(Rule::S001);
+                return Err(Ineligible);
+            }
         }
         if let Some(issue) = issue {
             answer.gaps.insert(0, issue);
@@ -755,8 +774,9 @@ impl Answer<'_> {
                 "gaps"
             });
             reject(Rule::F004);
-            return Err(Stop("回覆項目過多，請縮小查詢範圍".into()));
+            return Err(Ineligible);
         }
+        check_text(&answer.gaps.join("\n")).map_err(|_| Ineligible)?;
         proofs.retain(|p| ticket.is_some_and(|id| answer.evidence.iter().any(|q| p.covers(id, q))));
         Ok(Turn {
             proofs,
@@ -1085,7 +1105,7 @@ pub(super) struct Request<'a> {
 }
 
 pub(super) enum Step {
-    Complete(Turn),
+    Complete(Option<Turn>),
     Waiting(Question),
 }
 impl Request<'_> {
@@ -1097,7 +1117,7 @@ impl Request<'_> {
         Ok(())
     }
 
-    pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Turn> {
+    pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Option<Turn>> {
         match self.run(binding, rt, false, None)? {
             Step::Complete(turn) => Ok(turn),
             Step::Waiting(_) => Err(Stop(UNBOUND.into())),
@@ -1279,7 +1299,7 @@ impl Request<'_> {
             trace.success(Stage::Receipt);
             trace.begin(Stage::ModelWait);
 
-            if let Some(mut answer) = reply {
+            if let Some(answer) = reply {
                 trace.success(Stage::ModelWait);
                 trace.begin(Stage::Receipt);
                 self.current()?;
@@ -1291,24 +1311,21 @@ impl Request<'_> {
                 trace.success(Stage::Receipt);
                 receipt::phase(ReceiptPhase::Validation);
                 trace.begin(Stage::Validation);
-                answer.constrain_observed(self.scoped, self.ticket, Some(trace))?;
-                trace.success(Stage::Validation);
-                receipt::phase(ReceiptPhase::Evidence);
-                trace.begin(Stage::Evidence);
-                let turn = answer.scoped_turn(
+                let assessment = answer.assessment(
                     self.question,
                     self.round,
                     self.sources,
                     self.ticket,
                     self.scoped,
-                )?;
-                if turn.evidence.is_empty() {
-                    trace.event(Stage::Evidence, Status::Skipped, Reason::EvidenceMissing);
-                } else {
+                    Some(trace),
+                );
+                let turn = assessment.turn;
+                if turn.as_ref().is_some_and(|v| !v.evidence.is_empty()) {
                     trace.success(Stage::Evidence);
+                } else {
+                    trace.event(Stage::Evidence, Status::Skipped, Reason::EvidenceMissing);
                 }
                 trace.begin(Stage::Output);
-                check_output(&turn, self.scoped)?;
                 self.current()?;
                 trace.success(Stage::Output);
                 return Ok(Step::Complete(turn));

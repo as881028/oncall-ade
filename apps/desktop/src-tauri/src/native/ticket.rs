@@ -52,10 +52,9 @@ pub(crate) struct Analysis {
 }
 
 impl Analysis {
-    pub(super) fn from_turn(turn: Turn) -> Result<Self, Failure> {
+    pub(super) fn from_turn(turn: Turn) -> Self {
         let gap = turn.gaps.join("\n");
-        check_text(&gap)?;
-        Ok(Self {
+        Self {
             proofs: turn.proofs,
             answer: turn.conclusion,
             gap,
@@ -64,22 +63,15 @@ impl Analysis {
             model: turn.model,
             agent: turn.agent,
             tools: turn.tools,
-        })
+        }
     }
 }
 
 pub(crate) struct Outcome {
-    analysis: Analysis,
+    pub(crate) analysis: Option<Analysis>,
     id: String,
     generation: u64,
     continuation: Continuation,
-}
-
-impl std::ops::Deref for Outcome {
-    type Target = Analysis;
-    fn deref(&self) -> &Self::Target {
-        &self.analysis
-    }
 }
 
 impl Analysis {
@@ -115,8 +107,9 @@ impl Analysis {
 }
 impl Outcome {
     pub(crate) fn attach_provenance(&self, b: &mut Board) {
-        self.analysis
-            .attach_provenance(b, &self.id, self.generation)
+        if let Some(analysis) = &self.analysis {
+            analysis.attach_provenance(b, &self.id, self.generation);
+        }
     }
     // Called in the transaction that actually admitted the standard turn.
     // A late, cancelled or unverified reply can never become follow-up context.
@@ -131,7 +124,7 @@ impl Outcome {
         if !s.agent_dispatch
             || s.generation != self.generation
             || s.state != "done"
-            || self.evidence.is_empty()
+            || self.analysis.as_ref().is_none_or(|a| a.evidence.is_empty())
             || source(b, &self.id, now()).as_deref() != Some(&self.continuation.source)
         {
             return;
@@ -268,7 +261,7 @@ pub(crate) fn analyze(
     final_text: &OnceCell<FinalText>,
     active: &dyn Fn() -> bool,
     scoped: &dyn Fn(&str) -> bool,
-) -> Result<Analysis, Failure> {
+) -> Result<Option<Analysis>, Failure> {
     if !active() {
         return Err(CHANGED.into());
     }
@@ -292,7 +285,7 @@ pub(crate) fn analyze(
     let turn = request
         .execute(&mut binding, &rt)
         .map_err(|failure| stop(failure, &binding, &rt))?;
-    Analysis::from_turn(turn)
+    Ok(turn.map(Analysis::from_turn))
 }
 
 fn continuation(b: &Board, id: &str, follow: bool) -> Result<Continuation, String> {
@@ -475,7 +468,7 @@ pub(crate) fn investigate(
     };
     c.turns += 1;
     Ok(Some(Outcome {
-        analysis: Analysis::from_turn(turn)?,
+        analysis: turn.map(Analysis::from_turn),
         id: id.into(),
         generation,
         continuation: c,
@@ -614,7 +607,7 @@ mod tests {
             id: ID.into(),
             generation: 2,
             continuation: c,
-            analysis: Analysis {
+            analysis: Some(Analysis {
                 proofs: Vec::new(),
                 answer: "延遲".into(),
                 gap: "原文待確認".into(),
@@ -623,7 +616,7 @@ mod tests {
                 model: "fixture/analyst".into(),
                 agent: "watcher".into(),
                 tools: vec!["monitor".into()],
-            },
+            }),
         };
         let session = crate::domain::Session {
             generation: 2,
@@ -637,8 +630,8 @@ mod tests {
                 advice: None,
                 time: now(),
                 question: "進度".into(),
-                answer: outcome.answer.clone(),
-                evidence: outcome.evidence.clone(),
+                answer: outcome.analysis.as_ref().unwrap().answer.clone(),
+                evidence: outcome.analysis.as_ref().unwrap().evidence.clone(),
                 automatic: true,
             }],
             ..Default::default()

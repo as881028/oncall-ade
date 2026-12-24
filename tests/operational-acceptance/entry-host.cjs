@@ -70,7 +70,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    } else {
      assert(last.text === receipt && !last.retry && !last.advice && !last.evidence.length,
        "expected fixed receipt with no evidence");
-     if (session) assert(session.state === "blocked" && !session.draft && !session.turns.length
+     if (session) assert(session.state === "received" && !session.draft && !session.turns.length
        && session.issue?.text === receipt && session.issue.chat_message === last.number);
      for (const table of ["workspace", "investigations", "cases", "history", "audit", "outbox"]) {
        const data = JSON.stringify(stored.prepare("SELECT * FROM " + table).all());
@@ -105,7 +105,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
      assert.equal(session.turns.length,0,"reference turned into verified Ticket evidence");
      const state=JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
      const message=state.agent.messages.find(m=>m.number===session.issue?.chat_message);
-     result.receiptOnly=session.state==="blocked" && !session.draft && session.issue?.text===receipt
+     result.receiptOnly=session.state==="received" && !session.draft && session.issue?.text===receipt
        && message?.text===receipt && !message.retry && !message.advice && !message.evidence.length;
      if(!result.receiptOnly)result.status="FAIL";
      if(result.status==="PASS" && !leaked.length) {

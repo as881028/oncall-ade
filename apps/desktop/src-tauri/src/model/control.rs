@@ -33,7 +33,7 @@ pub(super) fn status(c: &Case) -> &str {
         Some("running") => "待執行或調查中",
         Some("cancelled") => "已取消",
         Some("interrupted") => "中斷，可重新查證",
-        Some("blocked")
+        Some("received" | "blocked")
             if c.sessions["standard"]
                 .issue
                 .as_ref()

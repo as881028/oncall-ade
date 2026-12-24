@@ -189,7 +189,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   // Check the independent, durable side of the live WebView assertions.
   function expectReceipt(item, data) {
     const session = item.sessions.standard;
-    assert.equal(session.state, "blocked");
+    assert.equal(session.state, "received");
     assert(!session.turns.length && !session.draft && session.issue?.text === sample.receipt,
       "Unverified investigation retained a result instead of the fixed receipt");
     const messages = JSON.parse(data).agent.messages.filter(m => m.sent?.cases?.includes(item.id));
@@ -448,7 +448,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
         assert.equal(rows.length, 2);
         for (const {body} of rows) {
           const item = JSON.parse(body), session = item.sessions.standard;
-          assert.equal(session.state, "blocked");
+          assert.equal(session.state, "received");
           assert.equal(session.turns.length, 0);
           // Every case has review state, including the reason approval is blocked.
           assert(item.review.reason && !item.contact && !item.closed);
@@ -522,7 +522,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
           assert(!stored.includes("服務延遲，請人工確認"), "Unverified answer persisted");
         } else for (const issue of issues) {
           assert(issue.text.includes(variant === "model-failure" ? "調查未完成｜" : "回覆已收到｜"), JSON.stringify({variant,phase,occurrence,codes:["UNAVAILABLE","TIMEOUT","CANCELLED","SCOPE_REJECTED","PRIVACY_REJECTED","REJECTED","E001"].filter(code=>issue.text.includes(code)),received:issue.text.includes("回覆已收到｜"),incomplete:issue.text.includes("調查未完成｜")}));
-          const code = {foreign:"SCOPE_REJECTED", "foreign-tool":"REJECTED", "model-failure":"UNAVAILABLE"}[variant];
+          const code = {foreign:"來源待核對", "foreign-tool":"來源待核對", "model-failure":"UNAVAILABLE"}[variant];
           if (code) assert(issue.text.includes(code), "wrong fixed outcome code");
         }
         assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);

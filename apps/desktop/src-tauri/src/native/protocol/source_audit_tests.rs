@@ -146,7 +146,6 @@ fn failed_sources_never_supply_evidence_or_reference_drafts() {
                     draft(),
                 );
                 match check(&rows, Some("OPS-401")) {
-                    Err(Stop(reason)) => assert!(reason.contains("TOOL_RESULT_UNAVAILABLE")),
                     Ok(turn) if name == "desk_search" || name == "desk_manual" => {
                         assert!(turn.evidence.is_empty());
                         assert!(turn

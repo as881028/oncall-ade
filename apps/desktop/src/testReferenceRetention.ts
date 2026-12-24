@@ -21,7 +21,7 @@ export async function testReferenceRetention(
   if(raw.state==="not_retained") {
     const m = before.agent.messages.find(message => message.number === old.issue?.chat_message);
     if(raw.parts!==null || raw.history_labels.length || raw.verified_quotes.length ||
-       old.issue?.text!==sample.receipt || old.turns.length || old.state!=="blocked" || old.draft ||
+       old.issue?.text!==sample.receipt || old.turns.length || old.state!=="received" || old.draft ||
        m?.text!==sample.receipt || m.evidence.length || m.advice || m.retry)
       throw Error("reference restart retained raw state");
     await checkedWait("restart receipt",()=>!!document.querySelector(card)?.textContent?.includes("重開後不重播"));
@@ -35,7 +35,7 @@ export async function testReferenceRetention(
   let b=await read();
   for(let n=0;n<600;n++) {
     b=await read();const s=b.cases[id].sessions.standard;
-    if(s.generation>old.generation && s.state==="blocked" && !b.model.question)break;
+    if(s.generation>old.generation && s.state==="received" && !b.model.question)break;
     if(n===599)throw Error("reference recheck did not settle");
     await new Promise(r=>setTimeout(r,100));
   }

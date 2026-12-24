@@ -27,7 +27,7 @@ if(process.env.ADE_OUTPUT_REPLY_AUDIT) {
   assert.equal(message.retry??null,null);assert.equal(message.advice??null,null);assert.deepEqual(message.evidence,[]);
   if(entry.route==='follow') {
    const c=JSON.parse(db.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401').body);
-   assert.equal(c.sessions.standard.state,'blocked');assert.equal(c.sessions.standard.turns.length,1,'unverified narrative became a turn');
+   assert.equal(c.sessions.standard.state,'received');assert.equal(c.sessions.standard.turns.length,1,'unverified narrative became a turn');
   }
   state.config.scenario=(entry.route==='follow'?'local-input-restart:':'local-question-restart:')+entry.route+':1';
   db.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));db.close();

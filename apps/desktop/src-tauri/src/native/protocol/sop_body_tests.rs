@@ -5,7 +5,7 @@ fn body(n: usize) -> String {
     s.truncate(n);
     s
 }
-fn run(output: Value, answer: Value) -> Result<Turn> {
+fn run(output: Value, answer: Value) -> Candidate<Turn> {
     check(
         &receipt(
             "desk_manual",
@@ -17,7 +17,7 @@ fn run(output: Value, answer: Value) -> Result<Turn> {
         Some("OPS-401"),
     )
 }
-fn isolated(result: Result<Turn>) {
+fn isolated(result: Candidate<Turn>) {
     if let Ok(turn) = result {
         assert!(!turn.conclusion.contains("需再確認部署條件"));
         assert!(!turn.next.contains("請提供版本"));
@@ -62,17 +62,17 @@ fn context_only(document: Value) {
 }
 
 #[test]
-fn sop_body_keeps_encoded_examples_but_rejects_foreign_scope_and_invalid_encoding() {
+fn sop_examples_are_context_only_and_cannot_select_a_ticket() {
     for tail in [
         "token=SYNTHETIC_VALUE",
         "%74%6f%6b%65%6e=SYNTHETIC_VALUE",
         r"\u0074oken=SYNTHETIC_VALUE",
+        "OPS-402",
+        "%4f%50%53%2d%34%30%32",
     ] {
         context_only(json!({"result":body(24*1024)+tail}));
     }
-    for tail in ["OPS-402", "%4f%50%53%2d%34%30%32", "%FF"] {
-        isolated(run(json!({"result":body(24*1024)+tail}), draft()));
-    }
+    isolated(run(json!({"result":body(24*1024)+"%FF"}), draft()));
     for tail in [" version %76%32", r" version \u0076\u0032"] {
         assert!(run(json!({"result":body(24*1024)+tail}), draft())
             .unwrap()
@@ -277,11 +277,11 @@ fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
         "secret 私人片語",
         "https://user:fixture@example.invalid",
         "user@example.invalid",
+        "OPS-402 token 更新失敗",
     ] {
         context_only(json!(raw));
     }
     for raw in [
-        "OPS-402 token 更新失敗",
         "token 更新失敗\u{0001}",
         "{malformed",
         "[malformed",
@@ -377,15 +377,15 @@ fn registered_sop_lists_check_each_row_and_the_remaining_metadata() {
     let rows = json!([{"key":"ARCH-901", "summary":exact, "rank":1}]);
     context_only(json!({"results":rows, "kb":"guide"}));
     context_only(json!({"results":rows, "kb":{"token":"SYNTHETIC"}}));
+    context_only(json!({"results":[{"key":"ARCH-901", "summary":"token %4fPS-402"}]}));
+    context_only(json!({"results":[{"key":"ARCH-901", "summary":"token"},
+                           {"key":"ARCH-902", "summary":"token OPS-402"}]}));
     for bad in [
         json!({"results":rows, "kb":{"token":"SYNTHETIC\u{1}"}}),
         json!({"results":rows, "kb":"OPS-402"}),
         json!({"results":[{"key":"ARCH-901", "summary":"token", "content":"extra"}]}),
         json!({"results":[{"key":"ARCH-901", "summary":format!("{exact}x")}]}),
-        json!({"results":[{"key":"ARCH-901", "summary":"token %4fPS-402"}]}),
         json!({"results":[{"key":"ARCH-901", "summary":"token %FF"}]}),
-        json!({"results":[{"key":"ARCH-901", "summary":"token"},
-                           {"key":"ARCH-902", "summary":"token OPS-402"}]}),
     ] {
         isolated(run(bad, draft()));
     }
@@ -425,12 +425,8 @@ fn registered_sop_preserves_numeric_text_and_bracketed_headlines() {
         context_only(json!({"result": text}));
         context_only(json!({"result":{"results":[{"key":"ARCH-901","summary":text}]}}));
     }
-    for text in [
-        "[部署] OPS-402",
-        "[malformed",
-        "[{\"id\":\"other\"}]",
-        "%5B%22other%22%5D",
-    ] {
+    context_only(json!([{"key":"ARCH-901","summary":"[部署] OPS-402"}]));
+    for text in ["[malformed", "[{\"id\":\"other\"}]", "%5B%22other%22%5D"] {
         isolated(run(json!([{"key":"ARCH-901","summary":text}]), draft()));
     }
 }

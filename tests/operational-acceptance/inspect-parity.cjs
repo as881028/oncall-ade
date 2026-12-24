@@ -32,7 +32,7 @@ exports.run = async ({home,state,workspace,env,run,started,completed,company})=>
     function query(cmd){
       const args=cmd==="diag"?[cmd]:[cmd,id];
       const r=spawnSync(binary,args,{env:local,encoding:"utf8",input,timeout:6000});
-      assert.equal(r.status,expect==="rejected"&&["probe","preview"].includes(cmd)?1:0,cmd+" "+r.stderr);
+      assert.equal(r.status,0,cmd+" "+r.stderr);
       return JSON.parse(r.stdout);
     }
     if(step===91){
@@ -77,8 +77,8 @@ exports.run = async ({home,state,workspace,env,run,started,completed,company})=>
 
 if(require.main===module){
   const app=resolve(process.argv[2]);
-  for(const [sopBody,expect] of [[null,"verified"],["ABC123","unverified"],["OPS-401","unverified"],["ABC-123","rejected"],
-      ["ops-402","rejected"],["ＡＢＣ－１２３","rejected"],["%41BC-123","rejected"]]){
+  for(const [sopBody,expect] of [[null,"verified"],["ABC123","unverified"],["OPS-401","unverified"],["ABC-123","unverified"],
+      ["ops-402","unverified"],["ＡＢＣ－１２３","unverified"],["%41BC-123","unverified"]]){
     const entry={route:"manual",gap:{kind:"verbatim",route:"manual"},question:sample.questions.manual,
       index:0,term:"工單延遲",sopBody,expect};
     const result=spawnSync(process.execPath,["tests/native-opencode/fixture.cjs","--company",app],{

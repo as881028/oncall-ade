@@ -131,7 +131,11 @@ fn opencode_ticket_comparison() {
             assert_eq!(session.turns[0].answer, message.text);
             assert_eq!(session.turns[0].evidence, message.evidence);
         }
-        "blocked" => {
+        "received" | "blocked" => {
+            assert_eq!(
+                session.state == "received",
+                session.issue.as_ref().unwrap().received
+            );
             assert!(session.turns.is_empty());
             assert_eq!(session.issue.as_ref().unwrap().text, message.text);
         }

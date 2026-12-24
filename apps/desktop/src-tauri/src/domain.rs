@@ -56,7 +56,7 @@ pub struct Case {
     pub changed: bool,
     pub comparison: String,
 }
-// A blocked attempt is visible after a restart but cannot serve as a Turn.
+// A receipt or failed attempt is visible after restart but cannot serve as a Turn.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct InvestigationIssue {
     // A delivered answer can still lack verified evidence. Do not offer

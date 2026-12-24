@@ -28,7 +28,7 @@ pub(super) fn receipt(
         {"info":{"id":"msg_2","role":"assistant","parentID":"msg_1","sessionID":"ses_1234",
         "providerID":"local","modelID":"test","agent":"ops","finish":"stop","time":{"completed":1}},"parts":parts}])
 }
-pub(super) fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
+pub(super) fn check(rows: &Value, ticket: Option<&str>) -> Candidate<Turn> {
     let binding = Binding {
         session: "ses_1234".into(),
         message: "msg_1".into(),
@@ -44,7 +44,10 @@ pub(super) fn check(rows: &Value, ticket: Option<&str>) -> Result<Turn> {
         model: "local/test".into(),
         ..Default::default()
     };
-    let mut answer = inspect(rows, &binding, &env)?.0.unwrap();
+    let mut answer = inspect(rows, &binding, &env)
+        .map_err(|_| Ineligible)?
+        .0
+        .unwrap();
     let within = |s: &str| !s.contains("OPS-402");
     answer.constrain(&within, ticket)?;
     answer.scoped_turn("請查案", 1, None, ticket, &within)
@@ -213,14 +216,9 @@ fn markup_keeps_literal_text_while_malformed_structured_fields_are_ineligible() 
             json!(text),
         );
         rows[1]["parts"][1]["state"]["output"]["token"] = json!("private_fixture");
-        let result = check(&rows, Some("OPS-401"));
-        if text.starts_with("[判斷]") || text.starts_with("##") {
-            let turn = result.unwrap();
-            assert_eq!(turn.conclusion, text);
-            assert!(turn.proofs.is_empty() && turn.evidence.is_empty());
-        } else {
-            assert!(result.is_err());
-        }
+        let turn = check(&rows, Some("OPS-401")).unwrap();
+        assert_eq!(turn.conclusion, text);
+        assert!(turn.proofs.is_empty() && turn.evidence.is_empty());
     }
 }
 
@@ -232,7 +230,9 @@ fn json_arrays_and_partial_fences_never_become_formatted_evidence() {
         r#"```json{"evidence":"未核對"}```"#,
         "```json\n{\"conclusion\":\"未核對\"}",
     ] {
-        assert!(Summary::parse(text).is_err(), "{text}");
+        let summary = Summary::parse(text);
+        assert_eq!(summary.conclusion, text);
+        assert!(summary.evidence.is_empty());
     }
     for text in [
         "[本案] 版本待確認",
@@ -240,7 +240,7 @@ fn json_arrays_and_partial_fences_never_become_formatted_evidence() {
         "請再查一次。",
         "```log\n# wait\n```",
     ] {
-        let summary = Summary::parse(text).unwrap();
+        let summary = Summary::parse(text);
         assert_eq!(summary.conclusion, text);
         assert!(summary.evidence.is_empty());
     }
@@ -378,11 +378,9 @@ fn manual_is_never_proof_even_without_ticket_ids() {
         );
         let turn = check(&rows, Some("OPS-401")).unwrap();
         assert!(turn.evidence.is_empty());
-        // A failed scope check must not re-enter the plain-text fallback.
-        assert_eq!(
-            turn.conclusion.contains("需再確認部署條件"),
-            !text.contains("OPS-402")
-        );
+        assert!(turn.conclusion.contains("需再確認部署條件"));
+        assert!(turn.proofs.is_empty());
+        assert!(!serde_json::to_string(&turn).unwrap().contains(text));
         assert!(!turn.conclusion.contains("舊環境已豁免"));
         assert!(turn
             .gaps

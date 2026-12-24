@@ -97,7 +97,7 @@ export async function testLocalQuotes(wait,read) {
  await wait(()=>!!document.querySelector('[data-investigate="'+id+'"]:enabled'));
  document.querySelector('[data-investigate="'+id+'"]:enabled').click();
  let generation=0;
- for(let i=0;i<450;i++){b=await read();const s=b.cases[id]?.sessions.standard;if(s && ['done','blocked'].includes(s.state)){generation=s.generation;break;}await new Promise(r=>setTimeout(r,100));}
+ for(let i=0;i<450;i++){b=await read();const s=b.cases[id]?.sessions.standard;if(s && ['done','received','blocked'].includes(s.state)){generation=s.generation;break;}await new Promise(r=>setTimeout(r,100));}
  if(!generation)return fail('no-terminal-investigation');
  const r=await invoke('opencode_final_text',{id,generation});
  const expected=id+' '+c.term;
@@ -118,7 +118,7 @@ export async function testLocalQuotes(wait,read) {
  if(document.querySelector(card+' [data-opencode-final-text] a,'+card+' [data-opencode-final-text] script'))return fail('active-output');
  const issue=b.cases[id].sessions.standard.issue?.text||'';
  const codes=['PRIVACY_REJECTED','SCOPE_REJECTED','FORMAT_UNSUPPORTED','REJECTED'].filter(code=>issue.split(/[^A-Z_]+/).includes(code));
- if(c.negative==='foreign' && !codes.includes('SCOPE_REJECTED'))return fail('foreign-source-reason-imprecise');
+ if(c.negative==='foreign' && !issue.includes('來源待核對'))return fail('foreign-source-reason-imprecise');
  throw Error('ACCEPTANCE_RESULT='+JSON.stringify({status:'PASS',stage:'rendered-output-and-citation-controls',rawVisible,adopted:b.cases[id].sessions.standard.turns.length>0,codes}));
 }`; }
 (async()=>{

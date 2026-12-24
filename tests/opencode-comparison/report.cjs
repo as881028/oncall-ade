@@ -29,8 +29,10 @@ const sections = tickets.map(({id,title,question}) => {
   const saved = b.ade;
   assert(saved.id === id && saved.question === question && saved.answer.trim());
   const verified = saved.state === "done" && saved.evidence.some(s => s.startsWith("MCP OpenCode"));
-  const provisional = saved.state === "blocked" && saved.issue?.text === saved.answer &&
-    saved.answer.startsWith("AI 初判") && !saved.evidence.length;
+  const provisional = saved.issue?.text === saved.answer && !saved.evidence.length && (
+    (saved.state === "received" && saved.issue.received) ||
+    (saved.state === "blocked" && saved.answer.startsWith("AI 初判"))
+  );
   assert(verified || provisional, id+" has no usable ADE result");
   const fields = (saved.gap ? "<h4>待確認事項</h4>"+text(saved.gap) : "") +
     (saved.next ? "<h4>下一步</h4>"+text(saved.next) : "") +

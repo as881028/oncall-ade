@@ -1,4 +1,5 @@
 import type { Board, Item, Turn } from "./main";
+import {investigationState} from "./ticketInvestigation.ts";
 import { matchesSource, retainedTopics, visibleCase } from "./laterUpdates.ts";
 
 export type RecentCheck = Pick<Turn, "question" | "answer" | "evidence" | "advice" | "time"> & {
@@ -87,8 +88,10 @@ export function checkWarnings(b: Board, id: string, check: RecentCheck, gap: boo
     if (c.source_check === "running" || sessions.some(s => s.state === "running")) notices.push("另有查證進行中");
     else if (c.source_check === "pending" || c.source_check === "retry") notices.push("待補查");
     else if (c.source_check === "tracked") notices.push("等待定時查證");
-    else if (sessions.some(s => s.started >= check.time && ["blocked", "interrupted", "cancelled"].includes(s.state)))
+    else if (sessions.some(s => s.started >= check.time && ["blocked", "interrupted", "cancelled"].includes(investigationState(s))))
       notices.push("另有查證未完成");
+    else if (sessions.some(s => s.started >= check.time && investigationState(s) === "received"))
+      notices.push("另有回覆待核對證據");
   }
   return notices;
 }

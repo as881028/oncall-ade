@@ -230,12 +230,24 @@ fn unverified(j: &Job, info: &native::Analysis) -> InvestigationIssue {
 fn finish_response(
     b: &mut Board,
     j: &Job,
-    response: Result<&native::Analysis, &str>,
+    response: Result<Option<&native::Analysis>, &str>,
     received: bool,
     t: u64,
 ) -> Option<String> {
     let mut issue = match response {
-        Ok(info) => {
+        Ok(None) if received && ticket::executing(b).is_some() => {
+            let issue = InvestigationIssue {
+                received: true,
+                summary: "回覆已收到｜來源待核對".into(),
+                text: "回覆已收到｜來源待核對\n階段：本案證據核對\n原文僅在本機暫存，未列為本案證據。\n下一步：查看原文並核對本案來源。".into(),
+                chat_message: None,
+            };
+            finish_with_issue(b, j, None, Some(issue), t);
+            return None;
+        }
+        Ok(None) if received => final_text::issue(),
+        Ok(None) => failure("OpenCode 未回傳分析結論"),
+        Ok(Some(info)) => {
             if let Some(result) = reply(j, info) {
                 if !j.topics.is_empty() && !result.evidence.is_empty() {
                     finish(b, j, Some(result), t);
@@ -277,7 +289,7 @@ fn finish_response(
 pub(crate) fn preview_ticket(
     b: &mut Board,
     id: &str,
-    response: Result<&native::Analysis, &str>,
+    response: Result<Option<&native::Analysis>, &str>,
     t: u64,
 ) -> Result<&'static str, String> {
     ticket::investigate(b, id, "", t)?;
@@ -298,26 +310,26 @@ pub(crate) fn preview_ticket(
     let session = &b.cases[id].sessions["standard"];
     match session.state.as_str() {
         "done" => {
-            let info = response.map_err(|_| "無法確認本輪回覆")?;
+            let info = response.ok().flatten().ok_or("無法確認本輪回覆")?;
             info.attach_provenance(b, id, generation);
             Ok("verified")
         }
-        "blocked" if response.is_err() => Ok("rejected"),
-        "blocked" => Ok("unverified"),
+        "received" if response.is_ok() => Ok("unverified"),
+        "received" | "blocked" => Ok("rejected"),
         _ => Err("未能產生本輪判定".into()),
     }
 }
 
 enum Output {
     Ticket(native::Outcome),
-    Separate(native::Analysis),
+    Separate(Option<native::Analysis>),
 }
 
 impl Output {
-    fn analysis(&self) -> &native::Analysis {
+    fn analysis(&self) -> Option<&native::Analysis> {
         match self {
-            Self::Ticket(outcome) => outcome,
-            Self::Separate(analysis) => analysis,
+            Self::Ticket(outcome) => outcome.analysis.as_ref(),
+            Self::Separate(analysis) => analysis.as_ref(),
         }
     }
 }
@@ -413,8 +425,9 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
             .and_then(|c| c.sessions.get_mut("standard"));
         match &result {
             Ok(out) => {
-                if let Some(s) = session.filter(|s| s.state == "done") {
-                    let info = out.analysis();
+                if let (Some(s), Some(info)) =
+                    (session.filter(|s| s.state == "done"), out.analysis())
+                {
                     s.runtime = format!("OpenCode · {}", info.agent);
                     s.model.clone_from(&info.model);
                     s.events.clone_from(&info.tools);
@@ -499,7 +512,7 @@ mod tests {
                 model: "fixture/analyst".into(),
                 agent: "watcher".into(),
             };
-            let detail = finish_response(&mut b, &j, Ok(&analysis), true, t);
+            let detail = finish_response(&mut b, &j, Ok(Some(&analysis)), true, t);
             let raw = crate::final_receipt::FinalText::fixture("  原文\r\nDEMOZ726VALUETEST  ");
             final_text::attach(&mut b, &j, &raw, detail, t);
             let saved = serde_json::to_string(&b).unwrap();
@@ -630,7 +643,7 @@ mod tests {
         });
         let _receipt = crate::final_receipt::begin(&app, Some(id));
         crate::final_receipt::capture(Some(id), vec!["原文".into()]);
-        let detail = finish_response(&mut b, &j, Ok(&analysis), true, t);
+        let detail = finish_response(&mut b, &j, Ok(Some(&analysis)), true, t);
         crate::final_receipt::attach_detail(detail);
         let saved = serde_json::to_string(&b).unwrap();
         for field in [&analysis.answer, &analysis.gap, &analysis.next] {
@@ -651,7 +664,7 @@ mod tests {
         assert!(message.text.contains(&analysis.gap));
         assert!(message.evidence.is_empty());
         let session = &view.cases[id].sessions["standard"];
-        assert_eq!(session.state, "blocked");
+        assert_eq!(session.state, "received");
         assert!(session.turns.is_empty());
         let issue = session.issue.as_ref().unwrap();
         assert_eq!(issue.text, message.text);
@@ -686,7 +699,7 @@ mod tests {
         assert!(next(&b, t).is_none());
         ticket::investigate(&mut b, id, "", t + 1).unwrap();
         assert!(b.cases[id].sessions["standard"].issue.is_none());
-        finish_response(&mut b, &j, Ok(&analysis), false, t + 1);
+        finish_response(&mut b, &j, Ok(Some(&analysis)), false, t + 1);
         assert_eq!(b.cases[id].sessions["standard"].state, "running");
     }
 
@@ -714,7 +727,7 @@ mod tests {
             model: "fixture/analyst".into(),
             agent: "watcher".into(),
         };
-        let detail = finish_response(&mut b, &j, Ok(&info), true, t);
+        let detail = finish_response(&mut b, &j, Ok(Some(&info)), true, t);
         let raw = crate::final_receipt::FinalText::fixture("  青禾原文  ");
         final_text::attach(&mut b, &j, &raw, detail, t);
         let saved = serde_json::to_string(&b).unwrap();

@@ -1,4 +1,5 @@
 import type {Board, Item} from "./main";
+import {investigationState} from "./ticketInvestigation.ts";
 import {currentDrafts, type QuestionDrafts} from "./questionDrafts.ts";
 import {incident, investigations, type Investigation} from "./caseStatus.ts";
 import {visibleCase} from "./laterUpdates.ts";
@@ -83,9 +84,10 @@ export function receiveWorkspace(previous: Workspace | undefined, b: Board, op: 
 
 function outcome(c: Item, entry: Seen, gap: boolean) {
   const s = c.sessions.standard;
-  switch (s.state) {
+  switch (investigationState(s)) {
     case "cancelled": return "已取消";
-    case "blocked": return s.issue?.received ? "已收到回覆，證據待核對" : "查證受阻";
+    case "received": return "已收到回覆，證據待核對";
+    case "blocked": return "查證受阻";
     case "interrupted": return "查證中斷";
     case "done": {
       const turn = s.turns[entry.turns];

@@ -29,7 +29,7 @@ import { caseStatus } from "./caseStatus";
 import { shiftCard, shiftLabels } from "./shiftStatus";
 import { AgentChat } from "./AgentChat";
 import { companyAssignments, type AssignmentSnapshot } from "./companyAssignments";
-import { cancelDispatchHint, initialTicketLabel, investigationRequest, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
+import { cancelDispatchHint, initialTicketLabel, investigationIssue, investigationRequest, investigationState, ticketInvestigation, ticketOpenCode } from "./ticketInvestigation";
 import { AssignmentStatus } from "./AssignmentStatus";
 import { receiveWorkspace, type ViewedInvestigations, type Workspace } from "./investigationResults";
 import { canResumeDetail, otherCase, updateQuestions, type QuestionEvent } from "./questionReturn";
@@ -261,6 +261,7 @@ const states: Record<string, string> = {
   running: "查證中",
   cancelled: "已取消",
   interrupted: "中斷 · 請核對",
+  received: "回覆已收到",
   blocked: "調查受阻",
   timeout: "預算耗盡",
 };
@@ -304,6 +305,7 @@ function Details({
   const draft = drafts[round].get(c.id);
   const q = draft?.text ?? "";
   const s = c.sessions[round],
+    issue = investigationIssue(s),
     active = s?.state === "running",
     ready =
       c.closed &&
@@ -418,8 +420,8 @@ function Details({
                   <small>
                     {s
                       ? b.model.enabled
-                        ? (s.runtime || "平台") + " · " + (s.issue?.received ? "回覆已收到" : round==="standard" && b.model.questions?.[c.id] ? b.model.questions[c.id].queued ? "等待接續" : "等待人工補充 · 請開啟值班對話的待回覆" : states[s.state])
-                        : s.id + " · " + s.skill + " · " + states[s.state]
+                        ? (s.runtime || "平台") + " · " + (round==="standard" && b.model.questions?.[c.id] ? b.model.questions[c.id].queued ? "等待接續" : "等待人工補充 · 請開啟值班對話的待回覆" : states[investigationState(s)])
+                        : s.id + " · " + s.skill + " · " + states[investigationState(s)]
                       : initialTicketLabel(b, c) ?? (investigation ? "待調查" : "尚未建立對話")}
                     　
                     {active && s.tries > 0 && !s.events.length
@@ -432,11 +434,11 @@ function Details({
                   <OpenCodeFinalReply id={c.id} generation={s.generation} running={active}/>}
                 {round === "standard" && c.alert && s && b.model.final_keys?.includes(`alert-${c.id}-${s.generation}`) &&
                   <LocalFinalReply key={`alert-${c.id}-${s.generation}`} replyKey={`alert-${c.id}-${s.generation}`}/>}
-                {s?.state === "blocked" && s.issue && (
+                {issue && (
                   <article aria-live="polite">
-                    <small>{s.issue.received ? "已收到回覆，證據待核對" : "本次調查未完成"}　{s.question}</small>
-                    <AdoptionDetails separate={!!s.issue.received}>
-                      <AnswerText text={s.issue.text}/>
+                    <small>{issue.received ? "已收到回覆，證據待核對" : "本次調查未完成"}　{s.question}</small>
+                    <AdoptionDetails separate={!!issue.received}>
+                      <AnswerText text={issue.text}/>
                     </AdoptionDetails>
                   </article>
                 )}
@@ -948,7 +950,7 @@ function Overview({
             <button key={c.id} onClick={() => open(c.id)}>
               <small>{c.alert ? "監控" : c.id}</small>
               <span>{c.title}</span>
-              <small>{c.sessions.standard?.issue?.received ? "回覆已收到" : states[c.sessions.standard?.state] || "待調查"}　›</small>
+              <small>{states[investigationState(c.sessions.standard)] || "待調查"}　›</small>
             </button>
           ))}
         {!active.length && <p>目前沒有未結事件或待辦，請一併核對來源狀態。</p>}
@@ -1102,7 +1104,7 @@ function App() {
     critical = alerts.filter((c) => c.severity === 3),
     blocked = active.filter((c) =>
       Object.values(c.sessions).some((s) =>
-        ["timeout", "interrupted", "blocked"].includes(s.state) && !s.issue?.received,
+        ["timeout", "interrupted", "blocked"].includes(investigationState(s)),
       ),
     ),
     closed = cases.filter(c => c.closed),
@@ -1190,7 +1192,7 @@ function App() {
           {!advanced && b.model.enabled ? shiftLabels[shiftCard(b,c,Math.floor(Date.now()/1000)).status] :
             initialTicketLabel(b, c) ?? (c.closed ? "已結束" : c.changed ? "有更新"
             : c.prompt?.kind === "review" && c.sessions.standard?.state === "done" ? "待人工覆核"
-            : c.sessions.standard?.issue?.received ? "回覆已收到" : states[c.sessions.standard?.state] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
+            : states[investigationState(c.sessions.standard)] || (native.records[c.id] && !b.model.company ? "" : "待調查"))}
         </small>
         {c.alert && (
           <b>

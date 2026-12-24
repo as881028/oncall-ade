@@ -319,7 +319,7 @@ fn check_reference_boundary(name: &str, output: Value, text: &str) {
         ),
         Some("OPS-401"),
     );
-    let malformed_or_foreign = text.contains("OPS-402")
+    let malformed_or_foreign = (name == "desk_search" && text.contains("OPS-402"))
         || text.contains(['\u{0001}', '\u{200b}'])
         || (name == "desk_manual" && text.starts_with('"'));
     if !malformed_or_foreign {

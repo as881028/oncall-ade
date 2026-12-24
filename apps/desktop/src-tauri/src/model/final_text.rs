@@ -140,7 +140,7 @@ impl Entry {
                 c.alert
                     && c.sessions.get("standard").is_some_and(|s| {
                         s.generation == *generation
-                            && matches!(s.state.as_str(), "done" | "blocked")
+                            && matches!(s.state.as_str(), "done" | "received" | "blocked")
                     })
             }),
         }
@@ -209,7 +209,9 @@ pub(super) fn project(b: &mut Board) {
             .cases
             .get_mut(&id)
             .and_then(|c| c.sessions.get_mut("standard"))
-            .filter(|s| s.generation == generation && s.state == "blocked")
+            .filter(|s| {
+                s.generation == generation && matches!(s.state.as_str(), "received" | "blocked")
+            })
             .and_then(|s| s.issue.as_mut())
             .filter(|i| i.received && i.text == RECEIPT)
         else {

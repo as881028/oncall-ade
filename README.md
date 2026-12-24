@@ -4,6 +4,8 @@
 
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
+**[開發版回覆收件與工單證據](docs/validation/receipt-admission.md)**　一般提問只有完整符合追蹤指令才會交給排程。OpenCode 已回覆、但本案證據不足時，桌面顯示「已收到回覆，證據待核對」。手冊、歷史摘要和沒有固定格式的回覆都能閱讀，未查證的原文只在本機暫存。
+
 **[V2.97.27 等待人工補充時繼續查案](docs/validation/v2.97.27.md)**　若 OpenCode 已明確允許 `question`，可用 `ADE_TICKET_QUESTIONS=1 oncall-ade` 啟動。單案提問時繼續查下一張，在「待回覆」選擇「補充並接續原案」。切單不重送提示。開放工具會增加輸入，預設關閉。
 
 **[V2.97.26 本機查案指令](docs/handoff/INSPECTION_CLI.md)**　用 `oncall-ade probe OPS-401 sop < sop.txt` 離線核對工具輸出。以 `oncall-ade --inspect` 啟動桌面後，另開終端機用 `oncall-ade diag --follow` 追蹤診斷、`oncall-ade card OPS-401` 讀目前卡片，或用 `oncall-ade preview OPS-401 < turn.json` 試算收到指定回答後的卡片。[對照測試與限制](docs/validation/v2.97.26.md)

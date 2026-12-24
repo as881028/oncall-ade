@@ -1,4 +1,5 @@
 import type {Board, Item} from "./main";
+import {investigationState} from "./ticketInvestigation.ts";
 import {visibleCase} from "./laterUpdates.ts";
 import {lastInvestigation} from "./reviewFacts.ts";
 import {workStage} from "./workOverview.ts";
@@ -10,11 +11,12 @@ import {assignmentComment, registeredReply, replyComment} from "./dailyReplies.t
 function investigation(c: Item) {
   const s = c.sessions.standard;
   if (!s) return;
-  switch (s.state) {
+  switch (investigationState(s)) {
     case "running": return {label:"查證中"};
     case "cancelled": return {label:"查證已取消"};
     case "interrupted": return {label:"查證已中斷"};
-    case "blocked": return {label:s.issue?.received ? "已收到回覆，證據待核對" : "查證受阻"};
+    case "received": return {label:"已收到回覆，證據待核對"};
+    case "blocked": return {label:"查證受阻"};
     case "done": {
       const turn = lastInvestigation(s.turns);
       if (!turn?.evidence.some(line => line.trim())) return {label:"尚無查證依據"};

@@ -79,22 +79,34 @@ export function ticketReplies(b: Board) {
     ? t.chat_message : undefined;
 }
 
-// A blocked attempt has no Turn. If its original reply is still in the
+// Older workspaces stored an unverified receipt as a blocked attempt.
+// Interpret it at read time without changing the saved investigation.
+type Session = Item["sessions"][string];
+export function investigationState(s?: Session) {
+  return s?.state === "blocked" && s.issue?.received ? "received" : s?.state ?? "";
+}
+
+export function investigationIssue(s?: Session) {
+  return s?.state === "received" || s?.state === "blocked" ? s.issue : undefined;
+}
+
+// An attempt without evidence has no Turn. If its original reply is still in the
 // bounded chat, reuse that row without adding evidence or review actions.
 export function ticketIssueMessage(b: Board, c: Item) {
   const s = c.sessions.standard;
-  const number = s?.state === "blocked" && s.issue?.chat_message;
+  const issue = investigationIssue(s);
+  const number = issue?.chat_message;
   if (number && b.agent.messages.some(m => {
     if(m.number!==number || m.sent?.cases?.length!==1 || m.sent.cases[0]!==c.id)return false;
     if(m.retry)return true;
-    if (s.issue?.received && m.text === s.issue.text &&
+    if (issue.received && m.text === issue.text &&
         !m.advice && m.evidence.length === 0) return true;
     // A successful local note deliberately has no retry action. Reuse only
     // its exact host-issued row so the case also uses the inert renderer.
     const leased=b.model.question_links?.volatile?.includes("agent-"+number);
     const receipt=m.text==="本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
     return (leased || receipt) && m.title==="OpenCode · 本機暫存分析" &&
-      m.text===s.issue?.text && m.evidence.length===0 && !m.advice;
+      m.text===issue.text && m.evidence.length===0 && !m.advice;
   })) return number;
 }
 

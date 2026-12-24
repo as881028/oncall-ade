@@ -41,7 +41,7 @@ fn document_text(s: &str) -> bool {
 }
 
 // A registered SOP only supplies context. Its text is never admitted as
-// evidence or sent to the UI. Validate encoding and scope, not vocabulary.
+// evidence or used to select a Ticket. Only metadata can specify a target.
 fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
     let text = reference_privacy::decoded_limit(raw, limit).map_err(|_| History::Restricted)?;
     if text.len() > limit {
@@ -109,10 +109,6 @@ pub(super) fn classify(
         Ok(text) => text,
         Err(reason) => return Some(reason),
     };
-    if !observations::in_scope(raw, within) || !observations::in_scope(&decoded, within) {
-        reject(Rule::S001);
-        return None;
-    }
     copies.push(observations::normalize(raw));
     copies.push(observations::normalize(&decoded));
     // Metadata is only checked and denied as copied text. It is never a
@@ -149,13 +145,6 @@ pub(super) fn classify(
 
 // Only registered plain text and the summary field of a validated SOP
 // result row can use these smaller budgets. Metadata stays independent.
-pub(super) fn short_text(raw: &str, limit: usize, within: &dyn Fn(&str) -> bool) -> bool {
-    let Ok(decoded) = decoded_text(raw, limit) else {
-        return false;
-    };
-    if !observations::in_scope(raw, within) || !observations::in_scope(&decoded, within) {
-        reject(Rule::S001);
-        return false;
-    }
-    true
+pub(super) fn short_text(raw: &str, limit: usize) -> bool {
+    decoded_text(raw, limit).is_ok()
 }

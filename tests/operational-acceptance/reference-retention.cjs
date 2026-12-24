@@ -21,7 +21,7 @@ if(process.env.ADE_REFERENCE_RETENTION_AUDIT) {
   const m=state.agent.messages.at(-1);
   assert.equal(m.retry??null,null);assert.equal(m.advice??null,null);assert.deepEqual(m.evidence,[]);
   const c=JSON.parse(db.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401').body);
-  assert.equal(c.sessions.standard.state,'blocked');assert.equal(c.sessions.standard.turns.length,0);
+  assert.equal(c.sessions.standard.state,'received');assert.equal(c.sessions.standard.turns.length,0);
   state.config.scenario='local-input-restart:feedback:1';
   db.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));db.close();
   const calls=ctx.started.length+(ctx.exports.entryGenerations||0),reopened=await run(launch);

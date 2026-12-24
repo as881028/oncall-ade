@@ -918,6 +918,16 @@ fn finish(b: &mut Board, j: &Job, result: Option<Reply>, t: u64) {
     finish_with_issue(b, j, result, None, t);
 }
 
+// A delivered answer without a verified turn is a receipt. It must not
+// trigger retries or make an earlier turn eligible for review.
+fn receipt_state(issue: Option<&InvestigationIssue>) -> &'static str {
+    if issue.is_some_and(|i| i.received) {
+        "received"
+    } else {
+        "blocked"
+    }
+}
+
 fn finish_with_issue(
     b: &mut Board,
     j: &Job,
@@ -1199,7 +1209,7 @@ fn finish_with_issue(
                 });
                 b.notice(format!("查證完成 1 件 · {id}"))
             } else {
-                s.state = "blocked".into();
+                s.state = receipt_state(issue.as_ref()).into();
                 let reason = issue.as_ref().map_or("請重試", |p| p.summary.as_str());
                 let notice = if issue.as_ref().is_some_and(|i| i.received) {
                     format!("{id} 已收到 OpenCode 回覆，證據待核對")

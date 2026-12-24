@@ -17,7 +17,7 @@ printf '%s' '{"result":"ABC123"}'  | oncall-ade probe OPS-401 sop
 oncall-ade probe OPS-401 sop < sop.txt
 ```
 
-第一筆會得到 `validation=stopped`，結束碼 1。檢查 `rules` 可定位到 `sop`、`source.result`、`S001`、`SCOPE_REJECTED`。第二筆為 `validation=passed`、`reference=references`，只可參考。兩者的差異出在案件範圍檢查。OpenCode 原文顯示與證據採用分開。
+目前開發版兩筆都會得到 `validation=passed`、`reference=references`，結束碼 0。手冊正文不決定查詢對象，也不會成為本案證據。v2.97.27 發行檔在第一筆會回傳 `S001` 和結束碼 1。
 
 單份檢查可把 `sop` 換成 `history` 或 `current`。輸入應為工具原始輸出，保留重複鍵、跳脫和換行。這個捷徑假設工具角色已知，以本案 ID 或固定關鍵字「服務延遲」當查詢參數。要查實際參數、工具名稱或多份輸出的影響，請使用下方完整回合。
 
@@ -81,7 +81,9 @@ oncall-ade card OPS-401
 **判讀方式**
 
 - 結束碼 0 表示已取得結果。先檢查 `tool_failed`、`reference` 與 `rules`。`validation=passed` 仍可能有工具錯誤或資料已被隔離（`quarantined`）。
-- 提供回答後才會有 `adoption`。`verified` 表示通過證據核對，`unverified` 表示尚未驗證，`rejected` 表示這輪被拒絕。預覽中的採用狀態只存在副本。
+- 完整回合先看 `validation`，再看 `adoption`。開發版將收到回答和建立查證紀錄分開處理。即使無法建立紀錄，仍可讀取同一輪的原文。只有工具的指令仍單獨檢查來源。
+- `source_eligible=false` 表示工具來源無法通過範圍或結構檢查。結合 `rules` 查看原因。`true` 仍可能只有參考資料或工具自己的失敗訊息。
+- `verified` 對應卡片 `done`，代表有可核對的本案證據。`unverified` 對應 `received`，表示已收到回覆，未建立可覆核的工單結果。上方合成回合包含手冊，屬於後者。`rejected` 表示回合本身出錯。預覽只操作副本。
 - 結束碼 1 表示驗證停止，JSON 仍可讀。查看 `reason` 和 `rules`。結束碼 2 表示無法判定，請看標準錯誤。遇到資料異動請重查。
 - 重播從工具回傳與最終回答開始。模型未來會說什麼、實際網路、登入、工具執行、查案期間的案件異動和完成時間都無法由樣本預知。只有當輸入、設定、來源和案件狀態相同時才適合比對。
 

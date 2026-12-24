@@ -9,8 +9,8 @@ export async function testJourneyBoundaries(wait:(f:()=>boolean)=>Promise<void>,
   for(let i=0;i<300 && !b.cases["KUMA-1"];i++){await new Promise(r=>setTimeout(r,100));b=await read();}
   await revealShiftHistory(wait);document.querySelector<HTMLButtonElement>('.msg[data-current][data-case="KUMA-1"] .shiftEntry')?.click();
   await wait(()=>!!document.querySelector('[data-investigate="KUMA-1"]:enabled'));document.querySelector<HTMLButtonElement>('[data-investigate="KUMA-1"]:enabled')!.click();
-  for(let i=0;i<450;i++){b=await read();if(["done","blocked"].includes(b.cases["KUMA-1"]?.sessions.standard?.state))break;await new Promise(r=>setTimeout(r,100));}
-  if(!["done","blocked"].includes(b.cases["KUMA-1"]?.sessions.standard?.state) || JSON.stringify(b.cases["KUMA-1"]).includes(value))throw Error("unsafe-monitor-retained");
+  for(let i=0;i<450;i++){b=await read();if(["done","received","blocked"].includes(b.cases["KUMA-1"]?.sessions.standard?.state))break;await new Promise(r=>setTimeout(r,100));}
+  if(!["done","received","blocked"].includes(b.cases["KUMA-1"]?.sessions.standard?.state) || JSON.stringify(b.cases["KUMA-1"]).includes(value))throw Error("unsafe-monitor-retained");
  }else{
   const before=b.agent.messages.length,input=document.querySelector<HTMLInputElement>(".composer input")!;enter(input,value);
   await wait(()=>input.value===value && !!document.querySelector('.composer button[aria-label="送出追問"]:enabled'));document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled')!.click();

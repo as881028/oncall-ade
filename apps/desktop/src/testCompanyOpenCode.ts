@@ -98,9 +98,14 @@ export async function testCompanyOpenCode(
   const initial = await observe("company assignments", ready);
   const invoke=window.__TAURI__.core.invoke;
   if(initial.cases[first]?.title==="Azure token 更新失敗") {
-    const settled=await observe("normal final initial",b=>[first,second].every(id=>b.cases[id]?.sessions.standard?.state==="blocked"));
+    // The last manual attempt receives no text. Only that failure survives
+    // on the first Ticket when the fixture reopens this workspace.
+    const restarted = (b: Board) => b.cases[first].sessions.standard.generation > b.cases[second].sessions.standard.generation + 3;
+    const settled = await observe("normal final initial", b =>
+      b.cases[second]?.sessions.standard?.state === "received" && !!b.cases[first]?.sessions.standard &&
+      b.cases[first].sessions.standard.state === (restarted(b) ? "blocked" : "received"));
     const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;history_labels:string[];completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
-    if(settled.cases[first].sessions.standard.generation>settled.cases[second].sessions.standard.generation+3) {
+    if (restarted(settled)) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
         if(v.parts!==null || v.state!=="not_retained" || v.progress!==null || v.history_labels.length)throw Error("Raw final persisted across restart");
@@ -130,7 +135,9 @@ export async function testCompanyOpenCode(
         if(otherPanel?.getAttribute("data-progress-finished")!=="true")throw Error("Selected case shows another case's running state");
         await showDetails(first);
       }
-      const done=await observe("normal final manual",b=>b.cases[first].sessions.standard?.state==="blocked" && b.cases[first].sessions.standard.generation>priorGeneration && !b.model.question);
+      const done = await observe("normal final manual", b =>
+        b.cases[first].sessions.standard?.state === (expected[n] ? "received" : "blocked") &&
+        b.cases[first].sessions.standard.generation > priorGeneration && !b.model.question);
       const generation=done.cases[first].sessions.standard.generation;
       if((await fetchText(first,priorGeneration)).parts!==null)throw Error("Old round exposed the new answer");
       if(n===0 && !done.cases[first].sessions.standard.issue?.text.includes("REF_FORMAT_UNSUPPORTED/history"))throw Error("Reference evidence isolation lost");
@@ -191,7 +198,8 @@ export async function testCompanyOpenCode(
       const adopted=document.querySelector(selector)?.cloneNode(true) as HTMLElement|undefined;
       adopted?.querySelectorAll("[data-opencode-final]").forEach(node=>node.remove());
       const text=adopted?.textContent ?? "";
-      if (!text.includes("階段：") || !text.includes("下一步：") || /SYNTHETIC_|OPS-499/.test(text) || session.turns.length || session.state !== "blocked")
+      const status = session.issue.text.startsWith("回覆已收到｜") ? "received" : "blocked";
+      if (!text.includes("階段：") || !text.includes("下一步：") || /SYNTHETIC_|OPS-499/.test(text) || session.turns.length || session.state !== status)
         throw Error("Unsafe/failed outcome missing or leaked");
     }
     await replay(dispatch);
@@ -217,7 +225,7 @@ export async function testCompanyOpenCode(
       const msg = dispatch.agent.messages.find(m => m.number === session.issue?.chat_message);
       const unavailable = msg?.text.includes("TOOL_RESULT_UNAVAILABLE");
       const isolated = unavailable || msg?.text.includes("[REF_FORMAT_");
-      if (session.state !== "blocked" || session.turns.length || session.draft || !msg || msg.evidence.length || msg.retry || msg.advice ||
+      if (session.state !== "received" || session.turns.length || session.draft || !msg || msg.evidence.length || msg.retry || msg.advice ||
           msg.text !== session.issue?.text || !msg.text.includes(id + (isolated ? " 工單延遲" : " 服務延遲")))
         throw Error("Unverified Ticket was lost or promoted");
       await showDetails(id);

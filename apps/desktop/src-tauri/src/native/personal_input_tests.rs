@@ -114,7 +114,7 @@ fn legacy_unverified_turn_stays_out_of_sqlite_and_cannot_resume() {
     });
     job.publish(&app, |e| {
         e.binding.session = "ses_legacy_fixture".into();
-        job.settle(e, Ok(turn), Some(FinalText::fixture(raw)));
+        job.settle(e, Ok(Some(turn)), Some(FinalText::fixture(raw)));
     })
     .unwrap();
     let hub = Hub::default();
@@ -164,7 +164,7 @@ fn legacy_unverified_followup_never_replaces_verified_history() {
     .unwrap();
     first.settle(
         entry,
-        Ok(turn.clone()),
+        Ok(Some(turn.clone())),
         Some(FinalText::fixture("服務延遲")),
     );
     let follow = reserve(
@@ -181,7 +181,7 @@ fn legacy_unverified_followup_never_replaces_verified_history() {
     turn.evidence.clear();
     turn.conclusion = "LEGACY_DRAFT_FOLLOW".into();
     // A missing or expired display lease must not fall back to saving a draft.
-    follow.settle(entry, Ok(turn), None);
+    follow.settle(entry, Ok(Some(turn)), None);
     assert_eq!(entry.record.state, "failed");
     assert_eq!(entry.record.turns.len(), 1);
     assert_eq!(entry.record.turns[0].evidence, ["OPS-401 監控 231ms"]);
@@ -203,7 +203,11 @@ fn legacy_followup_clears_previous_raw_final_and_no_text_is_not_a_success() {
         "model":"fixture/analyst","agent":"watcher"
     }))
     .unwrap();
-    first.settle(entry, Ok(turn), Some(FinalText::fixture(" **服務延遲**  ")));
+    first.settle(
+        entry,
+        Ok(Some(turn)),
+        Some(FinalText::fixture(" **服務延遲**  ")),
+    );
     assert_eq!(entry.record.state, "done");
     assert_eq!(
         legacy_final(&b, id, first.revision).unwrap().text(),

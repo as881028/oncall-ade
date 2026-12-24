@@ -637,15 +637,18 @@ impl Job {
             let _ = app.change(|_| Ok(()));
         }
     }
-    fn settle(&self, e: &mut Entry, result: protocol::Result<Turn>, final_text: Option<FinalText>) {
+    fn settle(
+        &self,
+        e: &mut Entry,
+        result: protocol::Result<Option<Turn>>,
+        final_text: Option<FinalText>,
+    ) {
         e.final_text = final_text.filter(FinalText::current);
         let r = &mut e.record;
         r.at = now();
         match result {
-            Ok(turn) => {
-                // A parsed answer can still have no verified citations. Keep
-                // such text only in the live final, never in the SQLite Book.
-                if !turn.evidence.is_empty() {
+            Ok(candidate) => {
+                if let Some(turn) = candidate.filter(|v| !v.evidence.is_empty()) {
                     r.turns.push(turn);
                     if r.turns.len() > 24 {
                         r.turns.remove(0);
@@ -682,7 +685,7 @@ impl Job {
         app: &App,
         rt: &Runtime,
         final_text: &OnceCell<FinalText>,
-    ) -> protocol::Result<Turn> {
+    ) -> protocol::Result<Option<Turn>> {
         let mut binding = self.binding.clone();
         let request = protocol::Request {
             final_text: Some(final_text),

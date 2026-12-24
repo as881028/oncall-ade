@@ -1,4 +1,5 @@
 import type {Board, Item} from "./main";
+import {investigationState} from "./ticketInvestigation.ts";
 import {executing, incident} from "./caseStatus.ts";
 import {companyAssignments} from "./companyAssignments.ts";
 import {assignmentComment, registeredReply, replyComment} from "./dailyReplies.ts";
@@ -94,7 +95,7 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   if (c.source_check === "retry") return mine("重新調查", "來源恢復，仍需補查");
   if (c.source_check === "tracked") return mine("留意下次比對結果", "已設定定時追蹤");
   if (c.source_check === "pending") return mine("確認來源狀態", "等待補查");
-  if (session?.state === "blocked" && session.issue?.received)
+  if (investigationState(session) === "received")
     return mine("查看原文並核對證據", "已收到 OpenCode 回覆");
   if (session && session.state !== "done") {
     const result = session.state === "cancelled" ? "調查已取消" :
