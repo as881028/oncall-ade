@@ -4,126 +4,84 @@ use crate::diagnostics::{reject, Field, Rule};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
-pub(super) fn decoded(raw: &str) -> Result<String, ()> {
-    decoded_limit(raw, 4096)
+// Only an explicit target has an encoding contract. For prose, a decoded
+// spelling is an additional comparison key and never replaces the original.
+pub(super) fn identifier(raw: &str) -> Result<String, ()> {
+    let _field = Field::child("$decoded");
+    crate::privacy::check_text(raw).map_err(|_| ())?;
+    decode(raw, true).ok_or_else(|| reject(Rule::P006))
 }
-pub(super) fn decoded_limit(raw: &str, limit: usize) -> Result<String, ()> {
-    let _decoded = Field::child("$decoded");
-    if raw.len() > limit {
-        reject(Rule::P001);
-        return Err(());
-    }
+
+pub(super) fn comparison(raw: &str) -> String {
+    decode(raw, false).unwrap_or_else(|| raw.to_owned())
+}
+
+fn decode(raw: &str, strict: bool) -> Option<String> {
     let mut text: String = raw.nfkc().collect();
     for _ in 0..3 {
-        if !text.contains('%') && !text.contains("\\u") {
-            return Ok(text);
-        }
         let mut changed = false;
         if text.contains("\\u") {
-            text = serde_json::from_str::<String>(&format!("\"{text}\"")).map_err(|_| {
-                reject(Rule::P006);
-                ()
-            })?;
-            changed = true;
+            match serde_json::from_str::<String>(&format!("\"{text}\"")) {
+                Ok(value) => {
+                    text = value;
+                    changed = true;
+                }
+                Err(_) if strict => return None,
+                Err(_) => (),
+            }
         }
-        let bytes = text.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%'
-                && i + 2 < bytes.len()
-                && bytes[i + 1].is_ascii_hexdigit()
-                && bytes[i + 2].is_ascii_hexdigit()
-            {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).map_err(|_| {
-                    reject(Rule::P006);
-                    ()
-                })?;
-                out.push(u8::from_str_radix(hex, 16).map_err(|_| {
-                    reject(Rule::P006);
-                    ()
-                })?);
-                i += 3;
-                changed = true;
-            } else {
+        if text.contains('%') {
+            let bytes = text.as_bytes();
+            let mut out = Vec::with_capacity(bytes.len());
+            let mut i = 0;
+            while i < bytes.len() {
+                if bytes[i] == b'%' && i + 2 < bytes.len() {
+                    let high = (bytes[i + 1] as char).to_digit(16);
+                    let low = (bytes[i + 2] as char).to_digit(16);
+                    if let (Some(h), Some(l)) = (high, low) {
+                        out.push((h * 16 + l) as u8);
+                        i += 3;
+                        changed = true;
+                        continue;
+                    }
+                }
                 out.push(bytes[i]);
                 i += 1;
             }
+            text = if strict {
+                String::from_utf8(out).ok()?
+            } else {
+                String::from_utf8_lossy(&out).into_owned()
+            };
         }
-        text = String::from_utf8(out)
-            .map_err(|_| {
-                reject(Rule::P006);
-                ()
-            })?
-            .nfkc()
-            .collect();
         if !changed {
-            return Ok(text);
+            return Some(text);
         }
+        text = text.nfkc().collect();
     }
-    // No unbounded decoding and no acceptance of unresolved encodings.
-    if text.contains("\\u")
-        || text
-            .as_bytes()
-            .windows(3)
-            .any(|b| b[0] == b'%' && b[1].is_ascii_hexdigit() && b[2].is_ascii_hexdigit())
+    if strict
+        && (text.contains("\\u")
+            || text
+                .as_bytes()
+                .windows(3)
+                .any(|b| b[0] == b'%' && b[1].is_ascii_hexdigit() && b[2].is_ascii_hexdigit()))
     {
-        reject(Rule::P006);
-        return Err(());
+        return None;
     }
-    Ok(text)
-}
-
-pub(super) fn check_text(raw: &str) -> Result<(), ()> {
-    let text = decoded(raw)?;
-    if text.chars().any(|c| {
-        matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
-        '\u{2060}'..='\u{206f}' | '\u{feff}')
-    }) {
-        reject(Rule::P003);
-        return Err(());
-    }
-    crate::privacy::check_text(&text).map_err(|_| ())
-}
-
-pub(super) fn validate(value: &Value) -> Result<(), ()> {
-    fn walk(value: &Value, depth: usize) -> Result<(), ()> {
-        if depth > 12 {
-            reject(Rule::P004);
-            return Err(());
-        }
-        match value {
-            Value::String(s) => check_text(s),
-            Value::Object(o) => {
-                for (key, value) in o {
-                    let _field = Field::child(key);
-                    {
-                        let _key = Field::child("$key");
-                        crate::privacy::check_text(&decoded(key)?).map_err(|_| ())?;
-                    }
-                    walk(value, depth + 1)?;
-                }
-                Ok(())
-            }
-            Value::Array(a) => a.iter().try_for_each(|v| {
-                let _field = Field::child("[*]");
-                walk(v, depth + 1)
-            }),
-            _ => crate::privacy::validate(value).map_err(|_| ()),
-        }
-    }
-    walk(value, 0)
+    Some(text)
 }
 
 pub(super) fn in_scope(value: &Value, within: &dyn Fn(&str) -> bool) -> bool {
     match value {
-        Value::String(s) => decoded(s).is_ok_and(|s| {
-            let ok = super::observations::in_scope(&s, within);
+        Value::String(s) => {
+            let decoded = comparison(s);
+            let ok = super::observations::in_scope(s, within)
+                && (*s == decoded || super::observations::in_scope(&decoded, within));
             if !ok {
                 reject(Rule::S001);
             }
             ok
-        }),
+        }
         Value::Object(o) => o.iter().all(|(k, v)| {
             let _field = Field::child(k);
             let key_ok = {

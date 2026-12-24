@@ -329,7 +329,6 @@ pub(crate) enum Rule {
     P001,
     P003,
     P004,
-    P005,
     P006,
     F001,
     F002,
@@ -423,7 +422,7 @@ pub(crate) fn reject(rule: Rule) {
         return;
     };
     let reason = match rule {
-        Rule::P001 | Rule::P003 | Rule::P004 | Rule::P005 | Rule::P006 => Reason::FormatUnsupported,
+        Rule::P001 | Rule::P003 | Rule::P004 | Rule::P006 => Reason::FormatUnsupported,
         Rule::F007 => Reason::ToolFailed,
         Rule::S001 | Rule::S002 => Reason::ScopeRejected,
         Rule::E001 | Rule::E002 => Reason::EvidenceMissing,

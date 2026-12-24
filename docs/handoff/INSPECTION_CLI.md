@@ -82,6 +82,8 @@ oncall-ade card OPS-401
 
 **判讀方式**
 
+請分開核對回覆、參考來源與本案引文。即使 `adoption=verified`，同輪的手冊也可能因資料格式而被隔離。檢查 `reference`、`rules`、`evidence_count` 及卡片狀態，並比對本輪原文。開發版取消長整數門檻。一般文字中的百分比字串無須成功解碼，明確指定的工具目標仍須通過解碼和案件範圍核對。
+
 - 結束碼 0 表示已取得結果。先檢查 `tool_failed`、`reference` 與 `rules`。`validation=passed` 仍可能有工具錯誤或資料已被隔離（`quarantined`）。
 - 完整回合先看 `validation`，再看 `adoption`。開發版將收到回答和建立查證紀錄分開處理。即使無法建立紀錄，仍可讀取同一輪的原文。只有工具的指令仍單獨檢查來源。
 - `source_eligible=false` 表示工具來源無法通過範圍或結構檢查。結合 `rules` 查看原因。`true` 仍可能只有參考資料或工具自己的失敗訊息。

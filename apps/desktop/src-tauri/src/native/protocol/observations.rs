@@ -259,7 +259,16 @@ pub(super) fn reference(
         }
     }
     if matches!(role, Reference::Sop) {
+        // A missing result or a transport flag is not a document. The
+        // same characters inside a string field are literal text.
         let plain = match &value {
+            None if matches!(
+                serde_json::from_str::<Value>(raw),
+                Ok(Value::Null | Value::Bool(_))
+            ) =>
+            {
+                None
+            }
             None => Some(raw),
             Some(Value::String(text)) => Some(text.as_str()),
             _ => None,
@@ -322,7 +331,7 @@ pub(super) fn reference(
             allowed
                 && targets_allowed(&v, scope.target)
                 && super::reference_privacy::in_scope(&v, within)
-                && super::reference_privacy::validate(&v).is_ok()
+                && crate::privacy::validate(&v).is_ok()
         }
     };
     Some(if allowed {
@@ -356,8 +365,8 @@ fn unsupported_reference(
         v => !v.is_array() && !v.is_object(),
     };
     let malformed = match value {
-        Some(v) => super::reference_privacy::validate(v).is_err(),
-        None => super::reference_privacy::check_text(raw).is_err(),
+        Some(v) => crate::privacy::validate(v).is_err(),
+        None => crate::privacy::check_text(raw).is_err(),
     };
     if malformed {
         return History::Restricted;
@@ -435,7 +444,7 @@ fn identifier_allowed(key: &str, value: &Value, allowed: &dyn Fn(&str) -> bool) 
     let Some(raw) = value.as_str() else {
         return generic && value.is_number();
     };
-    let Ok(decoded) = super::reference_privacy::decoded(raw) else {
+    let Ok(decoded) = super::reference_privacy::identifier(raw) else {
         return false;
     };
     let id = decoded.trim();
@@ -534,14 +543,13 @@ pub(super) fn ticket_reading(raw: &str, input: Option<&Value>, id: &str) -> Tick
 }
 
 // Keep both representations for the copy guard, never as source evidence.
-fn reference_copy(copies: &mut Vec<String>, text: &str) {
-    copies.push(normalize(text));
-    if let Ok(decoded) = super::reference_privacy::decoded(text) {
-        let decoded = normalize(&decoded);
-        if decoded != normalize(text) {
-            copies.push(decoded);
-        }
+pub(super) fn reference_copy(copies: &mut Vec<String>, text: &str) {
+    let original = normalize(text);
+    let decoded = normalize(&super::reference_privacy::comparison(text));
+    if decoded != original {
+        copies.push(decoded);
     }
+    copies.push(original);
 }
 
 fn history_hits(
@@ -563,7 +571,7 @@ fn history_hits(
         };
         // The upstream model has already seen the raw result. Keep the
         // existing structure and size limits for full-detail responses.
-        if super::reference_privacy::validate(item).is_err()
+        if crate::privacy::validate(item).is_err()
             || row.iter().any(|(field, value)| {
                 let _field = Field::child(field);
                 let invalid = matches!(
@@ -693,16 +701,10 @@ fn summary_text(s: &str, within: &dyn Fn(&str) -> bool, history: bool) -> bool {
         return false;
     }
     if history {
-        let Ok(decoded) = super::reference_privacy::decoded(s) else {
-            return false;
-        };
-        if decoded.len() > 1024 {
-            reject(Rule::P001);
+        if crate::privacy::check_history_summary(s).is_err() {
             return false;
         }
-        if crate::privacy::check_history_summary(&decoded).is_err() {
-            return false;
-        }
+        let decoded = super::reference_privacy::comparison(s);
         if !within(&decoded) {
             reject(Rule::S001);
             return false;
@@ -730,11 +732,7 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
         let _field = Field::child(field);
         match field.as_str() {
             "key" | "summary" => (),
-            "rank" | "score" if ranked && value.is_number() => {
-                if super::reference_privacy::validate(value).is_err() {
-                    return false;
-                }
-            }
+            "rank" | "score" if ranked && value.is_number() => (),
             _ => {
                 reject(Rule::F006);
                 return false;
@@ -745,7 +743,7 @@ fn summary_only(v: &Value, within: &dyn Fn(&str) -> bool, ranked: bool) -> bool 
         let _key = Field::child("key");
         if !row.get("key").and_then(Value::as_str).is_some_and(|id| {
             crate::model::company::assigned::valid_id(id)
-                && (!ranked || super::reference_privacy::check_text(id).is_ok())
+                && (!ranked || crate::privacy::check_text(id).is_ok())
         }) {
             reject(Rule::F003);
             return false;

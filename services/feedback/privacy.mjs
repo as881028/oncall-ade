@@ -5,8 +5,7 @@ const invalid = (s) =>
 export function permitted(value, depth = 0) {
   if (depth > 12) return false;
   if (typeof value === "string") return !invalid(value);
-  if (typeof value === "number")
-    return Number.isSafeInteger(value) && Math.abs(value) < 100_000_000_000;
+  if (typeof value === "number") return Number.isSafeInteger(value);
   if (value && typeof value === "object")
     return Object.entries(value).every(
       ([k, v]) => !invalid(k) && permitted(v, depth + 1),

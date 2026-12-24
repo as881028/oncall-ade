@@ -99,12 +99,7 @@ pub(crate) fn historical_records<'de, D: serde::Deserializer<'de>>(
 }
 
 fn safe(text: &str) -> bool {
-    !text.trim().is_empty()
-        && crate::privacy::check_history_summary(text).is_ok()
-        && !text.chars().any(|c| {
-            matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
-            '\u{2060}'..='\u{206f}' | '\u{feff}')
-        })
+    !text.trim().is_empty() && crate::privacy::check_history_summary(text).is_ok()
 }
 
 // Local proofs have a narrower source contract than display matching.
@@ -241,12 +236,16 @@ mod tests {
                 serde_json::from_value(serde_json::json!({"rows":[value.clone()]})).unwrap();
             assert_eq!(parsed.rows.len(), 1);
             assert!(crate::privacy::validate(&value).is_ok());
-            for bad in ["", "bad\u{0001}", "bad\u{200b}"] {
+            for sample in ["", "bad\u{0001}", "bad\u{200b}"] {
                 let mut v = value.clone();
-                v["quote"] = serde_json::json!(bad);
+                v["quote"] = serde_json::json!(sample);
                 let parsed: Stored =
                     serde_json::from_value(serde_json::json!({"rows":[v]})).unwrap();
-                assert!(parsed.rows.is_empty());
+                if sample.is_empty() || sample.chars().any(char::is_control) {
+                    assert!(parsed.rows.is_empty());
+                } else {
+                    assert_eq!(parsed.rows[0].quote, sample);
+                }
             }
         }
     }
@@ -446,10 +445,10 @@ mod tests {
                     .unwrap()
                     .covers(id, &exact));
             }
-            for tail in ["，OPS-402 狀態", "\u{200b}"] {
-                let text = format!("{quote}{tail}");
-                assert!(verify(&text, &text, false, false, &input).is_empty());
-            }
+            let text = format!("{quote}\u{200b}");
+            assert!(verify(&text, &text, false, false, &input)[0].covers(id, &text));
+            let other = format!("{quote}，OPS-402 狀態");
+            assert!(verify(&other, &other, false, false, &input).is_empty());
         }
     }
 

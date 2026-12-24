@@ -103,9 +103,8 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
         {
             continue;
         }
-        let line = format!("MCP OpenCode · {quote}");
-        check_text(&line).ok()?;
-        evidence.push(line);
+        check_text(quote).ok()?;
+        evidence.push(format!("MCP OpenCode · {quote}"));
     }
     // OpenCode can return three complete fields even for a general question
     // or runbook. Check each one before adding display labels, just as for an

@@ -149,6 +149,9 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
     let syntax = "請指定一張待辦，例如「提醒我 30 分鐘後看 CI-3142」或「取消提醒 CI-3142」。時間為 1 至 1440 分鐘。";
     let args = args.trim_end_matches(['!', '.']).trim();
     let (token, minutes) = if cancel.is_some() {
+        if !command_targets(args) {
+            return Ok(false);
+        }
         if args.is_empty() || args.contains(char::is_whitespace) {
             return Err(syntax.into());
         }
@@ -163,7 +166,20 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
             )
             .unwrap()
         });
-        let captures = DELAY.captures(args).ok_or(syntax)?;
+        let Some(captures) = DELAY.captures(args) else {
+            // Report incomplete schedules locally. A sentence about reminders
+            // with no schedule or target list remains an ordinary question.
+            static SCHEDULE: LazyLock<Regex> = LazyLock::new(|| {
+                lookup_pattern(
+                    r"^(?:我\s*)?<target>?\s*(?:[+-]?[0-9.]*\s*分鐘\s*後\s*(?:查看|看)?\s*<target>?)?$",
+                )
+            });
+            return if matches_arguments(&SCHEDULE, args) {
+                Err(syntax.into())
+            } else {
+                Ok(false)
+            };
+        };
         let (id, duration) = if captures.get(1).is_some() {
             (2, 1)
         } else {
@@ -184,8 +200,11 @@ fn reminder(b: &mut Board, cmd: &str, t: u64) -> Result<bool, String> {
 }
 
 pub(super) fn query_body(cmd: &str) -> &str {
-    request_body(cmd)
-        .trim_end_matches(['。', '！', '？', '?', '!', '.'])
+    trim_punctuation(request_body(cmd))
+}
+
+fn trim_punctuation(text: &str) -> &str {
+    text.trim_end_matches(['。', '！', '？', '?', '!', '.'])
         .trim_end()
 }
 
@@ -202,6 +221,20 @@ fn lookup_pattern(syntax: &str) -> Regex {
     );
     let targets = format!(r"({reference}(?:\s*(?:和|與|及|跟|或|、|,|/|\+)?\s*{reference})*)");
     Regex::new(&syntax.replace("<target>", &targets)).unwrap()
+}
+
+// Only a missing argument or a complete list of command arguments can
+// be a target error. A verb prefix does not reserve the rest of a sentence.
+pub(crate) fn command_targets(args: &str) -> bool {
+    static TARGETS: LazyLock<Regex> = LazyLock::new(|| lookup_pattern(r"^<target>?$"));
+    matches_arguments(&TARGETS, args)
+}
+
+// Normalize only for recognizing an invalid local command. Never execute
+// an action on the basis of a transformed target.
+fn matches_arguments(pattern: &Regex, args: &str) -> bool {
+    let normalized = args.nfkc().collect::<String>();
+    pattern.is_match(trim_punctuation(&normalized))
 }
 
 fn lookup_id(b: &Board, token: &str, scope: Option<&str>) -> Result<Option<String>, String> {
@@ -635,8 +668,10 @@ fn route(b: &mut Board, q: &str, t: u64, ai: bool) -> Result<bool, String> {
             "查狀態",
         ]
         .iter()
-        .any(|v| verb.starts_with(v))
-        {
+        .any(|v| {
+            verb.strip_prefix(v)
+                .is_some_and(|args| command_targets(args.trim()))
+        }) {
             return Err("請一次指定一個完整單號，例如「重查 CI-3142」".into());
         }
         return Ok(false);

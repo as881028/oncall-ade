@@ -110,5 +110,5 @@ fn shape_limits_do_not_depend_on_field_names_or_vocabulary() {
     }
     assert!(validate(&v).is_ok());
     assert!(validate(&serde_json::json!([v])).is_err());
-    assert!(validate(&serde_json::json!(100_000_000_000u64)).is_err());
+    assert!(validate(&serde_json::json!(100_000_000_000u64)).is_ok());
 }

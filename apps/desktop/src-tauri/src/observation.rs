@@ -196,6 +196,9 @@ pub fn command(b: &mut Board, q: &str, t: u64) -> Result<bool, String> {
     } else {
         return Ok(false);
     };
+    if !crate::model::control::command_targets(token.trim()) {
+        return Ok(false);
+    }
     let id = crate::model::control::case_id(b, token.trim())?;
     let c = b
         .cases

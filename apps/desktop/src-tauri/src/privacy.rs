@@ -53,10 +53,6 @@ pub fn validate(v: &Value) -> Result<(), String> {
                 let _field = Field::child("[*]");
                 walk(item, depth + 1)
             }),
-            Value::Number(n) if n.as_u64().is_some_and(|n| n >= 100_000_000_000) => {
-                reject(Rule::P005);
-                Err(DENIED.into())
-            }
             _ => Ok(()),
         }
     }

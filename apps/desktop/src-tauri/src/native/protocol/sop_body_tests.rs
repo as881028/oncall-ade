@@ -74,7 +74,7 @@ fn sop_examples_are_context_only_and_cannot_select_a_ticket() {
     ] {
         context_only(json!({"result":body(24*1024)+tail}));
     }
-    isolated(run(json!({"result":body(24*1024)+"%FF"}), draft()));
+    context_only(json!({"result":body(24*1024)+"%FF"}));
     for tail in [" version %76%32", r" version \u0076\u0032"] {
         let turn = run(json!({"result":body(24*1024)+tail}), draft()).unwrap();
         assert_current_quote(&turn);
@@ -146,7 +146,7 @@ fn history_and_unregistered_sources_do_not_get_sop_role_or_limit() {
         Some("OPS-401"),
     ));
     assert!(crate::privacy::check_text(&body(4097)).is_err());
-    assert!(reference_privacy::check_text(&body(4097)).is_err());
+    assert!(!sop_body::short_text(&body(4097), 4096));
     let rows = receipt(
         "unregistered",
         json!({"id":"OPS-401"}),
@@ -289,13 +289,13 @@ fn plain_sop_keeps_size_scope_shape_and_reference_boundaries() {
         "https://user:fixture@example.invalid",
         "user@example.invalid",
         "OPS-402 token 更新失敗",
+        "{malformed",
+        "[malformed",
     ] {
         context_only(json!(raw));
     }
     for raw in [
         "token 更新失敗\u{0001}",
-        "{malformed",
-        "[malformed",
         "{\"document\":\"Azure token 更新失敗\"}",
     ] {
         let result = run(json!(raw), draft());
@@ -384,6 +384,7 @@ fn registered_sop_lists_check_each_row_and_the_remaining_metadata() {
     let exact = format!("token{}", " ".repeat(1019));
     let rows = json!([{"key":"ARCH-901", "summary":exact, "rank":1}]);
     context_only(json!({"results":rows, "kb":"guide"}));
+    context_only(json!({"results":[{"key":"ARCH-901", "summary":"token %FF"}]}));
     context_only(json!({"results":rows, "kb":{"token":"SYNTHETIC"}}));
     context_only(json!({"results":[{"key":"ARCH-901", "summary":"token %4fPS-402"}]}));
     context_only(json!({"results":[{"key":"ARCH-901", "summary":"token"},
@@ -393,7 +394,6 @@ fn registered_sop_lists_check_each_row_and_the_remaining_metadata() {
         json!({"results":rows, "kb":"OPS-402"}),
         json!({"results":[{"key":"ARCH-901", "summary":"token", "content":"extra"}]}),
         json!({"results":[{"key":"ARCH-901", "summary":format!("{exact}x")}]}),
-        json!({"results":[{"key":"ARCH-901", "summary":"token %FF"}]}),
     ] {
         isolated(run(bad, draft()));
     }
@@ -437,7 +437,8 @@ fn registered_sop_preserves_numeric_text_and_bracketed_headlines() {
         context_only(json!({"result":{"results":[{"key":"ARCH-901","summary":text}]}}));
     }
     context_only(json!([{"key":"ARCH-901","summary":"[部署] OPS-402"}]));
-    for text in ["[malformed", "[{\"id\":\"other\"}]", "%5B%22other%22%5D"] {
+    context_only(json!([{"key":"ARCH-901","summary":"[malformed"}]));
+    for text in ["[{\"id\":\"other\"}]", "%5B%22other%22%5D"] {
         isolated(run(json!([{"key":"ARCH-901","summary":text}]), draft()));
     }
 }
@@ -459,7 +460,11 @@ fn registered_sop_keeps_numeric_metadata_checks() {
                 json!({"results":[row]}),
                 json!({"result":{"results":[row]}}),
             ] {
-                isolated(run(output, draft()));
+                if value.is_number() {
+                    context_only(output);
+                } else {
+                    isolated(run(output, draft()));
+                }
             }
         }
     }

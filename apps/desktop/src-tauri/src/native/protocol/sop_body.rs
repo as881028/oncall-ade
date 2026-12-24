@@ -22,48 +22,25 @@ pub(super) fn matches(value: &Value) -> bool {
     })
 }
 
-// A title in brackets can start any registered text field. Check the
-// entire value for JSON before distinguishing a heading from a broken array.
-fn document_text(s: &str) -> bool {
-    let s = s.trim();
-    if s.is_empty() || s.starts_with(['{', '"']) {
-        return false;
-    }
-    if let Ok(value) = serde_json::from_str::<Value>(s) {
-        return value.is_number();
-    }
-    if let Some(rest) = s.strip_prefix('[') {
-        return rest.split_once(']').is_some_and(|(title, _)| {
-            !title.trim().is_empty() && !title.contains(['[', '{', '"'])
-        });
-    }
-    true
-}
-
-// A registered SOP only supplies context. Its text is never admitted as
-// evidence or used to select a Ticket. Only metadata can specify a target.
-fn decoded_text(raw: &str, limit: usize) -> Result<String, History> {
-    let text = reference_privacy::decoded_limit(raw, limit).map_err(|_| History::Restricted)?;
-    if text.len() > limit {
+// A heading, quoted example or escape sequence is ordinary document text.
+// A complete second structured payload cannot be used as a document.
+fn document_text(raw: &str, limit: usize) -> Result<(), History> {
+    if raw.len() > limit {
         reject(Rule::P001);
         return Err(History::Restricted);
     }
-    crate::privacy::check_reference_prose(&text).map_err(|_| History::Restricted)?;
-    let invalid = text.chars().any(|c| {
-        matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' |
-                '\u{2060}'..='\u{206f}' | '\u{feff}')
-    });
-    if invalid {
-        reject(Rule::P003);
-        return Err(History::Restricted);
-    }
-    // Check the original form and its decoded counterpart. Neither may
-    // smuggle a second serialized payload in place of a document.
-    if !document_text(raw) || !document_text(&text) {
+    crate::privacy::check_reference_prose(raw).map_err(|_| History::Restricted)?;
+    let structured = |s: &str| {
+        matches!(
+            crate::native::source_json::output(s),
+            Ok(Some(Value::Array(_) | Value::Object(_))) | Err(())
+        )
+    };
+    if raw.trim().is_empty() || structured(raw) || structured(&reference_privacy::comparison(raw)) {
         reject(Rule::F003);
         return Err(History::Quarantined);
     }
-    Ok(text)
+    Ok(())
 }
 
 pub(super) fn classify(
@@ -95,7 +72,7 @@ pub(super) fn classify(
             reject(Rule::P001);
             return Some(History::Restricted);
         }
-        if reference_privacy::validate(kb).is_err() {
+        if crate::privacy::validate(kb).is_err() {
             return Some(History::Restricted);
         }
         if !observations::targets_allowed(kb, scope.target)
@@ -107,12 +84,10 @@ pub(super) fn classify(
     }
     let _field = Field::child("result");
     let raw = value["result"].as_str()?;
-    let decoded = match decoded_text(raw, 32 * 1024) {
-        Ok(text) => text,
-        Err(reason) => return Some(reason),
-    };
-    copies.push(observations::normalize(raw));
-    copies.push(observations::normalize(&decoded));
+    if let Err(reason) = document_text(raw, 32 * 1024) {
+        return Some(reason);
+    }
+    observations::reference_copy(copies, raw);
     // Metadata is only checked and denied as copied text. It is never a
     // reading, source excerpt, prompt addition or displayed identifier.
     fn protect(value: &Value, copies: &mut Vec<String>) {
@@ -129,10 +104,7 @@ pub(super) fn classify(
             }
             Value::String(s) => {
                 if !s.is_empty() {
-                    copies.push(observations::normalize(s));
-                    if let Ok(decoded) = reference_privacy::decoded(s) {
-                        copies.push(observations::normalize(&decoded));
-                    }
+                    observations::reference_copy(copies, s);
                 }
             }
             Value::Null => (),
@@ -148,5 +120,5 @@ pub(super) fn classify(
 // Only registered plain text and the summary field of a validated SOP
 // result row can use these smaller budgets. Metadata stays independent.
 pub(super) fn short_text(raw: &str, limit: usize) -> bool {
-    decoded_text(raw, limit).is_ok()
+    document_text(raw, limit).is_ok()
 }

@@ -314,9 +314,8 @@ fn check_reference_boundary(name: &str, output: Value, text: &str) {
         ),
         Some("OPS-401"),
     );
-    let malformed_or_foreign = (name == "desk_search" && text.contains("OPS-402"))
-        || text.contains(['\u{0001}', '\u{200b}'])
-        || (name == "desk_manual" && text.starts_with('"'));
+    let malformed_or_foreign =
+        (name == "desk_search" && text.contains("OPS-402")) || text.contains('\u{0001}');
     if !malformed_or_foreign {
         let turn = result.unwrap();
         assert_current_quote(&turn);
@@ -428,10 +427,10 @@ fn reference_wording_never_changes_source_eligibility() {
 }
 
 #[test]
-fn maintenance_prose_preserves_decoded_summary_budget() {
+fn maintenance_prose_uses_the_original_summary_budget() {
     let text = format!("password reset。{}", "ﷺ".repeat(100));
     assert!(text.len() < 1024);
-    assert!(!accepted(
+    assert!(accepted(
         json!({"results":[{"key":"ARCH-901","summary":text}]})
     ));
     let text = format!(
