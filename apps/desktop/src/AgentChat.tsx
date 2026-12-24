@@ -1193,7 +1193,9 @@ export function AgentChat({
                   <div className="byline">
                     <b>{row.mine ? "你" : simple ? "值班助手" : "ADE"}</b>
                     <small>{time(row.time)}</small>
-                    {c && <button onClick={() => open(c.id)}>{c.id} ↗</button>}
+                    {c && <button type="button" onClick={() => open(c.id)}>
+                      {simple && row.current ? `查看 ${c.id} 詳情` : `${c.id} ↗`}
+                    </button>}
                     {row.current && c && !c.review?.at && c.prompt?.kind !== "follow_up" &&
                       <JiraTicket b={b} c={c}/>}
                     {(destination?.mode === "answer" || destination?.mode === "question" ||
@@ -1439,7 +1441,7 @@ export function AgentChat({
                           OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
                         </button>
                       )}
-                      <button onClick={() => open(c.id)}>查看詳情</button>
+                      {!simple && <button type="button" onClick={() => open(c.id)}>查看詳情</button>}
                       {(advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
                     </div>
                   )}
