@@ -431,7 +431,7 @@ function Details({
                 </p>
                 {round === "standard" && (advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
                 {round==="standard" && !b.model.questions?.[c.id] && s?.agent_dispatch && !c.alert && b.model.analysis_engine==="opencode" &&
-                  <OpenCodeFinalReply id={c.id} generation={s.generation} running={active}/>}
+                  <OpenCodeFinalReply id={c.id} generation={s.generation} running={active} simple={!advanced && b.model.enabled}/>}
                 {round === "standard" && c.alert && s && b.model.final_keys?.includes(`alert-${c.id}-${s.generation}`) &&
                   <LocalFinalReply key={`alert-${c.id}-${s.generation}`} replyKey={`alert-${c.id}-${s.generation}`}/>}
                 {issue && (

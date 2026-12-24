@@ -1212,7 +1212,8 @@ export function AgentChat({
                   {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
                   {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
                   {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
-                    !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation} running={c.sessions.standard.state==="running"}/>}
+                    !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation}
+                      running={c.sessions.standard.state==="running"} simple={simple}/>}
                   {activity && <small className="reviewBlock" data-comment-at={activity.at}>
                     {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
                       ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}

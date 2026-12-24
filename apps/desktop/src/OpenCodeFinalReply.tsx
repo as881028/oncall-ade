@@ -47,7 +47,7 @@ export function LocalFinalReply(props: {replyKey:string} | {id:string; revision:
   </section>;
 }
 
-export function OpenCodeFinalReply({id,generation,running}:{id:string;generation:number;running:boolean}) {
+export function OpenCodeFinalReply({id,generation,running,simple}:{id:string;generation:number;running:boolean;simple:boolean}) {
   const [view,setView]=useState<View>({parts:null,generation:null,state:"waiting",caseId:id});
   useEffect(() => {
     setView({parts:null, generation:null, state:"waiting", caseId:id});
@@ -61,7 +61,7 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
     <strong>OpenCode 本輪原文｜未經查證</strong>
     <p>僅本機暫存；證據採用判定另列。不代表可直接送出或寫回。</p>
     {current && <FinalText text={text} completion={view.completion} source_failed={view.source_failed}/>}
-    {!parts?.some(s=>s.length>0) && <p data-opencode-final-empty>{status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
+    {!text && <p data-opencode-final-empty>{status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
         : running && (status==="waiting_before_send" || status==="not_retained" || status==="waiting") ? "發送前：正在確認本案與 OpenCode 狀態。"
         : status==="no_text" ? "OpenCode 已結束本輪，但未回傳最終文字。"
         : status==="before_send" ? "未取得回覆｜發送前失敗。尚未確認送出，請核對本案狀態與 OpenCode 登入。"
@@ -71,7 +71,8 @@ export function OpenCodeFinalReply({id,generation,running}:{id:string;generation
         : status==="read_unconfirmed" ? "本機回條讀取未確認；未判定是否為權限或連線問題，請核對本機程式狀態。"
         : status==="not_retained" ? "本次啟動未保留此輪原文。重新查案才會取得新回覆，不會重播舊答案。"
         : "本案權限或狀態已改變，無法讀取此輪原文。"}</p>}
-    <OpenCodeProgress progress={current ? view.progress : null} received={!!parts?.some(p=>p.length>0)}/>
+    <OpenCodeProgress key={JSON.stringify([id,generation])} progress={current ? view.progress : null}
+      received={!!text} compact={simple && !running && view.completion === "complete" && !view.source_failed}/>
     {current && !!view.history_labels?.length && <aside data-history-references>
       <strong>本輪歷史搜尋參考｜非本案證據</strong>
       <p>由已登錄搜尋回條提供；只確認來源標記，不代表內容正確或授權讀取他案。</p>
