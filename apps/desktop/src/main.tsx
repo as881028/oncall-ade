@@ -1434,7 +1434,7 @@ function App() {
                     : "監控範圍內未見正式告警"}
                 </span>
               )}
-              <button
+              {(advanced || alerts.length > 0) && <button
                 onClick={() => {
                   search("");
                   team("全部");
@@ -1444,7 +1444,7 @@ function App() {
                 }}
               >
                 全部事件 {alerts.length} ›
-              </button>
+              </button>}
             </div>
           )}
           {cfg.onboarded && assignments && inbox && <AssignmentStatus status={assignments}/>}
