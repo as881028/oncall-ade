@@ -1,10 +1,7 @@
 import React from "react";
 import { AnswerText } from "./AnswerText";
-import { Converter } from "opencc-js/cn2t";
 import type { Advice, Board } from "./main";
 import { ChevronRight, AlertCircle, CheckCircle2, Clock3 } from "lucide-react";
-const convert = Converter({ from: "cn", to: "tw" });
-export const tw = (text: string) => convert(text);
 export function InvestigationBrief({conclusion, advice}: {conclusion: string; advice: Advice}) {
   return (
     <dl className="investigationBrief" aria-label="查證結果">

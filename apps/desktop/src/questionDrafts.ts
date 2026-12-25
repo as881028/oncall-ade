@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 import type {ChatDraft} from "./workOverview";
-import {canResumeDetail, type DetailOrigin} from "./questionReturn.ts";
+import {canResumeDetail, identity, type DetailOrigin} from "./questionReturn.ts";
 
 // These editors have different send paths. An empty id belongs to general
 // chat only. Keep the occurrence identity, never a copy of the whole Ticket.
@@ -8,10 +8,6 @@ type Round = "chat" | "standard" | "personal";
 type Draft = ChatDraft & {origin?:DetailOrigin};
 export type QuestionDrafts = Record<Round, Map<string,Draft>>;
 export type DraftEdit = {round:Round; id:string} & ({value:ChatDraft} | {submitted:ChatDraft});
-
-function identity({id,opened,assignee,alert,closed}: DetailOrigin) {
-  return {id,opened,assignee,alert,closed};
-}
 
 function current(b: Board, id: string, origin?: DetailOrigin) {
   const c = b.cases[id];

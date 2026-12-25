@@ -77,7 +77,7 @@ try {
   } finally {
     db.close();
   }
-  console.log("PASS chat-first picker, four counters, one scoped question, stale row rejection, urgent ordering, three-line summaries and drafts without duplicate dispatch or writeback");
+  console.log("PASS chat-first picker, four counters, one scoped question, stale row rejection, urgent ordering, inline previews and side pane and drafts without duplicate dispatch or writeback");
 } finally {
   fs.rmSync(home, {recursive:true, force:true, maxRetries:5});
 }

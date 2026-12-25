@@ -6,6 +6,8 @@ import {
   ArrowUp,
   ArrowDown,
   X,
+  Maximize2,
+  Minimize2,
   Activity,
 } from "lucide-react";
 import type { DraftEdit } from "./questionDrafts";
@@ -19,7 +21,8 @@ import { shiftCard, shiftLabels } from "./shiftStatus";
 import { WorkTools, type Panel } from "./WorkTools";
 import { useQuestionLinks } from "./QuestionLinks";
 import type { DetailShortcut } from "./detailVisit";
-import { otherCase, type QuestionEvent } from "./questionReturn";
+import { addressed, arrivals, conversationCase, interrupt, type Interruption } from "./replyTarget";
+import { canResumeDetail, identity, otherCase, type DetailOrigin, type QuestionEvent } from "./questionReturn";
 import { ScheduleList, scheduleAnchor, type ScheduleVisit } from "./ScheduleList";
 import { scheduleRows } from "./schedule";
 import { returnCases, returnSummary } from "./returnCases";
@@ -35,7 +38,7 @@ import { canReview, RecoveryTicket, Reply, ReviewEditors, ReviewPanel, ResumeRev
 import { NextAction, labels } from "./NextAction";
 import { FirstTaskActions, FirstTaskCard, priorityAnchor } from "./FirstTaskCard";
 import { ReminderReceipt } from "./ReminderDialog";
-import { tw, Evidence, InvestigationBrief } from "./Activity";
+import { Evidence, InvestigationBrief } from "./Activity";
 import { JiraTicket } from "./JiraTicket";
 import { AnswerText } from "./AnswerText";
 import { lastInvestigation } from "./reviewFacts";
@@ -242,7 +245,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         turn: t,
         previous: !t.sop && b.model.enabled ? previous : undefined,
         title: t.automatic ? "OpenCode · 自動初查 · " + c.title : i ? "追問結果 · " + c.title : title,
-        text: t.advice || s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer),
+        text: t.answer,
         advice: t.advice,
         evidence: t.evidence,
         reply:
@@ -344,7 +347,7 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
         ? "連續兩筆已回到門檻內，最後一筆排隊 " +
           w.samples[index].queue +
           " 件。"
-        : tw(w.finding) ||
+        : w.finding ||
           "排隊已持續超過 " + w.threshold + " 件，尚無查證結果。",
     });
   }
@@ -434,10 +437,10 @@ function lines(b: Board, assignments: ReturnType<typeof companyAssignments>): Li
       order: m.number * 2,
       time: m.time,
       title: result?.item ? m.title + " · " + result.item.title : m.title,
-      text: overview ? (day ? tw(m.text.split("\n", 1)[0]) : "")
+      text: overview ? (day ? m.text.split("\n", 1)[0] : "")
         : lookup ? lookup.id + " · 歷史查詢，請以最新案件狀態為準。"
         : ticket && !currentQuery ? ticket.id + " · 歷史查詢，請以最新轉回狀態為準。"
-        : m.advice || m.title.startsWith("OpenCode") || checked ? m.text : tw(m.text),
+        : m.text,
       advice: m.advice,
       evidence: result?.turn?.evidence ?? m.evidence,
       checked,
@@ -568,12 +571,19 @@ export function AgentChat({
   const ticketAI = ticketOpenCode(b);
   const events = lines(b, assignments);
   const shift = React.useMemo(() => simple ? shiftSummary(b,now) : undefined, [simple,b,now]);
-  // Keep the initial backlog behind one link. New messages after the
-  // operator's first question stay in the same conversation.
+  // Collapse the backlog once. An assignment that arrives after opening
+  // ADE must be visible even if the operator has never sent a question.
+  const [backlog] = useState(() => new Map(Object.values(b.cases).filter(c => canResumeDetail(c))
+    .map(c => [c.id, identity(c)])));
   const firstQuestion = events.findIndex(row => row.mine);
   const beforeChat = simple && !showHistory
     ? firstQuestion < 0 ? events.length : firstQuestion : 0;
-  const greet = !!shift && !showHistory && firstQuestion < 0;
+  function isNew(row: Line) {
+    const c = row.item;
+    return !!row.current && !!c && canResumeDetail(c) && (!backlog.has(c.id) || !canResumeDetail(c,backlog.get(c.id)));
+  }
+  const greet = !!shift && !showHistory && firstQuestion < 0 && !events.some(isNew);
+  const earlier = beforeChat > 0 && events.slice(0,beforeChat).some(row => !isNew(row));
   const {updates, latest} = caseTimeline(b, events);
   const priority = React.useMemo(() => taskPriority(b, now), [b, now]);
   const sourcesReady = b.model.enabled && !priority.gap;
@@ -623,6 +633,17 @@ export function AgentChat({
     });
   }, [events, revisions]);
   const selected = b.cases[scope];
+  const [peek, setPeek] = useState<DetailOrigin>();
+  const [wide, setWide] = useState(false);
+  const detail = simple && peek && canResumeDetail(b.cases[peek.id], peek) ? b.cases[peek.id] : undefined;
+  const detailIndex = detail ? locate(events, {id: detail.id, mode: "case"}) : -1;
+  const detailRow = events[detailIndex];
+  useLayoutEffect(() => {
+    if (detailIndex < 0) {
+      setPeek(undefined);
+      setWide(false);
+    }
+  }, [detailIndex]);
   const unavailable = !!scope && (!visibleCase(selected) || selected.closed || selected.unlisted);
   const draft = drafts.get(scope);
   const hidden = !!scope && !visibleCase(selected);
@@ -634,6 +655,18 @@ export function AgentChat({
     (mode === "command" || (!mode && !scope && !draft && ((busy && !b.model.sent?.automatic) || !!command)));
   const q = editing !== undefined ? (stopped ? "" : revisions.get(editing) ?? revision?.text ?? "")
     : local ? command?.text ?? "" : hidden ? "" : draft?.text ?? "";
+  const [pending, setPending] = useState<Interruption>();
+  const previousBoard = useRef(b);
+  useLayoutEffect(() => {
+    const before = previousBoard.current;
+    previousBoard.current = b;
+    if (!simple) { setPending(undefined); return; }
+    // A draft already in progress belongs to its original conversation.
+    if (before === b || local || editing !== undefined) return;
+    const news = arrivals(before,b);
+    if (news.length) setPending(old => interrupt(old, conversationCase(before,scope), news, !!draft?.text));
+  }, [b, simple, scope, draft, local, editing]);
+  const questionTargets = pending && !pending.drafting && !local && editing === undefined ? pending : undefined;
   const draftPage = editing === undefined && b.model.enabled ? (local ? command : draft)?.page : undefined;
   const pageChanged = draftPage !== undefined && draftPage !== (currentPage?.number ?? 0);
   const rowPreview = draftPage !== undefined && numberedPreview(q, currentPage);
@@ -807,6 +840,7 @@ export function AgentChat({
     visitCase({id, mode, from: from?.id, update, dailyButton, previous: answerOrigin(from)}, stayInChat);
   }
   function visitCase(next: Jump, stayInChat = false) {
+    setPeek(undefined);
     if (!visibleCase(b.cases[next.id])) return;
     if (locate(events, next) < 0) {
       if (!stayInChat) open(next.id);
@@ -833,18 +867,31 @@ export function AgentChat({
       lock(false);
     }
   }
-  function inspectShift(id: string) {
-    // A scoped reply must not be sent to the previous Ticket. Its draft
-    // remains available via the existing resume controls.
-    if (scope && scope !== id && visibleCase(b.cases[id])) {
-      const item = b.cases[id];
-      selectScope(item.closed || item.unlisted ? "" : id);
-      setEditing(undefined);
-      changeMode(undefined);
+  const anchor = useRef<{element: HTMLElement; top: number} | undefined>(undefined);
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    const list = feed.current;
+    if (saved && saved.element.isConnected && list) {
+      list.scrollTop += saved.element.getBoundingClientRect().top - saved.top;
     }
-    // Opening a summary locates the original result, without running a query.
-    // A shared recovery can host this Ticket's only live review controls.
-    visitCase({id, mode:events.some(row => row.current && row.reviewMoved && row.item?.id === id) ? "task" : "case"});
+    anchor.current = undefined;
+  }, [detail?.id, wide]);
+  function rememberPosition() {
+    const list = feed.current;
+    if (!list) return;
+    const top = list.getBoundingClientRect().top;
+    const element = [...list.querySelectorAll<HTMLElement>(".line")].find(line => line.getBoundingClientRect().bottom > top);
+    if (element) anchor.current = {element,top:element.getBoundingClientRect().top};
+  }
+  function inspectShift(id: string) {
+    const c = b.cases[id];
+    if (!canResumeDetail(c) || locate(events, {id, mode:"case"}) < 0) {
+      visitCase({id, mode:"task"});
+      return;
+    }
+    showPanel(null);
+    if (detail?.id !== id) rememberPosition();
+    setPeek(identity(c));
   }
   function visitChange(origin: BriefVisit) {
     visitCase({id: origin.id, mode: "task", brief: origin, focusTarget:origin.refreshed ? "unread" : undefined});
@@ -911,6 +958,9 @@ export function AgentChat({
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
   function focus(id: string) {
+    setPending(undefined);
+    if (detail) rememberPosition();
+    setPeek(undefined);
     changeQuestions(otherCase(b,id));
     setEditing(undefined);
     changeMode(undefined);
@@ -958,7 +1008,7 @@ export function AgentChat({
       lock(false);
     }
   }
-  async function send(text: string, options: {choice?: string; submitted?: boolean; page?: number; localOnly?: boolean; results?: boolean} = {}) {
+  async function send(text: string, options: {target?: string; choice?: string; submitted?: boolean; page?: number; localOnly?: boolean; results?: boolean} = {}) {
     if (!text.trim() || sending || (options.submitted && blocked)) return;
     lock(true);
     try {
@@ -972,8 +1022,9 @@ export function AgentChat({
       const daily = b.model.enabled && /^(每日總結|今日總結|今天的總結|幫我總結今天的工作)[。？?]?$/.test(text.trim());
       const submittedCommand = options.submitted && local;
       const pageId = options.submitted && draftPage !== undefined ? "page:" + draftPage : "";
-      const ok = options.submitted && !local && scope
-        ? await act("ask_case", scope, text.trim())
+      const target = options.target ?? scope;
+      const ok = options.submitted && !local && target
+        ? await act("ask_case", target, text.trim())
         : options.page !== undefined
           ? await act("list_page", String(options.page), text)
           : daily
@@ -986,6 +1037,8 @@ export function AgentChat({
         else if (options.submitted) {
           if (!scope && mode === "draft") changeMode(old => old === "draft" ? undefined : old);
           if (draft) changeDraft({round:"chat",id:scope,submitted:draft});
+          if (options.target) focus(options.target);
+          else if (pending?.drafting) setPending(undefined);
         }
         end();
         if (options.results) reveal(true);
@@ -996,7 +1049,14 @@ export function AgentChat({
   }
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    void send(q, {submitted: true});
+    if (questionTargets) {
+      if (questionTargets.choosing || blocked || sending || !q.trim()) return;
+      const target = addressed(b, questionTargets, q);
+      if (target) void send(q, {submitted:true, target});
+      else setPending({...questionTargets, choosing:true});
+      return;
+    }
+    void send(q, {submitted:true});
   }
   async function requestInvestigation(item: Item) {
     if (sending || busy) return;
@@ -1020,10 +1080,10 @@ export function AgentChat({
     <ReviewEditors b={b} now={now}><div className={simple ? "chat simpleChat" : "chat"}>
       <div className="chatTop">
         <div className="avatar">
-          <Sparkles size={19} />
+          {simple ? <img src="icon.png" alt="" width={32} height={32}/> : <Sparkles size={19} />}
         </div>
         <div className="chatIdentity">
-          <b>{simple ? "值班助手" : "值班 Agent"}</b>
+          <b>{simple ? "ADE 值班對話" : "值班 Agent"}</b>
           {returnToDetail}
           {advanced && running.length > 0 && <button type="button" className="investigationCount" disabled={sending}
             title="查看進行中調查與共用單號" onClick={() => void send("進行中調查", {localOnly:true})}>
@@ -1054,7 +1114,7 @@ export function AgentChat({
           <CaseFinder b={b} visible={visible} button={searchButton} latest={latest}
             status={c => advanced || !b.model.enabled ? initialTicketLabel(b, c) ?? currentTarget(c, sourcesReady).label
               : shiftLabels[shiftCard(b,c,now).status]}
-            inspect={(id, proof) => jump(id, undefined, proof, true)} ask={focus}/>
+            inspect={(id, proof) => simple && !proof ? inspectShift(id) : jump(id, undefined, proof, true)} ask={focus}/>
           {requests.button}
           {b.model.enabled ? (
             <WorkTools b={b} shift={shift} askShift={askShift} sending={sending} brief={brief} panel={panel} setPanel={showPanel} act={act}
@@ -1084,6 +1144,13 @@ export function AgentChat({
         toggleReturns={() => showPanel(panel === "returns" ? null : "returns")}
         returnPanel={panel === "returns" && <ReturnList list={returns} visit={visitReturn}
           panel={{restore: restore && "returnId" in restore ? restore.returnId : undefined}}/>}/>}
+      <div className="chatColumns" onKeyDown={e => {
+        if (detail && e.key === "Escape" && !e.defaultPrevented) {
+          rememberPosition();
+          setPeek(undefined);
+        }
+      }}>
+      <div className="chatThread">
       <div
         ref={feed}
         className="scroll messages"
@@ -1096,9 +1163,9 @@ export function AgentChat({
         }}
       >
         <div className="chatWidth">
-          {beforeChat > 0 && <button type="button" className="showShiftHistory"
+          {earlier && <button type="button" className="showShiftHistory"
             onClick={() => {stick.current = true; revealHistory(true);}}>查看先前動態</button>}
-          {greet && shift && <ShiftGreeting shift={shift} ask={askShift} sending={sending}/>}
+          {greet && shift && <ShiftGreeting shift={shift} visit={inspectShift} ask={askShift} sending={sending}/>}
           {!events.length ? (greet ? null :
             <div className="chatWelcome">
               <div className="avatar">
@@ -1124,333 +1191,7 @@ export function AgentChat({
               新派單與監控異常會出現在這裡。回覆由你確認後自行送出。
             </p>
           )}
-          {events.slice(start).map((row, index) => {
-            const c = row.item, page = row.page;
-            const finalKey = row.current && c?.alert && c.sessions.standard
-              ? `alert-${c.id}-${c.sessions.standard.generation}` : row.id;
-            const hasFinal = b.model.final_keys?.includes(finalKey);
-            // Unopened automatic results stay short even when they arrive
-            // while the operator is writing a general question.
-            if (!advanced && b.model.enabled && row.current && c &&
-                (row.turn?.automatic || row.automatic ||
-                  (!row.turn?.chat_message && row.turn?.question === "首次唯讀查證")) &&
-                row !== landing && !edited(c)) {
-              return <div className="line" hidden={start + index < beforeChat} key={questions.key(row.id)}>
-                <div className="msg" data-line={row.id} data-case={c.id} data-current tabIndex={-1}>
-                  <ShiftPreview c={c} card={shiftCard(b,c,now)} visit={inspectShift}/>
-                </div>
-              </div>;
-            }
-            const investigation = row.current && c
-              ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
-            const activity = row.current && c && assignmentComment(c, !sourcesReady, now);
-            const comment = row.current && c && replyComment(c, !sourcesReady);
-            const work = row.overview && overviewPage(b, row.overview, now, totals);
-            const original = row.original?.id !== events[start + index - 1]?.id ? row.original : undefined;
-            const later = updates.get(row.id);
-            const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
-              ? reviewFacts(b, c) : undefined;
-            const controls = row === landing ? overviewActions ?? firstActions ?? resultActions : null;
-            const back = row !== landing || controls ? null : destination?.brief
-              ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
-                  back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
-              : destination?.schedule ? <button className="backToSchedule backToList" onClick={() => {
-                  if (sourceIndex >= 0) returnToList();
-                  else {showPanel("schedule", destination.schedule); navigate(undefined);}
-                }}>回到值班排程</button>
-              : destination?.returnFrom === "list" ? <button className="backToReturns backToList" onClick={() => {
-                  if (sourceIndex >= 0) returnToList();
-                  else {showPanel("returns", {returnId: destination.id}); navigate(undefined);}
-                }}>回到轉回清單</button>
-              : destination?.returnFrom === "status" && sourceIndex >= 0
-              ? <button className="backToReturnStatus backToList" onClick={returnToList}>回到轉回狀態</button>
-              : destination?.returnFrom === "case" && sourceIndex >= 0
-              ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
-              : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
-              ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
-              : destination?.returnFrom === "edits" && events[sourceIndex]?.unfinished
-              ? <button type="button" className="backToEdits backToList" onClick={returnToList}>回到未完成編輯</button>
-              : destination?.returnFrom === "investigations" && events[sourceIndex]?.investigations
-              ? <button type="button" className="returnInvestigation backToList" onClick={returnToList}>回到調查清單</button>
-              : fromPriority && events[sourceIndex]?.firstTask === "earlier"
-              ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
-              : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
-                  {destination?.mode === "answer" || destination?.dailyButton ? "回到每日總結"
-                    : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
-                </button> : null;
-            return (
-              <div className={row.mine ? "line mine" : "line"} hidden={start + index < beforeChat} key={questions.key(row.id)}>
-                {!row.mine && (
-                  <div className="avatar">
-                    <Sparkles size={16} />
-                  </div>
-                )}
-                <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current || undefined}
-                  data-follow-result={row.followResult && row.topics?.[0]}
-                  ref={row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
-                  data-closed={c && row.id === c.id+"-closed" || undefined}
-                  tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
-                  <div className="byline">
-                    <b>{row.mine ? "你" : simple ? "值班助手" : "ADE"}</b>
-                    <small>{time(row.time)}</small>
-                    {c && <button type="button" onClick={() => open(c.id)}>
-                      {simple && row.current ? `查看 ${c.id} 詳情` : `${c.id} ↗`}
-                    </button>}
-                    {row.current && c && !c.review?.at && c.prompt?.kind !== "follow_up" &&
-                      <JiraTicket b={b} c={c}/>}
-                    {(destination?.mode === "answer" || destination?.mode === "question" ||
-                      destination?.mode === "proof" || destination?.id === c?.id) && back}
-                  </div>
-                  {original && <button type="button" className="originalQuestion"
-                    onClick={() => {
-                      stick.current = false;
-                      navigate({mode: "question", id: original.id, from: row.id, previous: answerOrigin(row)});
-                    }}>
-                    <span>查看原問題 · {time(original.time)}</span>
-                    <b>{original.text}</b>
-                  </button>}
-                  {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
-                  {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
-                  {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
-                    !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation}
-                      running={c.sessions.standard.state==="running"} simple={simple}/>}
-                  {activity && <small className="reviewBlock" data-comment-at={activity.at}>
-                    {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
-                      ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}
-                  </small>}
-                  {later && <div className="laterUpdates" role="group" aria-label="查證後的變化">
-                    <span>後續進度</span>
-                    {later.map(change => change.kind === "closed"
-                      ? <span key={change.id}>{change.id} · {updateLabels.closed}</span>
-                      : <button type="button" key={change.id} data-kind={change.kind} data-later={change.id}
-                          title={time(change.at) + " · 前往查看"}
-                          onClick={() => jump(change.id, row, change)}>
-                          {change.id} · {updateLabels[change.kind]} →
-                        </button>)}
-                    {!sourcesReady && <span>來源待確認</span>}
-                  </div>}
-                  {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
-                  {row.investigations === "live"
-                    ? <InvestigationList rows={running} results={results} queue={resultQueue} gap={!sourcesReady} sources={sources}
-                        clear={() => changeView(old => clearResults(old, results))}
-                        visit={(id, owner) => visitInvestigation(id, owner, row.id)}/>
-                    : row.investigations === "earlier"
-                    ? <button type="button" className="askInvestigationsAgain openSchedule" disabled={sending}
-                        onClick={() => void send("進行中調查", {localOnly:true})}>查看目前進行中調查</button>
-                    : row.unfinished === "live"
-                    ? <UnfinishedEdits b={b} gap={!sourcesReady} sources={sources}
-                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"edits"}, true)}/>
-                    : row.unfinished === "earlier"
-                    ? <button type="button" className="askEditsAgain openSchedule" disabled={sending}
-                        onClick={() => void send("未完成編輯", {localOnly:true})}>查看目前未完成編輯</button>
-                    : row.firstTask === "live"
-                    ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
-                        target={item => currentTarget(item, sourcesReady).kind}
-                        visit={(id, related) => visitPriority(id, row.id, related)}/>
-                    : row.firstTask === "earlier"
-                    ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
-                        onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>
-                    : simple && row.statusId && row.title === "值班助手"
-                    ? <ShiftAnswer b={b} c={b.cases[row.statusId]} now={now}
-                        visit={() => visitCase({id:row.statusId!, mode:"task", from:row.id, returnFrom:"case"})}
-                        ask={() => focus(row.statusId!)}/>
-                    : row.statusId
-                    ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources} visible={visible}
-                        target={item => currentTarget(item, sourcesReady).kind}
-                        visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"case"}, true)}/>
-                    : row.returnTicket
-                    ? <ReturnStatus b={b} c={row.returnTicket} now={now} sources={sources} visit={id => visitReturn(id, row)}/>
-                    : row.returnView === "live"
-                    ? <ReturnList list={returns} visit={id => visitReturn(id, row)}/>
-                    : row.returnView === "earlier"
-                    ? <button className="openReturns openSchedule" onClick={() => showPanel("returns")}>查看目前轉回清單</button>
-                    : row.scheduleView === "live"
-                    ? <ScheduleList b={b} rows={schedule} now={now} act={act} pinCard={pinCard}
-                        visit={origin => visitCase({id: origin.id, mode: "task", from: row.id, schedule: origin})}/>
-                    : row.scheduleView === "earlier"
-                    ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>
-                    : row.day
-                    ? <DailySummary day={row.day} b={b} text={row.text} time={time}
-                        replyTasks={row === latestDaily ? replyTasks : undefined}
-                        replies={replies.get(row.day.start)} now={now}
-                        visitReply={(id, dailyButton) => visitCase({
-                          id, mode:"task", from:row.id, returnFrom:"dailyReplies", dailyButton,
-                        }, true)}
-                        hasUpdate={number => updates.has("agent-" + number)}
-                        visit={(number, button) => visitAnswer(number, row, button)}
-                        jump={(id, button) => jump(id, row, undefined, true, button)}/>
-                    : row.overview ? null
-                    : row.followResult
-                    ? <FollowSummary result={row.followResult} time={time}/>
-                    : row.id === "waiting" && b.model.subscription
-                    ? <PendingCheck model={b.model}/>
-                    : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
-                    : <AdoptionDetails separate={!!hasFinal || !!(row.current && c?.sessions.standard?.agent_dispatch &&
-                        (row.turn || c.sessions.standard.issue?.received))}>
-                        {b.model.question_links?.volatile?.includes(row.id)
-                          ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
-                              style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
-                          : row.advice ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
-                          : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
-                          : <AnswerText text={row.text}/>}
-                      </AdoptionDetails>}
-                  {row.current && row.turn && c?.sessions.standard?.state === "done" &&
-                    c.sessions.standard.runtime?.startsWith("OpenCode") &&
-                    row.turn === c.sessions.standard.turns.at(-1) &&
-                    <small data-runtime="">{c.sessions.standard.runtime} · {c.sessions.standard.model}</small>}
-                  {questions.steps(row.id)}
-                  {work && <OverviewCard board={b} now={now} page={work} latest={!!row.latestOverview} sending={sending}
-                    target={ticket => currentTarget(ticket, sourcesReady).kind}
-                    refresh={command => void send(command, {localOnly:true})}
-                    visit={id => visitCase({id, mode:"task", from:row.id, overviewSeen:new Map()}, true)}
-                    sources={sources}/>}
-                  {row.revision && (row.revision.reason
-                    ? <small className="revisionNotice">{row.revision.reason}</small>
-                    : <button type="button" className="editFailure" disabled={sending}
-                        onClick={() => editFailure(row.revision!.number)}>
-                        {revisions.has(row.revision.number) ? "繼續編輯" : "重新編輯"}
-                        {row.revision.scope ? " · " + row.revision.scope : " · 一般提問"}
-                      </button>)}
-                  {row.recovered && (
-                    <section className="recoveryList" aria-label="關聯工單現況">
-                      <strong>關聯工單 · {row.recovered.length} 件未結</strong>
-                      {row.recovered.map(ticket => (
-                        <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act} onEdit={keepReview}
-                          checkReturn={checkReturn(ticket.id)}
-                          back={destination?.id === ticket.id ? back : null}
-                          footer={destination?.id === ticket.id ? controls : null}
-                          inspect={() => jump(ticket.id, row)} />
-                      ))}
-                    </section>
-                  )}
-                  {row.reminderAt !== undefined && row.topics?.length === 1 &&
-                    <ReminderReceipt at={row.reminderAt} item={b.cases[row.topics[0]]}/>}
-                  {!!row.topics?.length && row.title !== "確認對象" && (
-                    <div className="topicLinks">
-                      {row.taskLinks && row.topics.length > 0 && <span>目前</span>}
-                      {row.topics.map(id => {
-                        if (id === "Runner Queue") return <button key={id} onClick={watch}>Runner Queue ↗</button>;
-                        const ticket = b.cases[id];
-                        if (!visibleCase(ticket)) return null;
-                        const link = row.taskLinks ? currentTarget(ticket, sourcesReady) : undefined;
-                        if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
-                        const topic = <button key={id} data-topic={id} data-target-kind={link?.kind}
-                          title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
-                          onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
-                          {link ? <><b>{id}</b>{link.label} →</> : <>{id} {b.model.enabled ? "↑" : "↗"}</>}
-                        </button>;
-                        if (!row.digest) return topic;
-                        const seq = ticket.update?.seq;
-                        return <span className="digestCase" key={id}>
-                          {topic}
-                          {seq && seq <= row.digest.through ?
-                            <ReadOne className="ackDigestCase" act={act} id={id}
-                              shown={{source: "digest", number: row.digest.number, seq}}/>
-                            : <small>{seq ? "有新異動" : "已讀"}</small>}
-                        </span>;
-                      })}
-                    </div>
-                  )}
-                  {visible && b.unified && sourcesReady && row.answerComment &&
-                    <AnswerComment item={row.answerComment} now={now}/>}
-                  {row.digest && !!row.topics?.length && (
-                    <div className="readChanges">
-                      {row.topics.some(id => (b.cases[id]?.update?.seq ?? Infinity) <= row.digest!.through)
-                        ? <button className="ackChanges" onClick={() => void act("ack_changes", String(row.digest!.number))}>
-                            標示本頁已讀
-                          </button>
-                        : <small>本頁顯示的版本已讀或已有更新</small>}
-                      {unread > 0 && <button onClick={() => send("異動摘要")}>查看最新未讀</button>}
-                    </div>
-                  )}
-                  {page && <div className="listPages" role="group" aria-label="清單翻頁">
-                    {page.index > 0 && <button disabled={sending}
-                      onClick={() => send("上一頁", {page: page.number})}>上一頁</button>}
-                    <small>第 {page.index + 1} / {page.pages} 頁</small>
-                    {page.index + 1 < page.pages && <button disabled={sending}
-                      onClick={() => send("下一頁", {page: page.number})}>下一頁</button>}
-                  </div>}
-                  {row.current && c && c.observation.since > 0 && <small className="observedCase">
-                    {time(c.observation.since)} 起由助手觀察，沿用現有巡檢。升級、資料異動、失聯或恢復會提醒。
-                    <button onClick={() => void act("take_back",c.id,String(c.observation.version))}>現在接回</button>
-                  </small>}
-                  {row.current && c && c.observation.reason && <small className="reviewBlock">
-                    助手已停止觀察 · {c.observation.reason}
-                  </small>}
-                  {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
-                  {row.current && c?.contact?.next === null && <small className="reviewBlock">
-                    {new Date(c.contact.at * 1000).toLocaleString("zh-TW")} 曾記錄已在外部回覆
-                    {comment && c.reply_comment && <> · {time(c.reply_comment.at)} {comment}</>}
-                    {comment && visible && b.unified && b.cases[c.id] === c && <ReplyCommentButton item={c}/>}
-                  </small>}
-                  {row.reply && c && (b.model.enabled ? (
-                    <details className="draftPreview" onToggle={e => {
-                      if (e.currentTarget.open) e.currentTarget.scrollIntoView({block: "nearest"});
-                    }}>
-                      <summary>回覆草稿 · 請先確認{edits[row.id] !== undefined && " · 已編輯"}</summary>
-                      <Reply c={c} draft={edits[row.id] ?? tw(c.sessions.standard.draft)}
-                        edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
-                    </details>
-                  ) : (
-                    <Reply c={c} draft={edits[row.id] ?? suggested(c)}
-                      edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
-                  ))}
-                  {row.evidence && facts?.history?.evidence !== row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
-                  {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
-                  {c && row.current && b.model.enabled && !c.alert && (
-                    row.reviewMoved ? (
-                      <button className="goToReview" onClick={() => jump(c.id)}>
-                        {c.prompt?.kind === "follow_up" ? "查看跟進" : c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
-                      </button>
-                    ) : <ReviewPanel key={c.id+"-"+c.review?.revision} b={b} c={c} act={act} facts={facts} onEdit={keepReview}/>
-                  )}
-                  {c && row.current && (
-                    <div className="contextActions">
-                      {investigation && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
-                        <button type="button" className="recheckCase" data-investigate={c.id}
-                          disabled={sending || !!investigation.reason}
-                          title={investigation.reason ?? ("交給主 Agent 派工 · " + investigation.provider)}
-                          onClick={() => void requestInvestigation(c)}>
-                          {row.sharingActive ? "另行查證本單" : investigation.label}
-                        </button>}
-                      {!c.unlisted && c.sessions.standard?.state !== "running" && (
-                        <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
-                      )}
-                      {advanced && b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
-                        disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
-                      {b.model.enabled && !c.alert && checkReturn(c.id)}
-                      {!investigation && !c.unlisted && c.contact?.next == null &&
-                        (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&
-                        c.sessions.standard?.state !== "running" && (
-                          <button className="recheckCase"
-                            onClick={() => act("standard", c.id, "重新查證")}
-                          >
-                            {row.sharingActive ? "另行查證本單" : b.model.enabled && (!cloud || (c.alert && !b.kuma))
-                              ? "查看來源摘要" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
-                          </button>
-                        )}
-                      {b.model.enabled && c.sessions.standard?.state === "running" && (
-                        <>
-                          <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>
-                            取消調查
-                          </button>
-                          {(c.sessions.standard.agent_dispatch || (c.alert && investigation)) && <small>{cancelDispatchHint}</small>}
-                        </>
-                      )}
-                      {advanced && b.model.enabled && !b.model.company && !cloud && !c.alert && !c.unlisted && (
-                        <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
-                          OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
-                        </button>
-                      )}
-                      {!simple && <button type="button" onClick={() => open(c.id)}>查看詳情</button>}
-                      {(advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
-                    </div>
-                  )}
-                  {c && c.id === destination?.id && controls}
-                </div>
-              </div>
-            );
-          })}
+          {events.slice(start).map((row, index) => renderLine(row, start + index))}
         </div>
       </div>
       <div className="composer chatWidth">
@@ -1462,6 +1203,18 @@ export function AgentChat({
           </button>
         )}
         <form onSubmit={submit}>
+          {questionTargets?.choosing && <section className="replyTargets" role="group" aria-label="你是問哪一張？">
+            <b>你是問哪一張？</b>
+            {[questionTargets.original, ...questionTargets.incoming].map((origin, i) => {
+              const c = b.cases[origin.id];
+              const live = canResumeDetail(c,origin);
+              return <button type="button" key={origin.id} data-target={origin.id}
+                disabled={!live || sending || blocked} onClick={() => void send(q,{submitted:true, target:origin.id})}>
+                <small>{i ? "剛收到" : "原本在聊"}</small>
+                {live ? <><strong>{c.id}</strong><span>{c.title}</span></> : "案件已變更"}
+              </button>;
+            })}
+          </section>}
           <ResumeReviews visit={resumeReview}/>
           {resumes.length > 0 && (
             <div className="resumeDrafts" role="group" aria-label="未送出的追問">
@@ -1507,7 +1260,7 @@ export function AgentChat({
           ) : scope ? (
             <div className="routing" data-scope={hidden ? "" : scope}>
               <strong aria-live="polite" id="questionScope">
-                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : "")}
+                {hidden ? "已無法查看這張單" : "追問 " + scope + (unavailable ? " · 目前無法追問" : simple ? " · " + selected.title : "")}
               </strong>
               <button type="button" className="leaveCase" onClick={() => focus("")}>
                 回一般對話{drafts.has("") ? "（有草稿）" : ""}
@@ -1588,6 +1341,8 @@ export function AgentChat({
               maxLength={900}
               onChange={(e) => {
                 const text = e.target.value;
+                if (pending && !local && editing === undefined && (pending.choosing || !text))
+                  setPending({...pending, choosing:false, drafting:false});
                 if (editing !== undefined) setRevisions(old => new Map(old).set(editing, text));
                 else if (local) setCommand(text ? numberedDraft(text, currentPage, command) : undefined);
                 else edit(scope, scope || !b.model.enabled ? {text} : numberedDraft(text, currentPage, draft));
@@ -1610,7 +1365,7 @@ export function AgentChat({
             <button
               className={local || editing !== undefined ? "primary runCommand" : "primary"}
               aria-label={editing !== undefined ? "重新送出問題" : local ? "執行本機指令" : "送出追問"}
-              disabled={!q.trim() || sending || blocked}
+              disabled={!q.trim() || sending || blocked || questionTargets?.choosing}
             >
               {editing !== undefined ? "重新提問" : local ? "執行" : <ArrowUp size={18} />}
             </button>
@@ -1620,6 +1375,349 @@ export function AgentChat({
           : cloud ? "個人 OpenCode 會依設定傳送查詢。請勿輸入公司資料、個資或憑證。"
           : "請勿輸入公司資料、個資或憑證。"}</small>
       </div>
+      </div>
+      {detail && detailRow && <aside className="shiftPane" data-wide={wide || undefined}
+        aria-label={detail.id + " 案件詳情"}>
+        <header>
+          <strong>{detail.id}</strong><span title={detail.title}>{detail.title}</span>
+          <button type="button" aria-label={wide ? "還原詳情" : "放大詳情"} onClick={() => {rememberPosition(); setWide(!wide);}}>
+            {wide ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
+          </button>
+          <button type="button" aria-label="關閉詳情" onClick={() => {rememberPosition(); setPeek(undefined);}}><X size={18}/></button>
+        </header>
+        <div className="scroll" key={detail.id + ":" + detail.opened}>{renderLine(detailRow, detailIndex, true)}</div>
+      </aside>}
+      </div>
     </div></ReviewEditors>
   );
+
+  function renderLine(row: Line, index: number, side = false) {
+    if (!side && index < beforeChat && !isNew(row)) return null;
+    const c = row.item, page = row.page;
+    const finalKey = row.current && c?.alert && c.sessions.standard
+      ? `alert-${c.id}-${c.sessions.standard.generation}` : row.id;
+    const hasFinal = b.model.final_keys?.includes(finalKey);
+    // Unopened automatic results stay short even when they arrive
+    // while the operator is writing a general question.
+    if (!side && simple && row.current && c &&
+        (row === detailRow || row.turn?.automatic || row.automatic || (row.id === "waiting" && b.model.sent?.automatic) ||
+          (!row.turn && !c.sessions.standard && !c.changed && !c.unlisted) ||
+          (!row.turn?.chat_message && row.turn?.question === "首次唯讀查證")) &&
+        row !== landing) {
+      return <div className="line" key={questions.key(row.id)}>
+        <div className="msg" data-line={row !== detailRow ? row.id : undefined} data-case={c.id} data-current={row !== detailRow || undefined} tabIndex={-1}>
+          <ShiftPreview c={c} card={shiftCard(b,c,now)} visit={inspectShift}/>
+        </div>
+      </div>;
+    }
+    const investigation = row.current && c
+      ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
+    const activity = row.current && c && assignmentComment(c, !sourcesReady, now);
+    const comment = row.current && c && replyComment(c, !sourcesReady);
+    const work = row.overview && overviewPage(b, row.overview, now, totals);
+    const original = row.original?.id !== events[index - 1]?.id ? row.original : undefined;
+    const later = updates.get(row.id);
+    const facts = b.model.enabled && c && !c.alert && row.current && !row.reviewMoved
+      ? reviewFacts(b, c) : undefined;
+    const controls = row === landing ? overviewActions ?? firstActions ?? resultActions : null;
+    const back = row !== landing || controls ? null : destination?.brief
+      ? <ViewedChange visit={destination.brief} brief={brief} act={act} advance={visitChange}
+          back={() => {showPanel("changes", destination.brief); navigate(undefined);}}/>
+      : destination?.schedule ? <button className="backToSchedule backToList" onClick={() => {
+          if (sourceIndex >= 0) returnToList();
+          else {showPanel("schedule", destination.schedule); navigate(undefined);}
+        }}>回到值班排程</button>
+      : destination?.returnFrom === "list" ? <button className="backToReturns backToList" onClick={() => {
+          if (sourceIndex >= 0) returnToList();
+          else {showPanel("returns", {returnId: destination.id}); navigate(undefined);}
+        }}>回到轉回清單</button>
+      : destination?.returnFrom === "status" && sourceIndex >= 0
+      ? <button className="backToReturnStatus backToList" onClick={returnToList}>回到轉回狀態</button>
+      : destination?.returnFrom === "case" && sourceIndex >= 0
+      ? <button className="backToCaseStatus backToList" onClick={returnToList}>回到案件狀態</button>
+      : destination?.returnFrom === "dailyReplies" && sourceIndex >= 0
+      ? <button className="backToDailyReplies backToList" onClick={returnToList}>回到當日回覆</button>
+      : destination?.returnFrom === "edits" && events[sourceIndex]?.unfinished
+      ? <button type="button" className="backToEdits backToList" onClick={returnToList}>回到未完成編輯</button>
+      : destination?.returnFrom === "investigations" && events[sourceIndex]?.investigations
+      ? <button type="button" className="returnInvestigation backToList" onClick={returnToList}>回到調查清單</button>
+      : fromPriority && events[sourceIndex]?.firstTask === "earlier"
+      ? <button className="backToFirstTask backToList" onClick={returnToList}>回到優先建議</button>
+      : sourceIndex >= 0 ? <button className="backToList" onClick={returnToList}>
+          {destination?.mode === "answer" || destination?.dailyButton ? "回到每日總結"
+            : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
+        </button> : null;
+    return (
+      <div className={row.mine ? "line mine" : "line"} key={questions.key(row.id)}>
+        {!simple && !row.mine && (
+          <div className="avatar">
+            <Sparkles size={16} />
+          </div>
+        )}
+        <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current && (side || row !== detailRow) || undefined}
+          data-follow-result={row.followResult && row.topics?.[0]}
+          ref={!side && row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
+          data-closed={c && row.id === c.id+"-closed" || undefined}
+          tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+          <div className="byline">
+            <b>{row.mine ? "你" : "ADE"}</b>
+            <small>{time(row.time)}</small>
+            {c && <button type="button" onClick={() => simple && !side && row.current ? inspectShift(c.id) : open(c.id)}>
+              {simple && !side && row.current ? `查看 ${c.id} 詳情` : `${c.id} ↗`}
+            </button>}
+            {row.current && c && !c.review?.at && c.prompt?.kind !== "follow_up" &&
+              <JiraTicket b={b} c={c}/>}
+            {(destination?.mode === "answer" || destination?.mode === "question" ||
+              destination?.mode === "proof" || destination?.id === c?.id) && back}
+          </div>
+          {original && <button type="button" className="originalQuestion"
+            onClick={() => {
+              stick.current = false;
+              navigate({mode: "question", id: original.id, from: row.id, previous: answerOrigin(row)});
+            }}>
+            <span>查看原問題 · {time(original.time)}</span>
+            <b>{original.text}</b>
+          </button>}
+          {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
+          {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
+          {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
+            !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation}
+              running={c.sessions.standard.state==="running"} simple={simple}/>}
+          {activity && <small className="reviewBlock" data-comment-at={activity.at}>
+            {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
+              ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}
+          </small>}
+          {later && <div className="laterUpdates" role="group" aria-label="查證後的變化">
+            <span>後續進度</span>
+            {later.map(change => change.kind === "closed"
+              ? <span key={change.id}>{change.id} · {updateLabels.closed}</span>
+              : <button type="button" key={change.id} data-kind={change.kind} data-later={change.id}
+                  title={time(change.at) + " · 前往查看"}
+                  onClick={() => jump(change.id, row, change)}>
+                  {change.id} · {updateLabels[change.kind]} →
+                </button>)}
+            {!sourcesReady && <span>來源待確認</span>}
+          </div>}
+          {row.linked && <small>系統關聯 · {row.topics?.join(" ↔ ")}</small>}
+          {row.investigations === "live"
+            ? <InvestigationList rows={running} results={results} queue={resultQueue} gap={!sourcesReady} sources={sources}
+                clear={() => changeView(old => clearResults(old, results))}
+                visit={(id, owner) => visitInvestigation(id, owner, row.id)}/>
+            : row.investigations === "earlier"
+            ? <button type="button" className="askInvestigationsAgain openSchedule" disabled={sending}
+                onClick={() => void send("進行中調查", {localOnly:true})}>查看目前進行中調查</button>
+            : row.unfinished === "live"
+            ? <UnfinishedEdits b={b} gap={!sourcesReady} sources={sources}
+                visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"edits"}, true)}/>
+            : row.unfinished === "earlier"
+            ? <button type="button" className="askEditsAgain openSchedule" disabled={sending}
+                onClick={() => void send("未完成編輯", {localOnly:true})}>查看目前未完成編輯</button>
+            : row.firstTask === "live"
+            ? <FirstTaskCard priority={priority} schedule={schedule} sources={sources}
+                target={item => currentTarget(item, sourcesReady).kind}
+                visit={(id, related) => visitPriority(id, row.id, related)}/>
+            : row.firstTask === "earlier"
+            ? <button type="button" className="askFirstAgain openSchedule" disabled={sending}
+                onClick={() => void send("優先建議", {localOnly:true})}>查看目前優先建議</button>
+            : simple && row.statusId && row.title === "值班助手"
+            ? <ShiftAnswer b={b} c={b.cases[row.statusId]} now={now}
+                visit={() => inspectShift(row.statusId!)}
+                ask={() => focus(row.statusId!)}/>
+            : row.statusId
+            ? <CaseStatusCard b={b} id={row.statusId} now={now} schedule={schedule} sources={sources} visible={visible}
+                target={item => currentTarget(item, sourcesReady).kind}
+                visit={id => visitCase({id, mode:"task", from:row.id, returnFrom:"case"}, true)}/>
+            : row.returnTicket
+            ? <ReturnStatus b={b} c={row.returnTicket} now={now} sources={sources} visit={id => visitReturn(id, row)}/>
+            : row.returnView === "live"
+            ? <ReturnList list={returns} visit={id => visitReturn(id, row)}/>
+            : row.returnView === "earlier"
+            ? <button className="openReturns openSchedule" onClick={() => showPanel("returns")}>查看目前轉回清單</button>
+            : row.scheduleView === "live"
+            ? <ScheduleList b={b} rows={schedule} now={now} act={act} pinCard={pinCard}
+                visit={origin => visitCase({id: origin.id, mode: "task", from: row.id, schedule: origin})}/>
+            : row.scheduleView === "earlier"
+            ? <button className="openSchedule" onClick={() => showPanel("schedule")}>查看目前排程</button>
+            : row.day
+            ? <DailySummary day={row.day} b={b} text={row.text} time={time}
+                replyTasks={row === latestDaily ? replyTasks : undefined}
+                replies={replies.get(row.day.start)} now={now}
+                visitReply={(id, dailyButton) => visitCase({
+                  id, mode:"task", from:row.id, returnFrom:"dailyReplies", dailyButton,
+                }, true)}
+                hasUpdate={number => updates.has("agent-" + number)}
+                visit={(number, button) => visitAnswer(number, row, button)}
+                jump={(id, button) => jump(id, row, undefined, true, button)}/>
+            : row.overview ? null
+            : row.followResult
+            ? <FollowSummary result={row.followResult} time={time}/>
+            : row.id === "waiting" && b.model.subscription
+            ? <PendingCheck model={b.model}/>
+            : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
+            : <AdoptionDetails separate={!!hasFinal || !!(row.current && c?.sessions.standard?.agent_dispatch &&
+                (row.turn || c.sessions.standard.issue?.received))}>
+                {b.model.question_links?.volatile?.includes(row.id)
+                  ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
+                      style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
+                  : row.advice ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
+                  : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
+                  : <AnswerText text={row.text}/>}
+              </AdoptionDetails>}
+          {row.current && row.turn && c?.sessions.standard?.state === "done" &&
+            c.sessions.standard.runtime?.startsWith("OpenCode") &&
+            row.turn === c.sessions.standard.turns.at(-1) &&
+            <small data-runtime="">{c.sessions.standard.runtime} · {c.sessions.standard.model}</small>}
+          {questions.steps(row.id)}
+          {work && <OverviewCard board={b} now={now} page={work} latest={!!row.latestOverview} sending={sending}
+            target={ticket => currentTarget(ticket, sourcesReady).kind}
+            refresh={command => void send(command, {localOnly:true})}
+            visit={id => visitCase({id, mode:"task", from:row.id, overviewSeen:new Map()}, true)}
+            sources={sources}/>}
+          {row.revision && (row.revision.reason
+            ? <small className="revisionNotice">{row.revision.reason}</small>
+            : <button type="button" className="editFailure" disabled={sending}
+                onClick={() => editFailure(row.revision!.number)}>
+                {revisions.has(row.revision.number) ? "繼續編輯" : "重新編輯"}
+                {row.revision.scope ? " · " + row.revision.scope : " · 一般提問"}
+              </button>)}
+          {row.recovered && (
+            <section className="recoveryList" aria-label="關聯工單現況">
+              <strong>關聯工單 · {row.recovered.length} 件未結</strong>
+              {row.recovered.map(ticket => (
+                <RecoveryTicket key={ticket.id} b={b} c={ticket} act={act} onEdit={keepReview}
+                  checkReturn={checkReturn(ticket.id)}
+                  back={destination?.id === ticket.id ? back : null}
+                  footer={destination?.id === ticket.id ? controls : null}
+                  inspect={() => jump(ticket.id, row)} />
+              ))}
+            </section>
+          )}
+          {row.reminderAt !== undefined && row.topics?.length === 1 &&
+            <ReminderReceipt at={row.reminderAt} item={b.cases[row.topics[0]]}/>}
+          {!!row.topics?.length && row.title !== "確認對象" && (
+            <div className="topicLinks">
+              {row.taskLinks && row.topics.length > 0 && <span>目前</span>}
+              {row.topics.map(id => {
+                if (id === "Runner Queue") return <button key={id} onClick={watch}>Runner Queue ↗</button>;
+                const ticket = b.cases[id];
+                if (!visibleCase(ticket)) return null;
+                const link = row.taskLinks ? currentTarget(ticket, sourcesReady) : undefined;
+                if (link?.kind === "closed") return <span key={id}>{id} · {link.label}</span>;
+                const topic = <button key={id} data-topic={id} data-target-kind={link?.kind}
+                  title={link ? "前往 " + id + " · " + link.label + "，不執行操作" : "查看案件 " + id}
+                  onClick={() => b.model.enabled ? jump(id, row) : open(id)}>
+                  {link ? <><b>{id}</b>{link.label} →</> : <>{id} {b.model.enabled ? "↑" : "↗"}</>}
+                </button>;
+                if (!row.digest) return topic;
+                const seq = ticket.update?.seq;
+                return <span className="digestCase" key={id}>
+                  {topic}
+                  {seq && seq <= row.digest.through ?
+                    <ReadOne className="ackDigestCase" act={act} id={id}
+                      shown={{source: "digest", number: row.digest.number, seq}}/>
+                    : <small>{seq ? "有新異動" : "已讀"}</small>}
+                </span>;
+              })}
+            </div>
+          )}
+          {visible && b.unified && sourcesReady && row.answerComment &&
+            <AnswerComment item={row.answerComment} now={now}/>}
+          {row.digest && !!row.topics?.length && (
+            <div className="readChanges">
+              {row.topics.some(id => (b.cases[id]?.update?.seq ?? Infinity) <= row.digest!.through)
+                ? <button className="ackChanges" onClick={() => void act("ack_changes", String(row.digest!.number))}>
+                    標示本頁已讀
+                  </button>
+                : <small>本頁顯示的版本已讀或已有更新</small>}
+              {unread > 0 && <button onClick={() => send("異動摘要")}>查看最新未讀</button>}
+            </div>
+          )}
+          {page && <div className="listPages" role="group" aria-label="清單翻頁">
+            {page.index > 0 && <button disabled={sending}
+              onClick={() => send("上一頁", {page: page.number})}>上一頁</button>}
+            <small>第 {page.index + 1} / {page.pages} 頁</small>
+            {page.index + 1 < page.pages && <button disabled={sending}
+              onClick={() => send("下一頁", {page: page.number})}>下一頁</button>}
+          </div>}
+          {row.current && c && c.observation.since > 0 && <small className="observedCase">
+            {time(c.observation.since)} 起由助手觀察，沿用現有巡檢。升級、資料異動、失聯或恢復會提醒。
+            <button onClick={() => void act("take_back",c.id,String(c.observation.version))}>現在接回</button>
+          </small>}
+          {row.current && c && c.observation.reason && <small className="reviewBlock">
+            助手已停止觀察 · {c.observation.reason}
+          </small>}
+          {row.turn && row.previous && <EvidenceDelta before={row.previous} after={row.turn}/>}
+          {row.current && c?.contact?.next === null && <small className="reviewBlock">
+            {new Date(c.contact.at * 1000).toLocaleString("zh-TW")} 曾記錄已在外部回覆
+            {comment && c.reply_comment && <> · {time(c.reply_comment.at)} {comment}</>}
+            {comment && visible && b.unified && b.cases[c.id] === c && <ReplyCommentButton item={c}/>}
+          </small>}
+          {row.reply && c && (b.model.enabled ? (
+            <details className="draftPreview" onToggle={e => {
+              if (e.currentTarget.open) e.currentTarget.scrollIntoView({block: "nearest"});
+            }}>
+              <summary>回覆草稿 · 請先確認{edits[row.id] !== undefined && " · 已編輯"}</summary>
+              <Reply c={c} draft={edits[row.id] ?? c.sessions.standard.draft}
+                edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
+            </details>
+          ) : (
+            <Reply c={c} draft={edits[row.id] ?? suggested(c)}
+              edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
+          ))}
+          {row.evidence && facts?.history?.evidence !== row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
+          {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
+          {c && row.current && b.model.enabled && !c.alert && (
+            row.reviewMoved ? (
+              <button className="goToReview" onClick={() => jump(c.id)}>
+                {c.prompt?.kind === "follow_up" ? "查看跟進" : c.review?.at ? "核對轉回草稿" : "前往恢復訊息確認影響"}
+              </button>
+            ) : <ReviewPanel key={c.id+"-"+c.review?.revision} b={b} c={c} act={act} facts={facts} onEdit={keepReview}/>
+          )}
+          {c && row.current && (
+            <div className="contextActions">
+              {investigation && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
+                <button type="button" className="recheckCase" data-investigate={c.id}
+                  disabled={sending || !!investigation.reason}
+                  title={investigation.reason ?? ("交給主 Agent 派工 · " + investigation.provider)}
+                  onClick={() => void requestInvestigation(c)}>
+                  {row.sharingActive ? "另行查證本單" : investigation.label}
+                </button>}
+              {!c.unlisted && c.sessions.standard?.state !== "running" && (
+                <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
+              )}
+              {advanced && b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
+                disabled={sending} onClick={() => void send("查狀態 " + c.id, {localOnly:true})}>查狀態</button>}
+              {b.model.enabled && !c.alert && checkReturn(c.id)}
+              {!investigation && !c.unlisted && c.contact?.next == null &&
+                (!row.turn || c.changed || c.prompt?.kind === "retry" || (sourcesReady && c.source_check === "retry")) &&
+                c.sessions.standard?.state !== "running" && (
+                  <button className="recheckCase"
+                    onClick={() => act("standard", c.id, "重新查證")}
+                  >
+                    {row.sharingActive ? "另行查證本單" : b.model.enabled && (!cloud || (c.alert && !b.kuma))
+                      ? "查看來源摘要" : c.prompt?.kind === "start" ? "開始查證" : "重新查證"}
+                  </button>
+                )}
+              {b.model.enabled && c.sessions.standard?.state === "running" && (
+                <>
+                  <button onClick={() => act("cancel_standard", c.id, String(c.sessions.standard.generation))}>
+                    取消調查
+                  </button>
+                  {(c.sessions.standard.agent_dispatch || (c.alert && investigation)) && <small>{cancelDispatchHint}</small>}
+                </>
+              )}
+              {advanced && b.model.enabled && !b.model.company && !cloud && !c.alert && !c.unlisted && (
+                <button type="button" data-native-open={c.id} onClick={() => openNative(c.id)}>
+                  OpenCode · {openCodeStatus(native.records[c.id]) || "手動查案"}
+                </button>
+              )}
+              {!simple && <button type="button" onClick={() => open(c.id)}>查看詳情</button>}
+              {(advanced || b.model.follows[c.id]) && <FollowControl c={c} b={b} act={act}/>}
+            </div>
+          )}
+          {c && c.id === destination?.id && controls}
+        </div>
+      </div>
+    );
+  }
 }

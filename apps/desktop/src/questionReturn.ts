@@ -8,6 +8,10 @@ export type QuestionEvent = {keep:number} | {opened:number};
 
 export type DetailOrigin = Pick<Item,"id" | "opened" | "alert" | "closed" | "assignee">;
 
+export function identity({id,opened,assignee,alert,closed}: DetailOrigin) {
+  return {id,opened,assignee,alert,closed};
+}
+
 // The inbox normally falls back to the first match. A return trip must
 // never follow that fallback, a new occurrence, or a reassigned ticket.
 export function canResumeDetail(current?:Item, origin?:DetailOrigin) {

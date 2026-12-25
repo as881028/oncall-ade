@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {revealShiftHistory} from "./testDisplayMode";
 import {pickInvestigated} from "./testShiftHome";
 
 // Isolated native OpenCode fixture only. The source clock advances when the
@@ -62,6 +63,8 @@ export async function testShiftReplay(
 
   page("值班對話");
   await wait(() => !!input().getClientRects().length && scoped(first) && input().value === draft);
+  await wait(() => !!document.querySelector(card(second) + " .shiftEntry")?.getClientRects().length);
+  await revealShiftHistory(wait);
   const originalRow = '.msg[data-line="agent-' + original.chat_message + '"]';
   await wait(() => !!document.querySelector(originalRow)?.textContent?.includes(original.answer) &&
     [first, second, alarm].every(id => document.querySelectorAll(card(id)).length === 1));
@@ -69,10 +72,9 @@ export async function testShiftReplay(
   if (document.querySelector("[data-jira]")) throw Error("Unconfigured Jira destination was offered");
   const note = "其他人新增公開留言";
   document.querySelector<HTMLButtonElement>(card(second) + " .shiftEntry")!.click();
-  await wait(() => !document.querySelector(card(second) + " .shiftEntry") && scoped(second) && !!resume(first));
-  if (input().value) throw Error("Opening another initial result brought the previous Ticket's draft");
-  resume(first)!.click();
-  await wait(() => scoped(first) && input().value === draft);
+  await wait(() => !!document.querySelector(".shiftPane " + card(second)));
+  if (!scoped(first) || input().value !== draft || resume(first))
+    throw Error("Reading another initial result moved the draft or switched the reply target");
   if (!original.answer.includes("Modify，尚需確認影響時段") ||
       !document.querySelector(card(second))?.textContent?.includes("Adopt，延遲數據與初判相符"))
     throw Error("Missing the original evaluation or the second Ticket's independent reason");
@@ -83,6 +85,35 @@ export async function testShiftReplay(
       !document.querySelector(originalRow + ' [data-kind="updated"][data-later="' + first + '"]') ||
       document.querySelector(card(second) + " [data-comment-at]"))
     throw Error("The new public comment was lost, attributed to another case, or treated as a reply receipt");
+
+  // Discard the pre-existing draft, then ask an ambiguous follow-up. A
+  // status inquiry lets the same host verify the chosen target without
+  // changing the four investigations used for comparison with the CLI.
+  const submit = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');
+  const target = (id:string) => document.querySelector<HTMLButtonElement>('.replyTargets [data-target="' + id + '"]');
+  enter(input(), "");
+  await wait(() => input().value === "");
+  enter(input(), "那現在怎麼處理？");
+  await wait(() => !!submit());
+  submit()!.click();
+  await wait(() => !!target(first) && !!target(second) && !!target(alarm));
+  if (input().value !== "那現在怎麼處理？" || !scoped(first) || submit())
+    throw Error("An unclear question was sent or discarded during clarification");
+  enter(input(), "查狀態");
+  await wait(() => !target(first) && !!submit());
+  submit()!.click();
+  await wait(() => !!target(second));
+  target(second)!.click();
+  await wait(() => scoped(second) && input().value === "" && !target(second));
+  const confirm = await observe("Single scoped status", b => b.agent.messages.some(m => m.question === "查狀態"));
+  const answers = confirm.agent.messages.filter(m => m.question === "查狀態");
+  if (answers.length !== 1 || !answers[0].case_status || answers[0].topics.join() !== second ||
+      confirm.model.question || confirm.agent.messages.some(m => m.question?.includes("那現在怎麼處理")))
+    throw Error("Clarification did not send only the selected question once");
+  document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!.click();
+  await wait(() => scoped(first));
+  enter(input(), draft);
+  await wait(() => input().value === draft);
 
   // A second healthy reading must not reopen the alert or repeat its notification.
   await advance(93);
@@ -136,9 +167,8 @@ export async function testShiftReplay(
   await wait(() => input().value === otherDraft);
   resume(first)!.click();
   await wait(() => scoped(first) && input().value === draft && !!resume(second));
-  const send = () => document.querySelector<HTMLButtonElement>('.composer button[aria-label="送出追問"]:enabled');
-  await wait(() => !!send());
-  send()!.click();
+  await wait(() => !!submit());
+  submit()!.click();
   const result = await observe("Follow-up on the original Ticket", b => done(b, first) &&
     b.cases[first].sessions.standard.turns.length === 2 && !b.model.question);
   const [prior, answer] = result.cases[first].sessions.standard.turns;

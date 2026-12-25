@@ -57,9 +57,9 @@ export function OpenCodeFinalReply({id,generation,running,simple}:{id:string;gen
   const status=view.caseId===id ? view.state : "waiting";
   const parts=current ? view.parts : null;
   const text = React.useMemo(() => parts?.join("") ?? "", [parts]);
-  return <section data-opencode-final={id} style={{border:"1px solid #ad7200",padding:12,maxHeight:"45vh",overflow:"auto"}}>
+  return <section data-opencode-final={id} style={{border:simple ? undefined : "1px solid #ad7200",padding:simple ? "8px 0" : 12,maxHeight:"45vh",overflow:"auto"}}>
     <strong>OpenCode 本輪原文｜未經查證</strong>
-    <p>僅本機暫存；證據採用判定另列。不代表可直接送出或寫回。</p>
+    {!simple && <p>僅本機暫存，證據採用判定另列。請核對後再回覆。</p>}
     {current && <FinalText text={text} completion={view.completion} source_failed={view.source_failed}/>}
     {!text && <p data-opencode-final-empty>{status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
         : running && (status==="waiting_before_send" || status==="not_retained" || status==="waiting") ? "發送前：正在確認本案與 OpenCode 狀態。"

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE 2.98.0 · 值班對話</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+p{margin:.65rem 0}blockquote{margin:1rem 0;background:#f1f5f7;padding:1rem 1.25rem;border-radius:1rem}
+strong{color:#006658}footer{margin-top:2rem;border-top:1px solid #dae5e7;padding-top:1rem}
+</style>
+<main>
+<small>ONCALL ADE　/　V2.98.0　/　2026-12-25</small>
+<h1>值班時，點開新單也能接著聊原案</h1>
+<p>精簡模式把自動初查縮成一句話。點單號會在右側開啟詳情，可查看模型原文、核對引文和覆核。關閉詳情即可回到對話。原本在打的字仍屬於原案。</p>
+<h2>插話之後怎麼接？</h2>
+<p>以下以兩張測試單為例。值班人員正在追問付款延遲，ADE 收到另一張單。</p>
+<blockquote>收到工單 <strong>OPS-402</strong>，訂單延遲，正在調查本案。</blockquote>
+<p>如果值班人員這時才問「那現在怎麼處理？」，ADE 會先確認對象。</p>
+<blockquote>你是問哪一張？<br>原本在聊　<strong>OPS-401</strong>　付款延遲<br>剛收到　　<strong>OPS-402</strong>　訂單延遲</blockquote>
+<p>選好後沿用輸入內容，只送一次。若已經寫到一半，新單不會打斷原稿。直接說出明確單號也能省去選擇。</p>
+<h2>這次核對了什麼？</h2>
+<p>用相同合成事件分別交給 OpenCode 和 ADE。兩邊各完成四次調查，結論及讀值一致。ADE 自動處理派單與告警，值班人員可以直接接著問。重複輪詢沒有重複派工。</p>
+<p>模型原文不按詞彙過濾，已移除自動繁簡轉換。長文字、假憑證和特殊字元通過逐字比對。原文可能包含機密，引用仍須核對來源。</p>
+<footer><small>macOS 隔離測試，未連正式公司服務，未量測真人操作時間。<br>
+<a href="../specs/Oncall-ADE-Spec-v2.98.md">操作規格</a>　<a href="../validation/v2.98.0.md">驗收紀錄</a></small></footer>
+</main>
+</html>

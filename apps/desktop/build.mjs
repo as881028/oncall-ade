@@ -11,7 +11,7 @@ const {metafile} = await build({
 copyFileSync("index.html", "dist/index.html");
 copyFileSync("src-tauri/icons/32x32.png", "dist/icon.png");
 
-// Count the complete startup graph, including the dictionary and React.
+// Count the complete startup graph, including React.
 const startup = new Set(["dist/app.js"]);
 let bytes = 0;
 for (const path of startup) {

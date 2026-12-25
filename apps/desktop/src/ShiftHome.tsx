@@ -1,5 +1,5 @@
 import React from "react";
-import {AlertTriangle, CheckCircle2, ChevronRight, Send, Clock3, Inbox, Sparkles} from "lucide-react";
+import {AlertTriangle, CheckCircle2, ChevronRight, Send, Clock3, Inbox, Sparkles, PanelRightOpen} from "lucide-react";
 import type {Board, Item} from "./main";
 import {companyAssignments} from "./companyAssignments";
 import {assignmentComment, replyComment} from "./dailyReplies";
@@ -24,17 +24,19 @@ function order(a: Entry, b: Entry) {
   return taskOrder(x,y);
 }
 
-export function ShiftPreview({c, card, visit}: Entry & {visit: (id:string) => void}) {
+function TicketLink({c, visit}: {c: Item; visit: (id:string) => void}) {
   return <button type="button" className="shiftEntry" data-shift-id={c.id}
-    data-urgent={card.urgent || undefined} onClick={() => visit(c.id)}>
-    <span className="shiftTitle">
-      {card.urgent && <AlertTriangle size={16} aria-label="嚴重告警"/>}
-      <b>{c.id}</b><span title={c.title}>{c.title}</span>
-    </span>
-    <span className="shiftAction"><span>你要做</span><strong>{card.action}</strong></span>
-    <span className="shiftSystem"><span>系統已做</span><span>{card.system}</span></span>
-    <ChevronRight className="shiftInspect" size={17} aria-hidden="true"/>
+    aria-label={"查看 " + c.id + " 詳情"} onClick={() => visit(c.id)}>
+    {c.id}<PanelRightOpen size={13} aria-hidden="true"/>
   </button>;
+}
+
+export function ShiftPreview({c, card, visit}: Entry & {visit: (id:string) => void}) {
+  const finding = !c.sessions.standard && card.status === "mine" ? card.action : card.system;
+  return <p className="shiftSentence" data-urgent={card.urgent || undefined}>
+    {card.urgent ? "嚴重告警 " : c.alert ? "監控告警 " : c.changed ? "工單有更新 " : "收到工單 "}
+    <TicketLink c={c} visit={visit}/>，{c.title}，{finding}{!/[。！？.!?]$/.test(finding) && "。"}
+  </p>;
 }
 
 export function shiftSummary(b: Board, now: number) {
@@ -95,19 +97,17 @@ export function ShiftPicker({shift, active, toggle, ask, sending}: {
   </>;
 }
 
-export function ShiftGreeting({shift, ask, sending}: {shift: Shift; ask: AskShift; sending: boolean}) {
+export function ShiftGreeting({shift, ask, sending, visit}: {shift: Shift; visit:(id:string) => void; ask: AskShift; sending: boolean}) {
   const {groups,comment,warning} = shift;
   const first = groups.mine[0]?.c;
   const other = comment?.c.id !== first?.id ? comment?.c : undefined;
   return <div className="shiftGreeting line">
-    <div className="avatar"><Sparkles size={17}/></div>
     <div className="msg">
-      <div className="byline"><b>值班助手</b></div>
       <p>{warning ? "目前資料不完整，請先確認來源。" :
-        first ? <>有 <strong>{groups.mine.length}</strong> 件事需要你處理。建議先看 <b>{first.id}</b>，{first.title}</> :
+        first ? <>先看 <TicketLink c={first} visit={visit}/>，{first.title}，{groups.mine[0].card.system}</> :
         groups.ai.length ? <>目前有 {groups.ai.length} 件正在調查，暫時不用你處理。</> :
         "目前沒有需要你處理的案件。"}</p>
-      {!warning && other && <p><b>{other.id}</b> 有新留言，請看一下最新的內容。</p>}
+      {!warning && other && <p><TicketLink c={other} visit={visit}/> 有新留言，請看一下最新的內容。</p>}
       {!warning && first && <div className="shiftChoices">
         <button type="button" disabled={sending} onClick={() => ask(first)}>幫我看 {first.id}</button>
         {other && <button type="button" disabled={sending} onClick={() => ask(other)}>看 {other.id} 的新留言</button>}

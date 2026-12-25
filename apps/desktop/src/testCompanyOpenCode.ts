@@ -122,7 +122,7 @@ export async function testCompanyOpenCode(
     }
     await showDetails(first);
     const selector='[data-opencode-final="'+first+'"]';
-    const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
+    const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n简体  密码=SYNTHETIC_ONLY  12345678901234567890\t**原文** <>&\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
     for(let n=0;n<expected.length;n++) {
       const priorGeneration=(await read()).cases[first].sessions.standard.generation;
       await wait(()=>!!recheck());recheck()!.click();

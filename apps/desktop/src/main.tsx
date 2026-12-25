@@ -17,7 +17,7 @@ import {
 import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
-import { tw, ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
+import { ActivityFeed, Evidence, InvestigationBrief } from "./Activity";
 import { AnswerText } from "./AnswerText";
 import { useRequests } from "./Requests";
 import { UpdateBadge, UpdateCenter, useUpdates } from "./UpdateCenter";
@@ -456,7 +456,7 @@ function Details({
                         i === s.turns.length - 1}>
                       {t.advice
                         ? <InvestigationBrief conclusion={t.answer} advice={t.advice}/>
-                        : <AnswerText text={s.runtime?.startsWith("OpenCode") ? t.answer : tw(t.answer)}/>}
+                        : <AnswerText text={t.answer}/>}
                     </AdoptionDetails>
                     {b.model.enabled &&
                       s.draft && c.contact?.next == null && !c.review?.at &&
@@ -465,7 +465,7 @@ function Details({
                       s.state === "done" && (
                         <div className="proposal">
                           <b>建議回覆</b>
-                          <p>{tw(s.draft)}</p>
+                          <p>{s.draft}</p>
                         </div>
                       )}
                     {advanced && i === s.turns.length - 1 && s.state === "done" && s.runtime?.startsWith("OpenCode") &&
@@ -902,7 +902,7 @@ function Overview({
             <p className="finding">
               <b>查證結果</b>
               <br />
-              {tw(w.finding)}
+              {w.finding}
             </p>
           ) : (
             <p>
@@ -1026,7 +1026,8 @@ function App() {
     const before = lastResponse.current;
     const atClick = b?.model.question_links?.active;
     try {
-      const data = await call<Board>("action", { op, id, value });
+      const opened = op === "ask_case" ? b?.cases[id]?.opened : undefined;
+      const data = await call<Board>("action", { op, id, value, opened });
       if (op === "read" && before !== lastResponse.current) return true;
       lastResponse.current++;
       setWorkspace(old => receiveWorkspace(old, data, op, atClick));

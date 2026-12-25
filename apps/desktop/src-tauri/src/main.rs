@@ -137,6 +137,7 @@ fn action(
     op: String,
     id: String,
     value: String,
+    opened: Option<u64>,
 ) -> Result<Board, String> {
     if op == "read" {
         return state
@@ -167,6 +168,9 @@ fn action(
             return model::ticket::investigate(b, &id, &value, now());
         }
         if op == "ask_case" {
+            if opened.is_some_and(|at| b.cases.get(&id).map(|c| c.opened) != Some(at)) {
+                return Err("案件已更新，請重新選擇追問對象".into());
+            }
             return model::dispatch::submit_case(b, &id, &value, now());
         }
         if op == "ask_shift" {

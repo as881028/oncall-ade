@@ -300,7 +300,7 @@ async function model(req, res) {
       res.end(JSON.stringify({error:{message:"SYNTHETIC_PREVIEW_ERROR",type:"invalid_request_error"}}));
       return;
     }
-    return stream(res, attempt===3 ? "{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n" + "long final text ".repeat(1200) : attempt===4 ? "" : "OPS-499 SYNTHETIC_FOREIGN_PREVIEW");
+    return stream(res, attempt===3 ? "{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n简体  密码=SYNTHETIC_ONLY  12345678901234567890\t**原文** <>&\n" + "long final text ".repeat(1200) : attempt===4 ? "" : "OPS-499 SYNTHETIC_FOREIGN_PREVIEW");
   }
   let conclusion = id + " 服務延遲";
   let next = "確認影響範圍";

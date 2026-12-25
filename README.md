@@ -2,6 +2,8 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
+**[V2.98.0 值班對話](docs/reports/v2.98.0.html)**　新單用一句話提示。點單號在右側看原文，追問和草稿留在原案。插話後追問對象不明確時，選一張才送出。[規格](docs/specs/Oncall-ADE-Spec-v2.98.md) · [驗收](docs/validation/v2.98.0.md)
+
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)
 
 **[開發版回覆收件與工單證據](docs/validation/receipt-admission.md)**　一般文字只會對照工作區已有的完整單號。手冊可保留零寬空白、百分比字串和長整數。連字號、數字或專案前綴不會讓問題、回覆或引文被當成另一張工單。明確指定的工具查詢對象仍須符合本次派工。一般提問只有完整符合追蹤指令才會交給排程。OpenCode 已回覆、但本案證據不足時，桌面顯示「已收到回覆，證據待核對」。手冊和歷史摘要只供參考。同一輪查到的獨立本案引文仍可供人工覆核。未查證的原文只在本機暫存。

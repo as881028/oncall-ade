@@ -95,15 +95,24 @@ export async function testShiftHome(
     throw Error("The picked case inherited a general draft or left the greeting open");
   await revealShiftHistory(wait);
   const preview = document.querySelector<HTMLElement>(message + " .shiftEntry");
-  if (!preview || document.querySelector(message + " .reviewPanel") ||
-      !preview.innerText.includes("你要做") || !preview.innerText.includes("系統已做"))
-    throw Error("Lost the compact automatic result before opening the details");
-  for (const selector of [".shiftTitle", ".shiftAction", ".shiftSystem"]) {
-    const row = preview.querySelector(selector);
-    if (!shown(row) || !row?.textContent?.trim()) throw Error("Missing " + selector + " on " + id);
-  }
+  if (!shown(preview) || document.querySelector(message + " .reviewPanel") ||
+      !preview?.closest(".shiftSentence")?.textContent?.includes(id) || document.querySelector(".shiftPane"))
+    throw Error("The automatic result should be one conversational link before opening");
+  const line = preview.closest<HTMLElement>("[data-line]")!.dataset.line;
+  preview.click();
+  await wait(() => shown(document.querySelector(".shiftPane")));
+  const pane = document.querySelector<HTMLElement>(".shiftPane")!;
+  if (document.querySelectorAll('[data-line="' + line + '"]').length !== 1 || !pane.querySelector('[data-line="' + line + '"]'))
+    throw Error("A result must have just one destination in the open detail pane");
+  const column = document.querySelector<HTMLElement>(".messages")!;
+  if (pane.getBoundingClientRect().left < column.getBoundingClientRect().right - 1)
+    throw Error("Details covered the conversation");
+  pane.querySelector<HTMLButtonElement>('[aria-label="放大詳情"]')!.click();
+  await wait(() => pane.hasAttribute("data-wide"));
+  pane.querySelector<HTMLButtonElement>('[aria-label="關閉詳情"]')!.click();
+  await wait(() => !document.querySelector(".shiftPane"));
   const note = "未送出的覆核筆記";
-  const editor = () => document.querySelector<HTMLTextAreaElement>(message + " .reviewPanel textarea");
+  const editor = () => document.querySelector<HTMLTextAreaElement>(".shiftPane [data-current] .reviewPanel textarea");
   details.click();
   await wait(() => shown(editor()));
   if (!editor()!.closest(".msg")?.textContent?.includes("原始監控證據 OPS-101"))
