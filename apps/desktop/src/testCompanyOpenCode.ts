@@ -44,6 +44,54 @@ async function checkProvisional(id: string, text: string) {
   await invoke("rendered", {step: sample.companySteps[kind] + (second ? 10 : 0)});
 }
 
+// Exercise the real WebView button without overwriting the operator's clipboard.
+async function checkReplyPane(id: string, expected: string, wait: (test: () => boolean) => Promise<void>) {
+  const pane = document.querySelector<HTMLElement>('.shiftPane [data-opencode-final="' + id + '"]')!;
+  const proof = pane?.querySelector<HTMLDetailsElement>("details.proofList");
+  const copy = pane?.querySelector<HTMLButtonElement>(".copyReply");
+  const raw = pane?.querySelector<HTMLElement>("[data-opencode-final-text]");
+  if (pane?.querySelector("h3")?.textContent !== "給 USER 的回覆")
+    throw Error("Missing reply heading for " + id);
+  if (!pane.querySelector(".askCase")?.checkVisibility()) throw Error("Missing follow-up button");
+  if (!proof || proof.open || !proof.querySelector("summary")?.innerText.includes("查證依據"))
+    throw Error("Evidence not initially collapsed");
+  if (document.querySelector(".shiftPane .caseRecord:not([hidden])")) throw Error("Record leaked across rounds");
+  if (document.querySelector(".shiftPane .reviewPanel")?.checkVisibility())
+    throw Error("Review form shown with raw reply");
+  if (!expected) {
+    if (copy || raw) throw Error("An empty round still offers a previous answer");
+    return;
+  }
+  if (!copy?.checkVisibility() || raw?.textContent !== expected || raw.childElementCount)
+    throw Error("Displayed answer is not the literal final");
+  proof.querySelector("summary")!.click();
+  await wait(() => proof.open);
+  const rows = proof.querySelectorAll(".proofRow");
+  if (rows.length && (!rows[0].checkVisibility() ||
+      !proof.querySelector("summary")?.innerText.includes("（" + rows.length + "）")))
+    throw Error("Could not expand the current evidence or count");
+  proof.querySelector<HTMLElement>(":scope > details > summary")?.click();
+  await wait(() => !!proof.querySelector("[data-opencode-progress]")?.checkVisibility());
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writes: string[] = [];
+  try {
+    Object.defineProperty(navigator, "clipboard", {configurable:true, value:{
+      writeText: async (text: string) => { writes.push(text); },
+    }});
+    copy.click();
+    await wait(() => copy.textContent === "已複製");
+    if (writes.length !== 1 || writes[0] !== expected) throw Error("Copy altered the final or included evidence");
+    Object.defineProperty(navigator, "clipboard", {configurable:true, value:undefined});
+    copy.click();
+    await wait(() => !!pane.querySelector<HTMLElement>('[role="status"]')?.innerText.includes("手動複製"));
+    if (raw.textContent !== expected || getComputedStyle(raw).userSelect === "none")
+      throw Error("Copy failure left no manual fallback");
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+}
+
 // Only entered by the isolated --company fixture. A fresh installation
 // must deliver both results before the first simulated operator interaction.
 export async function testCompanyOpenCode(
@@ -61,6 +109,13 @@ export async function testCompanyOpenCode(
     await wait(() => !!document.querySelector(card(id) + " .shiftEntry") || !!document.querySelector(card(id) + " .answerText") || !!document.querySelector(card(id) + " [data-local-analysis-reply]"));
     document.querySelector<HTMLButtonElement>(card(id) + " .shiftEntry")?.click();
     await wait(() => !document.querySelector(card(id) + " .shiftEntry"));
+  }
+  async function openRecord() {
+    const toggle = document.querySelector<HTMLButtonElement>(card(first) + ' .moreCase[aria-expanded="false"]');
+    if (toggle) {
+      toggle.click();
+      await wait(() => !!document.querySelector(card(first) + " .caseRecord")?.checkVisibility());
+    }
   }
   const recheck = () => document.querySelector<HTMLButtonElement>(card(first) + ' [data-investigate="' + first + '"]:enabled');
   const ready = (b: Board) => b.assignments?.state === "ready" && b.assignments.count === 2;
@@ -118,14 +173,19 @@ export async function testCompanyOpenCode(
     if((await fetchText(first,settled.cases[first].sessions.standard.generation)).state==="no_text")throw Error("Synthetic initial attempt returned no text");
     for(const id of [first,second]) {
       await showDetails(id);
-      await wait(()=>!!document.querySelector('[data-opencode-final="'+id+'"] [data-opencode-final-text]'));
+      const original = await fetchText(id, settled.cases[id].sessions.standard.generation);
+      const exact = original.parts?.join("");
+      if (!exact) throw Error("Missing original after automatic investigation");
+      await wait(()=>document.querySelector('[data-opencode-final="'+id+'"] [data-opencode-final-text]')?.textContent === exact);
+      await checkReplyPane(id, exact, wait);
     }
     await showDetails(first);
     const selector='[data-opencode-final="'+first+'"]';
     const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n简体  密码=SYNTHETIC_ONLY  12345678901234567890\t**原文** <>&\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
     for(let n=0;n<expected.length;n++) {
       const priorGeneration=(await read()).cases[first].sessions.standard.generation;
-      await wait(()=>!!recheck());recheck()!.click();
+      await openRecord();
+      await wait(()=>!!recheck()?.checkVisibility());recheck()!.click();
       if(n===0) {
         await wait(()=>Array.from(document.querySelectorAll(selector+" [data-running]")).some(el=>Number(el.getAttribute("data-running"))>0));
         const running=await read();
@@ -153,6 +213,11 @@ export async function testCompanyOpenCode(
       await showDetails(first);
       if(expected[n])await wait(()=>document.querySelector(selector+" [data-opencode-final-text]")?.textContent===expected[n]);
       else await wait(()=>!!document.querySelector(selector+" [data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/));
+      if (!document.querySelector(".shiftPane " + card(first))) {
+        document.querySelector<HTMLButtonElement>(card(first) + " .byline button")!.click();
+      }
+      await wait(() => !!document.querySelector(".shiftPane " + selector + (expected[n] ? " [data-opencode-final-text]" : " [data-opencode-final-empty]")));
+      await checkReplyPane(first,expected[n],wait);
       const phase=await fetchText(first,generation);
       if(n===1 || n===3) {
         const kind=n===1 ? "length" : "content_filter";
@@ -172,7 +237,7 @@ export async function testCompanyOpenCode(
       if(n===1) {
         const v=await fetchText(first,generation);
         if(v.parts?.length!==2 || v.parts.join("")!==expected[n])throw Error("Multipart final changed");
-        const panel=document.querySelector<HTMLElement>(selector)!;
+        const panel=document.querySelector<HTMLElement>(selector+" .replyBody")!;
         if(panel.getBoundingClientRect().height>window.innerHeight*.5 || panel.scrollHeight<=panel.clientHeight)throw Error("Long final cannot scroll");
         panel.scrollTop=panel.scrollHeight;
         if(!panel.scrollTop)throw Error("Long final end unavailable");
@@ -290,6 +355,14 @@ export async function testCompanyOpenCode(
           if (!received.parts.join("").includes("evidence")) throw Error("Missing original unmatched citations");
         } else if (received.state !== "not_retained") throw Error("Citation mismatch erased current original reply");
       }
+      if (msg.text.includes("[初判]")) {
+        const original = await invoke<{parts:string[]|null}>("opencode_final_text",{id,generation:session.generation});
+        if (original.parts) {
+          const exact = original.parts.join("");
+          await wait(() => document.querySelector(card(id) + " [data-opencode-final-text]")?.textContent === exact);
+          await checkReplyPane(id, exact, wait);
+        }
+      }
       if (msg.text.includes("## ")) {
         const reply = document.querySelector(card(id) + " .answerText");
         if (!reply?.querySelector("h2")?.textContent?.includes(id) ||
@@ -404,7 +477,8 @@ export async function testCompanyOpenCode(
   const {enableSafeDiagnostics, verifySafeDiagnostics} = await import("./testSafeDiagnostics");
   await enableSafeDiagnostics(wait);
   await showDetails(first);
-  await wait(() => !!recheck());
+  await openRecord();
+  await wait(() => !!recheck()?.checkVisibility());
   const button = recheck()!;
   button.click();
   button.click();
@@ -452,6 +526,7 @@ export async function testCompanyOpenCode(
   // has no Jira write tool. The local receipt must follow, never precede,
   // explicit registration and must not demand another investigation.
   const onFirst = (selector: string) => document.querySelector<HTMLButtonElement>(card(first) + " " + selector);
+  await openRecord();
   const note = document.querySelector<HTMLTextAreaElement>(card(first) + " .reviewPanel label textarea");
   if (!note || (await read()).cases[first].contact) throw Error("Missing manual review or premature registration");
   enter(note, "測試環境已確認付款頁恢復");

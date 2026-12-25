@@ -203,3 +203,80 @@
 .chat .replyTargets strong { color: var(--accent); }
 .simpleChat [data-opencode-final] > strong { color: #695425; font-size: 12px; }
 .simpleChat [data-opencode-final-text] { font: inherit; line-height: 1.7; margin: 8px 0; }
+
+/* Make room for the conversation while inspecting a ticket. */
+.simpleChat:has(.shiftPane) .shiftHeading[data-empty]:not([data-shift-group="mine"]):not([aria-expanded=true]),
+.simpleChat:has(.shiftPane) .dailyShortcut span { display: none; }
+.shiftPane > header strong, .customerReply > h3 { color: var(--accent); }
+.chat .shiftSentence br + .shiftEntry {
+  margin-top: 5px;
+  font-size: 13px;
+  gap: 5px;
+  text-decoration: none;
+}
+.shiftPane .customerReply { padding: 0; }
+.shiftPane .customerReply > h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  margin: 2px 0 16px;
+}
+.customerReply .replyBody { max-height: 45vh; overflow: auto; }
+.customerReply .replyBody [data-opencode-final-text] {
+  margin: 0;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.9;
+  color: #25384f;
+  -webkit-user-select: text;
+}
+.customerReply .replyBody p { font-size: 14px; color: #895019; margin: 0 0 10px; }
+.replyActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 22px 0;
+}
+.chat .replyActions button {
+  margin: 0;
+  padding: 9px 15px;
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid #cfdae4;
+  background: white;
+  color: #263b52;
+}
+.chat .replyActions .copyReply {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+.replyActions small { order: 1; flex-basis: 100%; color: #895019; }
+.customerReply .proofList {
+  border-top: 1px solid #e2e8ee;
+  padding-top: 12px;
+  font-size: 13px;
+  color: #44596e;
+}
+.customerReply .proofList > summary {
+  color: #536a80;
+  font-weight: 500;
+  padding: 6px 0;
+  cursor: pointer;
+}
+.customerReply .proofList > summary { display: flex; gap: 8px; align-items: center; list-style: none; }
+.customerReply .proofList > summary::-webkit-details-marker { display: none; }
+.customerReply .proofList[open] > summary svg { transform: rotate(90deg); }
+.customerReply .proofList > summary:hover { color: var(--accent); }
+.chat .replyActions .moreCase {
+  border: 0;
+  padding: 9px;
+  margin-left: auto;
+  color: #536a80;
+}
+.chat .replyActions .moreCase[aria-expanded=true], .chat .replyActions .moreCase:hover {
+  background: var(--soft);
+  color: var(--accent);
+}

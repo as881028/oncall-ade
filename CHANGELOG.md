@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.99.0 | [給 USER 的回覆](docs/reports/v2.99.0.html) | 右側顯示與複製 OpenCode 最終原文，收起本輪依據，追問時保留並排閱讀。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.0.md) |
 | v2.98.0 | [一句話提示與右側詳情](docs/reports/v2.98.0.html) | 預覽保留草稿，插話後先消除追問歧義，移除自動繁簡轉換。[規格](docs/specs/Oncall-ADE-Spec-v2.98.md) · [驗收](docs/validation/v2.98.0.md) |
 | v2.97.27 | [等待人工補充時繼續查案](docs/reports/v2.97.27.html) | 單案待答釋出工作位置，回到原會話。相同任務依序與切單各 5 次模型請求。互動工具須明確啟用。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收與用量](docs/validation/v2.97.27.md) |
 | v2.97.26 | [用指令查診斷、工具輸出與卡片](docs/reports/v2.97.26.html) | [操作手冊](docs/handoff/INSPECTION_CLI.md) · 逐筆比對 7 組合成預覽與實際調查，16 次權限檢查，保留原文與案件範圍規則。[規格](docs/specs/Oncall-ADE-Spec-v2.97.md) · [驗收](docs/validation/v2.97.26.md) |

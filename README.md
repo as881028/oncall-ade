@@ -2,6 +2,8 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
+**[V2.99.0 給 USER 的回覆](docs/reports/v2.99.0.html)**　點「查看詳情」，右側顯示 OpenCode 本輪最終原文。「複製回覆」只複製這段文字。查證依據預設收起，重查、核對和 Jira 入口在回覆旁的「⋯」。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.0.md)
+
 **[V2.98.0 值班對話](docs/reports/v2.98.0.html)**　新單用一句話提示。點單號在右側看原文，追問和草稿留在原案。插話後追問對象不明確時，選一張才送出。[規格](docs/specs/Oncall-ADE-Spec-v2.98.md) · [驗收](docs/validation/v2.98.0.md)
 
 [V2.97 規格書](docs/specs/Oncall-ADE-Spec-v2.97.md) · [V2.97 階段報告](docs/reports/v2.97.html) · [V2.83.1 中文輸入修正](docs/reports/v2.83.1.html) · [初查報告](docs/reports/v2.83.html) · [GitLab 更新手冊](docs/handoff/GITLAB_UPDATES.md) · [開發順序](docs/planning/ROADMAP.md) · [OpenCode 查案架構](docs/planning/ONCALL_ENVIRONMENT.md) · [Ubuntu 驗收](docs/validation/ubuntu.md) · [歷史版本](CHANGELOG.md)

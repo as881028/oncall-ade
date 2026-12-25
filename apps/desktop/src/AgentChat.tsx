@@ -957,10 +957,13 @@ export function AgentChat({
     more(true);
     // A background refresh may change the link but must never steal focus.
   }, [destination]);
-  function focus(id: string) {
+  function focus(id: string, fromReply = false) {
     setPending(undefined);
     if (detail) rememberPosition();
-    setPeek(undefined);
+    // Keep the answer alongside the composer only when both fit.
+    const columns = feed.current?.closest(".chatColumns");
+    if (fromReply && columns && columns.clientWidth > 820) setWide(false);
+    else setPeek(undefined);
     changeQuestions(otherCase(b,id));
     setEditing(undefined);
     changeMode(undefined);
@@ -1406,10 +1409,15 @@ export function AgentChat({
         row !== landing) {
       return <div className="line" key={questions.key(row.id)}>
         <div className="msg" data-line={row !== detailRow ? row.id : undefined} data-case={c.id} data-current={row !== detailRow || undefined} tabIndex={-1}>
+          <div className="byline"><b>ADE</b><small>{time(row.time)}</small></div>
           <ShiftPreview c={c} card={shiftCard(b,c,now)} visit={inspectShift}/>
         </div>
       </div>;
     }
+    const session = row.current && c && !c.alert && !b.model.questions?.[c.id] &&
+      b.model.analysis_engine === "opencode" && c.sessions.standard?.agent_dispatch
+      ? c.sessions.standard : undefined;
+    const customer = side && !c?.changed && session && session.state !== "running";
     const investigation = row.current && c
       ? ticketInvestigation(b, c, native.records[c.id]?.state === "running") : undefined;
     const activity = row.current && c && assignmentComment(c, !sourcesReady, now);
@@ -1447,18 +1455,10 @@ export function AgentChat({
           {destination?.mode === "answer" || destination?.dailyButton ? "回到每日總結"
             : destination?.mode === "question" ? "回到回覆" : "回到原訊息"}
         </button> : null;
-    return (
-      <div className={row.mine ? "line mine" : "line"} key={questions.key(row.id)}>
-        {!simple && !row.mine && (
-          <div className="avatar">
-            <Sparkles size={16} />
-          </div>
-        )}
-        <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current && (side || row !== detailRow) || undefined}
-          data-follow-result={row.followResult && row.topics?.[0]}
-          ref={!side && row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
-          data-closed={c && row.id === c.id+"-closed" || undefined}
-          tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+    const replyProps = session && c && {
+      id: c.id, generation: session.generation, running: session.state === "running", simple,
+    };
+    const record = <>
           <div className="byline">
             <b>{row.mine ? "你" : "ADE"}</b>
             <small>{time(row.time)}</small>
@@ -1480,9 +1480,7 @@ export function AgentChat({
           </button>}
           {row.title && !(simple && row.title === "值班助手") && <h3>{row.title}</h3>}
           {hasFinal && <LocalFinalReply key={finalKey} replyKey={finalKey}/>}
-          {row.current && c && !c.alert && c.sessions.standard?.agent_dispatch && b.model.analysis_engine==="opencode" &&
-            !b.model.questions?.[c.id] && <OpenCodeFinalReply id={c.id} generation={c.sessions.standard.generation}
-              running={c.sessions.standard.state==="running"} simple={simple}/>}
+          {!customer && replyProps && <OpenCodeFinalReply {...replyProps}/>}
           {activity && <small className="reviewBlock" data-comment-at={activity.at}>
             {time(activity.at)} {activity.label}。{c?.assignment_comment?.prior_turns
               ? "請核對上次判斷是否仍適用。" : "請核對留言內容。"}
@@ -1664,7 +1662,7 @@ export function AgentChat({
             <Reply c={c} draft={edits[row.id] ?? suggested(c)}
               edit={v => keep(old => ({ ...old, [row.id]: v }))}/>
           ))}
-          {row.evidence && facts?.history?.evidence !== row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
+          {!customer && row.evidence && facts?.history?.evidence !== row.evidence && <Evidence rows={row.evidence} raw={!!row.advice}/>}
           {row.runner && <button onClick={watch}>查看巡檢紀錄</button>}
           {c && row.current && b.model.enabled && !c.alert && (
             row.reviewMoved ? (
@@ -1682,7 +1680,7 @@ export function AgentChat({
                   onClick={() => void requestInvestigation(c)}>
                   {row.sharingActive ? "另行查證本單" : investigation.label}
                 </button>}
-              {!c.unlisted && c.sessions.standard?.state !== "running" && (
+              {!customer && !c.unlisted && c.sessions.standard?.state !== "running" && (
                 <button className="askCase" onClick={() => focus(c.id)}>追問這件事</button>
               )}
               {advanced && b.model.enabled && <button type="button" className="checkStatus" data-case={c.id}
@@ -1716,6 +1714,21 @@ export function AgentChat({
             </div>
           )}
           {c && c.id === destination?.id && controls}
+    </>;
+    return (
+      <div className={row.mine ? "line mine" : "line"} key={questions.key(row.id)}>
+        {!simple && !row.mine && (
+          <div className="avatar">
+            <Sparkles size={16} />
+          </div>
+        )}
+        <div className="msg" data-line={row.id} data-case={c?.id} data-current={row.current && (side || row !== detailRow) || undefined}
+          data-follow-result={row.followResult && row.topics?.[0]}
+          ref={!side && row === tail && (page || row.overview || row.returnView === "live" || row.unfinished === "live" || row.firstTask === "live" || row.investigations === "live") ? list : undefined}
+          data-closed={c && row.id === c.id+"-closed" || undefined}
+          tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
+          {customer && replyProps && c ? <OpenCodeFinalReply key={replyProps.generation} {...replyProps}
+            recipient={{evidence: row.evidence ?? [], ask: c.unlisted ? undefined : () => focus(c.id, true), record}}/> : record}
         </div>
       </div>
     );

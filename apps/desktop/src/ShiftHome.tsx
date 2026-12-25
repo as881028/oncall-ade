@@ -24,15 +24,21 @@ function order(a: Entry, b: Entry) {
   return taskOrder(x,y);
 }
 
-function TicketLink({c, visit}: {c: Item; visit: (id:string) => void}) {
+function TicketLink({c, visit, label = c.id}: {c: Item; visit: (id:string) => void; label?:string}) {
   return <button type="button" className="shiftEntry" data-shift-id={c.id}
     aria-label={"查看 " + c.id + " 詳情"} onClick={() => visit(c.id)}>
-    {c.id}<PanelRightOpen size={13} aria-hidden="true"/>
+    {label}<PanelRightOpen size={13} aria-hidden="true"/>
   </button>;
 }
 
 export function ShiftPreview({c, card, visit}: Entry & {visit: (id:string) => void}) {
   const finding = !c.sessions.standard && card.status === "mine" ? card.action : card.system;
+  if (!c.alert && !c.changed && c.sessions.standard?.agent_dispatch && c.sessions.standard.state !== "running") {
+    return <p className="shiftSentence">
+      <b>{c.id}</b> {c.title}，{finding}{!/[。！？.!?]$/.test(finding) && "。"}
+      <br/><TicketLink c={c} visit={visit} label="查看詳情"/>
+    </p>;
+  }
   return <p className="shiftSentence" data-urgent={card.urgent || undefined}>
     {card.urgent ? "嚴重告警 " : c.alert ? "監控告警 " : c.changed ? "工單有更新 " : "收到工單 "}
     <TicketLink c={c} visit={visit}/>，{c.title}，{finding}{!/[。！？.!?]$/.test(finding) && "。"}
@@ -72,7 +78,7 @@ export function ShiftPicker({shift, active, toggle, ask, sending}: {
         const label = shiftLabels[key] + " " + groups[key].length + " 件" +
           (key === "mine" && urgent ? "，嚴重告警 " + urgent + " 件" : "");
         return <button type="button" key={key} className="shiftHeading"
-          data-shift-group={key} aria-label={label} title={label}
+          data-shift-group={key} data-empty={!groups[key].length || undefined} aria-label={label} title={label}
           aria-expanded={key === active} aria-controls={key === active ? "shift-picker" : undefined}
           onClick={() => toggle(key === active ? null : key)}>
           <Icon size={16} aria-hidden="true"/>

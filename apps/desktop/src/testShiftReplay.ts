@@ -33,8 +33,13 @@ export async function testShiftReplay(
   const details = await pickInvestigated(first, wait);
   details.click();
   await wait(() => !!document.querySelector(card(first) + " .askCase:enabled")?.getClientRects().length);
-  document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!.click();
-  await wait(() => scoped(first));
+  const follow = document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!;
+  if (follow.textContent !== "追問 ADE") throw Error("No direct follow-up on the original reply");
+  follow.click();
+  await wait(() => scoped(first) && document.activeElement === input());
+  const sideBySide = document.querySelector(".chatColumns")!.clientWidth > 820;
+  if (sideBySide !== !!document.querySelector(".shiftPane"))
+    throw Error("Follow-up obscured the composer or discarded the side-by-side answer");
   enter(input(), draft);
   await wait(() => input().value === draft);
   page("設定");
