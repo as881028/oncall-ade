@@ -28,15 +28,16 @@ impl Board {
                     key.clone(),
                     crate::domain::Case {
                         id: key,
+                        preview_assignment: crate::model::ticket::preview_auto(self),
                         assignee: "demo".into(),
                         title: if self.model.enabled {
-                            "PromoteWorkflow 發布狀態待確認"
+                            "部署新版後，測試環境仍顯示舊版"
                         } else {
                             "付款後訂單仍顯示處理中"
                         }
                         .into(),
                         description: if self.model.enabled {
-                            "請核對 release-42 是否已部署到 stage。"
+                            "使用者回報部署新版後，重新整理測試環境仍看到舊版，請確認部署是否完成。"
                         } else {
                             "使用者回報付款後未看見訂單狀態更新，尚待核對交易紀錄。"
                         }

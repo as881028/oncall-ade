@@ -1673,7 +1673,7 @@ export function AgentChat({
           )}
           {c && row.current && (
             <div className="contextActions">
-              {investigation && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
+              {investigation && !initialTicketLabel(b, c) && c.contact?.next == null && c.sessions.standard?.state !== "running" &&
                 <button type="button" className="recheckCase" data-investigate={c.id}
                   disabled={sending || !!investigation.reason}
                   title={investigation.reason ?? ("交給主 Agent 派工 · " + investigation.provider)}

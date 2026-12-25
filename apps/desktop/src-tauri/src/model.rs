@@ -124,6 +124,9 @@ pub struct State {
     pub(crate) initial_paused: bool,
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub(crate) initial_queue: Vec<String>,
+    // Only complete final texts available in this WebView snapshot.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) initial_replies: Vec<String>,
     #[serde(skip)]
     claimed: bool,
     // Like active authorization, pending questions must not resume on reload.
@@ -141,6 +144,10 @@ pub struct State {
     pub reset_at: u64,
 }
 impl State {
+    pub(crate) fn automatic(&self) -> bool {
+        self.sent.as_ref().is_some_and(|s| s.automatic)
+    }
+
     fn begin_chat(&mut self, q: QueuedQuestion, scope: Option<String>, t: u64, follows_sop: bool) {
         self.chat_id = q.chat_id;
         self.since = t;

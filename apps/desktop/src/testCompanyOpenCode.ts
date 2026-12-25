@@ -46,7 +46,15 @@ async function checkProvisional(id: string, text: string) {
 
 // Exercise the real WebView button without overwriting the operator's clipboard.
 async function checkReplyPane(id: string, expected: string, wait: (test: () => boolean) => Promise<void>) {
-  const pane = document.querySelector<HTMLElement>('.shiftPane [data-opencode-final="' + id + '"]')!;
+  // The receipt and Board refresh separately. A running pane can already
+  // show final text before it switches to the settled USER reply.
+  const target = '.shiftPane .customerReply[data-opencode-final="' + id + '"]';
+  await wait(() => {
+    const pane = document.querySelector(target);
+    return expected ? pane?.querySelector("[data-opencode-final-text]")?.textContent === expected
+      : !!pane?.querySelector("[data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/);
+  });
+  const pane = document.querySelector<HTMLElement>(target)!;
   const proof = pane?.querySelector<HTMLDetailsElement>("details.proofList");
   const copy = pane?.querySelector<HTMLButtonElement>(".copyReply");
   const raw = pane?.querySelector<HTMLElement>("[data-opencode-final-text]");

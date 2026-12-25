@@ -857,3 +857,49 @@ fn automatic_batch_preserves_severity_age_and_id_order_without_duplicates() {
         eprintln!("initial selection, {size} tickets: {selection:?}");
     }
 }
+
+#[test]
+fn preview_assignment_uses_the_same_automatic_dispatch_once() {
+    let mut b = Board::default();
+    b.model.enabled = true;
+    b.model.cloud_chat = true;
+    b.model.analysis_engine = "opencode".into();
+    b.config.onboarded = true;
+    b.config.jira = "preview".into();
+    b.config.auto = true;
+    b.next_monitor = T + 100;
+    b.next_jira = T + 100;
+    b.apply("demo_assign", "", "", T).unwrap();
+    let id = "REL-4828";
+    assert_eq!(ticket::queue(&b, T), [id]);
+    ticket::initial(&mut b, T).unwrap();
+    assert!(b.cases[id].sessions["standard"].agent_dispatch);
+    assert!(b.model.sent.as_ref().unwrap().automatic);
+    let job = next(&b, T).unwrap();
+    assert_eq!(job.topics, [id]);
+    assert!(claim(&mut b, &job).unwrap());
+    b.apply("demo_assign", "", "", T + 1).unwrap();
+    assert_eq!(ticket::queue(&b, T + 1), ["REL-4829"]);
+    assert!(ticket::initial(&mut b, T + 1).is_err());
+    finish(&mut b, &job, None, T + 2);
+    ticket::initial(&mut b, T + 2).unwrap();
+    assert_eq!(next(&b, T + 2).unwrap().topics, ["REL-4829"]);
+    assert!(ticket::queue(&b, T + 2).is_empty());
+}
+
+#[test]
+fn preview_assignment_requires_opencode_and_auto_at_arrival() {
+    for (cloud, auto) in [(false, true), (true, false)] {
+        let mut b = Board::default();
+        b.model.enabled = true;
+        b.model.cloud_chat = cloud;
+        b.model.analysis_engine = "opencode".into();
+        b.config.onboarded = true;
+        b.config.jira = "preview".into();
+        b.config.auto = auto;
+        b.apply("demo_assign", "", "", T).unwrap();
+        b.model.cloud_chat = true;
+        b.config.auto = true;
+        assert!(ticket::queue(&b, T).is_empty());
+    }
+}

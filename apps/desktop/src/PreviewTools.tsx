@@ -29,6 +29,11 @@ export function PreviewTools({
       setBusy(false);
     }
   }
+  const assignment = <button className="previewAssignment" disabled={busy} onClick={() => void send("assignment")}>送出新派單</button>;
+  if (!board.config.advanced_ui) return <div className="setting">
+    {assignment}
+    {error && <p role="alert">{error}</p>}
+  </div>;
   return (
     <details className="previewTools">
       <summary>事件工具</summary>
@@ -46,7 +51,7 @@ export function PreviewTools({
               : "恢復 Harbor 讀取並重查"}
           </button>
         )}
-        <button onClick={() => void send("assignment")}>送出新派單</button>
+        {assignment}
         <button onClick={() => void send("outage")}>
           {board.demo_outage ? "送出服務恢復" : "送出服務中斷"}
         </button>

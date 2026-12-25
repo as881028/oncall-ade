@@ -147,6 +147,7 @@ export type Board = {
     analysis_engine?: "opencode" | "";
     initial_paused?: boolean;
     initial_queue?: string[];
+    initial_replies?: string[];
     questions?: Record<string,{key:string;queued:boolean}>;
     queued: {question: string; sent: QuestionPosition}[];
     follows: Record<string, Follow>;
@@ -1521,7 +1522,7 @@ function App() {
                       </label>
                       <small>{b.model.company
                         ? "AI 分析依 OpenCode 設定傳送問題、案件摘要與證據。工作清單和狀態查詢直接讀取本機資料。"
-                        : "AI 分析會依 OpenCode 設定傳送問題、案件摘要與證據，可能使用模型額度。範例 Ticket 僅在你要求時送查。"}
+                        : "AI 分析會依 OpenCode 設定傳送問題、案件摘要與證據，可能使用模型額度。"}
                         {" "}此選擇只適用本次啟動。</small>
                     </div>
                   )}
@@ -1549,19 +1550,17 @@ function App() {
                     <label>
                       <input type="checkbox" checked={cfg.auto} onChange={() => act("auto")}/>{" "}
                       {assignments ? (b.kuma ? "Ticket 自動初查與告警自動調查" : "Ticket 自動初查")
-                        : b.kuma ? "告警自動調查" : b.model.enabled ? "自動整理範例來源" : "自動調查"}
+                        : b.kuma ? "告警自動調查" : b.model.enabled ? "新派單自動初查" : "自動調查"}
                     </label>
                     <small>
-                      {b.model.enabled && !assignments && !b.kuma
-                        ? "只在本機整理範例 Ticket 與告警的來源摘要，不會自動送至 OpenCode。"
-                        : ticketAI?.hint ?? (cfg.auto
+                      {ticketAI?.hint ?? (cfg.auto
                         ? "收到派單或告警時，Agent 會主動查詢並在對話裡回報。"
                         : "可從值班對話或案件詳情手動調查。")}
                       {assignments && b.kuma && cfg.auto && b.model.cloud_chat &&
                         !ticketAI?.paused && " 新的 Uptime Kuma 告警也會自動調查。"}
                     </small>
                   </div>
-                  {advanced && cfg.jira === "preview" && !b.kuma && (
+                  {(advanced || b.model.enabled) && cfg.jira === "preview" && !b.kuma && (
                     <PreviewTools board={b} pending={requests.count} go={go} />
                   )}{" "}
                 </section>

@@ -381,8 +381,13 @@ fn needs_investigation(b: &Board, c: &Case, t: u64) -> bool {
         if session.state == "running" {
             return false;
         }
-        if session.state != "done" || c.changed || c.source_check == Some(Check::Retry) {
+        if c.changed || c.source_check == Some(Check::Retry) {
             return true;
+        }
+        // Plain USER replies need no adopted evidence to be read again.
+        if session.state != "done" {
+            return session.state != "received"
+                || !crate::final_receipt::has_initial_reply(b, &c.id);
         }
         let latest = session.turns.iter().rev().find(|turn| !turn.sop);
         return latest.is_none_or(|turn| {

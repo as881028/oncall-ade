@@ -209,3 +209,34 @@ test("preview only current single-ticket findings, no stale or mixed text, edits
   assert.doesNotMatch(view().system,/已恢復/);
   assert.doesNotMatch(view().action,/公開回覆/);
 });
+
+test("complete automatic replies ask about service status, never about a model-suggested step", () => {
+  const c = ticket(), b = board(c), turn = result(c);
+  turn.automatic = true;
+  const session = c.sessions.standard;
+  session.agent_dispatch = true;
+  const view = () => shiftCard(b,c,now);
+  const expected = "已初步調查完畢，請確認服務狀態";
+  b.model.initial_replies = [c.id];
+  assert.equal(view().system, expected);
+  assert.equal(view().action, "確認服務狀態");
+  session.state = "received";
+  session.turns = [];
+  assert.equal(view().system, expected);
+  b.model.initial_replies = ["OTHER-12"];
+  assert.notEqual(view().system, expected);
+  b.model.initial_replies = [c.id];
+  for (const state of ["running","cancelled","interrupted","blocked"]) {
+    session.state = state;
+    assert.notEqual(view().system, expected);
+  }
+  session.state = "received";
+  c.changed = true;
+  assert.notEqual(view().system, expected);
+  c.changed = false;
+  b.model.questions = {[c.id]:{queued:false}};
+  assert.equal(view().system, "等待人工補充");
+  delete b.model.questions;
+  b.assignments.at = now - 100;
+  assert.notEqual(view().system, expected);
+});

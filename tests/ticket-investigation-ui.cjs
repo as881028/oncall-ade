@@ -228,3 +228,19 @@ test("identical same-second submissions stay distinct while a mirrored reply is 
     assert.deepEqual(recentChecks(b,c.id), []);
   }
 });
+
+test("preview setting explains which new assignments go to OpenCode", () => {
+  const {b,c} = board();
+  b.model.company = false;
+  b.config.jira = "preview";
+  assert.match(ticketOpenCode(b).hint, /新派單會交給個人 OpenCode/);
+  assert.match(ticketOpenCode(b).hint, /不會送出既有範例/);
+  b.model.initial_queue = [c.id];
+  assert.match(ticketInvestigation(b,c,false).reason, /自動初查/);
+  b.model.initial_paused = true;
+  assert.match(ticketOpenCode(b).paused, /初查已暫停/);
+  b.config.auto = false;
+  assert.match(ticketOpenCode(b).status, /手動/);
+  b.model.cloud_chat = false;
+  assert.match(ticketOpenCode(b).hint, /來源摘要/);
+});

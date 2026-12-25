@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 pub struct Case {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_check: Option<crate::model::recovery::Check>,
+    // Only a new event in this preview session can request an initial dispatch.
+    #[serde(skip)]
+    pub(crate) preview_assignment: bool,
     pub observation: crate::observation::Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<crate::model::changes::Update>,
@@ -620,7 +623,9 @@ impl Board {
                                 .any(|s| self.source_times.get(s) == Some(&now))
                                 || c.id.starts_with("GAP-")
                         } else {
-                            c.assignee == "demo" && self.jira_error.is_empty()
+                            !c.preview_assignment
+                                && c.assignee == "demo"
+                                && self.jira_error.is_empty()
                         })
                 })
                 .map(|c| c.id.clone())

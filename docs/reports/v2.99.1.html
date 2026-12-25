@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE 2.99.1 · 新派單自動初查</title>
+<style>
+body{max-width:44rem;margin:3rem auto;padding:0 1.25rem;font:17px/1.8 system-ui;color:#193145}
+small,a{color:#006658}h1,h2{line-height:1.4}h2{font-size:1.2rem;margin-top:2rem}
+</style>
+<main>
+<small>Oncall ADE　2.99.1</small>
+<h1>新派單自動初查</h1>
+<p>預覽工作區原本只整理來源摘要，值班人員必須再按一次重查。現在新派單會依序交給 OpenCode，主對話只報告進度。</p>
+<h2>在預覽工作區試一次</h2>
+<ol>
+<li>開啟「設定」，選擇 OpenCode 並開啟「新派單自動初查」。</li>
+<li>按一次「送出新派單」。這會使用個人 OpenCode 設定，可能消耗模型額度。</li>
+<li>等待 OpenCode 查完。對話會顯示以下提示，單號依本機紀錄遞增。</li>
+</ol>
+<blockquote>收到工單 REL-4828「部署新版後，測試環境仍顯示舊版」，已初步調查完畢，請確認服務狀態。</blockquote>
+<p>點「查看詳情」，在右側核對「給 USER 的回覆」。查證依據預設收起。完整原文只在本機暫存，ADE 不會自動對外回覆。</p>
+<h2>驗收範圍</h2>
+<p>使用 macOS 桌面版與本機 OpenCode，搭配隔離的測試模型與唯讀資料。公司環境仍需另行驗收。</p>
+<p><a href="../validation/v2.99.1.md">驗收紀錄</a>　<a href="../specs/Oncall-ADE-Spec-v2.99.md">操作規格</a></p>
+</main>
+</html>

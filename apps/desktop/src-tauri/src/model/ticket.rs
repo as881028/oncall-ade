@@ -104,7 +104,7 @@ pub(super) fn current(b: &Board, t: u64) -> bool {
     let Some(link) = &b.model.ticket else {
         return true;
     };
-    (b.config.auto || !b.model.sent.as_ref().is_some_and(|sent| sent.automatic))
+    (b.config.auto || !b.model.automatic())
         && crate::native::source(b, &link.id, t).as_deref() == Some(link.source.as_str())
         && link.generation.is_none_or(|generation| {
             b.cases[&link.id].sessions.get("standard").is_some_and(|s| {
@@ -167,7 +167,7 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
         return Err("已有調查或回覆跟進，請先核對狀態".into());
     }
     let text = if question.trim().is_empty() {
-        "請派工調查這張 Ticket，依可用的唯讀資料核對影響、原因與處理進度，列出證據、缺口和下一步。"
+        "請用可用的唯讀資料查清本案影響、原因與目前進度，只回傳給報單人的最終回覆。"
     } else {
         question.trim()
     };
@@ -199,6 +199,16 @@ pub(crate) fn investigate(b: &mut Board, id: &str, question: &str, t: u64) -> Re
     reserve(b, t)
 }
 
+pub(crate) fn preview_auto(b: &Board) -> bool {
+    b.model.enabled
+        && native_mode(b)
+        && b.config.auto
+        && !b.model.company
+        && !b.unified
+        && b.kuma.is_none()
+        && b.config.jira == "preview"
+}
+
 // The standard session is the durable receipt. It is stored before OpenCode
 // starts, even if the call later fails, is cancelled or the process exits.
 fn queue_enabled(b: &Board, t: u64) -> bool {
@@ -207,12 +217,13 @@ fn queue_enabled(b: &Board, t: u64) -> bool {
         && b.config.onboarded
         && b.config.auto
         && !b.model.initial_paused
-        && company::assigned::fresh(b, t)
+        && (company::assigned::fresh(b, t) || (preview_auto(b) && !b.unknown))
         && b.jira_error.is_empty()
 }
 
 fn eligible(b: &Board, c: &Case, t: u64) -> bool {
-    !c.alert
+    (b.model.company || (c.preview_assignment && dispatch::available(b, &c.id)))
+        && !c.alert
         && c.contact.is_none()
         && !c.sessions.contains_key("standard")
         && !b.investigations.has_record(&c.id)
@@ -288,7 +299,7 @@ pub(crate) fn reconcile(b: &mut Board, t: u64) {
     if current(b, t) {
         return;
     }
-    let cancelled = disabled && b.model.sent.as_ref().is_some_and(|s| s.automatic);
+    let cancelled = disabled && b.model.automatic();
     if let Some((id, generation)) = executing(b) {
         if let Some(s) = b
             .cases

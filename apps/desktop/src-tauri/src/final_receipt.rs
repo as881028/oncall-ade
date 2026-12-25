@@ -85,6 +85,7 @@ struct Record {
     sent: bool,
     finished: bool,
     received: bool,
+    automatic: bool,
     interruption: Option<&'static str>,
     completion: Option<Completion>,
     source_failed: bool,
@@ -381,6 +382,7 @@ pub fn begin(app: &Arc<App>, id: Option<&str>) -> Context {
                             sent: false,
                             finished: false,
                             received: false,
+                            automatic: b.model.automatic(),
                             interruption: None,
                             completion: None,
                             source_failed: false,
@@ -441,6 +443,7 @@ mod tests {
             sent: false,
             finished: false,
             received: false,
+            automatic: false,
             interruption: None,
             completion: None,
             source_failed: false,
@@ -622,6 +625,59 @@ mod tests {
     }
 
     #[test]
+    fn complete_initial_requires_current_nonempty_successful_delivery() {
+        let (mut b, mut r) = active_record();
+        r.automatic = true;
+        r.received = true;
+        r.parts = Some(vec!["本輪給報單人的回覆".into()]);
+        r.completion = Some(Completion::Complete);
+        let state = |b: &mut Board, value: &str| {
+            b.cases
+                .get_mut("CASE-1")
+                .unwrap()
+                .sessions
+                .get_mut("standard")
+                .unwrap()
+                .state = value.into();
+        };
+        for status in [
+            "done",
+            "received",
+            "running",
+            "cancelled",
+            "blocked",
+            "interrupted",
+        ] {
+            state(&mut b, status);
+            assert_eq!(
+                complete_initial(&b, &r),
+                matches!(status, "done" | "received")
+            );
+        }
+        state(&mut b, "received");
+        for finish in [
+            None,
+            Some(Completion::Length),
+            Some(Completion::ContentFilter),
+        ] {
+            r.completion = finish;
+            assert!(!complete_initial(&b, &r));
+        }
+        r.completion = Some(Completion::Complete);
+        r.source_failed = true;
+        assert!(!complete_initial(&b, &r));
+        r.source_failed = false;
+        r.automatic = false;
+        assert!(!complete_initial(&b, &r));
+        r.automatic = true;
+        r.parts = Some(vec![String::new()]);
+        assert!(!complete_initial(&b, &r));
+        r.parts = Some(vec!["舊回覆".into()]);
+        r.generation += 1;
+        assert!(!complete_initial(&b, &r));
+    }
+
+    #[test]
     fn preview_is_revoked_on_authorization_revision_or_session_change() {
         let (b, r) = active_record();
         assert!(current_record(&b, &r));
@@ -686,6 +742,7 @@ mod phase_tests {
             sent: false,
             finished: false,
             received: false,
+            automatic: false,
             interruption: None,
             completion: None,
             source_failed: false,
@@ -732,6 +789,39 @@ pub(crate) fn attach_detail(detail: Option<String>) {
     {
         r.detail = detail.map(Arc::from);
     }
+}
+
+// Receipt delivery and evidence adoption are independent. Do not infer a
+// complete initial answer from a historical turn or a partial reply.
+fn complete_initial(b: &Board, r: &Record) -> bool {
+    r.automatic
+        && r.completion == Some(Completion::Complete)
+        && !r.source_failed
+        && r.interruption.is_none()
+        && receipt_state(r) == "received"
+        && current_record(b, r)
+        && matches!(
+            b.cases[&r.id].sessions["standard"].state.as_str(),
+            "done" | "received"
+        )
+}
+
+pub(crate) fn has_initial_reply(b: &Board, id: &str) -> bool {
+    STORE
+        .lock()
+        .is_ok_and(|s| s.records.get(id).is_some_and(|r| complete_initial(b, r)))
+}
+
+pub(crate) fn initial_replies(b: &Board) -> Vec<String> {
+    let Ok(store) = STORE.lock() else {
+        return Vec::new();
+    };
+    store
+        .records
+        .values()
+        .filter(|r| complete_initial(b, r))
+        .map(|r| r.id.clone())
+        .collect()
 }
 
 pub(crate) fn details(b: &Board) -> Vec<(String, u64, Arc<str>)> {

@@ -68,7 +68,10 @@ export async function testShiftReplay(
 
   page("值班對話");
   await wait(() => !!input().getClientRects().length && scoped(first) && input().value === draft);
-  await wait(() => !!document.querySelector(card(second) + " .shiftEntry")?.getClientRects().length);
+  await wait(() => !!document.querySelector(card(second) + " .shiftEntry")?.getClientRects().length &&
+    document.querySelector(card(second) + " .shiftEntry")?.textContent === "查看詳情");
+  if (!document.querySelector(card(second) + " .shiftSentence")?.textContent?.includes("已初步調查完畢，請確認服務狀態。"))
+    throw Error("New assignment was not presented as a completed investigation");
   await revealShiftHistory(wait);
   const originalRow = '.msg[data-line="agent-' + original.chat_message + '"]';
   await wait(() => !!document.querySelector(originalRow)?.textContent?.includes(original.answer) &&

@@ -161,7 +161,7 @@ async function model(req, res) {
   // never a user request or tool-call target. Keep the original guard otherwise.
   const foreignQuoteFixture=process.env.ADE_LOCAL_QUOTE_ACCEPTANCE && JSON.parse(process.env.ADE_ENTRY_ACCEPTANCE).quoteCase==='foreign';
   const identityMessages=foreignQuoteFixture?messages.filter(m=>m.role!=='tool'):messages;
-  const ids = [...new Set(JSON.stringify(identityMessages).match(/OPS-40[123]|CI-3142|REL-4827/g))];
+  const ids = [...new Set(JSON.stringify(identityMessages).match(/OPS-40[123]|CI-3142|REL-482[78]/g))];
   if(foreignQuoteFixture)assert.deepEqual(ids,['OPS-401']);
   assert.equal(ids.length, 1, "mixed or missing issue IDs " + ids);
   const [id] = ids;
@@ -227,6 +227,16 @@ async function model(req, res) {
   if (returned.length === 1) return stream(res, null, "desk_ticket", { id: company?.outcome === "foreign-tool" ? "OPS-499" : id });
   if (returned.length === 2) return stream(res, null, "desk_monitor", { id });
   const evidence = returned.slice(1, 3).map(m => m.content);
+  if (personal && id === "REL-4828") {
+    assert.equal(returned.length, 3);
+    const request = JSON.stringify(messages[index]);
+    assert.match(request, /只輸出可直接給報單人的純文字/);
+    assert.doesNotMatch(request, /優先回傳 JSON|列出證據、缺口和下一步/);
+    assert.match(request, /部署新版後，測試環境仍顯示舊版/);
+    assert(evidence.every(line => line.includes(id)));
+    completed.push(id);
+    return stream(res, "您好，測試環境目前仍顯示舊版。\n我們正在確認部署進度。");
+  }
   if (shift) {
     assert.equal(returned.length, 3);
     const answer = shift.ticket(id, evidence);
@@ -509,8 +519,9 @@ async function testPersonal() {
     });
     assert.match(output, /ADE smoke passed \(hidden\)/);
     const count = phase + 1;
-    // A separate initial CLI call, then only the investigation and follow-up.
-    for (const calls of [started, completed]) assert.deepEqual(calls, Array(1 + count * 2).fill(issue));
+    // CLI, then one manual investigation, its follow-up and one new assignment per profile.
+    for (const calls of [started, completed])
+      assert.deepEqual(calls, [issue, ...Array(count).fill([issue, issue, "REL-4828"]).flat()]);
     assert.deepEqual(resumed, Array(count).fill(issue), "Only the follow-up may continue a case");
     assert.deepEqual(questions, Array.from({length: count}, () =>
       ["先確認受影響的服務與時間區間", "手冊建議先確認資料來源"]).flat());
@@ -529,7 +540,7 @@ async function testPersonal() {
       assert(direct.every(m=>m.text===sample.receipt && !m.evidence.length && !m.retry && !m.advice));
       assert.doesNotMatch(data + JSON.stringify(rows), /請分析 CI-3142 延遲原因及影響|如何判斷服務延遲的影響範圍|先確認受影響的服務與時間區間|手冊建議先確認資料來源/);
     } finally { db.close(); }
-    console.log("PASS personal", model, "general, SOP, Ticket button, chat follow-up via Skill and MCP; no automatic preview dispatch");
+    console.log("PASS personal", model, "general, SOP, Ticket button, chat follow-up via Skill and MCP; one automatic new assignment, no startup dispatch");
   }
 }
 function alive(pid) {

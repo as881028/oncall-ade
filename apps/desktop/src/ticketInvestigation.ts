@@ -14,11 +14,15 @@ export function ticketOpenCode(b: Board) {
   const m = b.model;
   if (m.analysis_engine !== "opencode") return;
   const auto = b.config?.auto;
-  const paused = m.initial_paused && auto && (m.company || b.kuma)
-    ? m.company
+  const preview = !m.company && !b.kuma && b.config?.jira === "preview";
+  const paused = m.initial_paused && auto && (m.company || b.kuma || preview)
+    ? m.company || preview
       ? "自動初查已暫停。修正環境後重查一張 Ticket，或關閉再開啟自動調查。"
       : "告警自動調查已暫停。核對環境後，請關閉再開啟告警自動調查。"
     : undefined;
+  if (preview && m.cloud_chat && auto)
+    return {provider:"OpenCode", paused, status: paused ? "Ticket 初查暫停" : "新派單自動初查開啟",
+      hint: paused ?? "新派單會交給個人 OpenCode 初查，可能使用模型額度。啟動時不會送出既有範例。"};
   if (!m.company) {
     // Personal preview Tickets are never sent just because the app opened.
     const status = !b.kuma ? (m.cloud_chat ? "Ticket 手動調查" : "來源摘要") : !m.cloud_chat || paused ? "告警 AI 調查暫停"
@@ -46,6 +50,7 @@ export function ticketInvestigation(b: Board, c: Item, nativeRunning: boolean, q
   const opencode = ticketOpenCode(b);
   if (c.alert && !b.model.company && !b.kuma) return;
   const reason = !opencode ? "請先確認「設定 → 查案環境」的 OpenCode 設定"
+    : initialTicketLabel(b, c) ? "已排入自動初查"
     : nativeRunning ? "OpenCode 正在調查這張 Ticket"
     : s?.state === "running" ? c.alert ? "這項告警正在調查" : "這張 Ticket 正在調查"
     : c.contact?.next != null ? "已登記回覆，請先查看跟進狀態"

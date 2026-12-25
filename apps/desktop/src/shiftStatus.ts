@@ -13,7 +13,7 @@ export const shiftLabels = {
   mine: "待我處理", ai: "AI 調查中", waiting: "等待回覆", done: "已完成",
 } as const;
 export type ShiftStatus = keyof typeof shiftLabels;
-export type ShiftCard = {status: ShiftStatus; action: string; system: string; urgent: boolean};
+export type ShiftCard = {status: ShiftStatus; action: string; system: string; urgent: boolean; initialReply?: boolean};
 
 // Use a complete short line only. Cutting an instruction or a conditional
 // statement at a character limit could reverse the meaning of the answer.
@@ -95,6 +95,9 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   if (c.source_check === "retry") return mine("重新調查", "來源恢復，仍需補查");
   if (c.source_check === "tracked") return mine("留意下次比對結果", "已設定定時追蹤");
   if (c.source_check === "pending") return mine("確認來源狀態", "等待補查");
+  if (!c.alert && session?.agent_dispatch && (session.state === "done" || session.state === "received") &&
+      b.model.initial_replies?.includes(c.id) && !c.review?.at && !c.contact && !c.reply_base)
+    return {...mine("確認服務狀態", "已初步調查完畢，請確認服務狀態"), initialReply:true};
   if (investigationState(session) === "received")
     return mine("查看原文並核對證據", "已收到 OpenCode 回覆");
   if (session && session.state !== "done") {

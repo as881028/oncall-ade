@@ -58,13 +58,13 @@ export async function testPersonalOpenCode(
     await wait("clear " + question, () => !chat().value);
     return observe(question, b => b.agent.messages.at(-1)?.question === question);
   }
+  function page(name: string) {
+    const button = Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar button"))
+      .find(b => b.innerText.includes(name));
+    if (!button) throw Error("Missing page " + name);
+    button.click();
+  }
   async function mode(value: "platform" | "opencode") {
-    function page(name: string) {
-      const button = Array.from(document.querySelectorAll<HTMLButtonElement>(".sidebar button"))
-        .find(b => b.innerText.includes(name));
-      if (!button) throw Error("Missing page " + name);
-      button.click();
-    }
     page("設定");
     await wait("mode menu", () => !!document.querySelector(".chatModel"));
     const selector = document.querySelector<HTMLSelectElement>(".chatModel")!;
@@ -120,4 +120,41 @@ export async function testPersonalOpenCode(
   const local = await ask("查狀態 CI-3142");
   if (!local.agent.messages.at(-1)?.case_status) throw Error("Local status did not stay on device");
   await mode("opencode");
+
+  page("設定");
+  const assign = () => document.querySelector<HTMLButtonElement>(".previewAssignment:enabled");
+  await wait("preview assignment", () => !!assign()?.getClientRects().length);
+  assign()!.click();
+  const fresh = "REL-4828";
+  const b = await observe("automatic preview dispatch", b => !!b.model.initial_replies?.includes(fresh));
+  const s = b.cases[fresh].sessions.standard;
+  if (!s.agent_dispatch || s.state !== "received" || s.turns.length ||
+      b.agent.messages.filter(m => m.sent?.automatic && m.sent.cases?.[0] === fresh).length !== 1)
+    throw Error("Expected one automatic plain-text answer, without invented evidence");
+  const link = () => document.querySelector<HTMLButtonElement>('.messages [data-shift-id="' + fresh + '"]');
+  await wait("completed assignment message", () => !!link()?.getClientRects().length && link()?.textContent === "查看詳情");
+  const sentence = link()!.closest(".shiftSentence")!.textContent!;
+  if (sentence !== "收到工單 REL-4828「部署新版後，測試環境仍顯示舊版」，已初步調查完畢，請確認服務狀態。查看詳情")
+    throw Error("Unexpected assignment message " + sentence);
+  link()!.click();
+  const reply = () => document.querySelector('.shiftPane .customerReply[data-opencode-final="' + fresh + '"]');
+  await wait("automatic USER reply", () =>
+    reply()?.querySelector("[data-opencode-final-text]")?.textContent === "您好，測試環境目前仍顯示舊版。\n我們正在確認部署進度。");
+  if (!reply()?.querySelector("details.proofList:not([open])")?.checkVisibility() ||
+      !reply()?.querySelector(".copyReply")?.checkVisibility() ||
+      document.querySelector(".shiftPane [data-investigate]")?.checkVisibility())
+    throw Error("The initial answer must be directly available with evidence collapsed");
+  document.querySelector<HTMLButtonElement>('.shiftPane [aria-label="關閉詳情"]')!.click();
+  await wait("close preview", () => !document.querySelector(".shiftPane"));
+  document.querySelector<HTMLButtonElement>('[data-shift-group="mine"]')!.click();
+  await wait("select new assignment", () => !!document.querySelector('.shiftPicker [data-shift-id="' + fresh + '"]'));
+  const item = document.querySelector<HTMLButtonElement>('.shiftPicker [data-shift-id="' + fresh + '"]')!;
+  item.click();
+  await wait("selection", () => !!document.querySelector('.shiftAnswer[data-case-id="' + fresh + '"] .shiftDetails'));
+  if (document.querySelector('.shiftAnswer[data-case-id="' + fresh + '"] .shiftNext'))
+    throw Error("The picker repeated the same request to check service status");
+  const after = await read();
+  if (after.cases[fresh].sessions.standard.generation !== s.generation || after.model.question ||
+      !after.agent.messages.at(-1)?.case_status)
+    throw Error("The picker dispatched a second investigation of a delivered USER reply");
 }
