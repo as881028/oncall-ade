@@ -266,14 +266,18 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
   for(const phase of ["local-preview","local-preview-restart"]) {
     const output=await run({...env,ADE_TEST_HOME:previewHome,ADE_OPENCODE_BIN:home+"/preview/opencode",ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
     assert.match(output,/ADE smoke passed \(hidden\)/);
-    assert.equal(started.length-previewOffset,8,"Preview triggered an automatic or duplicate request");
+    assert.equal(started.length-previewOffset,10,"Preview triggered an automatic or duplicate request");
     const db=database(previewHome);
     try {
       const persisted=db.prepare("SELECT body FROM cases").all().map(r=>r.body).join(" ")+db.prepare("SELECT data FROM workspace").get().data+db.prepare("SELECT data FROM investigations").get().data;
-      assert.doesNotMatch(persisted,/SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|INERT_PREVIEW|long final text|SYNTHETIC_PREVIEW_ERROR/);
+      assert.doesNotMatch(persisted,/SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|INERT_PREVIEW|long final text|SYNTHETIC_PREVIEW_ERROR|SYNTHETIC_INCOMPLETE/);
+      const replies=db.prepare("SELECT k,body FROM opencode_replies WHERE k LIKE 'ticket-%'").all();
+      assert.deepEqual(replies.map(r=>r.k),["ticket-"+issues[1].id],"Old answer retained after an empty round");
+      const saved=JSON.parse(replies[0].body);
+      assert(saved.reply.text.includes(issues[1].id) && saved.initial && saved.progress.finished);
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n,0);
     } finally {db.close();}
-    console.log("PASS",phase,"normal Azure assignment → real OpenCode → exact multipart final text, evidence isolation retained, no persisted raw text or automatic dispatch");
+    console.log("PASS",phase,"exact multipart final text, only current reply saved separately, no automatic redispatch");
   }
   issues.forEach((item,i)=>{item.title=originalTitles[i];});
   require("node:fs").unlinkSync(home+"/workers.slow");
@@ -361,7 +365,9 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       assert.equal(direct.length, 2, "Missing or duplicate direct answer on " + phase);
       assert.equal(direct.filter(m => m.sop).length, 1, "Missing distinct SOP receipt");
       for (const m of direct) {
-        assert(m.text === sample.receipt, "Direct answer persisted");
+        assert(m.text === sample.receipt, "Direct answer leaked into conversation metadata");
+        const row=db.prepare("SELECT body FROM opencode_replies WHERE k=?").get("agent-"+m.number);
+        assert(row && JSON.parse(row.body).reply.text.length, "Direct answer missing from local reply storage");
         assert(!m.advice && !m.evidence.length && !m.topics.length && !m.retry);
       }
       const comparison = messages.find(m => m.question === sample.questionReceipts.comparison);
@@ -393,7 +399,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     console.log("PASS", phase, polls - before, "polls,", summary, "and no duplicates or gateway calls");
   }
   console.log("PASS company review, manual registration, daily summary and restart without writeback or new dispatch");
-  console.log("PASS OpenCode selected analyst and verified comparison retained; general and SOP answers displayed once, fixed receipts only on restart");
+  console.log("PASS OpenCode selected analyst and verified comparison retained; general and SOP replies stored separately from receipts");
 
   exports.unverified = true;
   const unverified = home + "/unverified";
@@ -414,7 +420,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
       }
       assert.equal(db.prepare("SELECT count(*) AS n FROM outbox").get().n, 0);
     } finally { db.close(); }
-    console.log("PASS", phase, phase.endsWith("-restart") ? "receipts only, no replay" : "two visible provisional answers, no reviewable evidence, no retries");
+    console.log("PASS", phase, phase.endsWith("-restart") ? "saved originals, no redispatch" : "two visible provisional answers, no reviewable evidence, no retries");
   }
   exports.unverified = false;
 
@@ -469,7 +475,7 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
             "Reference text, provisional answer or draft persisted");
         }
       } finally { db.close(); }
-      console.log("PASS", phase, phase.endsWith("-restart") ? "no raw text, reference evidence or dispatch"
+      console.log("PASS", phase, phase.endsWith("-restart") ? "saved originals, no reference evidence or dispatch"
         : exports.unsupported ? "unknown flat reference rejected on format only; current quotes visible, no draft" : exports.mcpError
         ? "failed references isolated, both current readings retained, no model draft, continuation, writeback or duplicate dispatch"
         : exports.quarantine
@@ -534,8 +540,8 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
               p.observed_at===turn.time && /^[a-f0-9]{64}$/.test(p.source_hash));
             authorizedFields.set(turn, "answer");
             authorizedFields.set(msg, "text");
-            assert.equal(output.includes("ADE rendered " + (id==="OPS-401" ? 250 : 251)), phase===variant,
-              "Original final missing or replayed after restart");
+            assert(output.includes("ADE rendered " + (id==="OPS-401" ? 250 : 251)),
+              "Original final missing before or after restart");
           }
         }
         // The model's conclusion belongs only in the linked answer and message.

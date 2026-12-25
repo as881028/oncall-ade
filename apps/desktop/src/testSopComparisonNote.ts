@@ -37,8 +37,8 @@ export async function testVerbatimFinal(
   }
   try {
     const before = await until(b => b.assignments?.state === "ready" && (!id || !!b.cases[id]));
-    if (scenario.endsWith(":restart:sop-source")) {
-      stage = "restart-cleared";
+    if (scenario.includes(":restart:") && ticketSop) {
+      stage = "restart-restored";
       const session = before.cases["OPS-401"].sessions.standard;
       checkReferenceEvidence(before,"OPS-401");
       const preview = await invoke<{state:string;parts:string[]|null;history_labels:string[];verified_quotes:unknown[]}>(
@@ -48,12 +48,12 @@ export async function testVerbatimFinal(
       await wait(() => !!document.querySelector(card)?.getClientRects().length);
       document.querySelector<HTMLButtonElement>(card + " .shiftEntry")?.click();
       await checkReferenceCard(wait,"OPS-401");
-      const visible = JSON.stringify(before) + document.body.textContent;
-      const cleared = !before.pending.length
-        && preview.state === "not_retained" && preview.parts === null && !preview.history_labels.length && !preview.verified_quotes.length
-        && !document.querySelector("[data-opencode-final-text], [data-local-analysis-reply]")
-        && privateValues.every(value => !visible.includes(value));
-      result(cleared ? "PASS" : "FAIL");
+      await wait(()=>document.querySelector(card+" [data-opencode-final-text]")?.textContent===expected);
+      const restored = !before.pending.length && preview.state === "saved" && preview.parts?.join("")===expected
+        && !preview.history_labels.length && !preview.verified_quotes.length
+        && !document.querySelector("[data-local-analysis-reply]")
+        && privateValues.every(value => !JSON.stringify(before).includes(value));
+      result(restored ? "PASS" : "FAIL");
     }
     await invoke("safe_diagnostics", {enabled: true});
     stage = "dispatch";

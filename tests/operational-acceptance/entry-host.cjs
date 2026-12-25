@@ -147,11 +147,19 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
      result.sourceRestricted=/REF_RESTRICTED/.test(item.sessions.standard.turns[0].answer);
      const state=JSON.parse(stored.prepare("SELECT data FROM workspace WHERE id=1").get().data);
      if(result.status==="PASS" && !leaked.length) {
-       state.config.scenario="gap-entry:manual:verbatim:0:restart:sop-source";
+       state.config.scenario="gap-entry:manual:verbatim:0:restart:"+(entry.echo?"echo:":"")+"sop-source";
        stored.prepare("UPDATE workspace SET data=? WHERE id=1").run(JSON.stringify(state));
      }
    }
-   result.noPersistence=leaked.length===0;
+   const saved=stored.prepare("SELECT body FROM opencode_replies").all();
+   assert.equal(saved.length,1,"Expected one separate local reply");
+   const archive=JSON.parse(saved[0].body);
+   const sample=require("../../apps/desktop/src/testVerbatimFinal.json");
+   const reference={...sample.sopReply};
+   if(entry.echo)Object.assign(reference,{conclusion:sopEcho.conclusion,next:sopEcho.next});
+   assert.equal(archive.reply.text,entry.sopBody ? JSON.stringify(reference,null,2) :
+     ["sop","comparison"].includes(entry.route)?sample.structured:sample.markdown);
+   result.localOnly=leaked.length===0;
    if(leaked.length) {
      result.leaked=leaked;
      result.status="FAIL";
@@ -166,7 +174,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  }
 
  assert.equal(stored.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
- if(process.env.ADE_RUN_ISOLATION){const saved=['workspace','investigations','cases','history','audit','outbox'].flatMap(t=>stored.prepare('SELECT * FROM '+t).all()).map(JSON.stringify).join('\n');assert(!saved.includes('合成回合2')&&!saved.includes('合成來源回合2'),'late cancelled answer/evidence persisted');result.analysisRequests={case:4,comparison:exports.isolationComparisons};}
+ if(process.env.ADE_RUN_ISOLATION){const saved=['workspace','investigations','cases','history','audit','outbox','opencode_replies'].flatMap(t=>stored.prepare('SELECT * FROM '+t).all()).map(JSON.stringify).join('\n');assert(!saved.includes('合成回合2')&&!saved.includes('合成來源回合2'),'late cancelled answer/evidence persisted');result.analysisRequests={case:4,comparison:exports.isolationComparisons};}
 
  if(entry.route==='feedback') {
    const c=stored.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401');const session=JSON.parse(c.body).sessions.standard;
@@ -177,14 +185,18 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    const tables=['workspace','investigations','cases','history','audit','outbox'];
    const serialized=tables.flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
    assert(!serialized.includes('verified_quotes'),'local proof entered persistent schema');
-   if(process.env.ADE_PERSISTENT_EVIDENCE && entry.quoteCase==='positive') {
+   const matched=['positive','sensitive','substring'].includes(entry.quoteCase);
+   if(matched) {
      const c=JSON.parse(stored.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401').body);const s=c.sessions.standard;const turn=s.turns.at(-1);
-     assert(turn.evidence.some(q=>q.includes('OPS-401 '+entry.term)),'exact accepted evidence missing');
-     assert(turn.provenance.some(p=>p.quote==='OPS-401 '+entry.term && p.case_id==='OPS-401' && p.generation===s.generation && p.observed_at===turn.time && /^[a-f0-9]{64}$/.test(p.source_hash)),'historical provenance missing');
-   } else if(entry.index>0 || entry.quoteCase!=='positive')assert(!serialized.includes('OPS-401 '+entry.term),'new original quote persisted');
-   assert(!serialized.includes('SYNTHETIC_QUOTE_VALUE'),'sensitive sentinel persisted');
+     const quote=entry.quoteCase==='substring'?'正常':'OPS-401 '+entry.term;
+     assert(turn.evidence.some(q=>q.includes(quote)),'exact accepted evidence missing');
+     assert(turn.provenance.some(p=>p.quote===quote && p.case_id==='OPS-401' && p.generation===s.generation && p.observed_at===turn.time && /^[a-f0-9]{64}$/.test(p.source_hash)),'historical provenance missing');
+   } else {
+     assert(!serialized.includes('OPS-401 '+entry.term) && !serialized.includes('改寫內容'),'unmatched or foreign quote persisted');
+   }
+   if(entry.quoteCase!=='sensitive')assert(!serialized.includes('SYNTHETIC_QUOTE_VALUE'),'unquoted source appeared in evidence');
    const row=stored.prepare('SELECT data FROM workspace WHERE id=1').get();const state=JSON.parse(row.data);
-   state.config.scenario=(process.env.ADE_PERSISTENT_EVIDENCE && entry.quoteCase==='positive'?'persistent-proof-restart:':'local-quotes-restart:')+entry.index+':'+entry.quoteCase;
+   state.config.scenario=(matched?'persistent-proof-restart:':'local-quotes-restart:')+entry.index+':'+entry.quoteCase;
    stored.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));
  }
  // A grounded comparison may quote the search term in its verified answer.
@@ -200,6 +212,14 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
      const data = JSON.stringify(stored.prepare("SELECT * FROM " + table).all());
      assert(!data.includes(entry.question) && !data.includes("local_analysis"), "transient comparison input persisted in " + table);
    }
+ } else if(process.env.ADE_PERSONAL_JOURNEY==='legacy' && !process.env.ADE_LEGACY_NEGATIVE && !entry.gap && entry.index>0) {
+   const record=JSON.parse(stored.prepare('SELECT data FROM investigations').get().data).records['CI-3142'].record;
+   const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(JSON.stringify).join('\n');
+   const quote=record.turns[0].evidence[0];
+   assert(quote.includes('CI-3142 '+entry.term));
+   assert(!serialized.replace(quote,'').includes(entry.term),'transient input persisted outside verified evidence');
+   const archived=JSON.parse(stored.prepare('SELECT body FROM opencode_replies WHERE k=?').get('native-CI-3142').body);
+   assert.equal(JSON.parse(archived.reply.text).evidence[0],'CI-3142 '+entry.term);
  } else if((entry.gap || process.env.ADE_PERSONAL_JOURNEY || process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE) && (entry.index>0 || entry.gap?.kind.includes('trusted') || process.env.ADE_LEGACY_NEGATIVE || entry.gap?.kind.endsWith('negative'))) {
    const serialized=['workspace','investigations','cases','history','audit','outbox'].flatMap(table=>stored.prepare('SELECT * FROM '+table).all()).map(row=>JSON.stringify(row)).join('\n');
    if(serialized.includes(entry.term)) {
@@ -235,23 +255,23 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
  if(entry.sopBody && result.status==="PASS") {
    const calls=started.length+(exports.entryGenerations||0);
    const reopened=await run(extra);
-   result.restartCleared=reopened.includes('"stage":"restart-cleared"') && reopened.includes('"status":"PASS"');
+   result.restartRestored=reopened.includes('"stage":"restart-restored"') && reopened.includes('"status":"PASS"');
    assert.equal(started.length+(exports.entryGenerations||0),calls,"SOP restart dispatched");
-   if(!result.restartCleared)result.status="FAIL";
+   if(!result.restartRestored)result.status="FAIL";
  }
  if(process.env.ADE_PERSONAL_JOURNEY==='legacy' && !process.env.ADE_LEGACY_NEGATIVE && (!entry.gap || !['negative','foreign'].includes(entry.gap.kind)) && entry.index>0 && result.status==='PASS') {
    const calls=started.length+(exports.entryGenerations||0);
    const reopened=await run(extra);
    assert(reopened.includes('"stage":"restart-cleared"') && reopened.includes('"status":"PASS"'),'legacy transient restart failed');
    assert.equal(started.length+(exports.entryGenerations||0),calls,'legacy restart dispatched');
-   console.log('PASS legacy transient question/evidence cleared on real restart; no automatic dispatch');
+   console.log('PASS legacy transient question cleared, evidence and original restored; no automatic dispatch');
  }
  if(!process.env.ADE_PERSONAL_JOURNEY && (process.env.ADE_LOCAL_INPUT_ACCEPTANCE || process.env.ADE_LOCAL_QUESTION_ACCEPTANCE)) {
    const calls=started.length+(exports.entryGenerations||0);
    const reopened=await run(extra);
    assert(reopened.includes('"stage":"restart-cleared"') && reopened.includes('"status":"PASS"'),'transient input restart failed');
    assert.equal(started.length+(exports.entryGenerations||0),calls,'restart automatically dispatched');
-   console.log('PASS fresh-process transient input and receipt cleared; no automatic generation');
+   console.log('PASS fresh-process transient input cleared, original restored; no automatic generation');
  }
 
  if(process.env.ADE_LOCAL_QUOTE_ACCEPTANCE) {
@@ -260,7 +280,7 @@ exports.run=async ({home,port,run,env,workspace,tool,setMonitoring,started,compl
    assert(reopened.includes('ACCEPTANCE_RESULT='),'restart check missing');
    assert(reopened.includes('"status":"PASS"'),'restart check failed');
    assert.equal(started.length,calls,'restart automatically dispatched');
-   console.log(process.env.ADE_PERSISTENT_EVIDENCE && entry.quoteCase==='positive' ? 'PASS historical evidence retained; fresh-process live receipt cleared; no automatic rerun' : 'PASS local quote absent from persisted data and fresh-process receipt; no automatic rerun');
+   console.log('PASS original restored, source attribution checked, no automatic rerun');
  }
  console.log('ENTRY_RESULT='+JSON.stringify(result));
  if(result.status!=='PASS')process.exitCode=1;

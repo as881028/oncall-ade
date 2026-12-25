@@ -1,6 +1,6 @@
 //! Display receipts for jobs without a Ticket investigation session.
 //! The Board carries only opaque lookup keys over IPC. The original never
-//! becomes a Reply, evidence, a prompt, a notification or a database field.
+//! becomes a prompt, evidence, a notification or an outgoing feedback event.
 use super::*;
 use crate::final_receipt::{main_window, FinalText, FinalView};
 
@@ -20,7 +20,7 @@ enum Owner {
     Alert { id: String, generation: u64 },
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Source {
     pub(super) id: String,
     stamp: String,
@@ -52,11 +52,194 @@ impl Source {
     }
 }
 
+// Only final assistant text and its ownership metadata are durable. Live
+// leases, drafts, question bodies, tool payloads and model sessions stay out.
+#[derive(PartialEq, Serialize, Deserialize)]
+pub(crate) struct Saved {
+    #[serde(skip)]
+    pub(crate) restored: bool,
+    reset: u64,
+    company: bool,
+    sources: Vec<Source>,
+    target: TargetKey,
+    pub(crate) reply: FinalView,
+    pub(crate) progress: Option<crate::final_receipt::progress::View>,
+    pub(crate) initial: bool,
+}
+
+#[derive(PartialEq, Serialize, Deserialize)]
+enum TargetKey {
+    Message(u64),
+    Alert(String, u64),
+    Ticket(String, u64),
+    Native(String, u64),
+}
+
+impl TargetKey {
+    fn key(&self) -> String {
+        match self {
+            Self::Message(number) => format!("agent-{number}"),
+            Self::Alert(id, generation) => format!("alert-{id}-{generation}"),
+            Self::Ticket(id, _) => format!("ticket-{id}"),
+            Self::Native(id, _) => format!("native-{id}"),
+        }
+    }
+}
+
+impl Saved {
+    fn insert(
+        b: &mut Board,
+        target: TargetKey,
+        sources: Vec<Source>,
+        reply: FinalView,
+        initial: bool,
+        progress: Option<crate::final_receipt::progress::View>,
+    ) {
+        let key = target.key();
+        b.saved_replies.insert(
+            key,
+            Arc::new(Self {
+                restored: false,
+                reset: b.model.reset_at,
+                company: b.model.company,
+                sources,
+                target,
+                reply,
+                initial,
+                progress,
+            }),
+        );
+    }
+
+    // Retain through an incomplete company poll. Never authorize a read
+    // merely because a row still exists on disk.
+    fn owned(&self, b: &Board) -> bool {
+        if self.company != b.model.company || self.reset != b.model.reset_at {
+            return false;
+        }
+        for source in &self.sources {
+            if b.unconfirmed.cases.contains_key(&source.id) {
+                continue;
+            }
+            let Some(c) = b.cases.get(&source.id) else {
+                return false;
+            };
+            if c.closed
+                || c.unlisted
+                || c.comment_epoch != source.epoch
+                || c.sessions.get("standard").map(|s| s.generation) != source.generation
+            {
+                return false;
+            }
+        }
+        match &self.target {
+            TargetKey::Message(number) => {
+                *number > self.reset
+                    && (!b.unconfirmed.cases.is_empty()
+                        || b.agent
+                            .messages
+                            .iter()
+                            .any(|m| m.number == *number && m.sent.is_some()))
+            }
+            TargetKey::Ticket(id, generation) | TargetKey::Alert(id, generation) => {
+                b.unconfirmed.cases.contains_key(id)
+                    || b.cases
+                        .get(id)
+                        .and_then(|c| c.sessions.get("standard"))
+                        .is_some_and(|s| {
+                            s.generation == *generation
+                                && matches!(s.state.as_str(), "done" | "received" | "blocked")
+                        })
+            }
+            TargetKey::Native(id, revision) => b.investigations.has_revision(id, *revision),
+        }
+    }
+    fn readable(&self, b: &Board, key: &str, t: u64) -> bool {
+        // A ticket may outlive its in-memory receipt during a temporary
+        // assignment outage. For other routes keep checking live leases.
+        (self.restored || matches!(self.target, TargetKey::Ticket(..)))
+            && self.target.key() == key
+            && b.config.onboarded
+            && b.model.enabled
+            && (!b.model.company
+                || !crate::profile::company().is_some_and(|c| c.assigned.is_some())
+                || company::assigned::fresh(b, t))
+            && (matches!(self.target, TargetKey::Native(..)) || ticket::native_mode(b))
+            && self.owned(b)
+            && self
+                .sources
+                .iter()
+                .all(|s| Source::snapshot(b, &s.id, t).as_ref() == Some(s))
+            && match &self.target {
+                TargetKey::Message(number) => b
+                    .agent
+                    .messages
+                    .iter()
+                    .any(|m| m.number == *number && m.sent.is_some()),
+                TargetKey::Alert(id, _) => {
+                    b.cases.get(id).is_some_and(|c| c.alert)
+                        && self.sources.iter().any(|s| &s.id == id)
+                }
+                TargetKey::Native(id, _) | TargetKey::Ticket(id, _) => {
+                    self.sources.len() == 1 && &self.sources[0].id == id
+                }
+            }
+    }
+}
+
+pub(crate) fn save_ticket(
+    b: &mut Board,
+    id: &str,
+    generation: u64,
+    reply: FinalView,
+    initial: bool,
+    progress: crate::final_receipt::progress::View,
+) {
+    if let Some(source) = Source::snapshot(b, id, now()) {
+        Saved::insert(
+            b,
+            TargetKey::Ticket(id.into(), generation),
+            vec![source],
+            reply,
+            initial,
+            Some(progress),
+        );
+    }
+}
+pub(crate) fn saved_ticket<'a>(b: &'a Board, id: &str, generation: u64) -> Option<&'a Saved> {
+    let target = TargetKey::Ticket(id.into(), generation);
+    let key = target.key();
+    b.saved_replies
+        .get(&key)
+        .filter(|v| v.target == target && v.readable(b, &key, now()))
+        .map(AsRef::as_ref)
+}
+pub(crate) fn save_native(b: &mut Board, id: &str, revision: u64, reply: FinalView) {
+    if let Some(source) = Source::snapshot(b, id, now()) {
+        Saved::insert(
+            b,
+            TargetKey::Native(id.into(), revision),
+            vec![source],
+            reply,
+            false,
+            None,
+        );
+    }
+}
+pub(crate) fn saved_native<'a>(b: &'a Board, id: &str, revision: u64) -> Option<&'a FinalView> {
+    let target = TargetKey::Native(id.into(), revision);
+    let key = target.key();
+    b.saved_replies
+        .get(&key)
+        .filter(|v| v.target == target && v.readable(b, &key, now()))
+        .map(|v| &v.reply)
+}
+
 pub(super) fn issue() -> InvestigationIssue {
     InvestigationIssue {
         received: true,
         summary: "回覆已收到｜尚未驗證".into(),
-        text: "已收到 OpenCode 回覆。原文只留在本機記憶體，未列為證據，重開後不保留。".into(),
+        text: "已收到 OpenCode 回覆。原文保存在本機，未列為證據。".into(),
         chat_message: None,
     }
 }
@@ -96,6 +279,18 @@ pub(super) fn attach(b: &mut Board, j: &Job, text: &FinalText, detail: Option<St
     else {
         return;
     };
+    let saved_target = match &target {
+        Owner::Chat { message, .. } => TargetKey::Message(*message),
+        Owner::Alert { id, generation } => TargetKey::Alert(id.clone(), *generation),
+    };
+    Saved::insert(
+        b,
+        saved_target,
+        sources.clone(),
+        FinalView::from(text),
+        false,
+        None,
+    );
     b.model.finals.insert(
         key,
         Entry {
@@ -147,14 +342,20 @@ impl Entry {
     }
 }
 
-pub(super) const RECEIPT: &str =
-    "本輪分析回覆僅本機暫存，尚未驗證；不保存原文、不列為證據或寫回。重開後不重播。";
+pub(super) const RECEIPT: &str = "原文已保存在本機，尚未驗證，未列為證據或寫回。";
 pub(super) fn clear(b: &mut Board) {
     b.model.finals.clear();
     b.model.local_analysis.clear();
 }
 
 pub(crate) fn reconcile(b: &mut Board) {
+    let mut saved = std::mem::take(&mut b.saved_replies);
+    saved.retain(|_, r| r.owned(b));
+    b.saved_replies = saved;
+    reconcile_live(b);
+}
+
+pub(crate) fn reconcile_live(b: &mut Board) {
     let t = now();
     let mut entries = std::mem::take(&mut b.model.finals);
     entries.retain(|_, e| e.current(b, t));
@@ -168,6 +369,15 @@ pub(super) fn keys(b: &Board) -> Vec<String> {
         .iter()
         .filter(|(_, e)| e.current(b, t))
         .map(|(key, _)| key.clone())
+        .chain(
+            b.saved_replies
+                .iter()
+                .filter(|(key, r)| {
+                    matches!(r.target, TargetKey::Message(_) | TargetKey::Alert(..))
+                        && r.readable(b, key, t)
+                })
+                .map(|(key, _)| key.clone()),
+        )
         .collect()
 }
 
@@ -243,10 +453,15 @@ pub(crate) fn opencode_reply(
         return None;
     }
     let b = state.board.lock().ok()?;
-    let entry = b.model.finals.get(&key)?;
-    entry
-        .current(&b, now())
-        .then(|| FinalView::from(&entry.text))
+    if let Some(entry) = b.model.finals.get(&key) {
+        return entry
+            .current(&b, now())
+            .then(|| FinalView::from(&entry.text));
+    }
+    let r = b.saved_replies.get(&key)?;
+    (matches!(r.target, TargetKey::Message(_) | TargetKey::Alert(..))
+        && r.readable(&b, &key, now()))
+    .then(|| r.reply.clone())
 }
 
 #[cfg(test)]
@@ -318,6 +533,42 @@ mod tests {
     }
 
     #[test]
+    fn saved_chat_round_trip_preserves_exact_text_only_while_owned() {
+        let path = std::env::temp_dir().join(format!(
+            "ade-replies-{}-{}.sqlite",
+            std::process::id(),
+            now()
+        ));
+        crate::storage::load(&path).unwrap();
+        let mut b = ready();
+        let raw = format!(
+            "  # 中文\r\n密碼 token=SYNTHETIC_ONLY\n{}  ",
+            "完整保留".repeat(6000)
+        );
+        let key = answered(&mut b, "如何查服務延遲？", &raw);
+        crate::storage::save(&path, &mut b, None).unwrap();
+        let mut restored = crate::storage::load(&path).unwrap();
+        restored.model.cloud_chat = true;
+        restored.model.analysis_engine = "opencode".into();
+        assert_eq!(keys(&restored), [key.clone()]);
+        assert_eq!(restored.saved_replies[&key].reply.text, raw);
+        assert!(restored.pending.is_empty());
+        assert!(!serde_json::to_string(&restored)
+            .unwrap()
+            .contains("SYNTHETIC_ONLY"));
+        let before = restored.clone();
+        restored.model.reset_at += 1;
+        reconcile(&mut restored);
+        assert!(keys(&restored).is_empty());
+        crate::storage::save(&path, &mut restored, Some(&before)).unwrap();
+        assert!(crate::storage::load(&path)
+            .unwrap()
+            .saved_replies
+            .is_empty());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn comparison_loses_the_entire_original_when_either_source_changes() {
         let mut b = ready();
         for id in ["APP-42", "APP-83"] {
@@ -342,6 +593,60 @@ mod tests {
             changed.cases = b.cases.clone();
             assert!(keys(&changed).is_empty());
         }
+    }
+
+    #[test]
+    fn restored_alert_keeps_all_incident_sources_bound() {
+        let mut b = ready();
+        let t = now();
+        b.kuma = Some(Default::default());
+        crate::kuma::apply(
+            &mut b,
+            Some([(7, ("checkout".into(), Some(false)))].into()),
+            t,
+        );
+        let id = "KUMA-1";
+        b.cases.get_mut(id).unwrap().sessions.insert(
+            "standard".into(),
+            crate::domain::Session {
+                state: "received".into(),
+                generation: 1,
+                ..Default::default()
+            },
+        );
+        b.cases.insert(
+            "APP-1".into(),
+            Case {
+                id: "APP-1".into(),
+                assignee: "demo".into(),
+                updated: t,
+                opened: t,
+                ..Default::default()
+            },
+        );
+        let sources = [id, "APP-1"]
+            .iter()
+            .map(|k| Source::snapshot(&b, k, t).unwrap())
+            .collect();
+        let target = TargetKey::Alert(id.into(), 1);
+        let key = target.key();
+        Saved::insert(
+            &mut b,
+            target,
+            sources,
+            FinalView::from(&FinalText::fixture("原文")),
+            false,
+            None,
+        );
+        Arc::get_mut(b.saved_replies.get_mut(&key).unwrap())
+            .unwrap()
+            .restored = true;
+        assert_eq!(keys(&b), [key]);
+        b.cases.get_mut("APP-1").unwrap().updated += 1;
+        assert!(keys(&b).is_empty());
+        b.cases.get_mut(id).unwrap().closed = true;
+        reconcile(&mut b);
+        assert!(b.saved_replies.is_empty());
     }
 
     #[test]

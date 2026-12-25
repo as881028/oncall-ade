@@ -78,6 +78,11 @@ pub(crate) struct Book {
     withdrawn: Vec<String>,
 }
 impl Book {
+    pub(crate) fn has_revision(&self, id: &str, revision: u64) -> bool {
+        self.records.get(id).is_some_and(|e| {
+            e.record.revision == revision && matches!(e.record.state.as_str(), "received" | "done")
+        })
+    }
     pub(crate) fn has_record(&self, id: &str) -> bool {
         self.records.contains_key(id) || self.continuations.contains_key(id)
     }
@@ -344,8 +349,9 @@ impl Hub {
             .filter(|(id, _)| b.cases.get(*id).is_some_and(visible))
             .map(|(id, e)| {
                 let mut r = e.record.clone();
+                r.has_final = model::final_text::saved_native(&b, id, r.revision).is_some();
                 if e.display_scope(&b, id) && source(&b, id, now()).as_deref() == Some(&e.source) {
-                    r.has_final = e.final_scope(&b, id)
+                    r.has_final |= e.final_scope(&b, id)
                         && e.final_text.as_ref().is_some_and(FinalText::current);
                     if let Some(q) = &e.local_question {
                         r.question = q.as_str().to_owned();
@@ -614,6 +620,9 @@ impl Job {
                 return Err(CHANGED.into());
             }
             f(b.investigations.records.get_mut(&self.id).unwrap());
+            if let Some(reply) = legacy_final(b, &self.id, self.revision).map(FinalView::from) {
+                model::final_text::save_native(b, &self.id, self.revision, reply);
+            }
             Ok(())
         })?;
         Ok(())
@@ -681,7 +690,7 @@ impl Job {
         }
         if e.final_text.is_some() {
             r.state = "received".into();
-            r.note = "本輪尚未查證，原文僅在本機暫存，重開後不保留。".into();
+            r.note = "本輪尚未查證，原文已保存在本機。".into();
         }
     }
 
@@ -748,7 +757,9 @@ pub(super) fn native_final_text(
         return Err("本案回覆不可用".into());
     }
     let b = state.board.lock().map_err(|_| LOCK)?;
-    Ok(legacy_final(&b, &id, revision).map(FinalView::from))
+    Ok(legacy_final(&b, &id, revision)
+        .map(FinalView::from)
+        .or_else(|| model::final_text::saved_native(&b, &id, revision).cloned()))
 }
 
 #[tauri::command]

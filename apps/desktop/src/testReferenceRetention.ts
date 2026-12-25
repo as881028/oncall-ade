@@ -18,14 +18,14 @@ export async function testReferenceRetention(
     "opencode_final_text",{id,generation:old.generation});
   try {await showDetails(id);} catch {throw Error("reference-retention: initial detail");}
   const card='.msg[data-current][data-case="'+id+'"]';
-  if(raw.state==="not_retained") {
+  if(raw.state==="saved") {
     const m = before.agent.messages.find(message => message.number === old.issue?.chat_message);
-    if(raw.parts!==null || raw.history_labels.length || raw.verified_quotes.length ||
+    if(!raw.parts?.join("") || raw.history_labels.length || raw.verified_quotes.length ||
        old.issue?.text!==sample.receipt || old.turns.length || old.state!=="received" || old.draft ||
        m?.text!==sample.receipt || m.evidence.length || m.advice || m.retry)
       throw Error("reference restart retained raw state");
-    await checkedWait("restart receipt",()=>!!document.querySelector(card)?.textContent?.includes("重開後不重播"));
-    if(document.querySelector(card+" [data-local-analysis-reply], "+card+" [data-opencode-final-text]"))throw Error("reference replayed after restart");
+    await checkedWait("restart receipt",()=>document.querySelector(card+" [data-opencode-final-text]")?.textContent===raw.parts!.join(""));
+    if(document.querySelector(card+" [data-local-analysis-reply]"))throw Error("provisional analysis replayed after restart");
     await invoke("rendered",{step:sample.companySteps.restart + (id==="OPS-402" ? 10 : 0)});
     return;
   }
@@ -114,15 +114,16 @@ export async function testReferenceEvidence(
     const raw=await invoke<{state:string;parts:string[]|null;history_labels:string[];verified_quotes:unknown[];
       source_failed?:boolean;progress:import("./OpenCodeProgress").Progress|null}>(
       "opencode_final_text",{id,generation:session.generation});
-    const restart=raw.state==="not_retained";
+    const restart=raw.state==="saved";
     checkReferenceEvidence(b,id,restart && !second && session.turns.length===2 ? 2 : count);
     await showDetails(id);
     await checkReferenceCard(wait,id);
     const original=()=>document.querySelector(panel+" [data-opencode-final-text]");
     if(restart) {
-      if(raw.parts!==null || raw.history_labels.length || raw.verified_quotes.length || raw.progress ||
-         original() || document.querySelector(panel+" [data-history-references], "+panel+" [data-local-analysis-reply]"))
-        throw Error("Reference replayed after restart");
+      if(!raw.parts?.join("") || raw.history_labels.length || raw.verified_quotes.length || !raw.progress?.finished ||
+         document.querySelector(panel+" [data-history-references], "+panel+" [data-local-analysis-reply]"))
+        throw Error("Saved reply lost or reference promoted after restart");
+      await wait(()=>original()?.textContent===raw.parts!.join("") && !original()?.childElementCount);
       await invoke("rendered",{step:sample.companySteps.restart+(second?10:0)});
       return;
     }

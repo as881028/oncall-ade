@@ -8,6 +8,7 @@ const SCHEMA:&str="
 CREATE TABLE IF NOT EXISTS workspace(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
 INSERT OR IGNORE INTO workspace VALUES(1,'{}');
 CREATE TABLE IF NOT EXISTS investigations(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS opencode_replies(k TEXT PRIMARY KEY, body TEXT NOT NULL);
 INSERT OR IGNORE INTO investigations VALUES(1,'{}');
 CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY,entry TEXT);
 CREATE TABLE IF NOT EXISTS cases(id TEXT PRIMARY KEY, closed INTEGER,updated INTEGER,body TEXT NOT NULL);
@@ -23,6 +24,16 @@ pub fn load(path: &Path) -> Result<Board, String> {
 }
 fn read(path: &Path) -> ResultDb<Board> {
     let mut db = Connection::open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Keep the workspace (and any SQLite journal) private to this user.
+        let mut permissions = std::fs::metadata(path)?.permissions();
+        if permissions.mode() & 0o077 != 0 {
+            permissions.set_mode(permissions.mode() & !0o077);
+            std::fs::set_permissions(path, permissions)?;
+        }
+    }
     let tx = db.transaction()?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > 3 {
@@ -36,6 +47,15 @@ fn read(path: &Path) -> ResultDb<Board> {
             r.get(0)
         })?;
     b.investigations = serde_json::from_str(&investigations)?;
+    {
+        let mut q = tx.prepare("SELECT k,body FROM opencode_replies")?;
+        for item in q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (key, body) = item?;
+            let mut saved: crate::model::final_text::Saved = serde_json::from_str(&body)?;
+            saved.restored = true;
+            b.saved_replies.insert(key, std::sync::Arc::new(saved));
+        }
+    }
     crate::model::control::restore_case_status(&mut b.agent);
     if version < 3 {
         // The old snapshot is replaced only if ALL migrations commit together.
@@ -80,6 +100,39 @@ pub fn history(path: &Path, before: Option<i64>, id: Option<&str>) -> Result<Vec
     page(&db, before, id).map_err(|e| e.to_string())
 }
 fn write(tx: &Transaction, b: &mut Board, old: Option<&Board>) -> ResultDb<()> {
+    // Same transaction as the owning message or Ticket. No raw text enters
+    // the other tables, even when an automatic investigation is retried.
+    if let Some(old) = old {
+        for key in old
+            .saved_replies
+            .keys()
+            .filter(|k| !b.saved_replies.contains_key(*k))
+        {
+            tx.execute("DELETE FROM opencode_replies WHERE k=?", [key])?;
+        }
+    } else {
+        let mut q = tx.prepare("SELECT k FROM opencode_replies")?;
+        let keys = q
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for key in keys {
+            if !b.saved_replies.contains_key(&key) {
+                tx.execute("DELETE FROM opencode_replies WHERE k=?", [key])?;
+            }
+        }
+    }
+    for (key, reply) in &b.saved_replies {
+        if old
+            .and_then(|o| o.saved_replies.get(key))
+            .is_some_and(|a| std::sync::Arc::ptr_eq(a, reply))
+        {
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO opencode_replies(k,body) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET body=excluded.body WHERE opencode_replies.body<>excluded.body",
+            params![key, serde_json::to_string(reply.as_ref())?],
+        )?;
+    }
     if old.is_none_or(|o| o.investigations != b.investigations) {
         tx.execute(
             "UPDATE investigations SET data=? WHERE id=1",

@@ -2,6 +2,8 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
+**[V2.99.2 完整保留 OpenCode 回覆](docs/reports/v2.99.2.html)**　右側直接閱讀與複製本輪原文。展開「查詢紀錄」可分別查看工具狀態和引文。原文可能包含密碼或個資，會以明文存入本機工作區。重開後依目前權限與輪次讀取。[回傳機制與驗收](docs/validation/v2.99.2.md) · [規格](docs/specs/Oncall-ADE-Spec-v2.99.md)
+
 **[V2.99.1 新派單自動初查](docs/reports/v2.99.1.html)**　選用 OpenCode 並啟用自動初查後，從「設定」按「送出新派單」即可試用。收到完整回覆後，點「查看詳情」就能核對給 USER 的原文。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.1.md)
 
 **[V2.99.0 給 USER 的回覆](docs/reports/v2.99.0.html)**　點「查看詳情」，右側顯示 OpenCode 本輪最終原文。「複製回覆」只複製這段文字。查證依據預設收起，重查、核對和 Jira 入口在回覆旁的「⋯」。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.0.md)

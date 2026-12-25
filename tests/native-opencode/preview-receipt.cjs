@@ -44,6 +44,15 @@ exports.run = async function(exe, args) {
             if(failed)failed.state.output=JSON.stringify({isError:true,content:"synthetic application failure"});
           }
           if(row?.info?.finish==="stop" && finalText.includes("SYNTHETIC_FOREIGN_PREVIEW"))row.info.finish="content-filter";
+          if(row?.info?.finish==="stop" && finalText.includes("SYNTHETIC_INCOMPLETE")) {
+            if(finalText.includes("HTTP 403")) {
+              row.info.finish="other";
+            } else {
+              delete row.info.finish;
+              delete row.info.time.completed;
+              row.info.error={name:"APIError",data:{message:"SYNTHETIC_PREVIEW_ERROR"}};
+            }
+          }
           const body=JSON.stringify(rows);
           res.writeHead(200,{"content-type":"application/json"});res.end(body);
         } catch {res.writeHead(500);res.end();}

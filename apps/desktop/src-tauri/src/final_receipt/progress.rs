@@ -1,7 +1,7 @@
 //! Fixed local observations only. Never accepts names, payloads or error text.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Instant};
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Phase {
     Preparing,
@@ -14,7 +14,7 @@ pub(crate) enum Phase {
     Evidence,
     Delivery,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub(crate) enum Reason {
     InputUnconfirmed,
@@ -30,7 +30,7 @@ pub(crate) enum Reason {
     AdoptionUnconfirmed,
     DeliveryUnavailable,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Category {
     Skill,
@@ -38,7 +38,7 @@ pub(crate) enum Category {
     Sop,
     ReadOnlyTool,
 }
-#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Counts {
     pub pending: u32,
     pub running: u32,
@@ -65,7 +65,7 @@ pub(crate) struct Progress {
     failure_phase: Option<Phase>,
     tools: BTreeMap<Category, Tool>,
 }
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct View {
     phase: Phase,
     elapsed_ms: u64,
@@ -75,7 +75,7 @@ pub(crate) struct View {
     failure_phase: Option<Phase>,
     tools: Vec<ToolView>,
 }
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct ToolView {
     category: Category,
     #[serde(flatten)]
@@ -143,6 +143,11 @@ impl Progress {
     }
     pub(crate) fn finish(&mut self) {
         self.ended.get_or_insert_with(Instant::now);
+    }
+    pub(crate) fn settled_view(&self) -> View {
+        let mut view = self.view();
+        view.finished = true;
+        view
     }
     pub(crate) fn view(&self) -> View {
         let now = self.ended.unwrap_or_else(Instant::now);

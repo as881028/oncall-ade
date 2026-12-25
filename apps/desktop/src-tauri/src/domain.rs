@@ -130,6 +130,9 @@ pub struct Turn {
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    // Committed separately from every workspace snapshot, event and IPC export.
+    #[serde(skip)]
+    pub(crate) saved_replies: BTreeMap<String, std::sync::Arc<crate::model::final_text::Saved>>,
     // The local OpenCode binding never goes to the WebView, model or feedback endpoint.
     #[serde(skip)]
     pub(crate) investigations: crate::native::Book,

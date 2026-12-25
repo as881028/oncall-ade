@@ -10,7 +10,7 @@ const out=fs.mkdtempSync('/tmp/ade-local-quotes-results-'),results=[];
 for(const [i,c] of cases.entries()) {
  const r=spawnSync(process.execPath,['tests/native-opencode/fixture.cjs','--company',path.resolve(binary)],{env:{...process.env,ADE_ENTRY_ACCEPTANCE:JSON.stringify(c),ADE_LOCAL_QUOTE_ACCEPTANCE:'1'},encoding:'utf8',maxBuffer:16e6,timeout:240000});
  const log=(r.stdout||'')+(r.stderr||'');fs.writeFileSync(path.join(out,i+'.log'),log);
- const ok=r.status===0 && log.includes('"status":"PASS"') && log.includes('PASS profile unchanged, OpenCode and MCP workers stopped') && log.includes('PASS local quote absent from persisted data');
+ const ok=r.status===0 && log.includes('"status":"PASS"') && log.includes('PASS profile unchanged, OpenCode and MCP workers stopped') && log.includes('PASS original restored, source attribution checked, no automatic rerun');
  const result={index:c.index,kind:c.quoteCase,status:ok?'PASS':'FAIL',exit:r.status};results.push(result);console.log(JSON.stringify(result));
 }
 fs.writeFileSync(path.join(out,'results.json'),JSON.stringify(results,null,2));console.log('Results: '+out);process.exitCode=results.some(r=>r.status!=='PASS')?1:0;

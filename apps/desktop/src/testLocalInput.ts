@@ -9,7 +9,8 @@ export async function testLocalInput(
 ) {
   const [,route,index]=scenario.split(":");
   const terms=scenario.startsWith("local-negative:")?["token=SYNTHETIC_INPUT_VALUE","OPS-499 token 更新失敗","OPS-401 authorization: Bearer a","OPS-401 OPS-402 token 更新失敗","%74oken=a"]:["服務版本需要核對","Azure token 更新失敗","API key 輪替","authorization 設定錯誤","Kubernetes Secret 已過期"];
-  const term=terms[Number(index)], initial=await read();
+  const term=terms[Number(index)];
+  let initial=await read();
   const id=route==="personal"?"CI-3142":route==="monitor"?"KUMA-1":"OPS-401";
   const action=["需要核對服務版本","先核對更新作業的失敗時間","先核對輪替作業的生效時間","先核對授權設定的最近變更","先核對叢集設定的到期時間"][Number(index)];
   if((route==="personal")===initial.model.company)throw Error("Wrong company/personal fixture mode");
@@ -25,21 +26,33 @@ export async function testLocalInput(
     throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"input-rejected",clicked:true}));
   }
   if(scenario.startsWith("local-input-restart:") || scenario.startsWith("local-question-restart:")) {
+    for(let n=0;n<300 && initial.model.company && initial.assignments?.state!=="ready";n++) {
+      await new Promise(r=>setTimeout(r,100));
+      initial=await read();
+    }
     if(route==="feedback") {
       checkReferenceEvidence(initial,id);
       if(initial.agent.messages.some(m=>m.text.includes("ENTRY分析")))throw Error("reference-narrative-restored");
     }
     if(initial.model.question || initial.model.question_links?.volatile?.length)throw Error("transient input survived restart");
     if(Number(index)>0 && initial.agent.messages.some(m=>m.question.includes(term)))throw Error("original transient question persisted");
-    if(!scenario.startsWith("local-question-restart:")) {
-    const generation=initial.cases[id]?.sessions.standard?.generation;
-    if(generation===undefined)throw Error("saved case generation missing");
-    const receipt=await window.__TAURI__.core.invoke<{state:string;parts:string[]|null;verified_quotes:unknown[]}>("opencode_final_text",{id,generation});
-    if(receipt.parts!==null || receipt.verified_quotes.length || receipt.state!=="not_retained")throw Error("receipt survived restart");
+    const invoke=window.__TAURI__.core.invoke;
+    let restored:string|undefined;
+    if(scenario.startsWith("local-question-restart:")) {
+      const key="agent-"+initial.agent.messages.at(-1)?.number;
+      restored=(await invoke<{text:string}|null>("opencode_reply",{key}))?.text;
+    } else {
+      const generation=initial.cases[id]?.sessions.standard?.generation;
+      if(generation===undefined)throw Error("saved case generation missing");
+      const receipt=await invoke<{state:string;parts:string[]|null;verified_quotes:unknown[];history_labels:string[]}>("opencode_final_text",{id,generation});
+      if(receipt.state!=="saved" || receipt.verified_quotes.length || receipt.history_labels.length)
+        throw Error("missing saved answer or stale source receipts");
+      restored=receipt.parts?.join("");
     }
+    if(!restored?.includes("ENTRY分析：") || !restored.includes("核對部署時間"))throw Error("saved final answer missing");
     await new Promise(r=>setTimeout(r,100));
     if(document.querySelector('[data-local-analysis-input]'))throw Error("transient label survived restart");
-    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"restart-cleared",clicked:false}));
+    throw Error("ACCEPTANCE_RESULT="+JSON.stringify({route,index:Number(index),status:"PASS",stage:"restart-cleared",clicked:false,answerRestored:true}));
   }
   let stage="entry", clicked=false;
   const sleep=()=>new Promise(r=>setTimeout(r,100));

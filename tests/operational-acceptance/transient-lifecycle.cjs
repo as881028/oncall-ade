@@ -1,5 +1,5 @@
 // Existing follow/retry/general only. Real desktop commands, unchanged initial
-// answer assertions, synthetic fixture, receipt-only SQLite and real restart.
+// answer assertions, synthetic fixture, isolated local reply storage and real restart.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),target=process.env.CARGO_TARGET_DIR;
@@ -26,7 +26,7 @@ const extra=`
       const invoke=window.__TAURI__.core.invoke;
       const receipt=(b:Board,n:number)=>{
         const m=b.agent.messages.find(m=>m.number===n);
-        if(!m || m.text.includes("ENTRY分析") || !m.text.includes("本輪分析回覆僅本機暫存") || m.evidence.length || m.advice)throw Error("stale-reply-restored");
+        if(!m || m.text.includes("ENTRY分析") || m.text!==${JSON.stringify(require("../../apps/desktop/src/testVerbatimFinal.json").receipt)} || m.evidence.length || m.advice)throw Error("stale-reply-restored");
       };
       await invoke("action",{op:"chat_model",id:"",value:"platform"});
       receipt(await read(),firstNumber);

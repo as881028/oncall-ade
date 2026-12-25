@@ -6,7 +6,7 @@ export type ReplyView = {
   generation: number | null;
   revision?: number | null;
   state: string;
-  completion?: "complete" | "length" | "content_filter" | null;
+  completion?: "complete" | "length" | "content_filter" | "unconfirmed" | null;
   source_failed?: boolean;
   verified_quotes?: {source_order:number; text:string}[];
   history_labels?: string[];

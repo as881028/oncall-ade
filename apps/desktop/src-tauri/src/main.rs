@@ -46,7 +46,6 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     native::reconcile(after, t, restart);
     model::dispatch::expire_scope(after, t);
     model::ticket::reconcile(after, t);
-    model::final_text::reconcile(after);
     model::progress::refresh(after, t);
     model::recovery::capture(before, after, t);
     review::reconcile(after, t);
@@ -54,6 +53,7 @@ fn reconcile_board(before: &Board, after: &mut Board, t: u64, restart: bool) -> 
     observation::reconcile(before, after, t, restart);
     model::recovery::group(after, t);
     let mut brief = model::changes::record(before, after, t);
+    model::final_text::reconcile(after);
     // One feed can fail even when another advances the sample timestamp.
     if !restart
         && after.model.enabled
@@ -144,7 +144,7 @@ fn action(
             .board
             .lock()
             .map(|mut b| {
-                model::final_text::reconcile(&mut b);
+                model::final_text::reconcile_live(&mut b);
                 model::progress::with_question_links(b.clone(), None)
             })
             .map_err(|_| "狀態鎖定".into());

@@ -38,9 +38,9 @@ for (const scenario of routes) {
   const match = output.match(/^ENTRY_RESULT=(.+)$/m);
   const row = match && JSON.parse(match[1]);
   const pass = r.status === 0 && output.includes("PASS profile unchanged, OpenCode and MCP workers stopped")
-    && row?.status === "PASS" && row.stage === "verbatim" && row.noPersistence
+    && row?.status === "PASS" && row.stage === "verbatim" && row.localOnly
     && row.route === route && row.modelTurnsObserved === 1
-    && (!sop || (row.referenceObserved && row.sopAccepted && row.currentEvidenceOnly && row.restartCleared && row.sourceRestricted === false));
+    && (!sop || (row.referenceObserved && row.sopAccepted && row.currentEvidenceOnly && row.restartRestored && row.sourceRestricted === false));
   console.log(JSON.stringify({scenario, exit: r.status, ...row, status: pass ? "PASS" : "FAIL"}));
   if (!pass) {
     if (!match) console.error(r.error?.code || output.slice(-1800));

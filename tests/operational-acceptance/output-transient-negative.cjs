@@ -18,10 +18,13 @@ if(process.env.ADE_OUTPUT_REPLY_NEGATIVE) {
   for(const marker of [payload,'SYNTHETIC_OUTPUT_VALUE','機密短語','OPS-499'])assert(!serialized.includes(marker),'rejected output persisted');
   const state=JSON.parse(db.prepare('SELECT data FROM workspace WHERE id=1').get().data),message=state.agent.messages.at(-1);
   assert.equal(message.retry??null,null,'received text must not request a retry');
-  assert.match(message.text,/^已收到 OpenCode 回覆/);assert.deepEqual(message.evidence,[]);assert.equal(message.advice??null,null);
-  assert(!message.text.includes('本輪分析回覆僅本機暫存'),'raw value acquired a structured analysis note');
+  const {receipt}=require('../../apps/desktop/src/testVerbatimFinal.json');
+  assert([receipt,'已收到 OpenCode 回覆。原文保存在本機，未列為證據。'].includes(message.text),'unexpected analysis note');
+  assert.deepEqual(message.evidence,[]);assert.equal(message.advice??null,null);
+  const archived=JSON.parse(db.prepare('SELECT body FROM opencode_replies WHERE k=?').get('agent-'+message.number).body);
+  assert.equal(archived.reply.text,JSON.stringify({conclusion:payload,evidence:[],gaps:[],next:'核對部署時間'}),'original output changed');
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);db.close();
-  process.exitCode=0;console.log('OUTPUT_NEGATIVE=PASS model dispatched; received without adoption, retry, raw persistence or outbox');
+  process.exitCode=0;console.log('OUTPUT_NEGATIVE=PASS original saved locally without adoption, retry or outbox');
  };
 } else {
  const {spawnSync}=require('node:child_process'),binary=path.resolve(process.argv[2]);let passed=0,failed=0;

@@ -11,6 +11,9 @@ export async function checkDirectAnswer(m: Board["agent"]["messages"][number], w
     evidence:[], gaps:[gap], next:"1. 核對資料\n2. 確認 **"+step+"**"});
   const original=()=>row.querySelector<HTMLElement>("[data-opencode-final-text]");
   await wait(()=>!!original()?.getClientRects().length && original()?.textContent===expected);
+  if (getComputedStyle(original()!).userSelect === "none" ||
+      !original()!.dispatchEvent(new Event("copy", {bubbles:true,cancelable:true})))
+    throw Error("Cannot select or copy the original OpenCode text");
   if (original()!.childElementCount || m.advice || m.evidence.length || m.topics.length || row.querySelector(".investigationBrief, .proofList") ||
       !row.textContent?.includes(gap) || row.querySelector("ol li")?.textContent !== "核對資料" ||
       row.querySelector("ol strong")?.textContent !== step)
@@ -144,6 +147,11 @@ export async function testPersonalOpenCode(
       !reply()?.querySelector(".copyReply")?.checkVisibility() ||
       document.querySelector(".shiftPane [data-investigate]")?.checkVisibility())
     throw Error("The initial answer must be directly available with evidence collapsed");
+  const log=reply()!.querySelector<HTMLDetailsElement>("details.proofList")!;
+  if (log.querySelector("summary")?.textContent!=="查詢紀錄") throw Error("Unexpected query summary");
+  log.querySelector("summary")!.click();
+  await wait("tool results without invented citations",()=>!!log.querySelector('[data-opencode-tool-category="read_only_tool"]')?.checkVisibility()
+    && log.textContent!.includes("已回傳 2 次") && !log.querySelector(".proofRow"));
   document.querySelector<HTMLButtonElement>('.shiftPane [aria-label="關閉詳情"]')!.click();
   await wait("close preview", () => !document.querySelector(".shiftPane"));
   document.querySelector<HTMLButtonElement>('[data-shift-group="mine"]')!.click();

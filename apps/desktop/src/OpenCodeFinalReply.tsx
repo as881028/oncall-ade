@@ -10,13 +10,13 @@ export function AdoptionDetails({separate, children}: {separate:boolean; childre
   return separate ? <details><summary>查看 ADE 核對紀錄</summary>{children}</details> : <>{children}</>;
 }
 
-function FinalText({text, completion, source_failed, selectable}: FinalView & {selectable?: boolean}) {
+function FinalText({text, completion, source_failed}: FinalView) {
   return <>
     {completion === "length" && <p data-opencode-completion="length">OpenCode 因長度限制截斷回覆，以下為收到的全部原文。</p>}
     {completion === "content_filter" && <p data-opencode-completion="content_filter">OpenCode 端限制了回覆，以下為收到的全部原文。</p>}
+    {completion === "unconfirmed" && <p data-opencode-completion="unconfirmed">回覆可能不完整，以下是 OpenCode 已回傳的原文。</p>}
     {source_failed && <p data-opencode-source-failed>部分工具查詢失敗，請另行核對來源。</p>}
-    {text && <pre data-opencode-final-text onCopy={selectable ? undefined : e=>e.preventDefault()} onCut={e=>e.preventDefault()}
-      style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:selectable ? "text" : "none"}}>{text}</pre>}
+    {text && <pre data-opencode-final-text>{text}</pre>}
   </>;
 }
 
@@ -87,7 +87,7 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
   const parts=current ? view.parts : null;
   const text = React.useMemo(() => parts?.join("") ?? "", [parts]);
   const answer = <>
-    {current && <FinalText text={text} selectable={!!recipient} completion={view.completion} source_failed={view.source_failed}/>}
+    {current && <FinalText text={text} completion={view.completion} source_failed={view.source_failed}/>}
     {!text && <p data-opencode-final-empty>{status==="waiting" && !running ? "正在讀取本輪原文…"
         : status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
         : running && (status==="waiting_before_send" || status==="not_retained" || status==="waiting") ? "發送前：正在確認本案與 OpenCode 狀態。"
@@ -97,12 +97,12 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
         : status==="interrupted" ? "未取得回覆｜本輪已中斷。請確認案件與執行狀態，不會顯示舊答案。"
         : status==="timeout" ? "未取得回覆｜ADE 等待最終文字逾時，已停止等待；尚未確認 OpenCode 是否停止。請查看同輪 OpenCode 執行狀態，不會自動重送。"
         : status==="read_unconfirmed" ? "本機回條讀取未確認；未判定是否為權限或連線問題，請核對本機程式狀態。"
-        : status==="not_retained" ? "本次啟動未保留此輪原文。重新查案才會取得新回覆，不會重播舊答案。"
+        : status==="not_retained" ? "本機沒有這一輪可讀取的原文。"
         : "本案權限或狀態已改變，無法讀取此輪原文。"}</p>}
   </>;
   const audit = <>
     <OpenCodeProgress key={JSON.stringify([id,generation])} progress={current ? view.progress : null}
-      received={!!text} compact={simple && !running && view.completion === "complete" && !view.source_failed}/>
+      received={!!text} compact={!recipient && simple && !running && view.completion === "complete" && !view.source_failed} inRecord={!!recipient}/>
     {current && !!view.history_labels?.length && <aside data-history-references>
       <strong>本輪歷史搜尋參考｜非本案證據</strong>
       <p>由已登錄搜尋回條提供；只確認來源標記，不代表內容正確或授權讀取他案。</p>
@@ -115,7 +115,6 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
     </aside>}
   </>;
   if (recipient) {
-    const count = recipient.evidence.length || (current && view.verified_quotes?.length) || 0;
     return <>
       <section className="customerReply" data-opencode-final={id} aria-label="給 USER 的回覆">
         <h3><Mail size={17} aria-hidden="true"/>給 USER 的回覆</h3>
@@ -129,13 +128,10 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
             aria-expanded={showRecord} onClick={() => setShowRecord(!showRecord)}><Ellipsis size={18}/></button>
         </div>
         <details className="proofList" data-raw>
-          <summary><ChevronRight size={15} aria-hidden="true"/>查證依據（{count}）</summary>
+          <summary><ChevronRight size={15} aria-hidden="true"/>查詢紀錄</summary>
+          {audit}
+          {!!recipient.evidence.length && <strong>本案依據</strong>}
           {recipient.evidence.map((line, i) => <div className="proofRow" key={i}>{line}</div>)}
-          {!count && <p>本輪沒有可核對的本案引文。</p>}
-          {recipient.evidence.length ? <details>
-            <summary>OpenCode 執行紀錄與引文</summary>
-            {audit}
-          </details> : audit}
         </details>
       </section>
       <div className="caseRecord" hidden={!showRecord}>{recipient.record}</div>
@@ -143,7 +139,7 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
   }
   return <section data-opencode-final={id} style={{border:simple ? undefined : "1px solid #ad7200",padding:simple ? "8px 0" : 12,maxHeight:"45vh",overflow:"auto"}}>
     <strong>OpenCode 本輪原文｜未經查證</strong>
-    {!simple && <p>僅本機暫存，證據採用判定另列。請核對後再回覆。</p>}
+    {!simple && <p>原文保存在本機，請核對後再回覆。</p>}
     {answer}
     {audit}
   </section>;

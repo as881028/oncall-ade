@@ -1,6 +1,6 @@
 pub(crate) mod progress;
-// Bound final assistant text for local OpenCode views. Never serialized
-// into Board, SQLite, diagnostics, notifications, exports or writeback.
+// Live final text. A settled reply has a separate local SQLite record.
+// Neither path exports text through Board, diagnostics or writeback.
 use crate::{domain::Board, model, now, App};
 use serde::Serialize;
 use std::{
@@ -16,11 +16,11 @@ pub(crate) struct FinalText {
     pub(crate) completion: Option<Completion>,
     pub(crate) source_failed: bool,
 }
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize, serde::Deserialize)]
 pub(crate) struct FinalView {
-    text: String,
-    completion: Option<Completion>,
-    source_failed: bool,
+    pub(crate) text: String,
+    pub(crate) completion: Option<Completion>,
+    pub(crate) source_failed: bool,
 }
 impl From<&FinalText> for FinalView {
     fn from(value: &FinalText) -> Self {
@@ -108,12 +108,13 @@ pub struct View {
     source_failed: bool,
     progress: Option<progress::View>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Completion {
     Complete,
     Length,
     ContentFilter,
+    Unconfirmed,
 }
 impl Completion {
     pub(crate) fn from_finish(finish: &str) -> Option<Self> {
@@ -320,6 +321,23 @@ fn view(b: &Board, s: &Store, id: &str, generation: u64, known_revision: Option<
         .and_then(|c| c.sessions.get("standard"))
         .is_some_and(|v| v.generation == generation && v.state == "cancelled");
     let r = s.records.get(id).filter(|r| r.generation == generation);
+    if r.is_none() && !cancelled {
+        if let Some(saved) = model::final_text::saved_ticket(b, id, generation) {
+            // Live revisions start at one. A restored row is immutable for
+            // this generation; recheck its owner on every refresh.
+            return View {
+                revision: Some(0),
+                parts: (known_revision != Some(0)).then(|| vec![saved.reply.text.clone()]),
+                generation: Some(generation),
+                state: "saved",
+                completion: saved.reply.completion,
+                source_failed: saved.reply.source_failed,
+                progress: saved.progress.clone(),
+                history_labels: Vec::new(),
+                verified_quotes: Vec::new(),
+            };
+        }
+    }
     let (revision, parts) = read_parts(r, known_revision);
     View {
         generation: r.map(|r| r.generation),
@@ -625,6 +643,56 @@ mod tests {
     }
 
     #[test]
+    fn restored_ticket_requires_current_source_and_round_even_for_cached_reads() {
+        let (mut b, r) = active_record();
+        b.config.onboarded = true;
+        b.cases
+            .get_mut(&r.id)
+            .unwrap()
+            .sessions
+            .get_mut("standard")
+            .unwrap()
+            .state = "received".into();
+        let raw = "  密碼相關說明\n  HTTP 403  ";
+        model::final_text::save_ticket(
+            &mut b,
+            &r.id,
+            r.generation,
+            FinalView {
+                text: raw.into(),
+                completion: Some(Completion::Unconfirmed),
+                source_failed: true,
+            },
+            false,
+            r.progress.settled_view(),
+        );
+        let s = Store::default();
+        let read = |b: &Board, gen, rev| view(b, &s, &r.id, gen, rev);
+        assert_eq!(read(&b, r.generation, None).parts.unwrap(), [raw]);
+        Arc::get_mut(b.saved_replies.values_mut().next().unwrap())
+            .unwrap()
+            .restored = true;
+        let result = read(&b, r.generation, None);
+        assert_eq!(result.parts.unwrap(), [raw]);
+        assert_eq!(result.completion, Some(Completion::Unconfirmed));
+        assert!(result.source_failed && !saved_initial(&b, &r.id));
+        assert!(read(&b, r.generation, Some(0)).parts.is_none());
+        assert!(read(&b, r.generation + 1, None).parts.is_none());
+        for action in 0..4 {
+            let mut changed = b.clone();
+            let c = changed.cases.get_mut(&r.id).unwrap();
+            match action {
+                0 => c.updated += 1,
+                1 => c.assignee.push('x'),
+                2 => c.sessions.get_mut("standard").unwrap().state = "cancelled".into(),
+                _ => changed.model.enabled = false,
+            }
+            assert!(read(&changed, r.generation, None).parts.is_none());
+            assert_ne!(read(&changed, r.generation, Some(0)).revision, Some(0));
+        }
+    }
+
+    #[test]
     fn complete_initial_requires_current_nonempty_successful_delivery() {
         let (mut b, mut r) = active_record();
         r.automatic = true;
@@ -659,6 +727,7 @@ mod tests {
             None,
             Some(Completion::Length),
             Some(Completion::ContentFilter),
+            Some(Completion::Unconfirmed),
         ] {
             r.completion = finish;
             assert!(!complete_initial(&b, &r));
@@ -777,7 +846,7 @@ pub(crate) fn received(id: &str, generation: u64) -> bool {
 }
 
 // A late provisional detail must never attach to a newer investigation.
-pub(crate) fn attach_detail(detail: Option<String>) {
+pub(crate) fn commit_reply(b: &mut Board, detail: Option<String>) {
     let Some(serial) = CONTEXT.with(Cell::get) else {
         return;
     };
@@ -788,6 +857,21 @@ pub(crate) fn attach_detail(detail: Option<String>) {
         .find(|r| r.serial == serial && r.received)
     {
         r.detail = detail.map(Arc::from);
+        if current_record(b, r) && receipt_state(r) == "received" {
+            let reply = FinalView {
+                text: r.parts.as_ref().unwrap().concat(),
+                completion: r.completion,
+                source_failed: r.source_failed,
+            };
+            model::final_text::save_ticket(
+                b,
+                &r.id,
+                r.generation,
+                reply,
+                complete_initial(b, r),
+                r.progress.settled_view(),
+            );
+        }
     }
 }
 
@@ -807,9 +891,25 @@ fn complete_initial(b: &Board, r: &Record) -> bool {
 }
 
 pub(crate) fn has_initial_reply(b: &Board, id: &str) -> bool {
+    if saved_initial(b, id) {
+        return true;
+    }
     STORE
         .lock()
         .is_ok_and(|s| s.records.get(id).is_some_and(|r| complete_initial(b, r)))
+}
+fn saved_initial(b: &Board, id: &str) -> bool {
+    if b.saved_replies.is_empty() {
+        return false;
+    }
+    b.cases
+        .get(id)
+        .and_then(|c| c.sessions.get("standard"))
+        .is_some_and(|s| {
+            matches!(s.state.as_str(), "done" | "received")
+                && model::final_text::saved_ticket(b, id, s.generation).is_some_and(|v| v.initial)
+                && authorized(b, id)
+        })
 }
 
 pub(crate) fn initial_replies(b: &Board) -> Vec<String> {
@@ -821,6 +921,12 @@ pub(crate) fn initial_replies(b: &Board) -> Vec<String> {
         .values()
         .filter(|r| complete_initial(b, r))
         .map(|r| r.id.clone())
+        .chain(
+            b.cases
+                .keys()
+                .filter(|id| !store.records.contains_key(*id) && saved_initial(b, id))
+                .cloned(),
+        )
         .collect()
 }
 

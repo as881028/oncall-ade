@@ -61,7 +61,7 @@ async function checkReplyPane(id: string, expected: string, wait: (test: () => b
   if (pane?.querySelector("h3")?.textContent !== "給 USER 的回覆")
     throw Error("Missing reply heading for " + id);
   if (!pane.querySelector(".askCase")?.checkVisibility()) throw Error("Missing follow-up button");
-  if (!proof || proof.open || !proof.querySelector("summary")?.innerText.includes("查證依據"))
+  if (!proof || proof.open || proof.querySelector("summary")?.textContent!=="查詢紀錄")
     throw Error("Evidence not initially collapsed");
   if (document.querySelector(".shiftPane .caseRecord:not([hidden])")) throw Error("Record leaked across rounds");
   if (document.querySelector(".shiftPane .reviewPanel")?.checkVisibility())
@@ -75,10 +75,7 @@ async function checkReplyPane(id: string, expected: string, wait: (test: () => b
   proof.querySelector("summary")!.click();
   await wait(() => proof.open);
   const rows = proof.querySelectorAll(".proofRow");
-  if (rows.length && (!rows[0].checkVisibility() ||
-      !proof.querySelector("summary")?.innerText.includes("（" + rows.length + "）")))
-    throw Error("Could not expand the current evidence or count");
-  proof.querySelector<HTMLElement>(":scope > details > summary")?.click();
+  if (rows.length && !rows[0].checkVisibility()) throw Error("Could not expand current evidence");
   await wait(() => !!proof.querySelector("[data-opencode-progress]")?.checkVisibility());
   const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const writes: string[] = [];
@@ -133,7 +130,8 @@ export async function testCompanyOpenCode(
       const b = await read();
       if (check(b)) return b;
       if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !memoryReference(c.sessions.standard.issue?.text) && !terminal(c.sessions.standard.issue?.text)))) {
-        throw Error(label + " failed, " + b.model.status + " " + b.jira_error);
+        const states = [first,second].map(id=>b.cases[id]?.sessions.standard?.state ?? "absent");
+        throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + states.join("/"));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -173,7 +171,14 @@ export async function testCompanyOpenCode(
     if (restarted(settled)) {
       for(const id of [first,second]) {
         const v=await fetchText(id,settled.cases[id].sessions.standard.generation);
-        if(v.parts!==null || v.state!=="not_retained" || v.progress!==null || v.history_labels.length)throw Error("Raw final persisted across restart");
+        if (id===first) {
+          if(v.parts!==null || v.state!=="not_retained" || v.progress!==null || v.history_labels.length)throw Error("Old reply replaced an empty round");
+        } else {
+          if (v.state!=="saved" || !v.parts?.length || !v.progress?.finished || !v.parts.join("").includes(id))
+            throw Error("Saved USER reply or tool status missing");
+          await showDetails(id);
+          await checkReplyPane(id,v.parts.join(""),wait);
+        }
       }
       await replay(settled);return;
     }
@@ -190,6 +195,7 @@ export async function testCompanyOpenCode(
     await showDetails(first);
     const selector='[data-opencode-final="'+first+'"]';
     const expected=[JSON.stringify({conclusion:first+" 服務延遲",evidence:[first+" 工單延遲",first+" 監控 231ms"],next:"回覆草稿（未送出）請提供影響時段"}),"{invalid JSON <script>INERT_PREVIEW</script> token=SYNTHETIC_LOCAL_PREVIEW\n简体  密码=SYNTHETIC_ONLY  12345678901234567890\t**原文** <>&\n"+"long final text ".repeat(1200),"","OPS-499 SYNTHETIC_FOREIGN_PREVIEW",JSON.stringify({conclusion:first+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}),""];
+    expected.splice(5, 0, "HTTP 403\n密碼已更新，token=SYNTHETIC_INCOMPLETE", "LDAP 初查。\nSYNTHETIC_INCOMPLETE");
     for(let n=0;n<expected.length;n++) {
       const priorGeneration=(await read()).cases[first].sessions.standard.generation;
       await openRecord();
@@ -237,8 +243,13 @@ export async function testCompanyOpenCode(
         }
       }
       if(n===2 && phase.state!=="no_text")throw Error("Empty final misreported as dispatch failure");
-      if(n===5 && phase.state!=="after_send")throw Error("Sent model failure misreported as pre-send");
-      if(n===5 && phase.progress?.reason!=="UPSTREAM_ERROR")throw Error("Observed model error missing structured reason");
+      if (n===5 || n===6) {
+        if (phase.state!=="received" || phase.completion!=="unconfirmed" || done.model.initial_replies?.includes(first))
+          throw Error("Incomplete text lost or mislabeled as complete");
+        await wait(()=>!!document.querySelector(selector+' [data-opencode-completion="unconfirmed"]'));
+      }
+      if(n===7 && phase.state!=="after_send")throw Error("Sent model failure misreported as pre-send");
+      if((n===6 || n===7) && phase.progress?.reason!=="UPSTREAM_ERROR")throw Error("Observed model error missing structured reason");
       if(phase.progress && /SYNTHETIC_|desk_|OPS-|https?:|token|reasoning/.test(JSON.stringify(phase.progress)))throw Error("Progress contains raw data");
       if(n===1 && !phase.progress?.tools.some(t=>t.failed>0))throw Error("Application failure missing from tool progress");
       if(document.querySelector(card(first))?.textContent?.match(/本次沒有可顯示的安全 AI 回覆|開啟安全診斷後/))throw Error("Obsolete blanket rejection advice remains");
@@ -417,15 +428,11 @@ export async function testCompanyOpenCode(
       if(final.history_labels.length || document.querySelector(card(id)+" [data-history-references]"))
         throw Error("Unregistered history label was trusted");
       const original=()=>document.querySelector(card(id)+" [data-opencode-final-text]");
-      if(final.state==="not_retained") {
-        if(final.parts!==null || final.verified_quotes.length || original())throw Error("Raw final was replayed");
-      } else {
-        const expected=JSON.stringify({conclusion:assignment,history_labels:["ARCH-901"],evidence,next:"確認影響範圍"});
-        if(final.parts?.join("")!==expected || JSON.stringify(final.verified_quotes.map(q=>q.text))!==JSON.stringify(evidence))
-          throw Error("Original response or verified quotes changed");
-        await wait(()=>original()?.textContent===expected && original()?.childElementCount===0);
-        await invoke("rendered",{step:id===first?250:251});
-      }
+      const expected=JSON.stringify({conclusion:assignment,history_labels:["ARCH-901"],evidence,next:"確認影響範圍"});
+      if(final.parts?.join("")!==expected || JSON.stringify(final.verified_quotes.map(q=>q.text))!==JSON.stringify(final.state==="saved"?[]:evidence))
+        throw Error("Original response or verified quotes changed");
+      await wait(()=>original()?.textContent===expected && original()?.childElementCount===0);
+      await invoke("rendered",{step:id===first?250:251});
     }
     await replay(ready);
     return;
@@ -475,9 +482,10 @@ export async function testCompanyOpenCode(
       if (m.text !== sample.receipt || m.advice || m.retry || m.evidence.length || m.topics.length)
         throw Error("Unverified direct answer replayed after restart");
       const row = '.msg[data-line="agent-' + m.number + '"]';
-      await wait(() => !!document.querySelector(row)?.textContent?.includes("重開後不重播"));
-      if (document.querySelector(row + " [data-opencode-final-text]"))
-        throw Error("Raw direct answer replayed after restart");
+      const saved=await invoke<{text:string}>("opencode_reply",{key:"agent-"+m.number});
+      if(!saved?.text.includes(m.sop?"手冊建議先確認資料來源":"先確認受影響的服務與時間區間"))
+        throw Error("Wrong direct answer after restart");
+      await wait(() => document.querySelector(row + " [data-opencode-final-text]")?.textContent===saved.text);
     }
     return;
   }

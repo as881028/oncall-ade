@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE 2.99.2 · 完整保留 OpenCode 回覆</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f9fa;color:#203247;font:16px/1.8 system-ui,sans-serif}
+main{max-width:48rem;margin:auto;padding:3rem 1.3rem}header{display:flex;justify-content:space-between;color:#00685e;font-weight:650;letter-spacing:.04em}
+h1,h2{line-height:1.45;letter-spacing:.01em}h1{font-size:clamp(1.65rem,5vw,2.25rem);margin:1.4rem 0 .5rem}h2{font-size:1.2rem;margin:2.2rem 0 .7rem}
+p{margin:.45rem 0}small,footer{color:#516579;font-size:.9rem}article{background:white;border:1px solid #d5e2e6;border-radius:14px;padding:1rem 1.35rem;margin:1.5rem 0}
+article header{font-size:.94rem}article p{margin:1rem 0}details{border-top:1px solid #dfe6e9;padding:.7rem 0}
+summary{color:#00615a;cursor:pointer;font-weight:600}details p{font-size:.95rem}
+dl{margin:0}dt{font-weight:650}dd{margin:0 0 .8rem;color:#384c61}a{color:#00665f;text-underline-offset:.2em}
+footer{border-top:1px solid #d5e2e6;margin-top:2rem;padding-top:1rem}aside{border-left:3px solid #b17d2c;padding:.1rem 1rem;margin:1.4rem 0}
+</style>
+</head>
+<body>
+<main>
+<header><span>Oncall ADE　2.99.2</span><time datetime="2026-12-25">2026.12.25</time></header>
+<h1>重開 ADE，仍能讀到 OpenCode 原文</h1>
+<p>在同一個工作區點「查看詳情」。只要案件、權限與調查輪次仍相符，就能讀取或複製當時的回答，不會重新派查。</p>
+<article>
+<header>給 USER 的回覆</header>
+<p>這次請求收到 HTTP 403。請確認登入帳號是否仍有讀取此專案的權限。</p>
+<details>
+<summary>查詢紀錄</summary>
+<p><strong>工具狀態</strong><br>唯讀查詢　已回傳 2 次</p>
+<small>此例的回答只有純文字。若有能與本案來源逐字核對的引文，會在這裡另列。</small>
+</details>
+<small>合成示例，點「查詢紀錄」可展開。</small>
+</article>
+<h2>查過工具，為什麼曾經顯示 0？</h2>
+<p>原本的數字只計算能列出的依據。查過工單和監控，仍可能收到一段沒有附引文的純文字。現在預設收起查詢紀錄，展開後分開看工具狀態和可核對的依據。</p>
+<h2>哪些內容會留下來？</h2>
+<dl>
+<dt>最終回答</dt><dd>原樣呈現換行、空白、網址、技術名詞及結構化內容。複製時只取原文。沒有敏感詞清單或例外名單。</dd>
+<dt>不完整的回答</dt><dd>若上游截斷、限制或報錯，會在已收到的文字旁另行提示。沒有取得文字就顯示狀態，不用上一輪的回答補空白。</dd>
+<dt>查詢與證據</dt><dd>工單保留本輪工具統計。已採用的引文保留案件歸屬。重開不重播暫時的核對結果，也不因原文存在就送出回覆。</dd>
+<dt>前一輪和其他案件</dt><dd>工單僅保留目前調查輪次。切換案件不會改動原案。重查、撤派、來源或授權變更後，舊回答可能無法再讀。舊版沒有存下的原文無法補回。</dd>
+</dl>
+<aside><strong>原文以明文保存在本機。</strong> 模型若寫出密碼、個資或提問內容，原文也會包含這些資料。請留意備份權限，對外傳送前先核對內容。</aside>
+<h2>驗收範圍</h2>
+<p>macOS 桌面、實際 OpenCode 1.19.6、合成模型與唯讀工具。驗證自動初查、追問、重試、切單、取消、重開、逐字讀取、複製與來源核對。沒有向公司系統或線上 ChatGPT 發送測試資料。</p>
+<p>仍保留 180 秒等待預算與單次 32 MiB 的讀取上限。後者包含工具結果和同輪訊息。</p>
+<footer><a href="../validation/v2.99.2.md">完整機制盤點與驗收紀錄</a>　·　<a href="../specs/Oncall-ADE-Spec-v2.99.md">產品規格</a></footer>
+</main>
+</body>
+</html>

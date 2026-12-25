@@ -237,7 +237,7 @@ fn finish_response(
             let issue = InvestigationIssue {
                 received: true,
                 summary: "回覆已收到｜來源待核對".into(),
-                text: "回覆已收到｜來源待核對\n階段：本案證據核對\n原文僅在本機暫存，未列為本案證據。\n下一步：查看原文並核對本案來源。".into(),
+                text: "回覆已收到｜來源待核對\n階段：本案證據核對\n原文已保存在本機，未列為本案證據。\n下一步：查看原文並核對本案來源。".into(),
                 chat_message: None,
             };
             finish_with_issue(b, j, None, Some(issue), t);
@@ -417,7 +417,7 @@ pub(super) fn execute(app: &Arc<App>, hub: &native::Hub, j: &Job, request: Reque
         if let Some(text) = received {
             super::final_text::attach(b, j, text, detail, t);
         } else if ticket_received {
-            crate::final_receipt::attach_detail(detail);
+            crate::final_receipt::commit_reply(b, detail);
         }
         let session = case
             .and_then(|id| b.cases.get_mut(id))
@@ -643,7 +643,7 @@ mod tests {
         let _receipt = crate::final_receipt::begin(&app, Some(id));
         crate::final_receipt::capture(Some(id), vec!["原文".into()]);
         let detail = finish_response(&mut b, &j, Ok(Some(&analysis)), true, t);
-        crate::final_receipt::attach_detail(detail);
+        crate::final_receipt::commit_reply(&mut b, detail);
         let saved = serde_json::to_string(&b).unwrap();
         for field in [&analysis.answer, &analysis.gap, &analysis.next] {
             assert!(!saved.contains(field));

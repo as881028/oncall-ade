@@ -17,24 +17,44 @@ if(process.env.ADE_OUTPUT_REPLY_AUDIT) {
   const db=new DatabaseSync(file);
   const tables=['workspace','investigations','cases','history','audit','outbox'];
   const serialized=tables.flatMap(t=>db.prepare('SELECT * FROM '+t).all()).map(JSON.stringify).join('\n');
-  assert(!serialized.includes(entry.term),'raw reply/question persisted');
+  const follow=entry.route==='follow';
+  if(!follow)assert(!serialized.includes(entry.term),'unverified reply/question persisted');
   assert(!serialized.includes('scheduled rotation needs review'),'novel prose persisted');
   assert(!serialized.includes('local_replies'),'transient capability serialized');
-  assert(serialized.includes('本輪分析回覆僅本機暫存'),'fixed receipt missing');
+  const {receipt}=require('../../apps/desktop/src/testVerbatimFinal.json');
   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
   const state=JSON.parse(db.prepare('SELECT data FROM workspace WHERE id=1').get().data);
   const message=state.agent.messages.at(-1);
-  assert.equal(message.retry??null,null);assert.equal(message.advice??null,null);assert.deepEqual(message.evidence,[]);
-  if(entry.route==='follow') {
+  const key=follow?'ticket-OPS-401':'agent-'+message.number;
+  const archived=JSON.parse(db.prepare('SELECT body FROM opencode_replies WHERE k=?').get(key).body);
+  const answer=JSON.parse(archived.reply.text);
+  assert(answer.conclusion.includes(entry.term),'original answer missing from local reply');
+  if(process.env.ADE_OUTPUT_REPLY_NOVEL && entry.route!=='follow')
+    assert(answer.conclusion.includes('scheduled rotation needs review'),'novel prose missing from local reply');
+  assert.equal(answer.next,'核對部署時間');
+  assert.equal(message.retry??null,null);
+  if(follow) {
+   // Both current sources are quoted on the follow-up. The verified
+   // conclusion can contain the term, the question still stays transient.
    const c=JSON.parse(db.prepare('SELECT body FROM cases WHERE id=?').get('OPS-401').body);
-   assert.equal(c.sessions.standard.state,'received');assert.equal(c.sessions.standard.turns.length,1,'unverified narrative became a turn');
+   const session=c.sessions.standard,turn=session.turns.at(-1);
+   assert.equal(session.state,'done');assert.equal(session.turns.length,2);
+   assert.equal(turn.chat_message,message.number);
+   assert.equal(turn.answer,answer.conclusion);
+   assert.equal(message.text,answer.conclusion);
+   assert.deepEqual(turn.provenance.map(p=>p.quote),['OPS-401 工單延遲','OPS-401 監控 231ms']);
+   assert.deepEqual(turn.evidence,message.evidence);
+   assert(!serialized.replaceAll(answer.conclusion,'').includes(entry.term),'question leaked outside verified answer');
+  } else {
+   assert.equal(message.text,receipt);
+   assert.equal(message.advice??null,null);assert.deepEqual(message.evidence,[]);
   }
   state.config.scenario=(entry.route==='follow'?'local-input-restart:':'local-question-restart:')+entry.route+':1';
   db.prepare('UPDATE workspace SET data=? WHERE id=1').run(JSON.stringify(state));db.close();
   const calls=ctx.started.length+(ctx.exports.entryGenerations||0),reopened=await run(launch);
-  assert(reopened.includes('"stage":"restart-cleared"')&&reopened.includes('"status":"PASS"'),'fresh desktop restart failed');
+  assert(reopened.includes('"stage":"restart-cleared"')&&reopened.includes('"status":"PASS"')&&reopened.includes('"answerRestored":true'),'fresh desktop restart failed');
   assert.equal(ctx.started.length+(ctx.exports.entryGenerations||0),calls,'restart generated model request');
-  console.log('OUTPUT_AUDIT=PASS receipt-only; no evidence, raw persistence, outbox or restart generation');
+  console.log('OUTPUT_AUDIT=PASS local original restored, adoption checked, no outbox or restart generation');
  };
 } else {
  const {spawnSync}=require('node:child_process');

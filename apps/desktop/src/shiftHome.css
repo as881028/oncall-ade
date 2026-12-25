@@ -223,13 +223,18 @@
   margin: 2px 0 16px;
 }
 .customerReply .replyBody { max-height: 45vh; overflow: auto; }
+pre[data-opencode-final-text], p[data-local-analysis-reply] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
 .customerReply .replyBody [data-opencode-final-text] {
   margin: 0;
   font: inherit;
   font-size: 16px;
   line-height: 1.9;
   color: #25384f;
-  -webkit-user-select: text;
 }
 .customerReply .replyBody p { font-size: 14px; color: #895019; margin: 0 0 10px; }
 .replyActions {

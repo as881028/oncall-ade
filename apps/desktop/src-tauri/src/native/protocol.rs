@@ -22,6 +22,7 @@ use crate::diagnostics::{reject, Field, Reason, Rule, Run, Stage, Status};
 use crate::final_receipt::{
     self as receipt,
     progress::{Category, Counts, Phase as ReceiptPhase, Reason as ReceiptReason},
+    Completion,
 };
 pub(crate) use observations::source_contains;
 use observations::{History, Reference};
@@ -914,7 +915,7 @@ struct Poll<'a> {
     questions: Vec<&'a Value>,
     model: Option<String>,
     agent: &'a str,
-    finish: Option<&'a str>,
+    completion: Option<Completion>,
     upstream_error: bool,
     bound: bool,
 }
@@ -982,22 +983,33 @@ impl<'a> Poll<'a> {
                     poll.calls.push(Call::new(part, env));
                 }
             }
-            poll.finish = m["finish"].as_str();
-            if m["time"]["completed"].is_number()
-                && matches!(poll.finish, Some("stop" | "length" | "content-filter"))
+            let finish = m["finish"].as_str();
+            if (!m["time"]["completed"].is_number() && m["error"].is_null())
+                || matches!(finish, Some("tool-calls" | "tool_calls"))
             {
-                if i + 1 != rows.len() {
+                continue;
+            }
+            let known = finish.and_then(Completion::from_finish);
+            if i + 1 != rows.len() {
+                if known.is_some() {
                     return Err(unbound());
                 }
-                poll.parts = Some(
-                    parts
-                        .iter()
-                        .filter(|p| {
-                            p["type"] == "text" && p["ignored"] != true && p["synthetic"] != true
-                        })
-                        .filter_map(|p| p["text"].as_str().map(str::to_owned))
-                        .collect(),
-                );
+                continue;
+            }
+            // A provider can end with an error or an unfamiliar finish reason
+            // after returning text. Keep that text separate from adoption.
+            let content: Vec<_> = parts
+                .iter()
+                .filter(|p| p["type"] == "text" && p["ignored"] != true && p["synthetic"] != true)
+                .filter_map(|p| p["text"].as_str().map(str::to_owned))
+                .collect();
+            if known.is_some() || content.iter().any(|s| !s.is_empty()) {
+                poll.completion = Some(match known {
+                    Some(Completion::Complete) if poll.upstream_error => Completion::Unconfirmed,
+                    Some(value) => value,
+                    None => Completion::Unconfirmed,
+                });
+                poll.parts = Some(content);
             }
         }
         Ok(poll)
@@ -1048,7 +1060,7 @@ impl<'a> Poll<'a> {
                 "OpenCode 查案失敗，請核對授權、模型及工具狀態".into(),
             ));
         }
-        if matches!(self.finish, Some("length" | "content-filter")) {
+        if self.completion.is_some_and(|v| v != Completion::Complete) {
             return Err(Stop("回覆不完整，請縮小問題後重查".into()));
         }
         let mut inputs = Vec::new();
@@ -1299,6 +1311,17 @@ impl Request<'_> {
             };
             self.current()?;
             let mut poll = Poll::bind(&messages, binding, &env)?;
+            // Unknown step endings may be intermediate. Only the last text of
+            // a settled session (or an explicit upstream error) is a receipt.
+            if poll.completion == Some(Completion::Unconfirmed)
+                && !poll.upstream_error
+                // A failed status read cannot prove the session has settled.
+                // Retry the same binding on the normal polling interval.
+                && (!poll.questions.is_empty() || binding.busy(rt).unwrap_or(true))
+            {
+                poll.parts = None;
+                poll.completion = None;
+            }
             if binding.interactive
                 && !poll.questions.is_empty()
                 && !poll.upstream_error
@@ -1320,56 +1343,43 @@ impl Request<'_> {
                     }));
                 }
             }
-            let mut waiting_for_final = false;
-            let mut final_text = None;
-            if self.final_text.is_some() || receipt::recording() {
-                if poll.bound {
-                    receipt::tools(poll.counts());
-                }
-                if let Some(parts) = poll.parts.take() {
-                    receipt::phase(ReceiptPhase::Receipt);
-                    rt.probe()
-                        .map_err(Unavailable)?
-                        .ready()
-                        .map_err(Unavailable)?;
-                    binding.verify(rt)?;
-                    self.current()?;
-                    let completion = poll
-                        .finish
-                        .and_then(crate::final_receipt::Completion::from_finish);
-                    let source_failed = poll.calls.iter().any(Call::failed);
-                    let text = parts.concat();
-                    // The complete, bound assistant text is independent of
-                    // structured parsing and evidence adoption below.
-                    if let Some(cell) = self.final_text {
-                        if let Some(lease) = reply_lease.clone().map(|l| l.for_final()) {
-                            let _ = cell.set(receipt::FinalText::new(
-                                &text,
-                                lease,
-                                completion,
-                                source_failed,
-                            ));
-                        }
-                    } else {
-                        receipt::capture(self.ticket, parts);
-                        receipt::receipt_details(completion, source_failed);
-                    }
-                    final_text = Some(text);
-                    receipt::phase(ReceiptPhase::Validation);
-                } else {
-                    // Content/evidence checks must not stop reception halfway
-                    // through an authorized request. Runtime errors and the
-                    // existing timeout/permission boundaries still terminate it.
-                    waiting_for_final = !poll.upstream_error;
-                }
-            } else {
-                final_text = poll.parts.take().map(|parts| parts.concat());
+            if poll.bound && receipt::recording() {
+                receipt::tools(poll.counts());
             }
+            let final_text = if let Some(parts) = poll.parts.take() {
+                // Validate ownership once, then deliver before inspecting tools
+                // or parsing evidence. An adoption failure cannot undo delivery.
+                receipt::phase(ReceiptPhase::Receipt);
+                rt.probe()
+                    .map_err(Unavailable)?
+                    .ready()
+                    .map_err(Unavailable)?;
+                binding.verify(rt)?;
+                self.current()?;
+                let text = parts.concat();
+                let source_failed = poll.calls.iter().any(Call::failed);
+                if let Some(cell) = self.final_text {
+                    if let Some(lease) = reply_lease.clone().map(|l| l.for_final()) {
+                        let _ = cell.set(receipt::FinalText::new(
+                            &text,
+                            lease,
+                            poll.completion,
+                            source_failed,
+                        ));
+                    }
+                } else if receipt::recording() {
+                    receipt::capture(self.ticket, parts);
+                    receipt::receipt_details(poll.completion, source_failed);
+                }
+                Some(text)
+            } else {
+                None
+            };
             poll.trace(trace);
             trace.begin(Stage::Receipt);
             let (reply, note) = {
                 let _field = Field::root(Stage::Receipt, "receipt");
-                if waiting_for_final {
+                if final_text.is_none() && !poll.upstream_error {
                     (None, String::new())
                 } else {
                     poll.inspect(final_text)?
@@ -1382,11 +1392,6 @@ impl Request<'_> {
                 trace.success(Stage::ModelWait);
                 trace.begin(Stage::Receipt);
                 self.current()?;
-                rt.probe()
-                    .map_err(Unavailable)?
-                    .ready()
-                    .map_err(Unavailable)?;
-                binding.verify(rt)?;
                 trace.success(Stage::Receipt);
                 receipt::phase(ReceiptPhase::Validation);
                 trace.begin(Stage::Validation);
@@ -1603,6 +1608,51 @@ mod tests {
             .unwrap()
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn completed_text_survives_unconfirmed_finish_without_becoming_evidence() {
+        let binding = Binding {
+            session: "ses_1234".into(),
+            message: "msg_1".into(),
+            ..Default::default()
+        };
+        let env = Environment {
+            agent: "ops".into(),
+            model: "local/test".into(),
+            ..Default::default()
+        };
+        let original = "  HTTP 403\n密碼已更新，token=SYNTHETIC_ONLY  ";
+        let mut rows = reference_tests::receipt(
+            "desk_ticket",
+            json!({"id":"OPS-401"}),
+            json!({"status":"HTTP 403"}),
+            true,
+            json!(original),
+        );
+        for finish in [json!("tool-calls"), json!("tool_calls")] {
+            rows[1]["info"]["finish"] = finish;
+            assert!(bound_final_parts(&rows, &binding, &env).unwrap().is_none());
+        }
+        for finish in [json!("other"), json!("error"), Value::Null] {
+            rows[1]["info"]["finish"] = finish.clone();
+            rows[1]["info"]["time"]["completed"] = Value::Null;
+            assert!(bound_final_parts(&rows, &binding, &env).unwrap().is_none());
+            rows[1]["info"]["time"]["completed"] = json!(1);
+            assert_eq!(
+                bound_final_parts(&rows, &binding, &env).unwrap(),
+                Some(vec![original.to_owned()]),
+                "missing completed text for {finish}"
+            );
+            assert!(inspect(&rows, &binding, &env).is_err());
+        }
+        rows[1]["info"]["error"] = json!({"message":"TOOL_ERROR_ONLY"});
+        rows[1]["info"]["time"]["completed"] = Value::Null;
+        assert_eq!(
+            bound_final_parts(&rows, &binding, &env).unwrap(),
+            Some(vec![original.to_owned()])
+        );
+        assert!(inspect(&rows, &binding, &env).is_err());
     }
 
     #[test]

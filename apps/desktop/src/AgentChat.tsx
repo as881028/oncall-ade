@@ -1555,8 +1555,7 @@ export function AgentChat({
             : <AdoptionDetails separate={!!hasFinal || !!(row.current && c?.sessions.standard?.agent_dispatch &&
                 (row.turn || c.sessions.standard.issue?.received))}>
                 {b.model.question_links?.volatile?.includes(row.id)
-                  ? <p data-local-analysis-reply onCopy={e=>e.preventDefault()} onCut={e=>e.preventDefault()}
-                      style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",userSelect:"none"}}>{row.text}</p>
+                  ? <p data-local-analysis-reply>{row.text}</p>
                   : row.advice ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
                   : row.title === "跨案件分析" ? <div className="comparison"><AnswerText text={row.text}/></div>
                   : <AnswerText text={row.text}/>}

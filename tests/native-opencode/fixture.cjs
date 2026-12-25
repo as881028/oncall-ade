@@ -305,7 +305,9 @@ async function model(req, res) {
     const attempt=started.slice(company.previewOffset).filter(v=>v===id).length;
     completed.push(id);
     if(attempt===6) return stream(res,JSON.stringify({conclusion:id+" 待核對的初判",evidence:Array.from({length:6},(_,n)=>"未取得的量測 "+n),next:"確認影響範圍"}));
-    if(attempt===7) {
+    if(attempt===7) return stream(res,"HTTP 403\n密碼已更新，token=SYNTHETIC_INCOMPLETE");
+    if(attempt===8) return stream(res,"LDAP 初查。\nSYNTHETIC_INCOMPLETE");
+    if(attempt===9) {
       res.writeHead(400,{"content-type":"application/json"});
       res.end(JSON.stringify({error:{message:"SYNTHETIC_PREVIEW_ERROR",type:"invalid_request_error"}}));
       return;
@@ -444,7 +446,7 @@ async function execute(file, args, cwd, extra = {}) {
       }
     }
     if(company?.preview) assert.doesNotMatch(output+diagnostic,
-      /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|INERT_PREVIEW|long final text/,
+      /SYNTHETIC_LOCAL_PREVIEW|SYNTHETIC_FOREIGN_PREVIEW|SYNTHETIC_PREVIEW_ERROR|SYNTHETIC_INCOMPLETE|INERT_PREVIEW|long final text/,
       "Raw preview leaked to application output");
     if(process.env.ADE_ENTRY_ACCEPTANCE && diagnostic.includes("ACCEPTANCE_RESULT=")) return diagnostic;
     assert.equal(code, 0, "command failed " + [signal || code, diagnostic, output].join("\n").slice(-3000));

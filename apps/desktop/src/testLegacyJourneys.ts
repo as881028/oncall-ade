@@ -23,7 +23,14 @@ export async function testLegacyJourneys(wait:(f:()=>boolean)=>Promise<void>,rea
    await wait(()=>!!pane()?.querySelector<HTMLInputElement>(".compose input") && !pane()!.querySelector<HTMLInputElement>(".compose input")!.disabled);
    if(kind==="legacy-restart") {
     await wait(()=>!!pane()?.querySelector("article"));
-    if(pane()!.textContent?.includes(terms[index]) || !pane()!.textContent?.includes("原文不保存"))return result("FAIL");
+    const article=pane()!.querySelector("article")!;
+    const question=article.querySelector(":scope > p")?.textContent;
+    if(question?.includes(terms[index]) || !question?.includes("原文不保存") ||
+       !article.querySelector(".proofRow")?.textContent?.includes(id+" "+terms[index]))return result("FAIL");
+    const raw=()=>pane()?.querySelector('[data-native-final="'+id+'"] [data-opencode-final-text]');
+    await wait(()=>!!raw()?.textContent);
+    if(!raw()!.textContent?.includes("ENTRY分析：") || !raw()!.textContent?.includes("核對部署時間") || raw()!.childElementCount)
+      return result("FAIL");
     stage="restart-cleared";return result("PASS");
    }
 
