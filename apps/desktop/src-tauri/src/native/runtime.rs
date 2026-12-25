@@ -17,6 +17,14 @@ use std::{
 };
 
 const OFF: &str = "無法核對 OpenCode 連線，請重新檢查環境";
+pub(crate) const RUNTIME_UNAVAILABLE: &str = "送出前無法讀取 OpenCode 環境";
+
+fn environment_read(path: &str) -> bool {
+    matches!(
+        path,
+        "global/health" | "path" | "config" | "agent" | "provider"
+    )
+}
 const INVALID: &str = "OpenCode 回傳格式或版本不相容，請確認現有安裝";
 const UNKNOWN: &str = "待確認";
 
@@ -271,8 +279,8 @@ impl Runtime {
         Ok(service)
     }
 
-    // A slow local read does not establish that a dispatched model turn
-    // failed. Only the active message poll may treat it as still pending.
+    // None means a transient failure during a read or an uncertain
+    // prompt acknowledgement. Only GETs may be retried.
     fn call(&self, path: &str, body: Option<&Value>) -> Result<Option<Value>, String> {
         if self
             .child
@@ -305,21 +313,50 @@ impl Runtime {
                 .call(),
             None => self.http.get(url).header("Authorization", auth).call(),
         };
-        let polling = body.is_none() && path.starts_with("session/") && path.ends_with("/message");
+        let session_read = body.is_none() && path.starts_with("session/");
+        let reconcilable = session_read
+            || (body.is_none() && environment_read(path))
+            || (body.is_some() && path.ends_with("/prompt_async"));
+        let interrupted = |error: &ureq::Error| {
+            use std::io::ErrorKind::*;
+            let transient = |kind| {
+                matches!(
+                    kind,
+                    TimedOut
+                        | Interrupted
+                        | WouldBlock
+                        | UnexpectedEof
+                        | ConnectionReset
+                        | ConnectionAborted
+                        | BrokenPipe
+                )
+            };
+            reconcilable
+                && match error {
+                    ureq::Error::Timeout(_) | ureq::Error::BodyStalled => true,
+                    ureq::Error::Io(err) => transient(err.kind()),
+                    ureq::Error::Json(err) => {
+                        err.is_eof() || err.io_error_kind().is_some_and(transient)
+                    }
+                    _ => false,
+                }
+        };
         let mut response = match response {
             Ok(response) => response,
-            Err(ureq::Error::Timeout(_)) if polling => return Ok(None),
+            Err(ref err) if interrupted(err) => return Ok(None),
             Err(ureq::Error::Timeout(_)) if loading_mcp => {
                 return Err("OpenCode 初始化 MCP 超過 180 秒，請檢查工具連線後重新檢查環境".into())
             }
             Err(_) => return Err(OFF.into()),
         };
         match response.status().as_u16() {
+            408 | 500 | 502..=504 if reconcilable => Ok(None),
+            429 if reconcilable && body.is_none() => Ok(None),
             204 => Ok(Some(Value::Null)),
             404 if loading_mcp => Ok(Some(Value::Null)),
             200..=203 => {
                 let reader = response.body_mut().with_config().limit(32 * 1024 * 1024);
-                let result = if polling {
+                let result = if session_read && path.ends_with("/message") {
                     reader
                         .read_json::<super::source_json::Messages>()
                         .map(|m| m.0)
@@ -328,7 +365,7 @@ impl Runtime {
                 };
                 match result {
                     Ok(value) => Ok(Some(value)),
-                    Err(ureq::Error::Timeout(_)) if polling => Ok(None),
+                    Err(ref err) if interrupted(err) => Ok(None),
                     Err(_) => Err(INVALID.into()),
                 }
             }
@@ -337,13 +374,26 @@ impl Runtime {
         }
     }
 
-    pub(super) fn poll_messages(&self, path: &str) -> Result<Option<Value>, String> {
+    pub(super) fn poll_session(&self, path: &str) -> Result<Option<Value>, String> {
         self.call(path, None)
     }
 
+    pub(super) fn submit_prompt(&self, path: &str, body: &Value) -> Result<bool, String> {
+        self.call(path, Some(body)).map(|v| v.is_some())
+    }
+
     pub(super) fn get(&self, path: &str) -> Result<Value, String> {
-        self.call(path, None)
-            .and_then(|v| v.ok_or_else(|| OFF.into()))
+        if let Some(value) = self.call(path, None)? {
+            return Ok(value);
+        }
+        if !environment_read(path.trim_start_matches('/')) {
+            return Err(OFF.into());
+        }
+        // No dispatch yet. Retry this one read, without relying on cached
+        // configuration, retrying explicit denials or reissuing the prompt.
+        thread::sleep(Duration::from_millis(350));
+        self.call(path, None)?
+            .ok_or_else(|| RUNTIME_UNAVAILABLE.into())
     }
 
     pub(super) fn post(&self, path: &str, body: &Value) -> Result<Value, String> {

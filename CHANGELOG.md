@@ -4,6 +4,7 @@ Git 使用附註標籤 v主版.次版 或 v主版.次版.修訂版。從 V1.6 �
 
 | Tag | 可回看的變更 | 驗證範圍 |
 | --- | --- | --- |
+| v2.99.3 | [避免漏接 OpenCode 回覆](docs/reports/v2.99.3.html) | 核對同輪送達、最終文字和會話權限。暫時失敗只重讀，不重送。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [調查與複驗](docs/validation/v2.99.3.md) |
 | v2.99.2 | [完整保留 OpenCode 回覆](docs/reports/v2.99.2.html) | 逐字顯示與複製，重開後依權限讀取。查詢紀錄分開顯示工具狀態與本案依據。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [回傳機制與驗收](docs/validation/v2.99.2.md) |
 | v2.99.1 | [新派單自動初查](docs/reports/v2.99.1.html) | 新派單依序送查，主對話提示確認服務狀態，詳情顯示給報單人的原文。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.1.md) |
 | v2.99.0 | [給 USER 的回覆](docs/reports/v2.99.0.html) | 右側顯示與複製 OpenCode 最終原文，收起本輪依據，追問時保留並排閱讀。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.0.md) |

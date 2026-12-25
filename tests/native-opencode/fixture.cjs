@@ -80,6 +80,9 @@ function setup(port) {
   for (const dir of ["bin", "manual", "desktop", "state"]) fs.mkdirSync(path.join(home, dir));
   fs.symlinkSync(exe, home + "/bin/opencode");
   fs.mkdirSync(home + "/preview");
+  if (process.env.ADE_RECEIPT_FAULTS === "1") {
+    fs.writeFileSync(home + "/preview/faults", "");
+  }
   fs.writeFileSync(home + "/preview/opencode", "#!" + process.execPath + "\nrequire(" + JSON.stringify(path.join(__dirname,"preview-receipt.cjs")) + ").run(" + JSON.stringify(exe) + ", process.argv.slice(2));\n", {mode:0o700});
 }
 
@@ -412,6 +415,8 @@ function stop() {
   catch (error) { if (error.code !== "ESRCH") throw error; }
 }
 async function execute(file, args, cwd, extra = {}) {
+  const onFailure = file === binary && (mode === "--company" || mode === "--preview")
+    ? require("./receipt-diagnostics.cjs").watchLaunch(home, started, completed) : null;
   child = spawn(file, args, { cwd, env: { ...env, ...extra }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   if (extra.ADE_INSPECT_PARITY) {
     require("node:readline").createInterface({input: child.stdout}).on("line",line=>{
@@ -451,6 +456,9 @@ async function execute(file, args, cwd, extra = {}) {
     if(process.env.ADE_ENTRY_ACCEPTANCE && diagnostic.includes("ACCEPTANCE_RESULT=")) return diagnostic;
     assert.equal(code, 0, "command failed " + [signal || code, diagnostic, output].join("\n").slice(-3000));
     return output;
+  } catch (error) {
+    onFailure?.();
+    throw error;
   } finally {
     clearTimeout(timeout);
     stop();

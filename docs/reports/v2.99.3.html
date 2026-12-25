@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oncall ADE 2.99.3 · 避免漏接 OpenCode 回覆</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f9fa;color:#203247;font:16px/1.8 system-ui,sans-serif}
+main{max-width:48rem;margin:auto;padding:3rem 1.3rem}header{display:flex;justify-content:space-between;color:#00685e;font-weight:650;letter-spacing:.04em}
+h1,h2{line-height:1.45;letter-spacing:.01em}h1{font-size:clamp(1.65rem,5vw,2.25rem);margin:1.4rem 0 .5rem}h2{font-size:1.2rem;margin:2.2rem 0 .7rem}
+p{margin:.45rem 0}small,footer{color:#516579;font-size:.9rem}article{background:white;border:1px solid #d5e2e6;border-radius:14px;padding:1rem 1.35rem;margin:1.5rem 0}
+article header{font-size:.94rem}article p{margin:1rem 0}details{border-top:1px solid #dfe6e9;padding:.7rem 0}
+summary{color:#00615a;cursor:pointer;font-weight:600}details p{font-size:.95rem}
+dl{margin:0}dt{font-weight:650}dd{margin:0 0 .8rem;color:#384c61}a{color:#00665f;text-underline-offset:.2em}
+footer{border-top:1px solid #d5e2e6;margin-top:2rem;padding-top:1rem}aside{border-left:3px solid #b17d2c;padding:.1rem 1rem;margin:1.4rem 0}
+</style>
+</head>
+<body>
+<main>
+<header><span>Oncall ADE · V2.99.3</span><span>2026-12-25</span></header>
+<h1>OpenCode 回完了，ADE 為什麼沒顯示？</h1>
+<p>我們在舊版重現了漏接。OpenCode 已完成回答，ADE 有時會因為下一次讀取失敗，把這輪標成 <code>REJECTED</code>，沒有留下原文。</p>
+<aside><strong>兩份舊日誌還缺哪一段？</strong>
+<p>當時只記到 ADE 的結案狀態，測試結束就清除了兩邊的暫存資料庫。無法證明兩次各自在哪一步失敗，也沒有證據顯示敏感詞觸發了攔截。</p></aside>
+<article>
+<header>對照實驗 · 相同輸入，改變讀取時機</header>
+<h2>在舊版重現 8 次漏接</h2>
+<p>我們分別在自動初查和手動重查模擬四種情況。每次都在清除前核對 OpenCode 的完成標記、文字長度和 ADE 的本機紀錄。</p>
+<dl>
+<dt>自動初查</dt><dd>OpenCode 已完成 102 字。舊版 ADE 只存到另一張單的回覆。</dd>
+<dt>手動重查</dt><dd>OpenCode 已完成 126 字。舊版 ADE 顯示調查未完成，本輪原文也沒存下來。</dd>
+</dl>
+<small>以上字數來自本機合成實驗。歷史兩次失敗的原文長度未知。</small>
+</article>
+<h2>新版怎麼處理？</h2>
+<details open><summary>已收到文字，後續檢查短暫失敗</summary>
+<p>派工前檢查環境。暫時無法讀取時再查一次，仍失敗就明示這輪尚未送出。收到文字時，供應商清單短暫不可用不再影響交付。核對會話遇到暫斷就保留這份候選，只讀原會話，成功核對後再交付。</p></details>
+<details open><summary>訊息暫時讀不到，或只讀到一部分</summary>
+<p>暫時讀取失敗時重讀同輪。看見完成標記但內容仍空白時，等待會話閒置並確認至少兩秒。已有文字時，等到同一則內容穩定，顯示並保存原文，不把兩次內容拼起來。</p></details>
+<details><summary>已送出問題，卻沒收到送達確認</summary>
+<p>用原會話與原訊息編號核對是否受理，不自動重送。這次驗收兩張新單和八次手動重查，合計十次調查。重開沒有新增派工。</p></details>
+<details><summary>已讀到文字，仍無法確認會話歸屬</summary>
+<p>以 403 模擬會話查詢被拒。ADE 顯示「已讀到 OpenCode 的文字，但無法確認屬於本輪，未顯示或採用。」這樣可以辨認上游其實已有回答，也避免混入其他案件的內容。</p></details>
+<h2>這次驗到哪裡？</h2>
+<p>使用 macOS 打包版、OpenCode 1.19.6 和本機合成模型與工具。原先兩個失敗點均通過完整桌面流程。驗收包含原文、複製、重新開啟、查詢紀錄與派送次數。</p>
+<p>每輪等待預算仍為 180 秒。這次沒有連線到正式工單或外部模型，也沒有驗證上游永久中斷或超過期限才出現的回答。</p>
+<footer><a href="../validation/v2.99.3.md">逐項實驗與驗收方式</a>　<a href="../specs/Oncall-ADE-Spec-v2.99.md">同輪收件規格</a></footer>
+</main>
+</body>
+</html>

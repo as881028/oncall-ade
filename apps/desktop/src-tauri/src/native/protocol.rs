@@ -36,7 +36,12 @@ pub(super) enum Failure {
 }
 pub(super) type Result<T> = std::result::Result<T, Failure>;
 use self::Failure::{Stop, Unavailable, Unknown};
-const UNBOUND: &str = "無法確認原本的 OpenCode 對話或訊息，請另開一輪";
+pub(crate) const UNBOUND: &str = "無法確認原本的 OpenCode 對話或訊息，請另開一輪";
+pub(crate) const NO_TEXT: &str = "OpenCode 已完成本輪，但沒有回傳文字回答";
+pub(crate) const FINAL_UNCONFIRMED: &str = "已讀到文字，但無法確認本輪會話歸屬";
+pub(crate) const DISPATCH_UNCONFIRMED: &str = "無法確認本輪是否已送達 OpenCode，不會自動重送";
+const EMPTY_SETTLE: Duration = Duration::from_secs(2);
+const POLL_INTERVAL: Duration = Duration::from_millis(350);
 pub(crate) const WAIT_TIMEOUT: &str = "ADE 等待回覆逾時，已停止等待；尚未確認 OpenCode 是否停止。";
 const INVALID_TOOL: &str = "工具名稱不符合格式，無法核對本輪來源";
 
@@ -159,12 +164,21 @@ impl Binding {
         format!("/session/{}{suffix}", self.session)
     }
     pub fn verify(&self, rt: &Runtime) -> Result<()> {
+        if self.poll_verified(rt)? {
+            Ok(())
+        } else {
+            Err(Unknown)
+        }
+    }
+    fn poll_verified(&self, rt: &Runtime) -> Result<bool> {
         if !session_id(&self.session) || self.title.is_empty() {
             reject(Rule::S002);
             receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
-        let session = rt.get(&self.path("")).map_err(|_| Unknown)?;
+        let Some(session) = rt.poll_session(&self.path("")).map_err(|_| Unknown)? else {
+            return Ok(false);
+        };
         if session["id"] != self.session
             || session["title"] != self.title
             || session["directory"].as_str().map(std::path::Path::new)
@@ -176,22 +190,30 @@ impl Binding {
             receipt::fail(ReceiptReason::BindingUnconfirmed);
             return Err(Stop(UNBOUND.into()));
         }
-        Ok(())
+        Ok(true)
     }
     pub fn messages(&self, rt: &Runtime) -> Result<Value> {
         rt.get(&self.path("/message")).map_err(|_| Unknown)
     }
     pub fn poll_messages(&self, rt: &Runtime) -> Result<Option<Value>> {
-        rt.poll_messages(&self.path("/message")).map_err(|_| {
+        rt.poll_session(&self.path("/message")).map_err(|_| {
             receipt::fail(ReceiptReason::ReceiptUnavailable);
             Unknown
         })
     }
     pub fn busy(&self, rt: &Runtime) -> Result<bool> {
-        let status = rt.get("/session/status").map_err(|_| Unknown)?;
-        Ok(status
-            .get(&self.session)
-            .is_some_and(|v| v["type"] != "idle"))
+        self.poll_idle(rt)?.map(|idle| !idle).ok_or(Unknown)
+    }
+    fn poll_idle(&self, rt: &Runtime) -> Result<Option<bool>> {
+        let Some(status) = rt.poll_session("/session/status").map_err(|_| Unknown)? else {
+            return Ok(None);
+        };
+        let sessions = status.as_object().ok_or(Unknown)?;
+        Ok(Some(
+            sessions
+                .get(&self.session)
+                .is_none_or(|v| v["type"] == "idle"),
+        ))
     }
     pub fn prepare(&mut self, rt: &Runtime) -> Result<()> {
         if self.session.is_empty() {
@@ -240,13 +262,13 @@ impl Binding {
         // checks the actual receipt below and never pins either in a prompt.
         json!({"messageID":self.message,"parts":[{"type":"text","text":prompt}]})
     }
-    pub fn send(&self, rt: &Runtime, prompt: &str) -> Result<()> {
-        rt.post(&self.path("/prompt_async"), &self.prompt_body(prompt))
+    fn send(&self, rt: &Runtime, prompt: &str) -> Result<bool> {
+        rt.submit_prompt(&self.path("/prompt_async"), &self.prompt_body(prompt))
             .map_err(|_| {
+                receipt::interrupted("dispatch_unconfirmed");
                 receipt::fail(ReceiptReason::DispatchUnconfirmed);
-                Unknown
-            })?;
-        Ok(())
+                Unavailable(DISPATCH_UNCONFIRMED.into())
+            })
     }
     pub fn abort_if_owned(&self, rt: &Runtime) {
         if self.verify(rt).is_ok() && self.busy(rt).unwrap_or(false) {
@@ -1119,7 +1141,7 @@ impl<'a> Poll<'a> {
             return Ok((None, note));
         };
         if text.trim().is_empty() {
-            return Err(Stop("OpenCode 已完成本輪，但沒有回傳文字回答".into()));
+            return Err(Stop(NO_TEXT.into()));
         }
         Ok((
             Some(Answer {
@@ -1175,6 +1197,20 @@ fn diagnostic_reason(error: &Failure) -> Reason {
 fn wait_expired(elapsed: Duration) -> bool {
     elapsed >= Duration::from_secs(180)
 }
+fn last_id(messages: &Value) -> Option<&str> {
+    messages.as_array()?.last()?["info"]["id"].as_str()
+}
+fn unconfirmed(error: Failure, parts: &[String]) -> Failure {
+    if parts.iter().all(String::is_empty) || matches!(&error, Stop(reason) if reason == CHANGED) {
+        return error;
+    }
+    receipt::interrupted("final_unconfirmed");
+    receipt::fail(ReceiptReason::BindingUnconfirmed);
+    match error {
+        Stop(_) => Stop(FINAL_UNCONFIRMED.into()),
+        _ => Unavailable(FINAL_UNCONFIRMED.into()),
+    }
+}
 #[cfg(test)]
 fn tool_failed(state: &Value) -> bool {
     Call::new(&json!({"state":state}), &Environment::default()).failed()
@@ -1206,6 +1242,47 @@ impl Request<'_> {
             return Err(Stop(CHANGED.into()));
         }
         Ok(())
+    }
+
+    // A completed header can precede the last text part. Read the same
+    // assistant message until stable. Keep the last nonempty candidate on
+    // a transient failure. Never merge or reconstruct text from snapshots.
+    fn settle_text(
+        &self,
+        rt: &Runtime,
+        binding: &Binding,
+        env: &Environment,
+        original: &Value,
+        parts: &[String],
+        expired: impl Fn() -> bool,
+    ) -> Result<Option<Value>> {
+        let mut latest = None;
+        let mut changed = None;
+        while !expired() {
+            std::thread::sleep(POLL_INTERVAL);
+            self.current()?;
+            let Some(snapshot) = binding
+                .poll_messages(rt)
+                .map_err(|err| unconfirmed(err, parts))?
+            else {
+                break;
+            };
+            let next =
+                Poll::bind(&snapshot, binding, env).map_err(|err| unconfirmed(err, parts))?;
+            let Some(text) = next.parts.filter(|p| p.iter().any(|s| !s.is_empty())) else {
+                break;
+            };
+            if last_id(&snapshot) != last_id(original) {
+                return Err(unconfirmed(Stop(UNBOUND.into()), parts));
+            }
+            let stable = changed.as_deref().unwrap_or(parts) == text;
+            latest = Some(snapshot);
+            if stable {
+                break;
+            }
+            changed = Some(text);
+        }
+        Ok(latest)
     }
 
     pub fn execute(&self, binding: &mut Binding, rt: &Runtime) -> Result<Option<Turn>> {
@@ -1274,6 +1351,7 @@ impl Request<'_> {
         if binding.interactive && !interactive {
             return Err(Stop(DIFFERENT.into()));
         }
+        let mut awaiting_ack = false;
         if let Some(reply) = resume {
             binding.verify(rt)?;
             self.reply_question(binding, rt, &env, reply)?;
@@ -1285,39 +1363,89 @@ impl Request<'_> {
             (self.checkpoint)(binding).map_err(Stop)?;
             self.current()?;
             receipt::phase(ReceiptPhase::Dispatch);
-            binding.send(rt, prompt)?;
-            crate::final_receipt::sent();
+            awaiting_ack = !binding.send(rt, prompt)?;
+            if !awaiting_ack {
+                receipt::sent();
+            }
         } else {
             binding.verify(rt)?;
         }
-        trace.success(Stage::Dispatch);
-        trace.begin(Stage::ModelWait);
-        receipt::phase(ReceiptPhase::Waiting);
+        if !awaiting_ack {
+            trace.success(Stage::Dispatch);
+            trace.begin(Stage::ModelWait);
+            receipt::phase(ReceiptPhase::Waiting);
+        }
         let start = std::time::Instant::now();
         let spent = resume.map_or(Duration::ZERO, |a| a.pending.question.active_elapsed);
         let mut last = String::new();
-        loop {
+        let mut empty_message: Option<(String, std::time::Instant)> = None;
+        let ensure_waiting = |trace: &mut Run, candidate: bool| {
             self.current()?;
-            if wait_expired(spent + start.elapsed()) {
-                trace.fail(Reason::Timeout);
-                crate::final_receipt::interrupted("timeout");
-                receipt::fail(ReceiptReason::WaitTimeout);
-                return Err(Stop(WAIT_TIMEOUT.into()));
+            if !wait_expired(spent + start.elapsed()) {
+                return Ok(());
             }
-            // A timed-out GET can be repeated on this binding only. Never
-            // resend the prompt or create a second session.
+            trace.fail(Reason::Timeout);
+            if !candidate {
+                receipt::interrupted("timeout");
+                receipt::fail(ReceiptReason::WaitTimeout);
+            }
+            Err(Stop(WAIT_TIMEOUT.into()))
+        };
+        let mut backoff = POLL_INTERVAL;
+        loop {
+            ensure_waiting(trace, false)?;
+            if awaiting_ack && start.elapsed() >= Duration::from_secs(10) {
+                receipt::interrupted("dispatch_unconfirmed");
+                receipt::fail(ReceiptReason::DispatchUnconfirmed);
+                return Err(Unavailable(DISPATCH_UNCONFIRMED.into()));
+            }
             let Some(messages) = binding.poll_messages(rt)? else {
+                std::thread::sleep(backoff);
+                backoff = (backoff * 2).min(Duration::from_secs(2));
                 continue;
             };
+            backoff = POLL_INTERVAL;
             self.current()?;
             let mut poll = Poll::bind(&messages, binding, &env)?;
+            // A lost acknowledgement is not a failed dispatch. Only the
+            // original client-generated message ID can confirm acceptance.
+            if awaiting_ack && poll.bound {
+                trace.success(Stage::Dispatch);
+                trace.begin(Stage::ModelWait);
+                receipt::sent();
+                receipt::phase(ReceiptPhase::Waiting);
+                awaiting_ack = false;
+            }
+            // A completed header and its text can become visible on different
+            // reads. Confirm a genuinely empty reply on the same idle message.
+            if poll
+                .parts
+                .as_ref()
+                .is_some_and(|p| p.iter().all(|s| s.trim().is_empty()))
+            {
+                let id = last_id(&messages).ok_or(Unknown)?;
+                let idle = binding.poll_idle(rt)? == Some(true);
+                if !idle || empty_message.as_ref().is_none_or(|(old, _)| old != id) {
+                    empty_message = idle.then(|| (id.to_owned(), std::time::Instant::now()));
+                }
+                if empty_message
+                    .as_ref()
+                    .is_none_or(|(_, since)| since.elapsed() < EMPTY_SETTLE)
+                {
+                    self.check_permission(binding, rt, false)?;
+                    std::thread::sleep(POLL_INTERVAL);
+                    continue;
+                }
+            } else {
+                empty_message = None;
+            }
             // Unknown step endings may be intermediate. Only the last text of
             // a settled session (or an explicit upstream error) is a receipt.
             if poll.completion == Some(Completion::Unconfirmed)
                 && !poll.upstream_error
                 // A failed status read cannot prove the session has settled.
                 // Retry the same binding on the normal polling interval.
-                && (!poll.questions.is_empty() || binding.busy(rt).unwrap_or(true))
+                && (!poll.questions.is_empty() || binding.poll_idle(rt)? != Some(true))
             {
                 poll.parts = None;
                 poll.completion = None;
@@ -1343,18 +1471,41 @@ impl Request<'_> {
                     }));
                 }
             }
+            let refreshed;
+            if let Some(parts) = poll
+                .parts
+                .as_ref()
+                .filter(|p| p.iter().any(|s| !s.is_empty()))
+            {
+                receipt::phase(ReceiptPhase::Receipt);
+                refreshed = self.settle_text(rt, binding, &env, &messages, parts, || {
+                    wait_expired(spent + start.elapsed())
+                })?;
+                if let Some(snapshot) = &refreshed {
+                    poll = Poll::bind(snapshot, binding, &env)?;
+                }
+            }
             if poll.bound && receipt::recording() {
                 receipt::tools(poll.counts());
             }
             let final_text = if let Some(parts) = poll.parts.take() {
-                // Validate ownership once, then deliver before inspecting tools
-                // or parsing evidence. An adoption failure cannot undo delivery.
+                // Poll::bind checked the actual model, agent, message and
+                // parts against this dispatch. Never ask the provider catalog
+                // to re-authorize an already delivered answer. Keep this exact
+                // candidate while confirming the session and its permissions.
                 receipt::phase(ReceiptPhase::Receipt);
-                rt.probe()
-                    .map_err(Unavailable)?
-                    .ready()
-                    .map_err(Unavailable)?;
-                binding.verify(rt)?;
+                loop {
+                    match binding.poll_verified(rt) {
+                        Ok(true) => break,
+                        Ok(false) => {
+                            std::thread::sleep(backoff);
+                            backoff = (backoff * 2).min(Duration::from_secs(2));
+                        }
+                        Err(err) => return Err(unconfirmed(err, &parts)),
+                    }
+                    ensure_waiting(trace, parts.iter().any(|p| !p.is_empty()))
+                        .map_err(|err| unconfirmed(err, &parts))?;
+                }
                 self.current()?;
                 let text = parts.concat();
                 let source_failed = poll.calls.iter().any(Call::failed);
@@ -1418,21 +1569,16 @@ impl Request<'_> {
                 (self.progress)(&note).map_err(Stop)?;
                 last = note;
             }
-            if wait_expired(spent + start.elapsed()) {
-                trace.fail(Reason::Timeout);
-                crate::final_receipt::interrupted("timeout");
-                receipt::fail(ReceiptReason::WaitTimeout);
-                return Err(Stop(WAIT_TIMEOUT.into()));
-            }
+            ensure_waiting(trace, false)?;
             if self.prompt.is_none()
                 && resume.is_none()
                 && start.elapsed() > Duration::from_secs(2)
-                && !binding.busy(rt)?
+                && binding.poll_idle(rt)? == Some(true)
             {
                 return Err(Unknown);
             }
             self.check_permission(binding, rt, false)?;
-            std::thread::sleep(Duration::from_millis(350));
+            std::thread::sleep(POLL_INTERVAL);
         }
     }
 }

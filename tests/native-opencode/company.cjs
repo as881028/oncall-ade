@@ -267,6 +267,12 @@ exports.check = async (home, port, run, {started, completed, resumed, key, picke
     const output=await run({...env,ADE_TEST_HOME:previewHome,ADE_OPENCODE_BIN:home+"/preview/opencode",ADE_OPENCODE_REFERENCE_TOOLS:JSON.stringify({desk_search:"history",desk_manual:"sop"})});
     assert.match(output,/ADE smoke passed \(hidden\)/);
     assert.equal(started.length-previewOffset,10,"Preview triggered an automatic or duplicate request");
+    if (process.env.ADE_RECEIPT_FAULTS === "1") {
+      assert.deepEqual(fs.readFileSync(home+"/preview/faults","utf8").trim().split("\n"),
+        ["accepted, ack 502","messages 502","empty snapshot","partial snapshot","text visible","session 502","session confirmed",
+          "next preflight 502","preflight confirmed"],
+        "Receipt faults did not exercise the original session");
+    }
     const db=database(previewHome);
     try {
       const persisted=db.prepare("SELECT body FROM cases").all().map(r=>r.body).join(" ")+db.prepare("SELECT data FROM workspace").get().data+db.prepare("SELECT data FROM investigations").get().data;

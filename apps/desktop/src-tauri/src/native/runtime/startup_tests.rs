@@ -50,6 +50,7 @@ fn fixture() -> (TcpListener, Arc<Runtime>) {
         http: ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_millis(100)))
             .build()
             .into(),
@@ -147,6 +148,27 @@ fn slow_mcp_ready_before_session_and_not_loaded_twice() {
 }
 
 #[test]
+fn temporary_preflight_failure_retries_once_and_never_retries_denial() {
+    let (listener, rt) = fixture();
+    let server = thread::spawn(move || {
+        for status in ["502 Bad Gateway", "502 Bad Gateway", "403 Forbidden"] {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&conn).read_line(&mut line).unwrap();
+            assert!(line.starts_with("GET /provider "));
+            write!(
+                conn,
+                "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+            .unwrap();
+        }
+    });
+    assert_eq!(rt.get("provider").unwrap_err(), super::RUNTIME_UNAVAILABLE);
+    assert!(rt.get("provider").unwrap_err().contains("未授權"));
+    server.join().unwrap();
+}
+
+#[test]
 fn slow_message_poll_keeps_the_same_investigation_without_resending() {
     use super::super::protocol::Binding;
     let (listener, rt) = fixture();
@@ -155,7 +177,7 @@ fn slow_message_poll_keeps_the_same_investigation_without_resending() {
     }))
     .unwrap();
     let server = thread::spawn(move || {
-        for i in 0..3 {
+        for i in 0..5 {
             let (mut conn, _) = listener.accept().unwrap();
             let mut reader = BufReader::new(&conn);
             let mut line = String::new();
@@ -165,7 +187,12 @@ fn slow_message_poll_keeps_the_same_investigation_without_resending() {
                 thread::sleep(Duration::from_millis(135));
                 continue;
             }
-            let status = if i == 1 { "200 OK" } else { "403 Forbidden" };
+            let status = match i {
+                1 => "502 Bad Gateway",
+                2 => "429 Too Many Requests",
+                3 => "200 OK",
+                _ => "403 Forbidden",
+            };
             write!(
                 conn,
                 "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 2\r\n\r\n[]"
@@ -173,6 +200,8 @@ fn slow_message_poll_keeps_the_same_investigation_without_resending() {
             .unwrap();
         }
     });
+    assert!(binding.poll_messages(&rt).unwrap().is_none());
+    assert!(binding.poll_messages(&rt).unwrap().is_none());
     assert!(binding.poll_messages(&rt).unwrap().is_none());
     assert_eq!(binding.poll_messages(&rt).unwrap(), Some(json!([])));
     assert!(binding.poll_messages(&rt).is_err());

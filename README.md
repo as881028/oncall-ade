@@ -2,6 +2,8 @@
 
 [產品 Goal · 如果直接開 OpenCode 就能查案，工程師為什麼還會想開 ADE？](GOAL.md)
 
+**[V2.99.3 避免漏接 OpenCode 回覆](docs/reports/v2.99.3.html)**　遇到暫時讀取失敗、空白或分段到達的回答，ADE 會再讀同一輪。送達確認遺失時，依原訊息編號查詢，不重送問題。[兩次 REJECTED 的調查與複驗](docs/validation/v2.99.3.md) · [規格](docs/specs/Oncall-ADE-Spec-v2.99.md)
+
 **[V2.99.2 完整保留 OpenCode 回覆](docs/reports/v2.99.2.html)**　右側直接閱讀與複製本輪原文。展開「查詢紀錄」可分別查看工具狀態和引文。原文可能包含密碼或個資，會以明文存入本機工作區。重開後依目前權限與輪次讀取。[回傳機制與驗收](docs/validation/v2.99.2.md) · [規格](docs/specs/Oncall-ADE-Spec-v2.99.md)
 
 **[V2.99.1 新派單自動初查](docs/reports/v2.99.1.html)**　選用 OpenCode 並啟用自動初查後，從「設定」按「送出新派單」即可試用。收到完整回覆後，點「查看詳情」就能核對給 USER 的原文。[規格](docs/specs/Oncall-ADE-Spec-v2.99.md) · [驗收](docs/validation/v2.99.1.md)

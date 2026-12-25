@@ -143,6 +143,12 @@ fn reply(j: &Job, analysis: &native::Analysis) -> Option<Reply> {
 fn failure_fields(reason: &str) -> (&'static str, &'static str, &'static str) {
     // Legacy reason codes remain compatible; delivery is classified by receipt facts.
     match reason {
+        native::RUNTIME_UNAVAILABLE => ("送出前環境檢查", "RUNTIME_UNAVAILABLE", "本輪尚未送出，請核對 OpenCode 連線"),
+        native::DISPATCH_UNCONFIRMED => ("查案送出", "DISPATCH_UNCONFIRMED", "請核對原會話，ADE 不會自動重送"),
+        native::NO_TEXT => ("回覆接收", "NO_TEXT", "請核對同輪 OpenCode 的空回答"),
+        native::FINAL_UNCONFIRMED => ("回覆歸屬", "FINAL_UNCONFIRMED", "已讀到文字，但無法確認本輪歸屬，請核對原會話"),
+        native::UNBOUND => ("會話核對", "BINDING_UNCONFIRMED", "請核對原會話、訊息與權限"),
+        "無法確認 OpenCode 的查案結果，已停止且不會自動重送" => ("會話或回覆讀取", "RECEIPT_UNAVAILABLE", "請核對同輪 OpenCode 狀態，ADE 不會自動重送"),
         "查案逾時，已停止本輪。請核對來源後再查。"
         | "ADE 等待回覆逾時，已停止等待；尚未確認 OpenCode 是否停止。"
         | "讀取 MCP 狀態逾時" => (
@@ -898,6 +904,25 @@ mod tests {
 #[cfg(test)]
 mod delivery_classification_tests {
     use super::*;
+    #[test]
+    fn empty_and_unconfirmed_replies_are_distinct() {
+        for (reason, code) in [
+            (native::NO_TEXT, "NO_TEXT"),
+            (native::RUNTIME_UNAVAILABLE, "RUNTIME_UNAVAILABLE"),
+            (native::DISPATCH_UNCONFIRMED, "DISPATCH_UNCONFIRMED"),
+            (native::FINAL_UNCONFIRMED, "FINAL_UNCONFIRMED"),
+            (native::UNBOUND, "BINDING_UNCONFIRMED"),
+            (
+                "無法確認 OpenCode 的查案結果，已停止且不會自動重送",
+                "RECEIPT_UNAVAILABLE",
+            ),
+        ] {
+            let issue = failure(reason);
+            assert!(!issue.received);
+            assert_eq!(issue.summary, format!("調查未完成｜{code}"));
+        }
+    }
+
     #[test]
     fn foreign_source_keeps_its_scope_reason_for_received_and_missing_text() {
         let reason = "無法區分本案與其他 Ticket 的工具結果，已停止本輪。若為歷史搜尋或 SOP，請核對本機參考工具設定";

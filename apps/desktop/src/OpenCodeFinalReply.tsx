@@ -92,10 +92,13 @@ export function OpenCodeFinalReply({id,generation,running,simple,recipient}: {
         : status==="waiting_after_send" ? "已送出，等待同輪 OpenCode 最終文字。"
         : running && (status==="waiting_before_send" || status==="not_retained" || status==="waiting") ? "發送前：正在確認本案與 OpenCode 狀態。"
         : status==="no_text" ? "OpenCode 已結束本輪，但未回傳最終文字。"
+        : status==="before_send" && view.progress?.reason==="RUNTIME_UNAVAILABLE" ? "本輪尚未送出，請核對 OpenCode 連線與設定。"
         : status==="before_send" ? "未取得回覆｜發送前失敗。尚未確認送出，請核對本案狀態與 OpenCode 登入。"
         : status==="after_send" ? "未取得回覆｜已送出，但未收到最終文字。請核對 OpenCode 與來源可用狀態。"
         : status==="interrupted" ? "未取得回覆｜本輪已中斷。請確認案件與執行狀態，不會顯示舊答案。"
         : status==="timeout" ? "未取得回覆｜ADE 等待最終文字逾時，已停止等待；尚未確認 OpenCode 是否停止。請查看同輪 OpenCode 執行狀態，不會自動重送。"
+        : status==="dispatch_unconfirmed" ? "無法確認 OpenCode 是否收到本輪請求。請核對原會話，ADE 不會自動重送。"
+        : status==="final_unconfirmed" ? "已讀到 OpenCode 的文字，但無法確認屬於本輪，未顯示或採用。"
         : status==="read_unconfirmed" ? "本機回條讀取未確認；未判定是否為權限或連線問題，請核對本機程式狀態。"
         : status==="not_retained" ? "本機沒有這一輪可讀取的原文。"
         : "本案權限或狀態已改變，無法讀取此輪原文。"}</p>}

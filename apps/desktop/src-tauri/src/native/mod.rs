@@ -1,7 +1,7 @@
 //! Scoped delegation to the operator's existing OpenCode. The Board owns
 //! reservations and receipts. Only an ADE-created session can be addressed.
 mod protocol;
-pub(crate) use protocol::probe;
+pub(crate) use protocol::{probe, DISPATCH_UNCONFIRMED, FINAL_UNCONFIRMED, NO_TEXT, UNBOUND};
 mod source_json;
 pub(crate) use protocol::source_contains;
 pub(crate) use protocol::verified_quote::{historical_records, HistoricalEvidence, VerifiedQuote};
@@ -21,6 +21,7 @@ use crate::{
     App,
 };
 use runtime::Runtime;
+pub(crate) use runtime::RUNTIME_UNAVAILABLE;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

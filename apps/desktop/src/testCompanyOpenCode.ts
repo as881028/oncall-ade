@@ -105,6 +105,7 @@ export async function testCompanyOpenCode(
   enter: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => void,
 ) {
   const first = "OPS-401", second = "OPS-402";
+  const fetchText=(id:string,generation:number)=>window.__TAURI__.core.invoke<{parts:string[]|null;state:string;history_labels:string[];completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
   const currentReadings=(id:string)=>[id+" 工單延遲",id+" 監控 "+(id===first?"231":"608")+"ms"];
   const terminal=(text?:string)=>!!text && /^(調查未完成|回覆已收到)｜/.test(text);
   const card = (id: string) => '.msg[data-current][data-case="' + id + '"]';
@@ -130,8 +131,15 @@ export async function testCompanyOpenCode(
       const b = await read();
       if (check(b)) return b;
       if (n === 299 || (!b.model.initial_paused && Object.values(b.cases).some(c => c.sessions.standard?.state === "blocked" && !c.sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證") && !memoryReference(c.sessions.standard.issue?.text) && !terminal(c.sessions.standard.issue?.text)))) {
-        const states = [first,second].map(id=>b.cases[id]?.sessions.standard?.state ?? "absent");
-        throw Error(label + " failed, " + b.model.status + " " + b.jira_error + " " + states.join("/"));
+        const states = await Promise.all([first,second].map(async id => {
+          const s = b.cases[id]?.sessions.standard;
+          if (!s) return "absent";
+          const v = await fetchText(id, s.generation).catch(() => null);
+          return {state:s.state, generation:s.generation, receipt:v?.state ?? "unavailable",
+            hasText:v?.parts?.some(p => p.length > 0) ?? false,
+            phase:v?.progress?.failure_phase ?? v?.progress?.phase, reason:v?.progress?.reason};
+        }));
+        throw Error(label + " failed, " + b.model.status + " " + JSON.stringify(states));
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
@@ -166,7 +174,6 @@ export async function testCompanyOpenCode(
     const settled = await observe("normal final initial", b =>
       b.cases[second]?.sessions.standard?.state === "done" && !!b.cases[first]?.sessions.standard &&
       b.cases[first].sessions.standard.state === (restarted(b) ? "blocked" : "done"));
-    const fetchText=(id:string,generation:number)=>invoke<{parts:string[]|null;state:string;history_labels:string[];completion?:string;source_failed?:boolean;progress?:Progress|null}>("opencode_final_text",{id,generation});
     checkReferenceEvidence(settled,second);
     if (restarted(settled)) {
       for(const id of [first,second]) {
@@ -212,7 +219,7 @@ export async function testCompanyOpenCode(
         if(otherPanel?.getAttribute("data-progress-finished")!=="true")throw Error("Selected case shows another case's running state");
         await showDetails(first);
       }
-      const done = await observe("normal final manual", b =>
+      const done = await observe("normal final manual " + (n+1), b =>
         b.cases[first].sessions.standard?.state === (n===0 ? "done" : expected[n] ? "received" : "blocked") &&
         b.cases[first].sessions.standard.generation > priorGeneration && !b.model.question);
       const generation=done.cases[first].sessions.standard.generation;
@@ -242,7 +249,8 @@ export async function testCompanyOpenCode(
           await wait(()=>!!document.querySelector(selector+" [data-opencode-source-failed]"));
         }
       }
-      if(n===2 && phase.state!=="no_text")throw Error("Empty final misreported as dispatch failure");
+      if(n===2 && (phase.state!=="no_text" || !done.cases[first].sessions.standard.issue?.text.startsWith("調查未完成｜NO_TEXT")))
+        throw Error("Empty final misreported as dispatch failure");
       if (n===5 || n===6) {
         if (phase.state!=="received" || phase.completion!=="unconfirmed" || done.model.initial_replies?.includes(first))
           throw Error("Incomplete text lost or mislabeled as complete");
