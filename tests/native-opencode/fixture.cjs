@@ -234,6 +234,8 @@ async function model(req, res) {
     assert.equal(returned.length, 3);
     const request = JSON.stringify(messages[index]);
     assert.match(request, /只輸出可直接給報單人的純文字/);
+    assert.match(request, /台灣常用的繁體中文/);
+    assert.match(request, /不可推定服務已恢復/);
     assert.doesNotMatch(request, /優先回傳 JSON|列出證據、缺口和下一步/);
     assert.match(request, /部署新版後，測試環境仍顯示舊版/);
     assert(evidence.every(line => line.includes(id)));

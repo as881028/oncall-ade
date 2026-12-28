@@ -35,7 +35,7 @@ export function ShiftPreview({c, card, visit}: Entry & {visit: (id:string) => vo
   const finding = !c.sessions.standard && card.status === "mine" ? card.action : card.system;
   if (!c.alert && !c.changed && c.sessions.standard?.agent_dispatch && c.sessions.standard.state !== "running") {
     return <p className="shiftSentence">
-      收到工單 <b>{c.id}</b>「{c.title}」，{finding}{!/[。！？.!?]$/.test(finding) && "。"}
+      <b>{c.id}</b> · {c.title}<br/>{finding}{!/[。！？.!?]$/.test(finding) && "。"}
       <br/><TicketLink c={c} visit={visit} label="查看詳情"/>
     </p>;
   }
@@ -133,8 +133,8 @@ export function ShiftAnswer({b,c,now,visit,ask}: {
   const busy = pending && (!!b.model.question || b.model.queued.length > 0);
   return <div className="shiftAnswer" data-case-id={c.id}>
     <strong>{c.id} · {c.title}</strong>
-    <p>{card.system}</p>
-    {card.status !== "done" && !card.initialReply && <p className="shiftNext">{busy
+    <p>{card.finding ?? card.system}</p>
+    {card.status !== "done" && <p className="shiftNext">{busy
       ? "助手正在處理其他問題，這張還沒送查。稍後再選一次。"
       : card.status === "ai" ? "正在處理，暫時不用你接手。" : card.action}</p>}
     <div className="shiftChoices">

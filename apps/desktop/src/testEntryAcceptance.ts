@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
-import {revealShiftHistory} from "./testDisplayMode";
+import {revealReply, revealShiftHistory} from "./testDisplayMode";
 
 // Test-only WebView actions. Configuration is seeded in an isolated fixture DB.
 export async function testEntryAcceptance(
@@ -18,6 +18,7 @@ export async function testEntryAcceptance(
   async function checkRaw(selector:string, expected:object) {
     stage="original-answer";
     const raw=()=>document.querySelector<HTMLElement>(selector+" [data-opencode-final-text]");
+    await revealReply(wait,selector);
     await wait(()=>!!raw()?.getClientRects().length);
     checks.exact=raw()!.textContent===JSON.stringify(expected);
     checks.inert=raw()!.childElementCount===0;

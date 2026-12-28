@@ -86,7 +86,7 @@ function outcome(c: Item, entry: Seen, gap: boolean) {
   const s = c.sessions.standard;
   switch (investigationState(s)) {
     case "cancelled": return "已取消";
-    case "received": return "已收到回覆，證據待核對";
+    case "received": return "有回覆了，還要確認內容";
     case "blocked": return "查證受阻";
     case "interrupted": return "查證中斷";
     case "done": {

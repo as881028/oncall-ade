@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
-import {revealShiftHistory} from "./testDisplayMode";
+import {revealReply, revealShiftHistory} from "./testDisplayMode";
 
 // Test-only WebView actions. Configuration is seeded in an isolated fixture DB.
 export async function testLocalInput(
@@ -109,6 +109,7 @@ export async function testLocalInput(
            turn?.evidence.some(e=>e.includes("ARCH-901") || e.includes(term)))throw Error("reference-promoted-to-evidence");
         const expected=JSON.stringify({conclusion:id+" ENTRY分析："+action,evidence:[id+" 工單延遲",id+" 監控 231ms"],next:"核對部署時間"});
         const raw=()=>document.querySelector('[data-opencode-final="'+id+'"] [data-opencode-final-text]');
+        await revealReply(wait,'[data-opencode-final="'+id+'"]');
         await wait(()=>!!raw()?.getClientRects().length && raw()?.textContent===expected);
         if(raw()!.childElementCount)throw Error("original-answer-changed");
       } else if(!text.includes("ENTRY分析："+action) || !text.includes("核對部署時間") || !turn?.evidence.length)

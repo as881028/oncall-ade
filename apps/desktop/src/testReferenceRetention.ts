@@ -1,4 +1,5 @@
 import type {Board} from "./main";
+import {revealReply} from "./testDisplayMode";
 import sample from "./testVerbatimFinal.json";
 
 export const memoryReference = (text?:string) => text === sample.receipt || !!text?.includes("歷史搜尋或 SOP 只供參考");
@@ -52,6 +53,7 @@ export async function testReferenceRetention(
   if(!exact || !exact.includes(id+" 服務延遲") || !exact.includes("回覆草稿（未送出）請提供影響時段"))
     throw Error("history reply missing from this generation");
   const original=()=>document.querySelector(card+" [data-opencode-final-text]");
+  await revealReply(wait,card);
   await checkedWait("complete inert reply",()=>!!original()?.getClientRects().length && original()?.textContent===exact);
   if(original()!.childElementCount)throw Error("original history response interpreted as markup");
   if(exact.startsWith("## ")) {
@@ -129,6 +131,7 @@ export async function testReferenceEvidence(
     }
     const exact=raw.parts?.join("");
     if(!exact)throw Error("Reference request had no final text");
+    await revealReply(wait,panel);
     await wait(()=>!!original()?.getClientRects().length && original()?.textContent===exact);
     if(original()!.childElementCount)throw Error("Original response interpreted as markup");
     const reply=JSON.parse(exact);

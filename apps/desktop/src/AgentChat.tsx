@@ -1383,6 +1383,7 @@ export function AgentChat({
         aria-label={detail.id + " 案件詳情"}>
         <header>
           <strong>{detail.id}</strong><span title={detail.title}>{detail.title}</span>
+          {detailRow.time > 0 && <time>{time(detailRow.time)}</time>}
           <button type="button" aria-label={wide ? "還原詳情" : "放大詳情"} onClick={() => {rememberPosition(); setWide(!wide);}}>
             {wide ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}
           </button>
@@ -1554,6 +1555,7 @@ export function AgentChat({
             : row.mine ? <><p>{row.text}</p>{b.model.question_links?.volatile?.includes(row.id) && <small data-local-analysis-input>本機暫存分析問題｜原文不保存；重開後僅保留已送出紀錄</small>}</>
             : <AdoptionDetails separate={!!hasFinal || !!(row.current && c?.sessions.standard?.agent_dispatch &&
                 (row.turn || c.sessions.standard.issue?.received))}>
+                {hasFinal && <small>原始回覆僅供參考，請核對來源。</small>}
                 {b.model.question_links?.volatile?.includes(row.id)
                   ? <p data-local-analysis-reply>{row.text}</p>
                   : row.advice ? <InvestigationBrief conclusion={row.text} advice={row.advice}/>
@@ -1727,7 +1729,7 @@ export function AgentChat({
           data-closed={c && row.id === c.id+"-closed" || undefined}
           tabIndex={row.mine || row.original || row.id === "waiting" || row.current || row.turn || row.checked || row.returnTicket || row.statusId || (c && row.id === c.id+"-closed") ? -1 : undefined}>
           {customer && replyProps && c ? <OpenCodeFinalReply key={replyProps.generation} {...replyProps}
-            recipient={{evidence: row.evidence ?? [], ask: c.unlisted ? undefined : () => focus(c.id, true), record}}/> : record}
+            recipient={{card:shiftCard(b,c,now), evidence: row.evidence ?? [], ask: c.unlisted ? undefined : () => focus(c.id, true), record}}/> : record}
         </div>
       </div>
     );

@@ -1,4 +1,5 @@
 import type {Board, Item} from "./main";
+import type {ReplyView} from "./replyUpdates";
 import {investigationState} from "./ticketInvestigation.ts";
 import {executing, incident} from "./caseStatus.ts";
 import {companyAssignments} from "./companyAssignments.ts";
@@ -13,7 +14,20 @@ export const shiftLabels = {
   mine: "待我處理", ai: "AI 調查中", waiting: "等待回覆", done: "已完成",
 } as const;
 export type ShiftStatus = keyof typeof shiftLabels;
-export type ShiftCard = {status: ShiftStatus; action: string; system: string; urgent: boolean; initialReply?: boolean};
+export type ShiftCard = {status: ShiftStatus; action: string; system: string; urgent: boolean; initialReply?: boolean; finding?: string; needsReview?:boolean};
+
+// Only show a finding already scoped to this case. The original reply is never
+// parsed for permissions, tool outcomes or an instruction to close a case.
+export function replyBrief(card: ShiftCard, view: ReplyView) {
+  const {progress, completion, source_failed} = view;
+  if (progress?.reason === "PERMISSION_REQUIRED")
+    return {fact:"這次查詢需要額外權限。", step:"請有權限的同事幫忙查一下。"};
+  if (source_failed || completion && completion !== "complete")
+    return {fact:"", step:source_failed ? "先看查詢紀錄，確認少了哪些資料。" : "回覆前，先到 OpenCode 看完整內容。"};
+  if (card.needsReview && view.history_labels?.length)
+    return {fact:"之前有類似的工單，原因不一定一樣。", step:"先比對這次的時間和錯誤訊息。"};
+  return {fact:card.finding ?? card.system, step:/[。！？.!?]$/.test(card.action) ? card.action : card.action+"。"};
+}
 
 // Use a complete short line only. Cutting an instruction or a conditional
 // statement at a character limit could reverse the meaning of the answer.
@@ -41,7 +55,7 @@ function preview(b: Board, c: Item, now: number) {
   if ((b.unified || b.kuma || b.model.company) && !scopedTicketEvidence(b, c, turn) &&
       !turn.evidence.every(line => matchesSource(b, c, line))) return;
   const answer = shortLine(turn.answer);
-  return {system: answer && (turn.automatic ? "初查 · " : "調查結果 · ") + answer,
+  return {system: answer,
     action: turn.advice && shortLine(turn.advice.next)};
 }
 
@@ -97,9 +111,10 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   if (c.source_check === "pending") return mine("確認來源狀態", "等待補查");
   if (!c.alert && session?.agent_dispatch && (session.state === "done" || session.state === "received") &&
       b.model.initial_replies?.includes(c.id) && !c.review?.at && !c.contact && !c.reply_base)
-    return {...mine("確認服務狀態", "已初步調查完畢，請確認服務狀態"), initialReply:true};
+    return {...mine("先確認對方現在能不能正常使用", "有回覆草稿了"),
+      finding:preview(b,c,now)?.system, initialReply:true, needsReview:session.state==="received"};
   if (investigationState(session) === "received")
-    return mine("查看原文並核對證據", "已收到 OpenCode 回覆");
+    return {...mine("回覆前，先看看工單和查詢紀錄", "有回覆了，還要確認內容"),needsReview:true};
   if (session && session.state !== "done") {
     const result = session.state === "cancelled" ? "調查已取消" :
       session.state === "interrupted" ? "調查已中斷" : "調查未完成";
@@ -108,12 +123,12 @@ export function shiftCard(b: Board, c: Item, now: number): ShiftCard {
   if (status === "check" || (status === "later" && c.reply_base != null))
     return mine("確認是否已回覆，避免重貼", "已偵測到你的公開留言");
   if (status === "ready" || status === "later")
-    return mine("核對草稿並回覆 User", "已準備回覆草稿，尚未送出");
+    return mine("核對草稿後，到 Jira 回覆對方", "草稿尚未送出");
   if (c.alert || status === "review") {
     const brief = preview(b, c, now);
-    const action = urgent ? "立即確認告警影響" : c.alert ? "檢查告警原因" : "確認使用者能否正常操作";
+    const action = urgent ? "立即確認告警影響" : c.alert ? "檢查告警原因" : "先確認對方現在能不能正常使用";
     return mine(urgent ? action : brief?.action || action,
-      brief?.system || (c.alert ? "告警尚未解除" : "已有調查結果，請確認服務現況"));
+      brief?.system || (c.alert ? "告警還沒解除" : "查到一些資料了"));
   }
   if (status === "start") {
     if (b.model.cloud_chat === false) return mine("查看來源摘要", "已收到 Ticket，未啟用 AI");

@@ -437,7 +437,7 @@ function Details({
                   <LocalFinalReply key={`alert-${c.id}-${s.generation}`} replyKey={`alert-${c.id}-${s.generation}`}/>}
                 {issue && (
                   <article aria-live="polite">
-                    <small>{issue.received ? "已收到回覆，證據待核對" : "本次調查未完成"}　{s.question}</small>
+                    <small>{issue.received ? "有回覆了，還要確認內容" : "本次調查未完成"}　{s.question}</small>
                     <AdoptionDetails separate={!!issue.received}>
                       <AnswerText text={issue.text}/>
                     </AdoptionDetails>

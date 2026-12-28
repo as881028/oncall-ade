@@ -34,7 +34,7 @@ export async function testShiftReplay(
   details.click();
   await wait(() => !!document.querySelector(card(first) + " .askCase:enabled")?.getClientRects().length);
   const follow = document.querySelector<HTMLButtonElement>(card(first) + " .askCase")!;
-  if (follow.textContent !== "追問 ADE") throw Error("No direct follow-up on the original reply");
+  if (follow.textContent !== "追問") throw Error("No direct follow-up on the original reply");
   follow.click();
   await wait(() => scoped(first) && document.activeElement === input());
   const sideBySide = document.querySelector(".chatColumns")!.clientWidth > 820;
@@ -70,7 +70,7 @@ export async function testShiftReplay(
   await wait(() => !!input().getClientRects().length && scoped(first) && input().value === draft);
   await wait(() => !!document.querySelector(card(second) + " .shiftEntry")?.getClientRects().length &&
     document.querySelector(card(second) + " .shiftEntry")?.textContent === "查看詳情");
-  if (!document.querySelector(card(second) + " .shiftSentence")?.textContent?.includes("已初步調查完畢，請確認服務狀態。"))
+  if (!document.querySelector(card(second) + " .shiftSentence")?.textContent?.includes("有回覆草稿了。"))
     throw Error("New assignment was not presented as a completed investigation");
   await revealShiftHistory(wait);
   const originalRow = '.msg[data-line="agent-' + original.chat_message + '"]';

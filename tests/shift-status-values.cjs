@@ -1,8 +1,21 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
-const {shiftCard, shiftLabels} = require("../apps/desktop/src/shiftStatus.ts");
+const {shiftCard, shiftLabels, replyBrief} = require("../apps/desktop/src/shiftStatus.ts");
 
 const now = 1_800_000_000;
+
+test("the current receipt controls the summary, never error words in a draft", () => {
+  const card = {system:"有回覆草稿了",finding:"登入頁有回應。",action:"請對方再登入看看"};
+  const view = {parts:["HTTP 403 權限不足"], completion:"complete"};
+  const brief = replyBrief(card,view);
+  assert.deepEqual(brief, {fact:"登入頁有回應。",step:"請對方再登入看看。"});
+  assert.match(replyBrief(card,{...view,progress:{reason:"PERMISSION_REQUIRED"}}).step,/有權限的同事/);
+  for(const change of [{source_failed:true},{completion:"length"},{completion:"unconfirmed"},{completion:"content_filter"}])
+    assert.equal(replyBrief(card,{...view,...change}).fact,"");
+  const history = {history_labels:["OLD-7"]};
+  assert.match(replyBrief({ ...card,needsReview:true },history).fact,/原因不一定一樣/);
+  assert.deepEqual(replyBrief(card,history),brief);
+});
 function ticket(id = "RPT-305", kind = "review") {
   return {
     id, title:"報表匯出失敗", opened:now - 300, updated:now - 60, source_version:"v1",
@@ -216,13 +229,15 @@ test("complete automatic replies ask about service status, never about a model-s
   const session = c.sessions.standard;
   session.agent_dispatch = true;
   const view = () => shiftCard(b,c,now);
-  const expected = "已初步調查完畢，請確認服務狀態";
+  const expected = "有回覆草稿了";
   b.model.initial_replies = [c.id];
   assert.equal(view().system, expected);
-  assert.equal(view().action, "確認服務狀態");
+  assert.equal(view().action, "先確認對方現在能不能正常使用");
+  assert.equal(view().finding, "排程已完成，仍缺下載連結。");
   session.state = "received";
   session.turns = [];
   assert.equal(view().system, expected);
+  assert.equal(view().finding, undefined);
   b.model.initial_replies = ["OTHER-12"];
   assert.notEqual(view().system, expected);
   b.model.initial_replies = [c.id];

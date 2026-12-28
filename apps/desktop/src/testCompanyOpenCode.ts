@@ -52,14 +52,15 @@ async function checkReplyPane(id: string, expected: string, wait: (test: () => b
   await wait(() => {
     const pane = document.querySelector(target);
     return expected ? pane?.querySelector("[data-opencode-final-text]")?.textContent === expected
-      : !!pane?.querySelector("[data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/);
+      : !!pane?.querySelector("[data-opencode-final-empty]")?.textContent?.match(/沒有回覆|沒收到回覆/);
   });
   const pane = document.querySelector<HTMLElement>(target)!;
   const proof = pane?.querySelector<HTMLDetailsElement>("details.proofList");
   const copy = pane?.querySelector<HTMLButtonElement>(".copyReply");
   const raw = pane?.querySelector<HTMLElement>("[data-opencode-final-text]");
-  if (pane?.querySelector("h3")?.textContent !== "給 USER 的回覆")
-    throw Error("Missing reply heading for " + id);
+  const draft=pane.querySelector<HTMLButtonElement>(".draftToggle");
+  if (/未經查證|尚未驗證|本輪原文|OpenCode 執行狀況|工具傳輸完成|ADOPTION_UNCONFIRMED/.test(pane.innerText))
+    throw Error("Technical messages crowded the summary");
   if (!pane.querySelector(".askCase")?.checkVisibility()) throw Error("Missing follow-up button");
   if (!proof || proof.open || proof.querySelector("summary")?.textContent!=="查詢紀錄")
     throw Error("Evidence not initially collapsed");
@@ -67,16 +68,26 @@ async function checkReplyPane(id: string, expected: string, wait: (test: () => b
   if (document.querySelector(".shiftPane .reviewPanel")?.checkVisibility())
     throw Error("Review form shown with raw reply");
   if (!expected) {
-    if (copy || raw) throw Error("An empty round still offers a previous answer");
+    if (copy || raw || draft || pane.querySelector(".replyNext")) throw Error("An empty round still offers a previous answer");
     return;
   }
-  if (!copy?.checkVisibility() || raw?.textContent !== expected || raw.childElementCount)
+  if (draft?.textContent !== "回覆草稿" || draft.getAttribute("aria-expanded")!=="false" ||
+      raw?.checkVisibility() || copy?.checkVisibility() || !pane.querySelector(".replyNext")?.checkVisibility())
+    throw Error("Expected a short summary with next step and collapsed draft");
+  draft.click();
+  await wait(()=>!!copy?.checkVisibility() && !!raw?.checkVisibility());
+  if (!copy || raw?.textContent !== expected || raw.childElementCount)
     throw Error("Displayed answer is not the literal final");
+  pane.querySelector<HTMLButtonElement>(".ticketDraft button")!.click();
+  if(window.getSelection()?.toString()!==expected)throw Error("Selection changed the draft or included controls");
+  window.getSelection()?.removeAllRanges();
   proof.querySelector("summary")!.click();
-  await wait(() => proof.open);
+  await wait(() => proof.open && !raw.checkVisibility());
   const rows = proof.querySelectorAll(".proofRow");
   if (rows.length && !rows[0].checkVisibility()) throw Error("Could not expand current evidence");
   await wait(() => !!proof.querySelector("[data-opencode-progress]")?.checkVisibility());
+  draft.click();
+  await wait(()=>!proof.open && copy.checkVisibility() && raw.checkVisibility());
   const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const writes: string[] = [];
   try {
@@ -233,7 +244,7 @@ export async function testCompanyOpenCode(
       if(n===4 && !done.cases[first].sessions.standard.issue?.text.startsWith("AI 初版回覆｜尚未驗證"))throw Error("Unmatched evidence was falsely verified");
       await showDetails(first);
       if(expected[n])await wait(()=>document.querySelector(selector+" [data-opencode-final-text]")?.textContent===expected[n]);
-      else await wait(()=>!!document.querySelector(selector+" [data-opencode-final-empty]")?.textContent?.match(/未取得|未回傳/));
+      else await wait(()=>!!document.querySelector(selector+" [data-opencode-final-empty]")?.textContent?.match(/沒有回覆|沒收到回覆/));
       if (!document.querySelector(".shiftPane " + card(first))) {
         document.querySelector<HTMLButtonElement>(card(first) + " .byline button")!.click();
       }

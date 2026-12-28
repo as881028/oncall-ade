@@ -81,6 +81,8 @@ export async function runDesktopTests() {
       await wait(() => !!button());
       button()!.click();
       const raw = () => document.querySelector<HTMLElement>('[data-case="OPS-401"] [data-opencode-final-text]');
+      const {revealReply} = await import("./testDisplayMode");
+      await revealReply(wait,'[data-case="OPS-401"]');
       const sample = (await import("./testVerbatimFinal.json")).default;
       await done(async () => (await readWorkspace()).cases[id].sessions.standard?.state==="done"
         && !!raw()?.getClientRects().length && raw()?.textContent === JSON.stringify(sample.sopReply,null,2));

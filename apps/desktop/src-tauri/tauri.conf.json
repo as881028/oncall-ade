@@ -1,6 +1,6 @@
 {
   "productName": "Oncall ADE",
-  "version": "2.99.3",
+  "version": "2.99.4",
   "identifier": "local.oncall.ade.desktop",
   "build": {
     "frontendDist": "../dist"

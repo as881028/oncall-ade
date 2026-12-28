@@ -3,6 +3,13 @@ import type {Board} from "./main";
 type Wait = (predicate: () => boolean) => Promise<void>;
 type Read = () => Promise<Board>;
 const by = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
+// The detail pane folds the original. Chat still shows it directly.
+export async function revealReply(wait:Wait, selector:string) {
+  await wait(()=>!!by(selector+" [data-opencode-final-text]"));
+  const button=by<HTMLButtonElement>(selector+' .draftToggle[aria-expanded="false"]');
+  if (button) button.click();
+  await wait(()=>!!by(selector+" [data-opencode-final-text]")?.checkVisibility());
+}
 // Reopening the existing conversation must not submit a Ticket question.
 export async function revealShiftHistory(wait: Wait) {
   const show = by<HTMLButtonElement>(".showShiftHistory");

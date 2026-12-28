@@ -15,7 +15,7 @@ function investigation(c: Item) {
     case "running": return {label:"查證中"};
     case "cancelled": return {label:"查證已取消"};
     case "interrupted": return {label:"查證已中斷"};
-    case "received": return {label:"已收到回覆，證據待核對"};
+    case "received": return {label:"有回覆了，還要確認內容"};
     case "blocked": return {label:"查證受阻"};
     case "done": {
       const turn = lastInvestigation(s.turns);

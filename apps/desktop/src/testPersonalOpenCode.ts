@@ -137,16 +137,19 @@ export async function testPersonalOpenCode(
   const link = () => document.querySelector<HTMLButtonElement>('.messages [data-shift-id="' + fresh + '"]');
   await wait("completed assignment message", () => !!link()?.getClientRects().length && link()?.textContent === "查看詳情");
   const sentence = link()!.closest(".shiftSentence")!.textContent!;
-  if (sentence !== "收到工單 REL-4828「部署新版後，測試環境仍顯示舊版」，已初步調查完畢，請確認服務狀態。查看詳情")
+  if (sentence !== "REL-4828 · 部署新版後，測試環境仍顯示舊版有回覆草稿了。查看詳情")
     throw Error("Unexpected assignment message " + sentence);
   link()!.click();
   const reply = () => document.querySelector('.shiftPane .customerReply[data-opencode-final="' + fresh + '"]');
   await wait("automatic USER reply", () =>
     reply()?.querySelector("[data-opencode-final-text]")?.textContent === "您好，測試環境目前仍顯示舊版。\n我們正在確認部署進度。");
   if (!reply()?.querySelector("details.proofList:not([open])")?.checkVisibility() ||
-      !reply()?.querySelector(".copyReply")?.checkVisibility() ||
+      reply()?.querySelector(".copyReply")?.checkVisibility() ||
+      !reply()?.querySelector(".replyNext")?.textContent?.includes("先確認對方現在能不能正常使用") ||
       document.querySelector(".shiftPane [data-investigate]")?.checkVisibility())
-    throw Error("The initial answer must be directly available with evidence collapsed");
+    throw Error("The initial answer must show a next step, with draft and evidence collapsed");
+  reply()!.querySelector<HTMLButtonElement>(".draftToggle")!.click();
+  await wait("expand draft",()=>!!reply()?.querySelector(".copyReply")?.checkVisibility());
   const log=reply()!.querySelector<HTMLDetailsElement>("details.proofList")!;
   if (log.querySelector("summary")?.textContent!=="查詢紀錄") throw Error("Unexpected query summary");
   log.querySelector("summary")!.click();
@@ -159,8 +162,9 @@ export async function testPersonalOpenCode(
   const item = document.querySelector<HTMLButtonElement>('.shiftPicker [data-shift-id="' + fresh + '"]')!;
   item.click();
   await wait("selection", () => !!document.querySelector('.shiftAnswer[data-case-id="' + fresh + '"] .shiftDetails'));
-  if (document.querySelector('.shiftAnswer[data-case-id="' + fresh + '"] .shiftNext'))
-    throw Error("The picker repeated the same request to check service status");
+  const answer=document.querySelector('.shiftAnswer[data-case-id="' + fresh + '"]')!;
+  if (answer.textContent?.split("先確認對方現在能不能正常使用").length !== 2)
+    throw Error("Missing or repeated reminder to check actual service status");
   const after = await read();
   if (after.cases[fresh].sessions.standard.generation !== s.generation || after.model.question ||
       !after.agent.messages.at(-1)?.case_status)

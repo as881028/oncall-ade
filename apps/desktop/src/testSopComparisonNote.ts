@@ -1,6 +1,6 @@
 import type {Board} from "./main";
 import {checkReferenceCard, checkReferenceEvidence} from "./testReferenceRetention";
-import {revealShiftHistory} from "./testDisplayMode";
+import {revealReply, revealShiftHistory} from "./testDisplayMode";
 import sample from "./testVerbatimFinal.json";
 
 // Provider-only synthetic payloads. Read the actual reply element to catch
@@ -76,6 +76,7 @@ export async function testVerbatimFinal(
     stage = "display";
     const card = () => document.querySelector<HTMLElement>(selector);
     const raw = () => card()?.querySelector<HTMLElement>("[data-opencode-final-text]");
+    await revealReply(wait,selector);
     await wait(() => !!raw()?.getClientRects().length);
     const shown = card()!.textContent || "";
     type Diagnostics = {runs: {events: {stage: string; status: string}[]}[]};
@@ -83,7 +84,7 @@ export async function testVerbatimFinal(
     const facts: Record<string, boolean> = {
       exact: raw()!.textContent === expected,
       inert: raw()!.childElementCount === 0,
-      unverified: /尚未驗證|未經查證|尚未查證|未驗證|非本案證據/.test(shown),
+      unverified: /原始回覆僅供參考|尚未驗證|未經查證|尚未查證|未驗證|非本案證據/.test(shown),
       received: !/調查未完成|這次調查沒有完成|無法取得回覆/.test(shown) && !m?.retry,
       noPromotion: !b.agent.messages.some(msg => msg.evidence.some(e => e.includes(marker))) &&
         Object.values(b.cases).every(c => (c.sessions.standard?.turns.length ?? 0) === (ticketSop && c.id === id ? 1 : 0)
